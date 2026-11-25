@@ -106,7 +106,9 @@ cal_store_zone_changed (CalStore *self)
 gint64
 cal_ical_time_to_unix (ICalTime *time)
 {
-  g_autoptr(ICalTimezone) zone = NULL;
+  /* libical-glib's own (transfer none): one object for all who ask, held by libical-glib alone; unreffed here, it
+   * went from under everyone else (the clients' default zone: a crash as the store went) */
+  ICalTimezone *zone = NULL;
 
   if (i_cal_time_is_date (time))
     {
