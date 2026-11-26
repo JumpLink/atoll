@@ -37,11 +37,13 @@
 import Gio from 'gi://Gio';
 import GIRepository from 'gi://GIRepository?version=3.0';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {coveredTurn, dropCover} from './turn.js';
 import {TABLET} from './units.js';
 
 const NORMAL = 0;               // MtkMonitorTransform
@@ -112,6 +114,10 @@ const STARTING_MS = 10000;
 // a sideways app's window gone with nothing in front: upright only if none comes back by then (a game re-creating
 // its window, or a dialog of its own between two of its windows)
 const SETTLE_MS = 400;
+// A new reading of the sensor turns a panel that follows it only once it has held this long: mutter turned at once,
+// and the Xiaomi Pad 5 turned 81 times in 105 s, 0.4-0.8 s apart, often to upside down and back (2026-11-26; the
+// owner: "it is rotating quite willfully"). A reading that goes back meanwhile turns nothing.
+const TURN_SETTLE_MS = 450;
 
 export const STATE_TYPE = '(ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv})';
 
@@ -309,14 +315,30 @@ export class Rotation {
         this._turns = null;             // {win, tag, watch}: the turn ending the tag that holds the panel
         this._power = null;             // the screen's state (power.js): no turn watched while it is off
         this._followTo = null;          // the transform a turn that ended a tag is to turn the panel to
+        this._turnSettleId = 0;
+        this._turnQueue = Promise.resolve();    // the sensor's turns, one at a time
         // a shell that died holding the orientation lock: the user's own setting back first
         const saved = lockHolders.size ? null : readSavedLock();
         if (saved !== null) {
             this._touchscreen.set_boolean(LOCK_KEY, saved);
             dropSavedLock();
         }
-        // mutter turned the panel itself: nothing left to resync
-        this._sensor.connectObject('orientation-changed', () => this._cancelResync(), this);
+        // Mutter turns the panel the moment the sensor's reading changes, before anything connected here runs, and
+        // with nothing over the windows still at the old size. Its own handlers of the reading are held while this
+        // is on, and the panel turns here instead: once the reading has settled, under a picture of the screen
+        // (turn.js). Held before connecting this one, as holding matches every handler of the signal.
+        this._mutterHeld = ['orientation-changed', 'sensor-active'].map(signalId =>
+            GObject.signal_handlers_block_matched(this._sensor, {signalId}));
+        this._note(`mutter's own turns held (${this._mutterHeld.join(' + ')} handlers)`);
+        this._sensor.connectObject('orientation-changed', () => this._sensorChanged(false),
+            'sensor-active', () => this._sensorChanged(true), this);
+        // Touch mode back (a keyboard or mouse put away): the panel follows the sensor again, at once. Mutter got
+        // there through its own inhibit of the sensor while it did not manage the panel's way, set up by its first
+        // handling of a reading, which may now never run.
+        global.backend.get_monitor_manager().connectObject('notify::panel-orientation-managed', manager => {
+            if (manager.panel_orientation_managed)
+                this._sensorChanged(true);
+        }, this);
         Main.layoutManager.connectObject('monitors-changed', () => this._monitorsChanged(), this);
     }
 
@@ -686,18 +708,73 @@ export class Rotation {
         return turned ? 1 : 0;
     }
 
-    // @target: a transform, null for none, or a tablet's PORTRAIT or LANDSCAPE_ANY
-    async _turnTo(target) {
+    // The sensor's new reading (@active: the sensor has just come on: the shell starting, the screen coming on, the
+    // panel let go): a panel that follows it turns there once the reading has held TURN_SETTLE_MS; at once when the
+    // sensor has just come on, as mutter did
+    _sensorChanged(active) {
+        this._cancelResync();
+        if (this._turnSettleId)
+            GLib.source_remove(this._turnSettleId);
+        this._turnSettleId = 0;
+        this._note(`sensor: ${turnName(this._sensorTransform())}${active ? ', just on' : ''}${this._held ? ', held'
+            : active ? ': turning now' : `: turning if it holds ${TURN_SETTLE_MS} ms`}`);
+        if (this._held)
+            return;
+        if (active) {
+            this._followTurn();
+            return;
+        }
+        this._turnSettleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TURN_SETTLE_MS, () => {
+            this._turnSettleId = 0;
+            this._followTurn();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // where the sensor's reading turns a panel that follows it: none lying flat, none for a phone held upside down
+    // (Android's default: a phone's screen has three ways, a tablet's four), none while mutter does not manage the
+    // panel's way (a keyboard or mouse in use: no touch mode), as mutter's own turn checked
+    _followTarget() {
+        const target = this._sensorTransform();
+        if (target === null || (!TABLET && target === 2))
+            return null;
+        if (!global.backend.get_monitor_manager().panel_orientation_managed)
+            return null;
+        return target;
+    }
+
+    _followTurn() {
+        const target = this._followTarget();
+        if (target === null || this._held)
+            return;
+        this._turnQueue = this._turnQueue.then(() => this._turnTo(target, true)).catch(e =>
+            logError(e, 'vibeos: turning the panel with the sensor'));
+    }
+
+    // the windows a turn waits for, laid out the new way round, before its picture goes: the app in front, else the
+    // launcher's
+    _turnWindows() {
+        if (!this._home || this._keyguard?.showing)
+            return [];
+        const front = this._frontApp();
+        if (front)
+            return [front];
+        return global.get_window_actors().map(a => a.meta_window).filter(w => this._home.isHome(w));
+    }
+
+    // @target: a transform, null for none, or a tablet's PORTRAIT or LANDSCAPE_ANY; @follow: the sensor's turn of a
+    // panel nothing holds
+    async _turnTo(target, follow = false) {
         if (target === null) {
             this._note('turnTo: no target (the sensor has no way: lying flat)');
             return;
         }
         const [serial, monitors, logical] = (await displayConfig('GetCurrentState', null, STATE_TYPE))
             .recursiveUnpack();
-        if (logical.length !== 1 || logical[0][3] === target || !this._held) {
-            this._note(`turnTo: target ${turnName(target)}, no turn: ${logical.length !== 1
-                ? `${logical.length} logical monitors` : !this._held ? 'let go meanwhile'
-                    : `at t${logical[0][3]} already`}`);
+        if (logical.length !== 1 || logical[0][3] === target || this._held === follow) {
+            this._note(`turnTo: target ${turnName(target)}${follow ? ' (the sensor)' : ''}, no turn: ${
+                logical.length !== 1 ? `${logical.length} logical monitors` : this._held === follow
+                    ? follow ? 'held meanwhile' : 'let go meanwhile' : `at t${logical[0][3]} already`}`);
             return;
         }
         const [, , scale, current, , specs] = logical[0];
@@ -709,12 +786,14 @@ export class Rotation {
             return;
         }
         const transform = typeof target === 'number' ? target : this._resolve(target, mode, current);
-        this._note(`turnTo: target ${turnName(target)}, current t${current}, mode ${mode[1]}x${mode[2]}: ${
-            transform === current ? 'stays' : `to t${transform}`}; sensor ${turnName(this._sensorTransform())}`);
+        this._note(`turnTo: target ${turnName(target)}${follow ? ' (the sensor)' : ''}, current t${current}, mode ${
+            mode[1]}x${mode[2]}: ${transform === current ? 'stays' : `to t${transform}`}; sensor ${
+            turnName(this._sensorTransform())}`);
         if (transform === current)
             return;
-        await displayConfig('ApplyMonitorsConfig', new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})',
-            [serial, TEMPORARY, [[0, 0, scale, transform, true, [[connector, mode[0], {}]]]], {}]));
+        await coveredTurn(() => displayConfig('ApplyMonitorsConfig', new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})',
+            [serial, TEMPORARY, [[0, 0, scale, transform, true, [[connector, mode[0], {}]]]], {}])),
+        current, transform, this._turnWindows());
     }
 
     // mutter's tracking, held or let go: with its own call where mutter exports it (VibeOS's mutter patch 0004),
@@ -775,8 +854,16 @@ export class Rotation {
         this._turns?.watch.stop();
         this._turns = null;
         this._power?.disconnectObject(this);
+        if (this._turnSettleId)
+            GLib.source_remove(this._turnSettleId);
+        this._turnSettleId = 0;
+        dropCover();
         Shell.AppSystem.get_default().disconnectObject(this);
+        global.backend.get_monitor_manager().disconnectObject(this);
         this._sensor.disconnectObject(this);
+        // mutter's own turns back (this one's handlers are gone: unholding matches every handler of the signal)
+        for (const signalId of ['orientation-changed', 'sensor-active'])
+            GObject.signal_handlers_unblock_matched(this._sensor, {signalId});
         Main.layoutManager.disconnectObject(this);
         this._keyguard?.disconnectObject(this);
         this._prompts?.disconnectObject(this);
