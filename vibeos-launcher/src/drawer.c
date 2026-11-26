@@ -853,8 +853,9 @@ drawer_touch_move (float x, float y, double t)
       return;
     }
   }
-  if (D.list_touch) {
-    if (list_scrolls () && spongy_list_move (&D.list, y, t)) {
+  /* (a list that does not scroll draws nothing new for the finger: no frame) */
+  if (D.list_touch && list_scrolls ()) {
+    if (spongy_list_move (&D.list, y, t)) {
       D.decided = true;
       search_blur ();              /* a scroll puts the keyboard away */
     }
