@@ -4,13 +4,19 @@
 //   Agent        BlueZ's default agent (org.bluez.Agent1, KeyboardDisplay) for as long as the session runs, so that a
 //                car or a headset can pair from wherever the phone is: a PIN to type (cars still ask for 0000 or the
 //                code they show), a passkey to type, a code to compare, a code to show, a yes or no. The questions
-//                are the `ui`'s (pairdialog.js); nothing is ever answered without it. AuthorizeService: BlueZ asks
-//                nothing for a trusted device; one just paired here is let in; any other, paired or not, is asked
-//                about. While ours is the default agent the session bus has vibeos.BluetoothAgent, by which
-//                Settings knows to leave the pairing to it rather than make its own agent the default.
-//   Trust        a device that becomes bonded (paired and remembered) while the session runs is made Trusted, as
-//                Android trusts every bonded device: it may connect its profiles without asking, and BlueZ reconnects
-//                it. Devices paired before are left as they are.
+//                are the `ui`'s (pairdialog.js); nothing is ever answered without it, but for Android's one
+//                "0000" for a headset or a mouse the user tapped Pair on (autoPin). AuthorizeService: BlueZ asks
+//                nothing for a trusted device; one the user just paired is let in; a paired one the user never
+//                said yes to asks "wants to connect" (Allow trusts it, Remove unpairs it); one not paired is asked
+//                about the service. While ours is the default agent the session bus has vibeos.BluetoothAgent, by
+//                which Settings knows to leave the pairing to it rather than make its own agent the default, and
+//                tells it of a Pair the user tapped there (PairTapped, at CONSENT_PATH).
+//   Trust        a device bonded (paired and remembered) with the user's yes is made Trusted, as Android trusts
+//                every device it bonds: it may connect its profiles without asking, and BlueZ reconnects it. The
+//                yes: a pairing question answered, a code shown for it, Pair tapped in Settings, a pairing started
+//                again from its notification. A bond with none of these (another program's Pair of a device that
+//                needs no code) stays untrusted, and asks before it connects. Devices paired before are left as
+//                they are.
 //   AutoConnect  the paired, trusted audio devices (car kits and headsets: hands-free or headset, and speakers: an
 //                A2DP sink) are connected when Bluetooth comes on, when the session starts with it on, and after a
 //                connection drops that nobody here ended: a link lost or the other side gone (a car switched off,
@@ -28,6 +34,10 @@ export const AGENT_PATH = '/vibeos/Shell/BluetoothAgent';
 export const AGENT_NAME = 'vibeos.BluetoothAgent';
 const CAPABILITY = 'KeyboardDisplay';
 const REJECTED = 'org.bluez.Error.Rejected';
+// Settings' half: the object on the session bus, under AGENT_NAME, that it tells of a Pair the user tapped there
+export const CONSENT_PATH = '/vibeos/BluetoothAgent';
+// the answer of a "wants to connect" question that unpairs the device (pairdialog.js's Remove)
+export const REMOVE = 'remove';
 const CANCELED = 'org.bluez.Error.Canceled';
 
 // the remote services that make a device an audio device the phone connects to by itself: hands-free (car kits,
@@ -58,6 +68,19 @@ const RETRY_REASONS = new Set(['org.bluez.Reason.Timeout', 'org.bluez.Reason.Rem
 const PAIRING_KINDS = new Set(['pin', 'passkey', 'confirm', 'authorize', 'display']);
 // a pairing started from the phone waits this long for its question to be answered
 const PAIR_TIMEOUT_MS = 120000;
+// a Pair tapped in Settings is the user's yes to the bonding it starts for this long (Settings' Pair waits 60 s)
+const TAPPED_MS = PAIR_TIMEOUT_MS;
+// a paired device's connection refused here asks nothing again for this long: the services of one connection come
+// one after the other (hands-free, then audio, then the remote control), each of them a question otherwise
+const REFUSED_MS = 60000;
+
+const CONSENT_XML = `<node>
+  <interface name="vibeos.BluetoothAgent">
+    <method name="PairTapped">
+      <arg type="o" name="device" direction="in"/>
+    </method>
+  </interface>
+</node>`;
 
 const AGENT_XML = `<node>
   <interface name="org.bluez.Agent1">
@@ -242,6 +265,21 @@ function isAudio(props) {
     return (props?.UUIDs ?? []).some(u => AUDIO_UUIDS.has(u.toLowerCase()));
 }
 
+// Android's own pairing answers a PIN request "0000" by itself, once, for headsets, headphones, speakers and mice the
+// user tapped Pair on (Class of Device: audio/video's wearable headset, headphones, portable and hi-fi audio; a
+// peripheral's pointing device). A car kit has a PIN of its own and a keyboard is shown one: they are asked.
+export function autoPin(cls) {
+    const major = (cls >> 8) & 0x1f;
+    if (major === 0x04)
+        return [0x01, 0x06, 0x07, 0x0a].includes((cls >> 2) & 0x3f);
+    return major === 0x05 && ((cls >> 6) & 0x03) === 0x02;
+}
+
+// the adapter a device is on: its Adapter, or the path it is under
+function adapterOf(path, props) {
+    return props?.Adapter ?? path.replace(/\/dev_[^/]*$/, '');
+}
+
 function autoConnectable(props) {
     return !!props && props.Paired && props.Trusted && !props.Blocked && isAudio(props);
 }
@@ -261,7 +299,7 @@ export class Bluetooth {
     constructor({bus = Gio.DBus.system, sessionBus = Gio.DBus.session, ui, autoConnect = true, timing = {}} = {}) {
         this._t = {
             start: START_DELAY_S * 1000, powerOn: POWER_ON_DELAY_S * 1000, retry: RETRY_S.map(s => s * 1000),
-            reasonWait: REASON_WAIT_MS, connect: CONNECT_TIMEOUT_MS, ...timing,
+            reasonWait: REASON_WAIT_MS, connect: CONNECT_TIMEOUT_MS, tapped: TAPPED_MS, refused: REFUSED_MS, ...timing,
         };
         this._bus = bus;
         this._sessionBus = sessionBus;
@@ -271,7 +309,10 @@ export class Bluetooth {
         this._nameId = 0;
         this._request = null;           // {invocation, question, device}
         this._showing = null;           // a code shown (DisplayPinCode/DisplayPasskey): {device, question}
-        this._answered = new Set();     // devices this agent said yes to, to trust once they are bonded
+        this._answered = new Set();     // devices the user said yes to here, to trust once they are bonded
+        this._tapped = new Map();       // device path -> timer: Pair tapped in Settings, its bonding to come
+        this._autoPinned = new Set();   // devices given "0000" unasked once already (autoPin)
+        this._refused = new Map();      // device path -> when its connection was refused here (monotonic µs)
         this._retry = new Map();        // device path -> {attempt, timer}
         this._connecting = new Set();
         this._reasonWait = new Map();   // device path -> timeout id
@@ -280,6 +321,9 @@ export class Bluetooth {
 
         this._impl = Gio.DBusExportedObject.wrapJSObject(AGENT_XML, this);
         this._impl.export(bus, AGENT_PATH);
+        this._consentImpl = Gio.DBusExportedObject.wrapJSObject(CONSENT_XML, this);
+        if (sessionBus)
+            this._consentImpl.export(sessionBus, CONSENT_PATH);
         this._bluez = new Bluez(bus, (what, ...args) => this._event(what, ...args));
         this._watch = Gio.bus_watch_name_on_connection(bus, BLUEZ, Gio.BusNameWatcherFlags.NONE,
             () => this._appeared(), () => this._vanished());
@@ -341,6 +385,45 @@ export class Bluetooth {
         return this._registered;
     }
 
+    // ---- consent ----------------------------------------------------------------------------------------------
+
+    // Settings: the user tapped Pair on @device there. The bonding it starts is theirs, and trusted, though BlueZ may
+    // ask this agent nothing (a device that pairs without a code); a bonding later than TAPPED_MS is not
+    PairTappedAsync([device], invocation) {
+        this._untap(device);
+        this._tapped.set(device, this._later(this._t.tapped, () => this._tapped.delete(device)));
+        this._refused.delete(device);
+        invocation.return_value(null);
+    }
+
+    _untap(path) {
+        const timer = this._tapped.get(path);
+        if (timer === undefined)
+            return;
+        GLib.source_remove(timer);
+        this._timers.delete(timer);
+        this._tapped.delete(path);
+    }
+
+    _consented(path) {
+        return this._answered.has(path) || this._tapped.has(path);
+    }
+
+    _trust(path) {
+        const props = this._props(path);
+        if (props.Trusted || props.Blocked)
+            return;
+        this._bluez.setProperty(path, 'org.bluez.Device1', 'Trusted', new GLib.Variant('b', true))
+            .catch(e => console.warn(`vibeos: Bluetooth: a paired device not trusted: ${e.message}`));
+    }
+
+    // unpaired, as Settings' Unpair does it: BlueZ forgets the device and its keys
+    _remove(path) {
+        this._bluez.call(adapterOf(path, this._props(path)), 'org.bluez.Adapter1', 'RemoveDevice',
+            new GLib.Variant('(o)', [path]))
+            .catch(e => console.warn(`vibeos: Bluetooth: a paired device not removed: ${errorName(e)}`));
+    }
+
     // ---- the agent ------------------------------------------------------------------------------------------
 
     _props(devicePath) {
@@ -369,11 +452,21 @@ export class Bluetooth {
             if (this._request !== request)
                 return;
             this._request = null;
+            if (answer === REMOVE) {
+                invocation.return_dbus_error(REJECTED, 'Removed by the user');
+                this._remove(device);
+                return;
+            }
             if (answer === null || answer === undefined || answer === false) {
+                if (question.kind === 'connect')
+                    this._refused.set(device, GLib.get_monotonic_time());
                 invocation.return_dbus_error(REJECTED, 'Rejected by the user');
                 return;
             }
-            this._answered.add(device);
+            // a pairing's yes, or Allow for a paired device: the user's, so its bond is trusted (a service allowed
+            // for a device not paired is that service, that once)
+            if (question.kind !== 'service')
+                this._answered.add(device);
             invocation.return_value(reply(answer));
         }).catch(e => {
             logError(e, 'vibeos: Bluetooth pairing answer');
@@ -412,6 +505,8 @@ export class Bluetooth {
             return false;
         if (props.Paired)
             return true;
+        // the notification tapped: the user's yes, as a Pair tapped in Settings
+        this._answered.add(path);
         this._bluez.call(path, 'org.bluez.Device1', 'Pair', null, PAIR_TIMEOUT_MS)
             .then(() => this._bluez.call(path, 'org.bluez.Device1', 'Connect', null, this._t.connect))
             .catch(e => console.log(`vibeos: Bluetooth: pairing again did not finish: ${errorName(e)}`));
@@ -427,6 +522,11 @@ export class Bluetooth {
     }
 
     RequestPinCodeAsync([device], invocation) {
+        if (this._tapped.has(device) && !this._autoPinned.has(device) && autoPin(this._props(device).Class ?? 0)) {
+            this._autoPinned.add(device);
+            invocation.return_value(new GLib.Variant('(s)', ['0000']));
+            return;
+        }
         this._ask(invocation, this._question('pin', device), pin => new GLib.Variant('(s)', [String(pin)]));
     }
 
@@ -443,16 +543,29 @@ export class Bluetooth {
         this._ask(invocation, this._question('authorize', device), () => null);
     }
 
-    // BlueZ asks this only for a device that is not trusted (it lets a trusted one in itself). One this agent has
-    // just paired, its Trusted not yet set, is let in: that is the car connecting hands-free and audio right after
-    // the pairing. Anything else is asked about.
+    // BlueZ asks this only for a device that is not trusted (it lets a trusted one in itself). One the user has just
+    // paired, its Trusted not yet set, is let in: that is the car connecting hands-free and audio right after the
+    // pairing. A paired device the user never said yes to (bonded with no question here, or untrusted from before)
+    // asks "wants to connect": Allow trusts it, Remove unpairs it, and a no asks nothing more for REFUSED_MS. A device
+    // not paired is asked about the one service.
     AuthorizeServiceAsync([device, uuid], invocation) {
         this._fresh(device).then(props => {
-            if (props.Paired && !props.Blocked && (props.Trusted || this._answered.has(device))) {
+            const question = {uuid: uuid.toLowerCase()};
+            if (props.Blocked) {
+                invocation.return_dbus_error(REJECTED, 'Blocked');
+            } else if (props.Paired && (props.Trusted || this._consented(device))) {
                 invocation.return_value(null);
-                return;
+            } else if (props.Paired && GLib.get_monotonic_time() - (this._refused.get(device) ?? -Infinity) <
+                    this._t.refused * 1000) {
+                invocation.return_dbus_error(REJECTED, 'Refused by the user');
+            } else if (props.Paired) {
+                this._ask(invocation, this._question('connect', device, question), () => {
+                    this._trust(device);
+                    return null;
+                });
+            } else {
+                this._ask(invocation, this._question('service', device, question), () => null);
             }
-            this._ask(invocation, this._question('service', device, {uuid: uuid.toLowerCase()}), () => null);
         });
     }
 
@@ -534,6 +647,9 @@ export class Bluetooth {
             case 'device-removed':
                 this._stopRetry(path);
                 this._answered.delete(path);
+                this._untap(path);
+                this._autoPinned.delete(path);
+                this._refused.delete(path);
                 if (this._request?.device === path)
                     this._endRequest(CANCELED);
                 if (this._showing?.device === path)
@@ -556,19 +672,23 @@ export class Bluetooth {
         const props = this._bluez.device(path);
         if (!props)
             return;
-        // bonded now: trusted, as every bonded device is on a phone. Only a bonding seen to happen: devices paired
-        // before keep what they had. (A BlueZ without Bonded: Paired.)
+        // bonded now, with the user's yes: trusted, as every device a phone bonds is. Only a bonding seen to happen:
+        // devices paired before keep what they had. (A BlueZ without Bonded: Paired.)
         const bondedNow = 'Bonded' in props ? names.includes('Bonded') && props.Bonded
             : names.includes('Paired') && props.Paired;
         if (bondedNow) {
-            // a bonding has the user's yes behind it (a question answered here, or Pair tapped in Settings): its
-            // services connect unasked until Trusted is in
-            this._answered.add(path);
             if (this._showing?.device === path)
                 this._closeShown();
-            if (!props.Trusted && !props.Blocked) {
-                this._bluez.setProperty(path, 'org.bluez.Device1', 'Trusted', new GLib.Variant('b', true))
-                    .catch(e => console.warn(`vibeos: Bluetooth: a paired device not trusted: ${e.message}`));
+            this._autoPinned.delete(path);
+            if (this._consented(path)) {
+                // a question answered here, a code shown, Pair tapped in Settings: its services connect unasked
+                // until Trusted is in
+                this._answered.add(path);
+                this._untap(path);
+                this._trust(path);
+            } else {
+                console.log('vibeos: Bluetooth: a device bonded with no question here, not trusted: it asks before ' +
+                    'it connects');
             }
         }
         if (names.includes('Paired') && !props.Paired) {
@@ -700,8 +820,7 @@ export class Bluetooth {
         const props = this._bluez.device(path);
         if (!autoConnectable(props) || props.Connected || this._retry.has(path))
             return;
-        const adapter = props.Adapter ?? path.replace(/\/dev_[^/]*$/, '');
-        if (!this._bluez.adapter(adapter)?.Powered)
+        if (!this._bluez.adapter(adapterOf(path, props))?.Powered)
             return;
         this._retry.set(path, {attempt: 0, timer: 0});
         this._scheduleRetry(path);
@@ -772,7 +891,10 @@ export class Bluetooth {
         }
         this._registered = false;
         this._unownName();
+        this._tapped.clear();
         this._bluez.destroy();
         this._impl.unexport();
+        if (this._consentImpl.get_connection())
+            this._consentImpl.unexport();
     }
 }

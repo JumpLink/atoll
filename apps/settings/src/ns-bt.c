@@ -3,7 +3,9 @@
  * Pairing requests are the shell's: its agent (vibeos.BluetoothAgent on the session bus while it is BlueZ's default)
  * asks for every app and from anywhere, a Pair tapped here included. Only without it does this page answer them
  * itself while it is open, as BlueZ's agent then, asking in a dialog when a code has to be compared or typed; it
- * stands aside again as soon as the shell's comes. */
+ * stands aside again as soon as the shell's comes. A Pair tapped here is told to the shell's agent first
+ * (PairTapped): a device that pairs without a code asks it nothing, and only a bond with the user's yes behind it is
+ * trusted. */
 #include "ns-caps.h"
 #include "ns-bt.h"
 #include "ns-pages.h"
@@ -13,6 +15,7 @@
 
 #define AGENT_PATH "/vibeos/Settings/agent"
 #define SHELL_AGENT "vibeos.BluetoothAgent"
+#define SHELL_CONSENT_PATH "/vibeos/BluetoothAgent"
 
 static GDBusObjectManager *bluez;
 static GPtrArray *waiting;
@@ -121,6 +124,23 @@ static guint shell_agent_watch;
 static GtkWidget *agent_parent;      /* the Bluetooth page, for the dialogs */
 static GtkWidget *agent_dialog;
 static GDBusMethodInvocation *pending;
+static char *pending_dev;            /* the device of `pending` */
+/* the devices the user said yes to here: Pair tapped, or a question of this page's agent answered */
+static GHashTable *consented;
+
+static void
+consent (const char *path)
+{
+  if (!consented)
+    consented = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  g_hash_table_add (consented, g_strdup (path));
+}
+
+static gboolean
+is_consented (const char *path)
+{
+  return consented && path && g_hash_table_contains (consented, path);
+}
 
 static char *
 device_name (const char *path)
@@ -139,11 +159,15 @@ agent_reply (GVariant *v)
 {
   if (!pending)
     return;
-  if (v)
+  if (v) {
     g_dbus_method_invocation_return_value (pending, v);
-  else
+    if (pending_dev)
+      consent (pending_dev);
+  } else {
     g_dbus_method_invocation_return_dbus_error (pending, "org.bluez.Error.Rejected", "Rejected by the user");
+  }
   pending = NULL;
+  g_clear_pointer (&pending_dev, g_free);
   agent_dialog = NULL;
 }
 
@@ -170,12 +194,18 @@ authorize_paired (GObject *src, GAsyncResult *res, gpointer data)
   GDBusMethodInvocation *inv = data;
   g_autoptr (GVariant) r = g_dbus_connection_call_finish (G_DBUS_CONNECTION (src), res, NULL);
   g_autoptr (GVariant) v = NULL;
+  const char *dev = NULL;
+  g_variant_get_child (g_dbus_method_invocation_get_parameters (inv), 0, "&o", &dev);
   if (r)
     g_variant_get (r, "(v)", &v);
-  if (v && g_variant_is_of_type (v, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (v))
+  gboolean is_paired = v && g_variant_is_of_type (v, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (v);
+  /* a bond made here with the user's yes; any other (paired with no question, or untrusted from before) is the
+   * shell's agent's to ask about, "wants to connect", once it is back */
+  if (is_paired && is_consented (dev))
     g_dbus_method_invocation_return_value (inv, NULL);
   else
-    g_dbus_method_invocation_return_dbus_error (inv, "org.bluez.Error.Rejected", "Not paired");
+    g_dbus_method_invocation_return_dbus_error (inv, "org.bluez.Error.Rejected",
+                                                is_paired ? "Not paired with the user's yes" : "Not paired");
 }
 
 static void
@@ -195,9 +225,10 @@ agent_call (GDBusConnection *bus, const char *sender, const char *path, const ch
     return;
   }
   if (!g_strcmp0 (method, "AuthorizeService")) {
-    /* a paired device's own services: it was trusted at pairing (BlueZ asks nothing for a trusted one). A device
-     * that is not paired is refused: this page has no question for it. Paired as BlueZ has it now: the page's own
-     * copy of the property can be behind BlueZ's question, as a car connects right after it pairs. */
+    /* a paired device's own services, the user's yes behind its bond: it is trusted at pairing (BlueZ asks nothing
+     * for a trusted one), and a car connects right after it pairs, before that. Any other device is refused: this
+     * page has no question for it. Paired as BlueZ has it now: the page's own copy of the property can be behind
+     * BlueZ's question. */
     g_dbus_connection_call (bus, "org.bluez", dev, "org.freedesktop.DBus.Properties", "Get",
                             g_variant_new ("(ss)", "org.bluez.Device1", "Paired"), G_VARIANT_TYPE ("(v)"),
                             G_DBUS_CALL_FLAGS_NONE, -1, NULL, authorize_paired, inv);
@@ -208,6 +239,8 @@ agent_call (GDBusConnection *bus, const char *sender, const char *path, const ch
     return;
   }
   pending = inv;
+  g_free (pending_dev);
+  pending_dev = g_strdup (dev);
   /* TRANSLATORS: %s is the Bluetooth device's name ("JBL Flip 5") */
   g_autofree char *head = g_strdup_printf (_("Pair with %s?"), name);
   if (!g_strcmp0 (method, "RequestConfirmation")) {
@@ -364,12 +397,31 @@ paired (GObject *src, GAsyncResult *res, gpointer row)
   g_object_unref (row);
 }
 
+/* the shell's agent told of the tap (or not there: this page's own agent asks then): BlueZ's Pair */
+static void
+pair_start (GObject *src, GAsyncResult *res, gpointer row)
+{
+  g_autoptr (GVariant) v = g_dbus_connection_call_finish (G_DBUS_CONNECTION (src), res, NULL);
+  GDBusProxy *dev = g_object_get_data (G_OBJECT (row), "ns-dev");
+  g_dbus_proxy_call (dev, "Pair", NULL, G_DBUS_CALL_FLAGS_NONE, 60000, NULL, paired, row);
+}
+
 static void
 pair_tapped (GtkWidget *row, gpointer data)
 {
   GDBusProxy *dev = g_object_get_data (G_OBJECT (row), "ns-dev");
+  const char *path = g_dbus_proxy_get_object_path (dev);
   ns_row_set_subtitle (row, _("Pairing…"));
-  g_dbus_proxy_call (dev, "Pair", NULL, G_DBUS_CALL_FLAGS_NONE, 60000, NULL, paired, g_object_ref (row));
+  consent (path);
+  /* the shell's agent first, so that it has the tap before BlueZ's bonding: a device that pairs without a code
+   * asks it nothing, and the bond is trusted for this tap (extension/bluetooth.js, PairTapped) */
+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+  if (!bus) {
+    g_dbus_proxy_call (dev, "Pair", NULL, G_DBUS_CALL_FLAGS_NONE, 60000, NULL, paired, g_object_ref (row));
+    return;
+  }
+  g_dbus_connection_call (bus, SHELL_AGENT, SHELL_CONSENT_PATH, SHELL_AGENT, "PairTapped", g_variant_new ("(o)", path),
+                          NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, NULL, pair_start, g_object_ref (row));
 }
 
 /* ---- a paired device ---- */
@@ -508,6 +560,9 @@ bt_fill (NsPage *page)
     if (!is_paired && !name)
       continue;        /* nameless ones are just addresses */
     gboolean conn = prop_bool (dev, "Connected");
+    /* paired through this page's own agent, the user's yes given here: trusted, as the shell's agent trusts it */
+    if (is_paired && !prop_bool (dev, "Trusted") && is_consented (g_dbus_proxy_get_object_path (dev)))
+      prop_set (dev, "org.bluez.Device1", "Trusted", g_variant_new_boolean (TRUE));
     GtkWidget *r = ns_row (is_paired ? bt->paired : bt->avail, device_icon (dev), alias_,
                            is_paired ? (conn ? _("Connected") : NULL) : NULL);
     g_object_set_data_full (G_OBJECT (r), "ns-dev", g_object_ref (dev), g_object_unref);
