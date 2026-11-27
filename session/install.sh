@@ -6,8 +6,9 @@
 # docked desktop's session unit), sim-apn (a mobile data profile for every new SIM) and vibeos-wakeup (wakes the phone
 # for alarm clocks; its binary from the build: /usr/local/sbin/vibeos-wakeup), logind's drop-in that leaves the power
 # key's long press to the shell (read at the next boot), and WirePlumber's that gives a car's hands-free kit the calls
-# (read at the next boot too: never restart PipeWire or WirePlumber under the session for it), and bluetoothd's that
-# leaves every pairing to the user (read at the next boot).
+# (read at the next boot too: never restart PipeWire or WirePlumber under the session for it), bluetoothd's that
+# leaves every pairing to the user and serves no network (read at the next boot), and obexd's that serves Object Push
+# only (read when it starts next).
 # VibeOS becomes the session the phone boots into.
 set -e
 cd "$(dirname "$0")"
@@ -24,6 +25,7 @@ install -m 644 vibeos.Wakeup.conf /etc/dbus-1/system.d/
 install -D -m 644 logind.conf.d/vibeos-power-key.conf /etc/systemd/logind.conf.d/vibeos-power-key.conf
 install -D -m 644 wireplumber/60-vibeos-bluetooth.conf /etc/wireplumber/wireplumber.conf.d/60-vibeos-bluetooth.conf
 install -D -m 644 systemd-system/bluetooth.service.d/50-vibeos.conf /etc/systemd/system/bluetooth.service.d/50-vibeos.conf
+install -D -m 644 systemd-user/obex.service.d/50-vibeos.conf /etc/systemd/user/obex.service.d/50-vibeos.conf
 install -d /etc/systemd/user/org.gnome.Shell@.service.d
 install -m 644 org.gnome.Shell@.service.d/50-mobile.conf /etc/systemd/user/org.gnome.Shell@.service.d/
 systemctl reload dbus

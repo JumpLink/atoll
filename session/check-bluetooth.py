@@ -1,12 +1,14 @@
 #!/usr/bin/python3 -I
 # check-bluetooth.py ROOT: the Bluetooth daemons of the system at ROOT (an image's file system, or a test's made-up
-# one) start as VibeOS has them (systemd-system/bluetooth.service.d/50-vibeos.conf): bluetoothd without the plugins
-# that pair for the user. Its unit as systemd puts it together (systemd-analyze cat-config: the package's file, then
-# every drop-in, /etc's too), the last ExecStart= after the last reset. bluetoothd's -P skips a name it does not know
-# without a word, so each name there has to be one of the plugins built into ROOT's bluetoothd, read from the
-# binary's own table of them (an amd64 or arm64 one), and each plugin that must be off has to be named there or be
-# missing from that table. A line per check; exit 1 when one fails. Called by image/build-system.sh on the image and
-# by tests/bluetooth-dropins.sh.
+# one) start as VibeOS has them: bluetoothd without the plugins that pair for the user or serve the phone's network
+# (systemd-system/bluetooth.service.d/50-vibeos.conf), obexd with Object Push its only server
+# (systemd-user/obex.service.d/50-vibeos.conf). Each unit as systemd puts it together (systemd-analyze cat-config:
+# the package's file, then every drop-in, /etc's too), the last ExecStart= after the last reset. Both daemons skip a
+# plugin name they do not know without a word, so each name there has to be one of the plugins built into ROOT's
+# binary, read from its own table of them (an amd64 or arm64 one); each bluetoothd plugin that must be off has to be
+# named or be missing from that table, and of obexd's, only those OBEXD_ONLY may load. obexd is started by D-Bus
+# for whoever asks for it: its service file has to start it through that unit. A line per check; exit 1 when one
+# fails. Called by image/build-system.sh on the image and by tests/bluetooth-dropins.sh.
 import fnmatch
 import os
 import re
@@ -19,7 +21,10 @@ import sys
 BLUETOOTHD_OFF = {
     'autopair': 'it answers a PIN itself ("0000", "1234", "1111") for any device whose class says audio, so a car '
                 'kit pairs with no question on the phone',
+    'network': 'PAN, the phone\'s network served to a trusted device with no question',
 }
+# the only obexd plugins that may load: Object Push and what it needs (no phonebook, messages, file browsing)
+OBEXD_ONLY = {'filesystem', 'bluetooth', 'opp'}
 
 RELATIVE = {62: 8, 183: 1027}       # e_machine -> its R_*_RELATIVE: x86-64, AArch64
 
@@ -164,10 +169,41 @@ def check_bluetoothd(root):
                f'{name} off ({why})' if name in table else f'{name}: not in this bluetoothd')
 
 
+def check_obexd(root):
+    argv, source = exec_start(root, 'systemd/user/obex.service')
+    report(argv is not None, f'obexd starts with one command ({source})')
+    if argv is None:
+        return
+    binary = os.path.join(root, argv[0].lstrip('/'))
+    report(os.path.isfile(binary), f'{argv[0]} is there')
+    table = builtin_plugins(binary, 'opp') if os.path.isfile(binary) else None
+    report(table is not None, f'the plugins built into {argv[0]} read: {" ".join(table or [])}')
+    if table is None:
+        return
+    only, off = option(argv, '-p', '--plugin'), option(argv, '-P', '--noplugin')
+    for name in only + off:
+        report(any(fnmatch.fnmatchcase(p, name) for p in table), f'{name}: a plugin obexd has')
+    loads = [p for p in table if (not only or any(fnmatch.fnmatchcase(p, n) for n in only)) and
+             not any(fnmatch.fnmatchcase(p, n) for n in off)]
+    report(set(loads) <= OBEXD_ONLY, f'obexd loads {" ".join(loads)}: Object Push and what it needs, no other server')
+    report('opp' in loads, 'Object Push loads')
+    # D-Bus starts it, by its service file: through the unit (SystemdService=), never by its own Exec=
+    files = [os.path.join(root, d, 'org.bluez.obex.service') for d in ('usr/share/dbus-1/services',
+                                                                      'usr/local/share/dbus-1/services')]
+    for f in filter(os.path.isfile, files):
+        m = re.search(r'^SystemdService\s*=\s*(\S+)', open(f).read(), re.M)
+        unit = m.group(1) if m else None
+        if unit == 'dbus-org.bluez.obex.service':
+            alias = [os.path.join(root, d, unit) for d in ('etc/systemd/user', 'usr/lib/systemd/user')]
+            unit = next((os.path.basename(os.readlink(a)) for a in alias if os.path.islink(a)), unit)
+        report(unit == 'obex.service', f'{f[len(root):]} starts obexd as obex.service ({unit})')
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit('usage: check-bluetooth.py ROOT')
     check_bluetoothd(sys.argv[1])
+    check_obexd(sys.argv[1])
     sys.exit(1 if failures else 0)
 
 
