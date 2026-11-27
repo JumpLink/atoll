@@ -144,8 +144,9 @@ draw (GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data)
   Charge *c = data;
   if (!c->points || c->points->len == 0 || c->now <= c->from)
     return;
-  /* the text's colour (light or dark), VibeOS's accent, and the green of a battery charging */
-  GdkRGBA fg, accent = { 0.243, 0.482, 0.941, 1 }, green = { 0.259, 0.690, 0.353, 1 };
+  /* the text's colour (light or dark), the theme's accent (read as it is drawn: a new one redraws the window) and the
+   * green of a battery charging, which is the same in every theme */
+  GdkRGBA fg, accent = vibeos_color (VIBEOS_PRIMARY), green = { 0.259, 0.690, 0.353, 1 };
   gtk_widget_get_color (GTK_WIDGET (area), &fg);
 
   /* the percentages to the right, as Android has them, and the times under it */

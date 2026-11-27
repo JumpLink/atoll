@@ -1,11 +1,11 @@
-# vibeos.Theme, vibeos.Interface and the interface keys they go with, in a schema directory of the tests' own; the
-# settings in memory only
+# vibeos.Theme, vibeos.Interface and the interface and accessibility keys they go with, in a schema directory of the
+# tests' own; the settings in memory only
 test_schemas = custom_target('test-schemas',
   input: ['../../libtonal/data/vibeos.Theme.gschema.xml', 'org.gnome.desktop.interface.gschema.xml',
-          '../data/vibeos.Interface.gschema.xml'],
+          '../data/vibeos.Interface.gschema.xml', 'org.gnome.desktop.a11y.interface.gschema.xml'],
   output: 'gschemas.compiled',
   command: [find_program('glib-compile-schemas'), '--strict', '--targetdir=@OUTDIR@',
-            '--schema-file=@INPUT0@', '--schema-file=@INPUT1@', '--schema-file=@INPUT2@'])
+            '--schema-file=@INPUT0@', '--schema-file=@INPUT1@', '--schema-file=@INPUT2@', '--schema-file=@INPUT3@'])
 test_theme = executable('test-theme', 'test-theme.c', test_schemas, dependencies: vibeos_dep)
 # no system or user schemas at all (XDG_DATA_DIRS, XDG_DATA_HOME), so that what is installed on the build machine plays no part
 test_env = ['GSETTINGS_BACKEND=memory', 'XDG_DATA_DIRS=/nonexistent', 'XDG_DATA_HOME=/nonexistent',
@@ -17,6 +17,13 @@ test('theme-no-schema', test_theme, args: ['no-schema'], env: test_env + ['GSETT
 test('theme-environment', test_theme, args: ['environment'],
   env: test_env + ['GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir(), 'VIBEOS_COLOR_SCHEME=light',
                    'VIBEOS_SEED=#24222D'])
+
+# an app following the theme at once on a display: what it draws itself, libvibeos's styles and its own stylesheet in
+# the new primary after a new seed, dark and High contrast, redrawn without the app doing anything
+# (tests/test-live-theme.sh: a headless weston of its own; skipped without weston)
+test_live = executable('test-live-theme', 'test-live-theme.c', test_schemas, dependencies: vibeos_dep)
+test('live-theme', find_program('test-live-theme.sh'), args: [test_live],
+  env: test_env + ['GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir()], timeout: 60)
 
 # Font size and Bold text: the curve and the stylesheets, then the settings as they change, the environment over them,
 # and no schemas at all
