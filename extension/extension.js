@@ -39,6 +39,7 @@ import {destroySounds, sounds} from './sounds.js';
 import {SystemState} from './state.js';
 import {StatusBar, hideShellPanel} from './statusbar.js';
 import {Taskbar} from './taskbar.js';
+import {SystemTheme} from './theme.js';
 import {TABLET, geometry} from './units.js';
 import {VolumeDialog} from './volume.js';
 import {WhenLocked} from './whenlocked.js';
@@ -58,6 +59,13 @@ export default class VibeosExtension extends Extension {
         } catch (e) {
             logError(e, 'vibeos: High contrast');
             this._highContrast = null;
+        }
+        // the system's colours (Settings' Wallpaper and style), before anything is drawn with them too
+        try {
+            this._theme = new SystemTheme();
+        } catch (e) {
+            logError(e, 'vibeos: the system theme');
+            this._theme = null;
         }
 
         // ~/.config/vibeos/debug: the shell's Eval and Screenshot D-Bus calls are open to every client, for
@@ -356,6 +364,8 @@ export default class VibeosExtension extends Extension {
         this._displayChange = null;
         this._highContrast?.destroy();
         this._highContrast = null;
+        this._theme?.destroy();
+        this._theme = null;
         this._chord?.destroy();
         this._chord = null;
         this._whenLocked?.destroy();

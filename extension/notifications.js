@@ -21,7 +21,7 @@ import {animate, animateSpring, Animator, bezier, clamp, FAST_OUT_LINEAR_IN, FAS
 import {magnetic} from './magnetic.js';
 import {RoundRect} from './roundrect.js';
 import {SpongyList, stretchUnmap} from './spongy.js';
-import {Color, cogl, font, rgba, SurfaceEffect, TabletShade} from './palette.js';
+import {Color, cogl, font, rgba, SurfaceEffect, TabletShade, themed} from './palette.js';
 import {openSettings} from './settings.js';
 import {symbolicIcon} from './statusbar.js';
 import {HEIGHT, px, SCALE, SCREEN_H, SCREEN_W, WIDTH} from './units.js';
@@ -71,8 +71,8 @@ const PILL_W = 78;
 const PILL_H = 54;
 const PILL_ICON = 48;
 const PILL_TOUCH = 48;                  // the touch area around the pill
-const PILL_FILL = [41, 53, 55];         // a translucent fill, pre-blended onto the card
-const GLYPH_COLOR = [13, 26, 27];       // a circle's glyph is punched out in the card's colour
+const PILL_FILL = Color.notificationPill;       // a translucent fill, pre-blended onto the card
+const GLYPH_COLOR = Color.notificationGlyph;    // a circle's glyph is punched out in the card's colour
 const PRESS_ALPHA = 0.1;
 
 // --- the "Silent" header and the footer
@@ -120,8 +120,11 @@ const CAP_HEIGHT = 0.73;                // of the em
 const fadeIn = p => ALPHA_IN(clamp((p - 0.5) / 0.5));
 const fadeOut = p => 1 - ALPHA_OUT(clamp(p / 0.5));
 
+// in `color` (a palette colour: as the theme changes too)
 function makeText(fontName, color, params = {}) {
-    return new Clutter.Text({font_name: fontName, color: cogl(color), ...params});
+    const text = new Clutter.Text({font_name: fontName, ...params});
+    themed(text, () => (text.color = cogl(color)));
+    return text;
 }
 
 // a text's natural width, screen px
@@ -261,6 +264,8 @@ class Row extends St.Widget {
         this.notification = notification;
         this._cardColor = card;
         this._glyphColor = glyph;
+        // its card, its circle and its glyph in the theme's colours as it changes (its texts: makeText)
+        themed(this, () => this.notification && this.setColors(this._cardColor, this._glyphColor), false);
         this.headsUp = false;
         this.userExpanded = null;       // the user's choice; else the stack opens the first alerting row
         this.expanded = false;
@@ -324,8 +329,9 @@ class Row extends St.Widget {
         const pillBox = new St.Widget({width: px(PILL_W + 2 * PILL_TOUCH), height: px(PILL_H + 2 * PILL_TOUCH)});
         const pillBg = new St.Widget({
             x: px(PILL_TOUCH), y: px(PILL_TOUCH), width: px(PILL_W), height: px(PILL_H),
-            style: `background-color: ${rgba(PILL_FILL)}; border-radius: ${px(PILL_H / 2).toFixed(2)}px;`,
         });
+        themed(pillBg, () => (pillBg.style =
+            `background-color: ${rgba(PILL_FILL)}; border-radius: ${px(PILL_H / 2).toFixed(2)}px;`));
         this._chevron = new VectorIcon('ic_notification_2025_expand', px(PILL_ICON), Color.onSurface);
         this._chevron.set_position(px((PILL_W - PILL_ICON) / 2), px((PILL_H - PILL_ICON) / 2));
         pillBg.add_child(this._chevron);
@@ -496,10 +502,9 @@ class Row extends St.Widget {
 
         const symbolic = app ? null : symbolicIcon(gicon ?? new Gio.ThemedIcon({name: 'dialog-information'}));
         if (symbolic) {
-            const circle = new St.Widget({
-                width: px(ICON), height: px(ICON),
-                style: `background-color: ${rgba(Color.primary)}; border-radius: ${px(ICON / 2).toFixed(2)}px;`,
-            });
+            // made again when the theme changes (setColors)
+            const circle = new St.Widget({width: px(ICON), height: px(ICON)});
+            circle.style = `background-color: ${rgba(Color.primary)}; border-radius: ${px(ICON / 2).toFixed(2)}px;`;
             const glyph = new St.Icon({
                 gicon: symbolic,
                 icon_size: Math.round(px(GLYPH)),
@@ -937,9 +942,9 @@ class Footer extends St.Widget {
             can_focus: true,
             button_mask: St.ButtonMask.PRIMARY,
             accessible_name: name,
-            style: `background-color: ${rgba(...SurfaceEffect[1])}; ` +
-                `border-radius: ${px(FOOTER_PILL_H / 2).toFixed(2)}px;`,
         });
+        // the pill's fill set by setFill (a phone's or a tablet's), again as the theme changes
+        themed(button, () => this._styleButton(button));
         // centred at its own size, not stretched over the pill
         child.x_align = Clutter.ActorAlign.CENTER;
         child.y_align = Clutter.ActorAlign.CENTER;
@@ -955,10 +960,13 @@ class Footer extends St.Widget {
     // the pills' fill, [rgb, alpha]
     setFill(fill) {
         this._fill = fill;
-        for (const button of this._buttons) {
-            button.style = `background-color: ${rgba(...fill)}; ` +
-                `border-radius: ${px(this._pillH / 2).toFixed(2)}px;`;
-        }
+        for (const button of this._buttons)
+            this._styleButton(button);
+    }
+
+    _styleButton(button) {
+        button.style = `background-color: ${rgba(...this._fill)}; ` +
+            `border-radius: ${px(this._pillH / 2).toFixed(2)}px;`;
     }
 
     // the pills' top in the footer and their height (a phone's are taller, nearer the last card)

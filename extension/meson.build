@@ -80,6 +80,15 @@ if gjs.found()
   test('rest-picture', find_program('tests/rest-picture.sh'), args: [meson.current_source_dir()], timeout: 180)
 endif
 
+# the shell's colours following the system theme (Settings' Wallpaper and style) at once: the colours in place, the ones
+# baked into actors set again, everything drawn again, vibeos-theme --apply run where the stored palettes are not the
+# seed's, High contrast over them; and no palette colour baked into an actor as it is made (tests/theme-colors.sh).
+# Against libtonal's vibeos-theme when VIBEOS_THEME_TOOL names it (debian/rules: then the colours the shell starts with
+# are checked against the default seed's), otherwise a stand-in; needs gjs and glib-compile-schemas
+if gjs.found() and glib_compile_schemas.found()
+  test('theme-colors', find_program('tests/theme-colors.sh'), args: [meson.current_source_dir()], timeout: 120)
+endif
+
 # every name a module uses is declared or imported (tests/undefined-names.sh); needs TypeScript's checker
 # TypeScript 5 or later: tests/tsconfig.json's moduleResolution "bundler" is 5.0's (4.x refuses the configuration, and
 # 6 no longer reads 4.x's "node"); an older checker leaves the test out

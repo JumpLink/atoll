@@ -19,7 +19,7 @@ import {addEndMark} from './endmark.js';
 import {Canvas, hasIcon, paintIcon, VectorIcon} from './icons.js';
 import {_, DATE_SHORT, formatDate, N_, ngettext, pgettext} from './l10n.js';
 import {animate, animateSpring, clamp, lerp, Spring} from './motion.js';
-import {Color, cogl, font, mix, rgba, setSource, SurfaceEffect, TabletShade} from './palette.js';
+import {Color, cogl, font, mix, rgba, setSource, SurfaceEffect, TabletShade, themed} from './palette.js';
 import {openSettings} from './settings.js';
 import {BAR_HEIGHT, inkBox, SYSTEM_SPAN, SystemIcons} from './statusbar.js';
 import {px, screenPixels, SCALE, SCREEN_H, SCREEN_W, TABLET} from './units.js';
@@ -273,10 +273,7 @@ class Tile extends St.Button {
         }
 
         // the press highlight
-        this._highlight = new St.Widget({
-            style: `background-color: ${rgba(Color.onSurface, 0.15)};`,
-            opacity: 0,
-        });
+        this._highlight = new St.Widget({opacity: 0});
         this._content.add_child(this._highlight);
         this.connect('notify::pressed', () => {
             this._highlight.opacity = this.pressed ? 255 : 0;
@@ -322,6 +319,8 @@ class Tile extends St.Button {
         this._heightPx = TILE_H;
         this._applyStyle();
         this._sync();
+        // its colours are the palette's arrays: drawn again in the theme's as it changes
+        themed(this, () => this._applyStyle(), false);
     }
 
     _sync() {
@@ -470,6 +469,7 @@ class LevelSlider extends St.Widget {
         this._autoOn = !!spec.button.on();
         this._autoT = this._autoOn ? 1 : 0;
         this._styleAuto();
+        themed(this, () => this._styleAuto(), false);
 
         // the track icon cross-fades between the two segments (appear 100 ms after 33, disappear 50 ms)
         this._iconOnActive = false;
@@ -719,15 +719,15 @@ const PILL_GAP = 24;                    // the pill's end before the settings bu
 const ActiveAppsPill = GObject.registerClass(
 class ActiveAppsPill extends St.Button {
     constructor(onTap) {
-        super({
-            reactive: true, can_focus: true, visible: false, height: px(FOOTER_BUTTON),
-            style: `background-color: ${colorStyle(TABLET_TILE)}; border-radius: ${px(FOOTER_BUTTON / 2)}px;`,
-        });
+        super({reactive: true, can_focus: true, visible: false, height: px(FOOTER_BUTTON)});
         this._box = new St.Widget({x_expand: true, y_expand: true});
         this.set_child(this._box);
         this._info = new VectorIcon('ic_qs_footer_info', px(PILL_ICON), Color.onSurface);
-        this._text = new Clutter.Text({font_name: PILL_FONT, color: cogl(Color.onSurface),
-            ellipsize: Pango.EllipsizeMode.END});
+        this._text = new Clutter.Text({font_name: PILL_FONT, ellipsize: Pango.EllipsizeMode.END});
+        themed(this, () => {
+            this.style = `background-color: ${colorStyle(TABLET_TILE)}; border-radius: ${px(FOOTER_BUTTON / 2)}px;`;
+            this._text.color = cogl(Color.onSurface);
+        });
         this._chevron = new VectorIcon('ic_chevron_end', px(PILL_ICON), Color.onSurface);
         for (const child of [this._info, this._text, this._chevron])
             this._box.add_child(child);
@@ -840,9 +840,16 @@ class FooterButton extends St.Button {
         super({
             x: px(x), y: 0, width: px(FOOTER_BUTTON), height: px(FOOTER_BUTTON),
             reactive: true, can_focus: true, accessible_name: name,
-            style: `background-color: ${colorStyle(bg)}; border-radius: ${px(FOOTER_BUTTON / 2)}px;`,
         });
         this.set_child(new VectorIcon(icon, px(FOOTER_ICON), fg));
+        this._bg = bg;
+        themed(this, () => this.setFill(this._bg));
+    }
+
+    // its fill, [rgb, alpha] (a tablet's settings button is a tile's)
+    setFill(bg) {
+        this._bg = bg;
+        this.style = `background-color: ${colorStyle(bg)}; border-radius: ${px(FOOTER_BUTTON / 2)}px;`;
     }
 });
 
@@ -1135,8 +1142,7 @@ class QSPanel extends St.Widget {
             this._activeApps.x = px(qs.left);
             this._activeApps.setWidthPx(qs.settingsCX - FOOTER_BUTTON / 2 - PILL_GAP - qs.left);
         }
-        this._settingsButton.style = `background-color: ${colorStyle(TABLET_TILE)}; ` +
-            `border-radius: ${px(FOOTER_BUTTON / 2)}px;`;
+        this._settingsButton.setFill(TABLET_TILE);
     }
 
     // A phone's: the large tiles two to a row, the small ones four to a row under them

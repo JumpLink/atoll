@@ -17,16 +17,13 @@ import {Canvas, paintIcon} from './icons.js';
 import {N_, ngettext} from './l10n.js';
 import {Animator, animate, bezier, clamp, FAST_OUT_LINEAR_IN, FAST_OUT_SLOW_IN, lerp, LINEAR,
     LINEAR_OUT_SLOW_IN} from './motion.js';
-import {Color, setSource, SurfaceEffect} from './palette.js';
+import {Color, setSource, SurfaceEffect, themed} from './palette.js';
 import {AndroidText} from './text.js';
 import {HEIGHT, landscape, px, SCALE, screenPixels, TABLET, WIDTH} from './units.js';
 
 const STANDARD = bezier(0.2, 0, 0, 1);
 const STANDARD_DECELERATE = bezier(0, 0, 0, 1);
 const ACCELERATE_DECELERATE = t => 0.5 - 0.5 * Math.cos(Math.PI * t);
-
-// the pressed key: a dark tone of the primary's hue
-const PRIMARY_CONTAINER = [16, 78, 86];
 
 // --- the messages: a primary line and a secondary one, centred
 const MESSAGE_BASELINE = 288;
@@ -317,7 +314,7 @@ class PinKey extends St.Widget {
         this._layers = new St.Widget({width: px(KEY), height: px(KEY)});
         this.add_child(this._layers);
         this._shape = new KeyShape(action ? SurfaceEffect[3] : SurfaceEffect[1], SQUIRCLE_REST);
-        this._pressedShape = new KeyShape([PRIMARY_CONTAINER, 1], SQUIRCLE_PRESSED);
+        this._pressedShape = new KeyShape([Color.primaryContainer, 1], SQUIRCLE_PRESSED);
         this._pressedShape.opacity = 0;
         this._face = icon ? new IconFace(icon) : new DigitFace(digit);
         this._layers.add_child(this._shape);
@@ -819,8 +816,9 @@ export const PatternView = GObject.registerClass({
             cell.set_position(px(CELL_X[i % 3] - DOT_ACTIVE / 2), px(CELL_Y[Math.floor(i / 3)] - DOT_ACTIVE / 2));
             this._grid.add_child(cell);
             this._cells.push({cell, dot, size: DOT, colour: 0, anim: null});
-            this._styleDot(i);
         }
+        // the dots in the theme's colours, as it changes too
+        themed(this, () => this._cells.forEach((c, i) => this._styleDot(i)));
         this._current = new St.Widget({visible: false});
         this._lines.add_child(this._current);
 
