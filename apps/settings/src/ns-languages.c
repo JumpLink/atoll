@@ -108,3 +108,42 @@ ns_languages_list (const char *const *installed, const char *current, NsLanguage
     g_ptr_array_insert (out, 0, now);
   return out;
 }
+
+static NsLanguage *
+named (const char *locale, const char *name, const char *in, NsLanguageNamer namer)
+{
+  NsLanguage *l = g_new0 (NsLanguage, 1);
+  l->locale = g_strdup (locale);
+  l->name = name && *name ? g_strdup (name) : namer ? namer (locale, in) : NULL;
+  if (!l->name)
+    l->name = g_strdup (locale);
+  return l;
+}
+
+GPtrArray *
+ns_languages_regions (const char *const *installed, const char *const *names, const char *current, const char *in,
+                      NsLanguageNamer namer)
+{
+  GPtrArray *out = g_ptr_array_new_with_free_func ((GDestroyNotify) ns_language_free);
+  NsLanguage *now = NULL;
+  g_auto (GStrv) shipped = ns_languages_shipped ();
+  for (guint i = 0; installed && installed[i]; i++) {
+    gboolean ours = FALSE;
+    for (guint j = 0; shipped[j] && !ours; j++)
+      ours = of_language (installed[i], shipped[j]);
+    gboolean is_current = current && *current && !strcmp (installed[i], current);
+    if (!ours && !is_current)
+      continue;
+    NsLanguage *l = named (installed[i], names ? names[i] : NULL, in, namer);
+    if (is_current && !now)
+      now = l;
+    else
+      g_ptr_array_add (out, l);
+  }
+  g_ptr_array_sort (out, by_name);
+  if (!now && current && *current)
+    now = named (current, NULL, in, namer);
+  if (now)
+    g_ptr_array_insert (out, 0, now);
+  return out;
+}

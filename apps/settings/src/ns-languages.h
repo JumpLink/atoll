@@ -8,7 +8,7 @@
 
 typedef struct {
   char *locale;      /* "de_DE.UTF-8" */
-  char *name;        /* "Deutsch" */
+  char *name;        /* "Deutsch"; a region's: "German (Germany)" */
 } NsLanguage;
 
 /* names a locale as vibeos_locale_name () does: @posix in the language of @in, or with @in NULL in its own */
@@ -23,5 +23,14 @@ GStrv ns_languages_shipped (void);
  * would leave the session in English). The one @current is in comes first, the rest by their names as the user's
  * language sorts them. NsLanguage items, ns_language_free. */
 GPtrArray *ns_languages_list (const char *const *installed, const char *current, NsLanguageNamer namer);
+
+/* the Formats list's regions: the UTF-8 locales of @installed that are one of those languages' (any region of it:
+ * de_AT, de_CH, de_DE...; never another language's), named in the language of the ICU locale @in ("German
+ * (Austria)" in en_US), by name as the user's language sorts them. @names: @installed's names in that language,
+ * parallel to it (the ones kept with the list), or NULL to name them with @namer. The region @current is set to
+ * ("" or NULL: the language's) comes first, and is there when it is not one of them too (a region set before, or one
+ * no longer installed): nobody's formats change without a word. NsLanguage items, ns_language_free. */
+GPtrArray *ns_languages_regions (const char *const *installed, const char *const *names, const char *current,
+                                 const char *in, NsLanguageNamer namer);
 
 void ns_language_free (NsLanguage *language);

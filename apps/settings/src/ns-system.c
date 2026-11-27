@@ -25,8 +25,9 @@ bus (GBusType t)
 
 /* What the page is made from: the installed UTF-8 locales, their names, each in its own language (labels:
  * NULL-terminated), the same locales as regions for the Formats list, named in the user's language (regions:
- * NULL-terminated too, or empty when not made), and the user's language. The Language list is not all of them, only
- * the languages VibeOS is translated into (ns-languages.h), each set as one of these locales.
+ * NULL-terminated too, or empty when not made), and the user's language. Neither list is all of them: the Language
+ * list has the languages VibeOS is translated into (ns-languages.h), each set as one of these locales, and Formats
+ * those languages' regions (and the one set, whatever it is).
  * Finding them out is slow:
  * localectl reads every installed locale (0.7 s, and seconds for the first look after a boot), AccountsService
  * answers after that, and the Language row stood empty all the while (owner, 11-21). So the last answer is kept, for
@@ -174,6 +175,7 @@ same_strings (GPtrArray *a, GPtrArray *b)
 typedef struct {
   GPtrArray *locales;                /* what the rows were made from (a ref of a Known's) */
   GPtrArray *languages;              /* the Language list's (NsLanguage), in its order */
+  GPtrArray *regions;                /* the Formats list's (NsLanguage), after its "Same as the language" */
   char      *shown;                  /* the language they show */
   char      *path;                   /* the user in AccountsService */
   Known     *fresh;                  /* the background look, until AccountsService has answered */
@@ -185,6 +187,7 @@ lang_free (Lang *l)
 {
   g_clear_pointer (&l->locales, g_ptr_array_unref);
   g_clear_pointer (&l->languages, g_ptr_array_unref);
+  g_clear_pointer (&l->regions, g_ptr_array_unref);
   known_free (l->fresh);
   g_free (l->shown);
   g_free (l->path);
@@ -293,7 +296,7 @@ region_picked (GtkWidget *row, guint i, gpointer data)
 {
   Lang *l = data;
   GSettings *s = g_object_get_data (G_OBJECT (row), "ns-locale");
-  const char *region = i == 0 ? "" : (const char *) l->locales->pdata[i - 1];
+  const char *region = i == 0 ? "" : ((NsLanguage *) l->regions->pdata[i - 1])->locale;
   g_settings_set_string (s, "region", region);
   const char *lang = l->shown && *l->shown ? l->shown : g_getenv ("LANG");
   g_autoptr (GError) error = NULL;
@@ -366,23 +369,27 @@ lang_rows (NsPage *page, Known *k)
   }
   GSettings *s = ns_page_settings (page, "org.gnome.system.locale");
   if (s) {
-    /* the regions in the user's language ("German (Switzerland)"): what is picked is how dates and numbers look,
-     * not a language to read. Named in the background with the list, or here when the list kept was named in
-     * another language (the one before a change) or not at all (an older cache). */
+    /* the regions of the languages VibeOS speaks, in the user's language ("German (Switzerland)"): what is picked
+     * is how dates and numbers look, not a language to read. The one set comes first, there even when it is not
+     * one of them. Named in the background with the list, or here when the list kept was named in another
+     * language (the one before a change) or not at all (an older cache). */
     g_autofree char *ui = vibeos_locale_id ();
     gboolean named = known_regions_in (k, ui);
-    g_autoptr (GPtrArray) rl = g_ptr_array_new_with_free_func (g_free);
-    g_ptr_array_add (rl, g_strdup (_("Same as the language")));
-    for (guint i = 0; i < l->locales->len; i++) {
-      char *name = named ? g_strdup (k->regions->pdata[i]) : vibeos_locale_name (l->locales->pdata[i], ui);
-      g_ptr_array_add (rl, name ? name : g_strdup (l->locales->pdata[i]));
+    g_autofree char *region = g_settings_get_string (s, "region");
+    g_clear_pointer (&l->regions, g_ptr_array_unref);
+    l->regions = ns_languages_regions ((const char *const *) installed->pdata,
+                                       named ? (const char *const *) k->regions->pdata : NULL, region, ui,
+                                       vibeos_locale_name);
+    g_autoptr (GPtrArray) rl = g_ptr_array_new ();
+    g_ptr_array_add (rl, _("Same as the language"));
+    guint rs = 0;
+    for (guint i = 0; i < l->regions->len; i++) {
+      NsLanguage *formats = l->regions->pdata[i];
+      g_ptr_array_add (rl, formats->name);
+      if (!g_strcmp0 (formats->locale, region))
+        rs = i + 1;
     }
     g_ptr_array_add (rl, NULL);
-    g_autofree char *region = g_settings_get_string (s, "region");
-    guint rs = 0;
-    for (guint i = 0; i < l->locales->len; i++)
-      if (!g_strcmp0 (l->locales->pdata[i], region))
-        rs = i + 1;
     r = ns_row_pick_names (l->group, _("Formats"), (const char *const *) rl->pdata, rs, region_picked, l);
     g_object_set_data (G_OBJECT (r), "ns-locale", s);
   }

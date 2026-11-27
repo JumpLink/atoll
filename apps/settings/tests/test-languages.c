@@ -1,7 +1,8 @@
-/* ns_languages_list on the locales localectl lists: only English and the languages of po/LINGUAS (never the
- * hundreds of locales-all), each by its name in its own language, the user's first and the rest by name, each
- * set as the user's locale of it, else as its usual region's, else as another installed one, and a language with no
- * UTF-8 locale installed left out. The names are libvibeos's (ICU's), as the page has them. */
+/* ns_languages_list and ns_languages_regions on the locales localectl lists. Language: only English and the
+ * languages of po/LINGUAS (never the hundreds of locales-all), each by its name in its own language, the user's first
+ * and the rest by name, each set as the user's locale of it, else as its usual region's, else as another installed
+ * one, and a language with no UTF-8 locale installed left out. Formats: those languages' regions, the one set first.
+ * The names are libvibeos's (ICU's), as the page has them. */
 #include "../src/ns-languages.h"
 
 #include <locale.h>
@@ -106,6 +107,65 @@ test_missing (void)
   g_assert_cmpuint (none->len, ==, 0);
 }
 
+static char *
+regions_of (const char *const *installed, const char *const *names, const char *current, const char *in)
+{
+  g_autoptr (GPtrArray) list = ns_languages_regions (installed, names, current, in, vibeos_locale_name);
+  return words (list);
+}
+
+/* Formats: the regions of those languages only (none of Arabic, Afrikaans, Chinese...), every region of each, named
+ * in the user's language, by name */
+static void
+test_regions (void)
+{
+  g_autofree char *got = regions_of (image, NULL, "", "en_US");
+  g_assert_cmpstr (got, ==,
+                   "Dutch (Belgium)=nl_BE.UTF-8 Dutch (Netherlands)=nl_NL.UTF-8 English (Australia)=en_AU.UTF-8 "
+                   "English (United Kingdom)=en_GB.UTF-8 English (United States)=en_US.UTF-8 "
+                   "French (Belgium)=fr_BE.UTF-8 French (Canada)=fr_CA.UTF-8 French (France)=fr_FR.UTF-8 "
+                   "German (Austria)=de_AT.UTF-8 German (Germany)=de_DE.UTF-8 German (Luxembourg)=de_LU.UTF-8 "
+                   "German (Switzerland)=de_CH.UTF-8 Hebrew (Israel)=he_IL.UTF-8 Italian (Italy)=it_IT.UTF-8 "
+                   "Italian (Switzerland)=it_CH.UTF-8 Polish (Poland)=pl_PL.UTF-8 Russian (Russia)=ru_RU.UTF-8 "
+                   "Russian (Ukraine)=ru_UA.UTF-8 Spanish (Argentina)=es_AR.UTF-8 Spanish (Mexico)=es_MX.UTF-8 "
+                   "Spanish (Spain)=es_ES.UTF-8 Ukrainian (Ukraine)=uk_UA.UTF-8");
+  g_autofree char *none = regions_of (image, NULL, NULL, "en_US");
+  g_assert_cmpstr (none, ==, got);
+  /* in German, as a German user has them */
+  g_autofree char *de = regions_of (image, NULL, NULL, "de_DE");
+  g_assert_nonnull (strstr (de, "Deutsch (Österreich)=de_AT.UTF-8"));
+  g_assert_nonnull (strstr (de, "Deutsch (Schweiz)=de_CH.UTF-8"));
+  g_assert_nonnull (strstr (de, "Englisch (Vereinigte Staaten)=en_US.UTF-8"));
+}
+
+/* the region set comes first: one of the list's (not twice), or one outside it (set before, or no longer installed),
+ * so that nobody's formats change without a word */
+static void
+test_regions_current (void)
+{
+  g_autofree char *ch = regions_of (image, NULL, "de_CH.UTF-8", "en_US");
+  g_assert_true (g_str_has_prefix (ch, "German (Switzerland)=de_CH.UTF-8 Dutch (Belgium)=nl_BE.UTF-8 "));
+  g_assert_null (strstr (strstr (ch, "de_CH") + 1, "de_CH"));
+  g_autofree char *eg = regions_of (image, NULL, "ar_EG.UTF-8", "en_US");
+  g_assert_true (g_str_has_prefix (eg, "Arabic (Egypt)=ar_EG.UTF-8 Dutch (Belgium)=nl_BE.UTF-8 "));
+  g_assert_null (strstr (eg, "ar_AE"));
+  g_autofree char *gone = regions_of (image, NULL, "ja_JP.UTF-8", "en_US");
+  g_assert_true (g_str_has_prefix (gone, "Japanese (Japan)=ja_JP.UTF-8 Dutch (Belgium)=nl_BE.UTF-8 "));
+}
+
+/* the names kept with the list (the cache's, parallel to it) are the ones shown; a locale with no name keeps its own */
+static void
+test_regions_named (void)
+{
+  const char *const installed[] = { "ar_EG.UTF-8", "de_DE.UTF-8", "en_US.UTF-8", "pl_PL", NULL };
+  const char *const names[] = { "Egypt!", "B: Germany", "A: America", "Poland", NULL };
+  g_autofree char *got = regions_of (installed, names, NULL, "en_US");
+  g_assert_cmpstr (got, ==, "A: America=en_US.UTF-8 B: Germany=de_DE.UTF-8");
+  g_autoptr (GPtrArray) raw = ns_languages_regions (installed, NULL, NULL, "en_US", NULL);
+  g_autofree char *plain = words (raw);
+  g_assert_cmpstr (plain, ==, "de_DE.UTF-8=de_DE.UTF-8 en_US.UTF-8=en_US.UTF-8");
+}
+
 int
 main (int argc, char **argv)
 {
@@ -117,5 +177,8 @@ main (int argc, char **argv)
   g_test_add_func ("/languages/image", test_image);
   g_test_add_func ("/languages/current-first", test_current_first);
   g_test_add_func ("/languages/missing", test_missing);
+  g_test_add_func ("/languages/regions", test_regions);
+  g_test_add_func ("/languages/regions-current", test_regions_current);
+  g_test_add_func ("/languages/regions-named", test_regions_named);
   return g_test_run ();
 }
