@@ -55,8 +55,12 @@ install_data('logind.conf.d/vibeos-lid.conf', install_dir: prefix / 'lib' / 'sys
 install_data('systemd-system/bluetooth.service.d/50-vibeos.conf', install_dir: systemd_system / 'bluetooth.service.d')
 install_data('systemd-user/obex.service.d/50-vibeos.conf', install_dir: systemd_user / 'obex.service.d')
 test('bluetooth-dropins', find_program('tests/bluetooth-dropins.sh'), args: [meson.current_source_dir()])
-# a car's hands-free kit gets the phone's calls from ModemManager (PipeWire's HFP gateway)
-install_data('wireplumber/60-vibeos-bluetooth.conf', 'wireplumber/60-vibeos-no-v4l2.conf', install_dir: datadir / 'wireplumber' / 'wireplumber.conf.d')
+# a car's hands-free kit gets the phone's calls from ModemManager (PipeWire's HFP gateway), and an app's call
+# (call-routing.lua); a Bluetooth microphone is never the default one
+install_data('wireplumber/60-vibeos-bluetooth.conf', 'wireplumber/60-vibeos-no-v4l2.conf',
+             'wireplumber/61-vibeos-call-routing.conf', install_dir: datadir / 'wireplumber' / 'wireplumber.conf.d')
+install_data('wireplumber/scripts/vibeos/call-routing.lua', install_dir: datadir / 'wireplumber' / 'scripts' / 'vibeos')
+test('call-routing', find_program('tests/call-routing.sh'), args: [meson.current_source_dir()], timeout: 120)
 
 # VibeOS as a session a display manager offers (gdm/): GNOME's own session with the shell in the vibeos
 # mode, whose only difference is the extension, always on
