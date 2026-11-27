@@ -40,6 +40,8 @@ mobile_modes = static_library('mobile-modes', 'src/ns-mobile-modes.c', dependenc
 
 # whether there is a vibration motor (what the keyboard and volume sounds default to): the app's and the tests'
 motor = static_library('motor', 'src/ns-motor.c', dependencies: gio)
+# when the sliders of Sound and vibration preview their values, and what with: the app's and the tests'
+preview = static_library('preview', 'src/ns-preview.c', dependencies: gio)
 
 executable('vibeos-settings',
   'src/main.c', 'src/ns-ui.c', 'src/ns-pages.c', 'src/ns-parallax.c', 'src/ns-net.c', 'src/ns-bt.c',
@@ -47,12 +49,13 @@ executable('vibeos-settings',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
   'src/ns-perms.c', 'src/ns-buttons.c',
   resources,
-  link_with: [monitors, motor, mobile_modes],
+  link_with: [monitors, motor, mobile_modes, preview],
   dependencies: deps,
   install: true)
 test('monitors', executable('test-monitors', 'tests/test-monitors.c', link_with: monitors, dependencies: gio,
                             c_args: '-DTEST_DATA="@0@"'.format(meson.current_source_dir() / 'tests')))
 test('motor', executable('test-motor', 'tests/test-motor.c', link_with: motor, dependencies: gio))
+test('preview', executable('test-preview', 'tests/test-preview.c', link_with: preview, dependencies: gio))
 test('mobile-modes', executable('test-mobile-modes', 'tests/test-mobile-modes.c', link_with: mobile_modes,
                                 dependencies: gio))
 i18n.merge_file(input: 'data/vibeos.Settings.desktop.in', output: 'vibeos.Settings.desktop', type: 'desktop',
