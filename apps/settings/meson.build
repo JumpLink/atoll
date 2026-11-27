@@ -12,6 +12,7 @@ add_project_arguments('-DNS_SET_PASSWORD="@0@"'.format(get_option('prefix') / ge
 
 gnome = import('gnome')
 i18n = import('i18n')
+fs = import('fs')
 cc = meson.get_compiler('c')
 deps = [dependency('gtk4', version: '>= 4.14'), dependency('vibeos-1'),
         # App Installer's sheet over Settings' window, for an uninstall (xdg-foreign)
@@ -40,6 +41,18 @@ mobile_modes = static_library('mobile-modes', 'src/ns-mobile-modes.c', dependenc
 # which IPv6 address a network's page shows: the app's and the tests'
 ip = static_library('ip', 'src/ns-ip.c', dependencies: gio)
 
+# the languages the Language page offers: English and those of po/LINGUAS, the list the translations are made and
+# checked by (update-po.py, check-po.py), read here so that there is no second copy of it; a change to it
+# reconfigures. The app's and the tests'.
+linguas = []
+foreach line : fs.read('po/LINGUAS').split('\n')
+  if not line.strip().startswith('#')
+    linguas += line.split()
+  endif
+endforeach
+languages = static_library('languages', 'src/ns-languages.c', dependencies: [gio, dependency('icu-uc')],
+                           c_args: '-DNS_LINGUAS="@0@"'.format(' '.join(linguas)))
+
 # whether there is a vibration motor (what the keyboard and volume sounds default to): the app's and the tests'
 motor = static_library('motor', 'src/ns-motor.c', dependencies: gio)
 
@@ -49,7 +62,7 @@ executable('vibeos-settings',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
   'src/ns-perms.c', 'src/ns-buttons.c',
   resources,
-  link_with: [monitors, motor, mobile_modes, ip],
+  link_with: [monitors, motor, mobile_modes, ip, languages],
   dependencies: deps,
   install: true)
 test('monitors', executable('test-monitors', 'tests/test-monitors.c', link_with: monitors, dependencies: gio,
@@ -58,6 +71,9 @@ test('motor', executable('test-motor', 'tests/test-motor.c', link_with: motor, d
 test('mobile-modes', executable('test-mobile-modes', 'tests/test-mobile-modes.c', link_with: mobile_modes,
                                 dependencies: gio))
 test('ip', executable('test-ip', 'tests/test-ip.c', link_with: ip, dependencies: gio))
+test('languages', executable('test-languages', 'tests/test-languages.c', link_with: languages,
+                             dependencies: [gio, dependency('vibeos-1')],
+                             c_args: '-DTEST_LINGUAS="@0@"'.format(meson.current_source_dir() / 'po' / 'LINGUAS')))
 i18n.merge_file(input: 'data/vibeos.Settings.desktop.in', output: 'vibeos.Settings.desktop', type: 'desktop',
                 po_dir: 'po', install: true, install_dir: get_option('datadir') / 'applications')
 install_data('data/vibeos.Settings.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')
