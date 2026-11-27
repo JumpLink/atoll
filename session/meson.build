@@ -50,6 +50,10 @@ install_data('logind.conf.d/vibeos-power-key.conf', install_dir: prefix / 'lib' 
 # logind leaves a cover's lid switch to the shell (see the file)
 install_data('logind.conf.d/vibeos-lid.conf', install_dir: prefix / 'lib' / 'systemd' / 'logind.conf.d')
 
+# bluetoothd without its autopair plugin: every pairing is the user's (see the file); check-bluetooth.py, the image's
+# check of it, run on a made-up system with this machine's BlueZ
+install_data('systemd-system/bluetooth.service.d/50-vibeos.conf', install_dir: systemd_system / 'bluetooth.service.d')
+test('bluetooth-dropins', find_program('tests/bluetooth-dropins.sh'), args: [meson.current_source_dir()])
 # a car's hands-free kit gets the phone's calls from ModemManager (PipeWire's HFP gateway)
 install_data('wireplumber/60-vibeos-bluetooth.conf', 'wireplumber/60-vibeos-no-v4l2.conf', install_dir: datadir / 'wireplumber' / 'wireplumber.conf.d')
 
