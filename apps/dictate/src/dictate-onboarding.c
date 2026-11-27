@@ -59,7 +59,7 @@ typedef struct {
   GString *heard;               /* the turn's words */
   guint listens;
   gboolean saying, listening, over, enrolled;
-  gboolean met;                 /* someone was there: the window in front, or words heard */
+  gboolean met;                 /* it was shown: the window in front, Vibe's voice saying a step, or words heard */
   gboolean deaf;                /* the microphone or the model failed: the rest is tapped through */
   char *tapped;                 /* the step's hint for tapping, shown once it is deaf */
   GPtrArray *chips;             /* the access step's, their key in "dictate-access" */
@@ -135,6 +135,18 @@ heard_has (const char *heard, const char *alternatives)
 
 static void listen (Intro *in);
 
+/* It was shown (`how`): it is not shown again, at this login's end or at any later one, however far it got. Marked at
+ * once, not when it goes: a session that ends with it on screen (the phone switched off) has had it. */
+static void
+shown (Intro *in, const char *how)
+{
+  if (in->met)
+    return;
+  in->met = TRUE;
+  g_settings_set_boolean (in->settings, "first-run", FALSE);
+  g_message ("intro: shown (%s): it plays no more", how);
+}
+
 /* --- the steps */
 
 static void
@@ -168,7 +180,10 @@ say (Intro *in, const char *text)
       in->saying = TRUE;
       dictate_talk_announce (in->talk, in->language, text);
       if (dictate_talk_get_state (in->talk) != DICTATE_TALK_IDLE)
-        return;
+        {
+          shown (in, "it spoke");
+          return;
+        }
       /* no voice for the language: nothing is said, and the step is listened for at once, as with replies only
        * written (it waited for the end of a saying that never began, never listened, and kept the window busy) */
       in->saying = FALSE;
@@ -226,7 +241,8 @@ on_engine_text (DictateEngine *engine, GStrv finished, const char *partial, Intr
       if (in->heard->len)
         g_string_append_c (in->heard, ' ');
       g_string_append (in->heard, finished[i]);
-      in->met = in->met || *finished[i];
+      if (*finished[i])
+        shown (in, "words heard");
     }
 }
 
@@ -800,7 +816,7 @@ on_window_active (GtkWindow *window, GParamSpec *pspec, GtkWidget *page)
   Intro *in = g_object_get_data (G_OBJECT (page), "dictate-onboarding");
 
   if (in && gtk_window_is_active (window))
-    in->met = TRUE;
+    shown (in, "in front");
 }
 
 static void
@@ -808,11 +824,9 @@ intro_free (gpointer data)
 {
   Intro *in = data;
 
-  /* however it ends, it is not shown again; unless nobody was there: the session's, shown under the lock screen and
-   * closed out of sight, is still to come */
-  if (in->met || in->over)
-    g_settings_set_boolean (in->settings, "first-run", FALSE);
-  else
+  /* shown or over, first-run went false then (shown (), finish ()); never shown (never in front, nothing said or
+   * heard: the session's, under the lock screen with no voice, closed out of sight), it is still to come */
+  if (!in->met && !in->over)
     g_message ("intro: it went with nobody there: still to come");
   g_signal_handlers_disconnect_by_data (in->engine, in);
   g_signal_handlers_disconnect_by_data (in->talk, in);
@@ -859,7 +873,6 @@ dictate_onboarding_new (GtkWidget *window, GSettings *settings, DictateTalk *tal
   g_signal_connect (in->engine, "error", G_CALLBACK (on_engine_error), in);
   g_signal_connect (in->talk, "state-changed", G_CALLBACK (on_talk_state), in);
   g_object_set_data_full (G_OBJECT (in->page), "dictate-onboarding", in, intro_free);
-  in->met = gtk_window_is_active (GTK_WINDOW (window));
   g_signal_connect_object (window, "notify::is-active", G_CALLBACK (on_window_active), in->page, 0);
   return in->page;
 }
@@ -870,6 +883,8 @@ dictate_onboarding_start (GtkWidget *onboarding)
   Intro *in = g_object_get_data (G_OBJECT (onboarding), "dictate-onboarding");
 
   in->step = HELLO;
+  if (gtk_window_is_active (GTK_WINDOW (in->window)))
+    shown (in, "in front");
   show_step (in);
 }
 

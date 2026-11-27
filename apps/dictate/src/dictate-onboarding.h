@@ -1,14 +1,15 @@
 /* dictate-onboarding: Vibe's introduction, once (the vibeos.Dictate first-run key): on the first start of the app
- * after it is installed or updated, the session starting it (vibeos-dictate --agent --login) or the user.
+ * after it is installed, the session starting it (vibeos-dictate --agent --login) or the user.
  *
  * Six steps on Vibe's stage (dictate-stage.h), each said aloud in the language Vibe speaks and written as said:
  * hello; the language, downloaded if it is not on the phone; the speech rate, tried by ear; what Vibe may use (the
  * access-* switches of the areas it has tools for); the voice sample (dictate-enroll.h), which can be skipped; and
  * the one rule, with things to try. Each step is tapped through, or answered aloud: after Vibe has said it, it
  * listens for "continue", "back", a language, "slower", "turn off files" and the like, matched on the phone; nothing
- * heard in it goes to the model. Its first-run key goes false however it ends, unless nobody was there: never in
- * front and nothing heard, as one the session showed under the lock screen that closed out of sight, is still to
- * come. */
+ * heard in it goes to the model. It plays once per install: its first-run key goes false as soon as it is shown (the
+ * window in front, Vibe's voice saying a step, or words heard), however far it then gets. One never shown (never in
+ * front, nothing said or heard: the session's, under the lock screen without a voice, closed out of sight) is still
+ * to come. Nothing replays it: Settings and Vibe's menu have no entry for it. */
 #pragma once
 
 #include "dictate-talk.h"

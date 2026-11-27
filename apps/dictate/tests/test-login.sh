@@ -9,7 +9,10 @@
 #   - a phone just installed (Vibe's introduction due, Announce calls off): the introduction is shown (the owner's
 #     design: Vibe speaks as soon as the phone starts), and its window, out of sight and idle, closes, and with it the
 #     app: no vibeos-dictate is left. Nothing here has the display's focus (no keyboard), as nothing of Vibe has it
-#     under the lock screen at login. Unheard and unseen, the introduction is still due (first-run still true);
+#     under the lock screen at login, no voice speaks (none is installed) and nothing is heard (no speech model): the
+#     introduction was never shown, so it is still due (first-run still true, and the app says so: "still to come").
+#     Shown (its window in front, its voice saying a step, words heard) it would be over for good at once, however
+#     far it got: it plays once per install. That is not tried here: no display here gives a window the focus;
 #   - a phone set up (the introduction over, Announce calls off): no vibeos-dictate is left, and no window was shown;
 #   - Announce calls on, the introduction over: exactly one vibeos-dictate is left, and it never showed a window;
 #   - Announce calls on, the introduction due: exactly one is left, and its introduction's window has closed.
@@ -113,6 +116,8 @@ owned () {
 
 SHOWN='window: shown'
 CLOSED='window: out of sight and idle'
+SEEN='intro: shown ('
+DUE='intro: it went with nobody there: still to come'
 
 # login NAME FIRST_RUN ANNOUNCE_CALLS LEFT: the session starting with those settings; LEFT vibeos-dictate must remain
 login () {
@@ -189,6 +194,14 @@ login () {
 	fi
 	if [ "$first" = true ] && [ "$(settings "$home" get vibeos.Dictate first-run)" != true ]; then
 		fail "$name: the introduction, unheard and unseen, is no longer due (see $home)"
+		ok=
+	fi
+	if [ "$first" = true ] && [ "$(count "$SEEN")" != 0 ]; then
+		fail "$name: the introduction says it was shown, with nothing here to show it to (see $home)"
+		ok=
+	fi
+	if [ "$first" = true ] && [ "$shown" != 0 ] && [ "$(count "$DUE")" != "$shown" ]; then
+		fail "$name: $shown introductions went unseen, $(count "$DUE") said they are still to come (see $home)"
 		ok=
 	fi
 	if grep -q 'CRITICAL' "$home"/app-*.log 2> /dev/null; then
