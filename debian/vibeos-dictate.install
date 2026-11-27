@@ -7,6 +7,5 @@ usr/share/applications/vibeos.Agent.desktop
 usr/share/dbus-1/services/vibeos.Agent.service
 usr/share/icons/hicolor/scalable/apps/vibeos.Agent.svg
 usr/share/locale/*/LC_MESSAGES/vibeos-dictate.mo
-etc/xdg/autostart/vibeos.Agent-announce.desktop
-etc/xdg/autostart/vibeos.Agent-intro.desktop
+etc/xdg/autostart/vibeos.Agent-login.desktop
 usr/share/vibeos-dictate/sounds

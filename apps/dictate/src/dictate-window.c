@@ -102,6 +102,8 @@ typedef struct {
   gboolean ex_done, ex_undo;    /* something was done in it, and can be undone */
   char *ex_access;              /* it needed what this access-* switch keeps off */
   guint intro_id;               /* the introduction about to be shown */
+  GtkWidget *intro;             /* and shown (weak) */
+  guint unseen_id;              /* out of sight: the window closes when this fires with nothing going on */
   guint refusals;               /* commands not carried out for the voice, one after the other */
   gboolean ex_opened;           /* I5: an app was opened in this exchange, and is over Vibe now */
   char **ex_suggestions;        /* K2: replies to tap under the answer */
@@ -1199,12 +1201,15 @@ on_talk_propose (DictateTalk *talk, DictateAction *action, Window *self)
 
 /* ---- what the model side tells besides the reply (dictate-talk.h) ---- */
 
+static void update_seen (Window *self);
+
 /* the window left the foreground (another app, the screen off): a countdown stops, and the card waits */
 static void
 on_window_active (GtkWindow *window, GParamSpec *pspec, Window *self)
 {
   if (!gtk_window_is_active (window))
     countdown_wait (self);
+  update_seen (self);
 }
 
 /* the voice did not match for what was asked: nothing ran, and what Vibe said of it is on the screen */
@@ -3064,6 +3069,7 @@ intro_maybe (gpointer data)
       || vibeos_page_stack_get_depth (VIBEOS_PAGE_STACK (self->pages)) > 1)
     return G_SOURCE_REMOVE;
   intro = dictate_onboarding_new (self->window, self->settings, self->talk, &hooks);
+  g_set_weak_pointer (&self->intro, intro);
   vibeos_page_stack_push (VIBEOS_PAGE_STACK (self->pages), intro);
   dictate_onboarding_start (intro);
   return G_SOURCE_REMOVE;
@@ -3077,6 +3083,82 @@ on_window_map (GtkWidget *window, Window *self)
     return;
   if (!self->intro_id)
     self->intro_id = g_idle_add (intro_maybe, self);
+  update_seen (self);
+}
+
+/* --- out of sight: Vibe's window that nobody can see and that has nothing going on closes, and its models (the
+ * voice, the speech model, the language model on the phone) go with it; with no window left Vibe ends, unless
+ * Announce calls keeps it (dictate-main.c). The owner, 2026-11-27: whatever runs in the background must not drain
+ * the battery. An introduction the session showed under the lock screen kept its window, voice and models all
+ * session (an S20, 11-27).
+ *
+ * Seen is shown, not suspended (the shell suspends a window it hides) and in front: Recents, the shade and the lock
+ * screen take the focus (on_window_active says the same). A window never in front, as one shown at login under the
+ * lock screen, is out of sight. The conversation is kept on the phone (dictate-history.h), so a window closed this
+ * way opens again as it was, as after Recents closed it. A window never shown (a call announced, the power key held
+ * on a locked phone) goes by close_idle () instead. */
+
+#define UNSEEN_CLOSE_S  60      /* out of sight and idle this long, the window closes */
+
+static guint
+unseen_close_s (void)
+{
+  const char *s = g_getenv ("DICTATE_TEST_UNSEEN_S");
+
+  return s && *s ? (guint) g_ascii_strtoull (s, NULL, 10) : UNSEEN_CLOSE_S;
+}
+
+static gboolean
+vibe_seen (Window *self)
+{
+  GtkWindow *window = GTK_WINDOW (self->window);
+
+  return gtk_widget_get_mapped (self->window) && !gtk_window_is_suspended (window) && gtk_window_is_active (window);
+}
+
+/* something that closing would cut short: a call, listening, a reply, the lock screen asked for the PIN, a card
+ * counting down, the introduction saying or hearing a step, a language downloading */
+static gboolean
+vibe_busy (Window *self)
+{
+  return self->ringing || self->announcing || self->held || self->confirming || self->call_on || self->countdown_id
+         || dictate_engine_get_state (self->engine) != DICTATE_IDLE
+         || dictate_talk_get_state (self->talk) != DICTATE_TALK_IDLE
+         || (self->intro && dictate_onboarding_busy (self->intro))
+         || dictate_download_running ();
+}
+
+static gboolean
+on_unseen (gpointer data)
+{
+  Window *self = data;
+
+  /* looked at again in as long */
+  if (vibe_busy (self))
+    return G_SOURCE_CONTINUE;
+  self->unseen_id = 0;
+  g_message ("window: out of sight and idle for %u s: it closes, and Vibe's models with it", unseen_close_s ());
+  gtk_window_close (GTK_WINDOW (self->window));
+  return G_SOURCE_REMOVE;
+}
+
+static void
+update_seen (Window *self)
+{
+  if (!self->talk)
+    return;
+  if (vibe_seen (self))
+    {
+      if (self->unseen_id)
+        g_message ("window: in sight");
+      g_clear_handle_id (&self->unseen_id, g_source_remove);
+    }
+  /* hidden by the app itself, it is closing or was never shown: not this */
+  else if (!self->unseen_id && gtk_widget_get_visible (self->window))
+    {
+      g_message ("window: out of sight");
+      self->unseen_id = g_timeout_add_seconds (unseen_close_s (), on_unseen, self);
+    }
 }
 
 /* the shell's back gesture asks the accessibility tree: a dialog showing means "send Escape", nothing means "leave
@@ -3461,6 +3543,8 @@ window_free (gpointer data)
   g_clear_handle_id (&self->save_id, g_source_remove);
   g_clear_handle_id (&self->place_id, g_source_remove);
   g_clear_handle_id (&self->intro_id, g_source_remove);
+  g_clear_weak_pointer (&self->intro);
+  g_clear_handle_id (&self->unseen_id, g_source_remove);
   g_clear_handle_id (&self->countdown_id, g_source_remove);
   g_clear_handle_id (&self->call_tick_id, g_source_remove);
   if (self->call_fetch)
@@ -3725,6 +3809,8 @@ dictate_window_new (GtkApplication *app, gboolean agent)
       dictate_owner_probe ();
       vibe_restore (self);
       g_signal_connect (self->window, "notify::is-active", G_CALLBACK (on_window_active), self);
+      g_signal_connect_swapped (self->window, "notify::suspended", G_CALLBACK (update_seen), self);
+      g_signal_connect_swapped (self->window, "unmap", G_CALLBACK (update_seen), self);
     }
   g_signal_connect (self->window, "map", G_CALLBACK (on_window_map), self);
   g_signal_connect (self->window, "close-request", G_CALLBACK (on_close_request), self);

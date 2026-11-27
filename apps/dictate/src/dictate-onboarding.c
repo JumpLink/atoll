@@ -59,6 +59,7 @@ typedef struct {
   GString *heard;               /* the turn's words */
   guint listens;
   gboolean saying, listening, over, enrolled;
+  gboolean met;                 /* someone was there: the window in front, or words heard */
   gboolean deaf;                /* the microphone or the model failed: the rest is tapped through */
   char *tapped;                 /* the step's hint for tapping, shown once it is deaf */
   GPtrArray *chips;             /* the access step's, their key in "dictate-access" */
@@ -166,9 +167,13 @@ say (Intro *in, const char *text)
     {
       in->saying = TRUE;
       dictate_talk_announce (in->talk, in->language, text);
+      if (dictate_talk_get_state (in->talk) != DICTATE_TALK_IDLE)
+        return;
+      /* no voice for the language: nothing is said, and the step is listened for at once, as with replies only
+       * written (it waited for the end of a saying that never began, never listened, and kept the window busy) */
+      in->saying = FALSE;
     }
-  else
-    listen (in);
+  listen (in);
 }
 
 static void
@@ -221,6 +226,7 @@ on_engine_text (DictateEngine *engine, GStrv finished, const char *partial, Intr
       if (in->heard->len)
         g_string_append_c (in->heard, ' ');
       g_string_append (in->heard, finished[i]);
+      in->met = in->met || *finished[i];
     }
 }
 
@@ -787,13 +793,27 @@ go (Intro *in, Step step)
   show_step (in);
 }
 
+/* the window in front: someone is there (a tap brings it to the front) */
+static void
+on_window_active (GtkWindow *window, GParamSpec *pspec, GtkWidget *page)
+{
+  Intro *in = g_object_get_data (G_OBJECT (page), "dictate-onboarding");
+
+  if (in && gtk_window_is_active (window))
+    in->met = TRUE;
+}
+
 static void
 intro_free (gpointer data)
 {
   Intro *in = data;
 
-  /* however it ends, it is not shown again */
-  g_settings_set_boolean (in->settings, "first-run", FALSE);
+  /* however it ends, it is not shown again; unless nobody was there: the session's, shown under the lock screen and
+   * closed out of sight, is still to come */
+  if (in->met || in->over)
+    g_settings_set_boolean (in->settings, "first-run", FALSE);
+  else
+    g_message ("intro: it went with nobody there: still to come");
   g_signal_handlers_disconnect_by_data (in->engine, in);
   g_signal_handlers_disconnect_by_data (in->talk, in);
   dictate_engine_stop (in->engine);
@@ -839,6 +859,8 @@ dictate_onboarding_new (GtkWidget *window, GSettings *settings, DictateTalk *tal
   g_signal_connect (in->engine, "error", G_CALLBACK (on_engine_error), in);
   g_signal_connect (in->talk, "state-changed", G_CALLBACK (on_talk_state), in);
   g_object_set_data_full (G_OBJECT (in->page), "dictate-onboarding", in, intro_free);
+  in->met = gtk_window_is_active (GTK_WINDOW (window));
+  g_signal_connect_object (window, "notify::is-active", G_CALLBACK (on_window_active), in->page, 0);
   return in->page;
 }
 
@@ -849,4 +871,12 @@ dictate_onboarding_start (GtkWidget *onboarding)
 
   in->step = HELLO;
   show_step (in);
+}
+
+gboolean
+dictate_onboarding_busy (GtkWidget *onboarding)
+{
+  Intro *in = g_object_get_data (G_OBJECT (onboarding), "dictate-onboarding");
+
+  return in && !in->over && (in->saying || in->listening || dictate_engine_get_state (in->engine) != DICTATE_IDLE);
 }
