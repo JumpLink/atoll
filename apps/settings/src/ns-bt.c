@@ -1,5 +1,6 @@
 /* Bluetooth and Sharing: BlueZ over D-Bus (its ObjectManager, made in the background at start), and hostnamed
- * for the phone's name. While the Bluetooth page is open the phone looks for devices and is visible to them.
+ * for the phone's name. While the Bluetooth page is open and on screen the phone looks for devices and is visible to
+ * them, as Android 17's "Pair new device"; never otherwise (there is no switch to leave it visible).
  * Pairing requests are the shell's: its agent (vibeos.BluetoothAgent on the session bus while it is BlueZ's default)
  * asks for every app and from anywhere, a Pair tapped here included. Only without it does this page answer them
  * itself while it is open, as BlueZ's agent then, asking in a dialog when a code has to be compared or typed; it
@@ -72,6 +73,13 @@ prop_bool (GDBusProxy *p, const char *name)
 {
   g_autoptr (GVariant) v = p ? g_dbus_proxy_get_cached_property (p, name) : NULL;
   return v && g_variant_get_boolean (v);
+}
+
+static guint32
+prop_uint (GDBusProxy *p, const char *name)
+{
+  g_autoptr (GVariant) v = p ? g_dbus_proxy_get_cached_property (p, name) : NULL;
+  return v && g_variant_is_of_type (v, G_VARIANT_TYPE_UINT32) ? g_variant_get_uint32 (v) : 0;
 }
 
 static char *
@@ -346,10 +354,18 @@ agent_off (void)
 
 /* ---- Bluetooth ---- */
 
+/* visible for at most this long at a time (BlueZ's DiscoverableTimeout): should the page go without closing (Settings
+ * killed), the phone stops being visible by itself. The page asks again each time it runs out, no sooner than
+ * VISIBLE_AGAIN_US after asking */
+#define VISIBLE_S 120
+#define VISIBLE_AGAIN_US (5 * G_USEC_PER_SEC)
+
 typedef struct {
   GtkWidget  *power, *paired, *avail, *visible, *off;
   GDBusProxy *adapter;
-  gboolean    scanning, was_discoverable;
+  GtkWindow  *window;        /* the page's, once it is in one */
+  gboolean    scanning;      /* looking for devices and visible to them */
+  gint64      visible_asked;
 } Bt;
 
 static const char *
@@ -519,17 +535,36 @@ bt_fill (NsPage *page)
     g_signal_connect_object (bluez, "object-removed", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
     g_signal_connect_object (bluez, "interface-proxy-properties-changed", G_CALLBACK (ns_later), page,
                              G_CONNECT_SWAPPED);
-    bt->was_discoverable = prop_bool (bt->adapter, "Discoverable");
+  }
+  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (page));
+  if (!bt->window && GTK_IS_WINDOW (root)) {
+    bt->window = GTK_WINDOW (root);
+    g_signal_connect_object (root, "notify::suspended", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
   }
   gboolean on = prop_bool (bt->adapter, "Powered");
   ns_switch_quiet (ns_row_get_switch (bt->power), on);
   ns_row_set_subtitle (bt->power, on ? _("On") : _("Off"));
-  if (on && !bt->scanning) {
+  /* looking and visible while the page is on screen: not while its window is hidden (suspended: an app over it, the
+   * phone gone home), nor after it closes (bt_free) */
+  gboolean want = on && !(bt->window && gtk_window_is_suspended (bt->window));
+  if (want && !bt->scanning) {
     bt->scanning = TRUE;
-    prop_set (bt->adapter, "org.bluez.Adapter1", "Discoverable", g_variant_new_boolean (TRUE));
+    bt->visible_asked = 0;
     g_dbus_proxy_call (bt->adapter, "StartDiscovery", NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
-  } else if (!on) {
+  } else if (!want && bt->scanning) {
     bt->scanning = FALSE;
+    if (on) {
+      g_dbus_proxy_call (bt->adapter, "StopDiscovery", NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+      prop_set (bt->adapter, "org.bluez.Adapter1", "Discoverable", g_variant_new_boolean (FALSE));
+    }
+  }
+  if (bt->scanning && !prop_bool (bt->adapter, "Discoverable") &&
+      g_get_monotonic_time () - bt->visible_asked >= VISIBLE_AGAIN_US) {
+    bt->visible_asked = g_get_monotonic_time ();
+    /* a timeout of 0 (never) is left behind by the switch earlier versions had */
+    if (prop_uint (bt->adapter, "DiscoverableTimeout") != VISIBLE_S)
+      prop_set (bt->adapter, "org.bluez.Adapter1", "DiscoverableTimeout", g_variant_new_uint32 (VISIBLE_S));
+    prop_set (bt->adapter, "org.bluez.Adapter1", "Discoverable", g_variant_new_boolean (TRUE));
   }
   g_autofree char *alias = prop_string (bt->adapter, "Alias");
   /* TRANSLATORS: %s is this device's Bluetooth name */
@@ -598,7 +633,8 @@ bt_free (Bt *bt)
   if (bt->adapter) {
     if (bt->scanning)
       g_dbus_proxy_call (bt->adapter, "StopDiscovery", NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
-    if (!bt->was_discoverable)
+    /* visible only while the page is open, whoever made it visible */
+    if (prop_bool (bt->adapter, "Discoverable"))
       prop_set (bt->adapter, "org.bluez.Adapter1", "Discoverable", g_variant_new_boolean (FALSE));
     g_object_unref (bt->adapter);
   }
@@ -624,6 +660,8 @@ ns_page_bluetooth (GtkWidget *row, gpointer data)
   ns_group_set_visible (bt->paired, FALSE);
   bt->avail = ns_group (c, _("Available devices"));
   ns_group_set_visible (bt->avail, FALSE);
+  /* in its window: the window's suspended state to follow */
+  g_signal_connect_object (page, "map", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
   agent_on (GTK_WIDGET (page));
   with_bluez (page, bt_fill);
   ns_push (page);
@@ -682,48 +720,15 @@ ns_bt_name_row (GtkWidget *g)
   return r;
 }
 
-static void
-visible_fill (NsPage *page)
-{
-  GtkWidget *r = g_object_get_data (G_OBJECT (page), "ns-visible");
-  g_autoptr (GDBusProxy) ad = adapter ();
-  gtk_widget_set_visible (r, ad != NULL);
-  if (!ad)
-    return;
-  ns_switch_quiet (ns_row_get_switch (r), prop_bool (ad, "Discoverable"));
-  if (!g_object_get_data (G_OBJECT (page), "ns-hooked")) {
-    g_object_set_data (G_OBJECT (page), "ns-hooked", GINT_TO_POINTER (1));
-    g_signal_connect_object (bluez, "interface-proxy-properties-changed", G_CALLBACK (ns_later), page,
-                             G_CONNECT_SWAPPED);
-  }
-}
-
-static void
-visible_set (GtkWidget *sw, GParamSpec *ps, gpointer data)
-{
-  g_autoptr (GDBusProxy) ad = adapter ();
-  if (ad && !ns_switch_syncing (GTK_WIDGET (sw))) {
-    /* 0: until switched off again */
-    prop_set (ad, "org.bluez.Adapter1", "DiscoverableTimeout", g_variant_new_uint32 (0));
-    prop_set (ad, "org.bluez.Adapter1", "Discoverable", g_variant_new_boolean (ns_switch_get_active (sw)));
-  }
-}
-
+/* the phone's name; it is visible under it only while the Bluetooth page is open (as Android 17, no switch for it) */
 void
 ns_page_sharing (GtkWidget *row, gpointer data)
 {
   GtkWidget *c;
   NsPage *page = ns_page_new (_("Sharing"), &c);
-  ns_later_init (page, visible_fill);
   GtkWidget *g = ns_group (c, NULL);
   ns_bt_name_row (g);
-  GtkWidget *r = ns_row_switch (g, _("Visible to Bluetooth devices"),
-                                ns_device_text (_("Others can find the phone and pair with it"),
-                                                _("Others can find the tablet and pair with it")),
-                                NULL, NULL);
-  g_signal_connect (ns_row_get_switch (r), "notify::active", G_CALLBACK (visible_set), NULL);
-  gtk_widget_set_visible (r, FALSE);
-  g_object_set_data (G_OBJECT (page), "ns-visible", r);
-  with_bluez (page, visible_fill);
+  ns_note (c, ns_device_text (_("The phone is visible to nearby devices only while the Bluetooth page is open."),
+                              _("The tablet is visible to nearby devices only while the Bluetooth page is open.")));
   ns_push (page);
 }

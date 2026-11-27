@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-11-27 23:01+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: German\n"
@@ -1572,16 +1572,19 @@ msgid "Shown to Bluetooth devices and on the network."
 msgstr "Wird Bluetooth-Geräten und im Netzwerk angezeigt."
 
 #: src/ns-bt.c
-msgid "Visible to Bluetooth devices"
-msgstr "Für Bluetooth-Geräte sichtbar"
+msgid ""
+"The phone is visible to nearby devices only while the Bluetooth page is open."
+msgstr ""
+"Das Telefon ist für Geräte in der Nähe nur sichtbar, solange die Bluetooth-"
+"Seite geöffnet ist."
 
 #: src/ns-bt.c
-msgid "Others can find the phone and pair with it"
-msgstr "Andere können das Telefon finden und sich damit koppeln"
-
-#: src/ns-bt.c
-msgid "Others can find the tablet and pair with it"
-msgstr "Andere können das Tablet finden und sich damit koppeln"
+msgid ""
+"The tablet is visible to nearby devices only while the Bluetooth page is "
+"open."
+msgstr ""
+"Das Tablet ist für Geräte in der Nähe nur sichtbar, solange die Bluetooth-"
+"Seite geöffnet ist."
 
 #: src/ns-buttons.c
 msgid "Use double-press"
