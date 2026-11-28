@@ -225,9 +225,21 @@ s10e)
 	zstd -q -19 -f "$S10E_SHUB" -o "$SH" && chmod 644 "$SH"
 	[ "$(sha256sum < "$SH" | cut -c1-16)" = 65f247c2e0e20566 ] || { echo "$SH: not the S10e's compressed copy" >&2; exit 1; }
 	install -D -m 644 "$S10E_HCI_UART" "$P/usr/lib/modules/$KVER/updates/hci_uart.ko"
+	# the display-stall fix v4 (11-28, passed on the S10e): DECON resets its FIFOs after a stuck packet and waits for a
+	# late DSI answer, and the panel takes the AOD's hands upload off the AOD's entry and has INVOFF and SWRESET in its
+	# init sequence again (linux-9820 s10e-7.2.15 at 169e80acf874, built against this kernel: its vermagic, the
+	# kernel's symbol CRCs; the panel module takes four new exports of the DECON one). S10E_DISPLAY: the directory with
+	# the two modules, in updates/ as on the phone
+	DS=${S10E_DISPLAY:?set S10E_DISPLAY}
+	for e in exynos9820-decon-kms:a009b8e126e26ea6 panel-samsung-s6e3fa7-beyond0:f9b9d8877ed257c1; do
+		m=${e%%:*}
+		[ "$(sha256sum < "$DS/$m.ko" | cut -c1-16)" = "${e#*:}" ] || { echo "$DS/$m.ko: not the v4 module (${e#*:})" >&2; exit 1; }
+		[ "$(/usr/sbin/modinfo -F vermagic "$DS/$m.ko" | cut -d' ' -f1)" = $KVER ] || { echo "$DS/$m.ko: not for $KVER" >&2; exit 1; }
+		install -D -m 644 "$DS/$m.ko" "$P/usr/lib/modules/$KVER/updates/$m.ko"
+	done
 	depmod -b "$P/usr" $KVER 2>> "$L/depmod.txt"
 	install -m 755 "$S10E_IMAGE" "$P/boot/s10e/Image"
-	log "/boot/s10e/Image <- $S10E_IMAGE ($(sha256sum < "$S10E_IMAGE" | cut -c1-16)); updates/hci_uart.ko <- $S10E_HCI_UART; bcm4775-shub <- $S10E_SHUB"
+	log "/boot/s10e/Image <- $S10E_IMAGE ($(sha256sum < "$S10E_IMAGE" | cut -c1-16)); updates/hci_uart.ko <- $S10E_HCI_UART; bcm4775-shub <- $S10E_SHUB; updates/ display v4 <- $S10E_DISPLAY"
 	cp "$P/boot/s10e/Image" "$P/boot/s10e/Image.prev"		# U-Boot's second menu entry
 	REGDB_KERNEL=$P/boot/s10e/Image
 	# the initramfs's /init <- s10e/init (11-23, owner: nothing stops the boot to the GUI): Mobian always boots,
