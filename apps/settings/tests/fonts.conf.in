@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<!-- test-fonts: the repository's two fonts and nothing of the system's -->
+<fontconfig>
+  <dir>@ROBOTO@</dir>
+  <dir>@MONO@</dir>
+  <cachedir>@CACHE@</cachedir>
+</fontconfig>

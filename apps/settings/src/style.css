@@ -155,7 +155,8 @@ window.ns-window levelbar block.empty {
 window.ns-window button.ns-filled,
 window.ns-window button.ns-tonal,
 window.ns-window button.vibeos-text-button,
-window.ns-window button.ns-swatch {
+window.ns-window button.ns-swatch,
+window.ns-window button.ns-font {
   background-image: none;
   border: none;
   box-shadow: none;
@@ -464,6 +465,31 @@ window.ns-window button.ns-swatch {
   min-height: 48dp;
   padding: 0;
   margin: 4dp;
+}
+
+/* the system's font: a card of each, in its own face (set in C), the one picked filled and ringed */
+window.ns-window button.ns-font {
+  background: @vibeos_surface_container_high;
+  border-radius: 16dp;
+  border: 2dp solid transparent;
+  min-width: 80dp;
+  padding: 10dp 6dp 8dp;
+  margin: 4dp;
+}
+
+window.ns-window button.ns-font:checked {
+  background: @vibeos_secondary_container;
+  border-color: @vibeos_primary;
+}
+
+.ns-font-sample {
+  font-size: 28sp;
+  color: @vibeos_on_surface;
+}
+
+.ns-font-name {
+  font-size: 12sp;
+  color: @vibeos_on_surface_variant;
 }
 
 /* ---- Set pattern, Set PIN ---- */
