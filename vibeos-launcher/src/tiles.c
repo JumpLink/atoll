@@ -233,6 +233,14 @@ tiles_language_changed (void)
   g_ptr_array_sort (N.sorted, tile_compare);
 }
 
+/* the labels' font asked for again, in the font picked (main.c font_apply), and every label laid out in it */
+void
+tiles_font_changed (void)
+{
+  N.label_font = text_font_axes ("VibeOS Roboto", 700, dp (N.tablet ? TAB_LABEL_SP : LABEL_SP), "opsz=72,ROND=100");
+  tiles_language_changed ();
+}
+
 static char *
 icon_string (GAppInfo *info)
 {

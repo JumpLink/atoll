@@ -75,6 +75,19 @@ test('pieces', executable('test-pieces', 'tests/test-pieces.c', 'src/pieces.c',
                           include_directories: include_directories('src'),
                           dependencies: [dependency('glib-2.0'), libm]))
 
+# the text in the font picked in Settings, and the glyph atlas emptied for a new font: on the repository's VibeOS Roboto
+# and Droid Sans Mono alone, with a renderer of the test's own
+text_fonts = configuration_data()
+text_fonts.set('ROBOTO', meson.current_source_dir() / '..' / 'libvibeos' / 'fonts')
+text_fonts.set('MONO', meson.current_source_dir() / '..' / 'apps' / 'camera' / 'data' / 'fonts')
+text_fonts.set('CACHE', meson.current_build_dir() / 'test-text-cache')
+test('text', executable('test-text', 'tests/test-text.c', 'src/text.c',
+                        include_directories: include_directories('src'),
+                        dependencies: [dependency('glib-2.0'), dependency('freetype2'), dependency('harfbuzz'),
+                                       dependency('fontconfig'), dependency('icu-uc'), libm]),
+     env: ['FONTCONFIG_FILE=' + configure_file(input: 'tests/fonts.conf.in', output: 'test-text-fonts.conf',
+                                               configuration: text_fonts).full_path()])
+
 gnome = import('gnome')
 gnome.post_install(glib_compile_schemas: true)
 

@@ -18,6 +18,13 @@ typedef enum {
 bool        text_init          (void);
 /* family as fontconfig takes it ("Roboto", "sans-serif"), weight 100..900, size in pixels; cached, never freed */
 TextFont   *text_font          (const char *family, int weight, float px);
+/* The font picked in Settings (vibeos.Interface font), NULL for the system's: a font asked for in VibeOS Roboto, the
+ * system's family, from now on is in it, with VibeOS Roboto for the letters it lacks. Fonts asked for before keep
+ * theirs: the launcher asks again (main.c font_apply). */
+void        text_set_picked    (const char *family);
+/* every glyph in the atlas forgotten and its room given back, for a new font (the atlas is never reclaimed otherwise,
+ * and a few fonts' glyphs fill it): a layout made before draws nothing until it is made again */
+void        text_clear_glyphs  (void);
 /* the same with a variable font's other axes set: "opsz=18,ROND=0" */
 TextFont   *text_font_axes     (const char *family, int weight, float px, const char *axes);
 float       text_ascent        (TextFont *f);     /* above the baseline, positive */

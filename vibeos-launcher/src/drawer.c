@@ -403,6 +403,19 @@ search_filter (void)
   list_sync ();
 }
 
+/* the search's font asked for again, in the font picked (main.c font_apply), and its texts laid out in it */
+void
+drawer_font_changed (void)
+{
+  if (!D.hint)
+    return;
+  D.search_font = text_font_axes ("VibeOS Roboto", 400, dp (SEARCH_TEXT_SP), "opsz=16");
+  g_clear_pointer (&D.query_text, text_layout_free);
+  if (D.query->len)
+    D.query_text = text_layout (D.search_font, D.query->str, 0, 1, TEXT_LEFT);
+  drawer_language_changed ();
+}
+
 void
 drawer_language_changed (void)
 {
