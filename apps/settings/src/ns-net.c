@@ -1,6 +1,10 @@
 /* Wi-Fi, SIMs, Network and VPN: NetworkManager through libnm. The client is made once, at start, in the
  * background (ns_net_init); a page opened before it is ready fills itself when it is. The lists are rebuilt a
- * moment after NetworkManager says something changed, so a burst of signals is one rebuild. */
+ * moment after NetworkManager says something changed, so a burst of signals is one rebuild.
+ *
+ * Without NetworkManager (not running, no system bus to reach it on, or not answering for 3 s) each page opens all
+ * the same and says so at its top, and fills itself once NetworkManager is there: the client is tried again every
+ * 5 s while there is none, and one that is follows NetworkManager starting. */
 #include "ns-caps.h"
 #include "ns-ip.h"
 #include "ns-mobile-modes.h"
@@ -12,29 +16,109 @@
 
 static NMClient *client;
 static GPtrArray *waiting;       /* pages to fill once the client is there, and how */
+static gboolean slow;            /* no client yet, 3 s after asking, or the last try failed */
+static guint slow_id;
+static GSList *notes;            /* the open pages' notices that NetworkManager is not there */
 
+static void client_ask (void);
+
+/* whether the pages say NetworkManager is not there */
+static gboolean
+net_down (void)
+{
+  return client ? !nm_client_get_nm_running (client) : slow;
+}
+
+static void
+notes_update (void)
+{
+  for (GSList *l = notes; l; l = l->next)
+    gtk_widget_set_visible (l->data, net_down ());
+}
+
+/* NetworkManager started or stopped: the notices, and the open pages filled again */
+static void
+on_nm_running (void)
+{
+  notes_update ();
+  for (GSList *l = notes; l; l = l->next)
+    ns_later (ns_page_of (l->data));
+}
+
+static void
+note_gone (gpointer data, GObject *where)
+{
+  notes = g_slist_remove (notes, where);
+}
+
+/* a page's notice that NetworkManager is not there, at the top of its `content` (before anything else is added) */
+static void
+net_note (GtkWidget *content)
+{
+  GtkWidget *note = ns_note (content, _("The network service is not running. Networks show here once it starts."));
+
+  gtk_widget_set_visible (note, net_down ());
+  notes = g_slist_prepend (notes, note);
+  g_object_weak_ref (G_OBJECT (note), note_gone, NULL);
+}
+
+static gboolean
+on_slow (gpointer data)
+{
+  slow_id = 0;
+  slow = TRUE;
+  notes_update ();
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+on_retry (gpointer data)
+{
+  client_ask ();
+  return G_SOURCE_REMOVE;
+}
 
 static void
 client_ready (GObject *src, GAsyncResult *res, gpointer data)
 {
+  static gboolean warned;
   g_autoptr (GError) err = NULL;
+
+  g_clear_handle_id (&slow_id, g_source_remove);
   client = nm_client_new_finish (res, &err);
-  if (!client)
-    g_warning ("NetworkManager: %s", err->message);
+  if (!client) {
+    /* the pages waiting stay so, and say why */
+    if (!warned)
+      g_warning ("NetworkManager: %s; trying again every 5 s", err->message);
+    warned = TRUE;
+    slow = TRUE;
+    notes_update ();
+    g_timeout_add_seconds (5, on_retry, NULL);
+    return;
+  }
+  g_signal_connect (client, "notify::nm-running", G_CALLBACK (on_nm_running), NULL);
+  notes_update ();
   for (guint i = 0; waiting && i + 1 < waiting->len; i += 2) {
     NsPage *page = waiting->pdata[i];
     NsFill fill = (NsFill) waiting->pdata[i + 1];
-    if (client)
-      fill (page);
+    fill (page);
     g_object_unref (page);
   }
   g_clear_pointer (&waiting, g_ptr_array_unref);
 }
 
+static void
+client_ask (void)
+{
+  if (!slow)
+    slow_id = g_timeout_add_seconds (3, on_slow, NULL);
+  nm_client_new_async (NULL, client_ready, NULL);
+}
+
 void
 ns_net_init (void)
 {
-  nm_client_new_async (NULL, client_ready, NULL);
+  client_ask ();
 }
 
 static void
@@ -259,11 +343,11 @@ wifi_fill (NsPage *page)
     for (guint i = 0; i < devs->len && !w->dev; i++)
       if (NM_IS_DEVICE_WIFI (devs->pdata[i]))
         w->dev = g_object_ref (devs->pdata[i]);
-    if (!w->dev) {
-      gtk_widget_set_visible (w->none, TRUE);
-      gtk_widget_set_sensitive (w->power, FALSE);
+    /* without NetworkManager there is no adapter to know of: the page's notice says why */
+    gtk_widget_set_visible (w->none, !w->dev && !net_down ());
+    gtk_widget_set_sensitive (w->power, w->dev != NULL);
+    if (!w->dev)
       return;
-    }
     g_signal_connect_object (client, "notify::wireless-enabled", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
     g_signal_connect_object (client, "connection-added", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
     g_signal_connect_object (client, "connection-removed", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
@@ -531,6 +615,7 @@ ns_page_wifi (GtkWidget *row, gpointer data)
 {
   GtkWidget *c;
   NsPage *page = ns_page_new (_("Wi-Fi"), &c);
+  net_note (c);
   Wifi *w = g_new0 (Wifi, 1);
   g_object_set_data_full (G_OBJECT (page), "wifi", w, (GDestroyNotify) wifi_free);
   ns_later_init (page, wifi_fill);
@@ -944,11 +1029,10 @@ hot_fill (NsPage *page)
       if (NM_IS_DEVICE_WIFI (devs->pdata[i]) &&
           nm_device_wifi_get_capabilities (devs->pdata[i]) & NM_WIFI_DEVICE_CAP_AP)
         h->dev = g_object_ref (devs->pdata[i]);
-    if (!h->dev) {
-      gtk_widget_set_visible (h->none, TRUE);
-      gtk_widget_set_sensitive (h->power, FALSE);
+    gtk_widget_set_visible (h->none, !h->dev && !net_down ());
+    gtk_widget_set_sensitive (h->power, h->dev != NULL);
+    if (!h->dev)
       return;
-    }
     g_signal_connect_object (h->dev, "state-changed", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
     g_signal_connect_object (client, "notify::active-connections", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
     g_signal_connect_object (client, "connection-added", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
@@ -1101,6 +1185,7 @@ ns_page_hotspot (GtkWidget *row, gpointer data)
 {
   GtkWidget *c;
   NsPage *page = ns_page_new (_("Wi-Fi hotspot"), &c);
+  net_note (c);
   Hot *h = g_new0 (Hot, 1);
   g_object_set_data_full (G_OBJECT (page), "hot", h, (GDestroyNotify) hot_free);
   ns_later_init (page, hot_fill);
@@ -1373,6 +1458,7 @@ ns_page_mobile (GtkWidget *row, gpointer data)
 {
   GtkWidget *c;
   NsPage *page = ns_page_new (_("SIMs"), &c);
+  net_note (c);
   Mobile *m = g_new0 (Mobile, 1);
   g_object_set_data_full (G_OBJECT (page), "mobile", m, (GDestroyNotify) mobile_free);
   ns_later_init (page, mobile_fill);
@@ -1582,6 +1668,7 @@ ns_page_network (GtkWidget *row, gpointer data)
 {
   GtkWidget *c;
   NsPage *page = ns_page_new (_("Network and VPN"), &c);
+  net_note (c);
   Network *n = g_new0 (Network, 1);
   g_object_set_data_full (G_OBJECT (page), "network", n, g_free);
   ns_later_init (page, network_fill);
