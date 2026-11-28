@@ -1,39 +1,99 @@
 #!/bin/sh
-# Starts each VibeOS app where nothing it may wait for answers, and checks that it starts all the same: its window
-# draws its first frame within $START_LIMIT seconds (2) of the exec, and the app still answers on D-Bus, from its main
-# loop, $START_ALIVE seconds (14) after it, once the waits it bounds with a timeout have run out.
+# Starts each VibeOS app where something it may wait for is missing or does not answer, and checks that it starts all
+# the same: its window draws its first frame within $START_LIMIT seconds (2) of the exec, and the app still answers
+# on D-Bus, from its main loop, $START_ALIVE seconds (14) after it, once the waits it bounds with a timeout have run
+# out. What the window says by then is reported too ("said": the texts the app laid out that it did not in the
+# "offline" case, where only what no test can give is missing; start-shim.c keeps every text given to Pango).
+#
+# The cases (-c CASE,CASE...; "all" by default):
+#   all              everything below missing at once: no network, no system bus, no PipeWire or PulseAudio, a
+#                    GStreamer whose plugin scanner never answers, and none of the desktop's data services
+#   offline          no network (loopback only); the rest as well as a test gives it: a system bus with nothing on it,
+#                    PipeWire and WirePlumber with a null output and a null microphone (and PipeWire's PulseAudio
+#                    server), a GStreamer registry made beforehand
+#   net-dead         a network that seems up (an address, a default route, a name server) where nothing answers: what
+#                    is sent there is dropped, so a connection or a name lookup waits for its timeout
+#   no-audio         no PipeWire or PulseAudio socket
+#   audio-stuck      PipeWire's and PulseAudio's sockets take the connection and never answer
+#   gst-hang         GStreamer with an empty registry and a plugin scanner that never answers (a driver that hangs
+#                    the scanner's open of a /dev/video node), so a gst_init never returns
+#   no-system-bus    no system bus at all
+#   no-session-services  the session bus starts none of the desktop's data services: evolution-data-server (the
+#                    calendars and address books), GNOME Online Accounts, GVfs (the volumes and trash); the apps'
+#                    own services start as usual
+#   services-stuck   ModemManager, BlueZ, GeoClue, NetworkManager, UPower, logind, AccountsService, iio-sensor-proxy,
+#                    ofono, wpa_supplicant, polkit and PackageKit own their names on the system bus and never answer
+#                    (a proxy that loads its properties, or any call, waits for its timeout)
+#   app-services-stuck  the services of VibeOS's own that apps lean on (the clock's alarms, the calls, the messages,
+#                    the calendar's reminders, the push distributor, and the shell's vibeos.Shell) own their names on
+#                    the session bus and never answer
+# Every case runs with no network but net-dead's, and with a /dev without camera, sound or GPU devices: no camera at
+# all, in every case.
 #
 # The Video Player also plays a short film (made with ffmpeg; $START_CLIP instead) under a PipeWire and WirePlumber of
-# its own, and must have played 3 s of it within $START_PLAY_LIMIT seconds (5) of its window showing:
+# its own, and must have played 3 s of it within $START_PLAY_LIMIT seconds (5; 60 emulated) of its window showing
+# (case "all"):
 #  - video-nosink: PipeWire has no output at all; the film plays without sound (mpv's ao "null");
 #  - video-sound: PipeWire has an output (a null sink that takes the sound at its pace) and one /dev/video node that
 #    refuses to open (EACCES), which once kept WirePlumber from linking anything; the film plays with sound.
 #
-# Run as root, where the apps are installed (a device after the packages, or anywhere they are in /usr/bin). Each app
-# runs as nobody, in network, mount and PID namespaces of its own, with
-#  - no network (loopback only) and no system bus,
-#  - a /dev without camera, sound or GPU devices,
-#  - a session bus and a Broadway display of its own, and no PipeWire or PulseAudio,
-#  - GStreamer with an empty registry and a plugin scanner that never answers, so a gst_init never returns.
-# Nothing of it shows on the device's screen or reaches its session, and whatever the app started ends with its PID
-# namespace.
+# On an emulated processor (VIBEOS_TEST_EMULATED=1: an arm64 system under qemu-user on a PC) a start takes many
+# times longer than on the phone, so there the limit is on the time the start spent waiting instead: the time up to
+# the first frame that the main thread was asleep (not running and not ready to run) once its libraries were loaded,
+# at most $START_LIMIT more than in the "offline" case, or than $START_EMULATED_FLOOR (1) if that is more or there is
+# no offline case; and the window must show within $START_EMULATED_LIMIT seconds (120). The wait for the libraries
+# ("loaded") is the disk's: on a machine busy with a build it is seconds, and it is shown apart.
 #
-# Usage: vibeos-start-test [NAME...]   (NAMEs from the list below; all of them by default)
+# Run as root, where the apps are installed (a device after the packages, or anywhere they are in /usr/bin). Each app
+# runs as nobody, in network, mount and PID namespaces of its own, with a session bus and a Broadway display of its
+# own, and GTK not using the desktop portal (GDK_DEBUG=no-portals: the portal on the test's bus cannot answer, its
+# back ends want the shell, and GTK would wait 25 s for it). Nothing of it shows on the device's screen or reaches
+# its session, and whatever the app started ends with its PID namespace.
+#
+# Usage: vibeos-start-test [-c CASE,...] [NAME...]   (NAMEs from the list below; all of them by default)
+# Emulated, the start alone may take a minute: START_ALIVE=90 START_ANSWER=10 there
 # START_SHIM: the preload that reports the times, start-shim.so (from start-shim.c) next to this script by default
 # START_KEEP=1: the apps' logs and reports are kept (the directory is named at the end); START_ENV: more of the apps'
-# environment, NAME=VALUE separated by spaces (VIBEOS_VIDEO_LOG=v)
+# environment, NAME=VALUE separated by spaces (VIBEOS_VIDEO_LOG=v; LANG=de_DE.UTF-8 for a language's texts)
+# START_SHOTS=1 (with START_KEEP=1): each window as drawn when its texts are read, NAME-CASE/shot.png; at a phone's
+# size with START_ENV="VIBEOS_START_SIZE=360x760 VIBEOS_LAYOUT=phone" (the test display is 1024x768)
 # START_PATH, START_LIBRARY_PATH: for a build not installed, a directory with its programs (before /usr/bin) and one
 # with its libraries
 set -u
 
+CASES=all
+if [ "${1:-}" = -c ]; then
+	CASES=$(echo "${2:-}" | tr , ' ')
+	shift 2
+fi
+for c in $CASES; do
+	case $c in all|offline|net-dead|no-audio|audio-stuck|gst-hang|no-system-bus|no-session-services|services-stuck|\
+		app-services-stuck) ;;
+	*) echo "vibeos-start-test: no case \"$c\"" >&2; exit 2 ;; esac
+done
+# "offline" first: what the others said is told against it
+case " $CASES " in *" offline "*) CASES="offline $(echo " $CASES " | sed 's/ offline / /g')" ;; esac
+
 LIMIT=${START_LIMIT:-2}
 ALIVE=${START_ALIVE:-14}
-PLAY_LIMIT=${START_PLAY_LIMIT:-5}
+# how long the app has to answer on D-Bus then
+ANSWER=${START_ANSWER:-3}
+EMULATED=${VIBEOS_TEST_EMULATED:-}
+# emulated, decoding is many times slower than on the phone: that it plays (and how) is checked, not its pace
+if [ -n "$EMULATED" ]; then PLAY_LIMIT=${START_PLAY_LIMIT:-60}; else PLAY_LIMIT=${START_PLAY_LIMIT:-5}; fi
+EMULATED_LIMIT=${START_EMULATED_LIMIT:-120}
+# emulated, with no "offline" case to hold the waits against: what a start waits for anyway (loading, the buses)
+FLOOR=${START_EMULATED_FLOOR:-1}
 SHIM=${START_SHIM:-$(dirname "$(readlink -f "$0")")/start-shim.so}
 
 # NAME|command line|application ID|what is checked: "window" (the first frame), "bus" (the application on the bus,
-# for a start that shows no window), "play-nosink" or "play-sound" (the film, see above; @CLIP@ is its path)
-APPS='browser|vibeos-browser|vibeos.Browser|window
+# for a start that shows no window), "play-nosink" or "play-sound" (the film, see above; @CLIP@ is its path); and
+# the settings it starts with, if any (PATH:KEY=VALUE separated by spaces, a GVariant value: GSettings' keyfile then,
+# instead of the defaults alone).
+# WebKit's sandbox is off for the Browser: bubblewrap cannot make the user namespace it wants inside the test's
+# namespaces, and WebKit aborts then. The background Agent runs only with Announce calls on, as the session starts it
+# (with it off, it ends at once: there is nothing for it to do)
+APPS='browser|env WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 vibeos-browser|vibeos.Browser|window
 calculator|vibeos-calculator|vibeos.Calculator|window
 calendar|vibeos-calendar|vibeos.Calendar|window
 camera|vibeos-camera|vibeos.Camera|window
@@ -43,7 +103,7 @@ contacts|vibeos-contacts|vibeos.Contacts|window
 dialer|vibeos-dialer|vibeos.Dialer|window
 dictate|vibeos-dictate|vibeos.Dictate|window
 vibe|vibeos-dictate --agent|vibeos.Agent|window
-vibe-background|vibeos-dictate --agent --background|vibeos.Agent|bus
+vibe-background|vibeos-dictate --agent --background|vibeos.Agent|bus|vibeos/Dictate:announce-calls=true
 files|vibeos-files|vibeos.Files|window
 installer|vibeos-installer|vibeos.Installer|window
 messaging|vibeos-messaging|vibeos.Messaging|window
@@ -56,10 +116,27 @@ video-nosink|vibeos-video @CLIP@|vibeos.Video|play-nosink
 video-sound|vibeos-video @CLIP@|vibeos.Video|play-sound
 weather|vibeos-weather|vibeos.Weather|window'
 
+# the names services-stuck holds on the system bus
+STUCK_NAMES='org.freedesktop.ModemManager1 org.bluez org.freedesktop.GeoClue2 org.freedesktop.NetworkManager
+org.freedesktop.UPower org.freedesktop.login1 org.freedesktop.Accounts net.hadess.SensorProxy org.ofono
+fi.w1.wpa_supplicant1 org.freedesktop.PolicyKit1 org.freedesktop.PackageKit org.freedesktop.hostname1
+org.freedesktop.timedate1 org.freedesktop.locale1'
+# and the names app-services-stuck holds on the session bus
+STUCK_APP_NAMES='vibeos.Clock.Alarms vibeos.Dialer.Calls vibeos.Messaging.Sms vibeos.Calendar.Reminders
+org.unifiedpush.Distributor.vibeos vibeos.Shell'
+
 [ "$(id -u)" = 0 ] || { echo "vibeos-start-test: run it as root (it makes namespaces and a /dev)" >&2; exit 2; }
 [ -r "$SHIM" ] || { echo "vibeos-start-test: no $SHIM (build it from start-shim.c)" >&2; exit 2; }
-for tool in unshare setpriv dbus-daemon gtk4-broadwayd busctl pipewire wireplumber; do
+for tool in unshare setpriv dbus-daemon gtk4-broadwayd busctl pipewire wireplumber ip; do
 	command -v $tool > /dev/null || { echo "vibeos-start-test: $tool is missing" >&2; exit 2; }
+done
+for c in $CASES; do
+	case $c in audio-stuck|services-stuck|app-services-stuck|offline)
+		command -v python3 > /dev/null || { echo "vibeos-start-test: python3 is missing (case $c)" >&2; exit 2; } ;;
+	esac
+	case $c in services-stuck|app-services-stuck)
+		python3 -c 'import dbus' 2> /dev/null || { echo "vibeos-start-test: python3-dbus is missing (case $c)" >&2; exit 2; } ;;
+	esac
 done
 
 W=$(mktemp -d /tmp/vibeos-start-test.XXXXXX) || exit 2
@@ -73,26 +150,78 @@ chmod 755 "$W" "$W/start-shim.so"
 # the plugin scanner GStreamer runs to fill its registry, which never answers
 printf '#!/bin/sh\nexec sleep 100000\n' > "$W/gst-plugin-scanner"
 chmod 755 "$W/gst-plugin-scanner"
-# the film: 12 s of a test picture and a tone
+# a name server that is never there, for net-dead
+echo "nameserver 10.255.0.1" > "$W/resolv.conf"
+chmod 644 "$W/resolv.conf"
+# the film: 12 s of a test picture and a tone, when a film is played (case "all", the video-* names)
 CLIP=${START_CLIP:-}
-if [ -z "$CLIP" ] && command -v ffmpeg > /dev/null; then
+films=no
+case " $CASES " in *" all "*)
+	if [ $# -eq 0 ]; then films=yes; else case " $* " in *" video-nosink "*|*" video-sound "*) films=yes ;; esac; fi ;;
+esac
+if [ -z "$CLIP" ] && [ $films = yes ] && command -v ffmpeg > /dev/null; then
 	CLIP=$W/clip.mkv
 	ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30:duration=12 -f lavfi -i sine=frequency=440:duration=12 \
 		-c:v mpeg4 -q:v 5 -c:a mp2 "$CLIP" < /dev/null || CLIP=
 	[ -n "$CLIP" ] && chmod 644 "$CLIP"
 fi
 
-# inside the namespaces, as root: loopback up, a /dev with only what any program needs, the system bus and the users'
-# runtime directories (PipeWire's, PulseAudio's and Wayland's sockets) hidden; then the rest as nobody
+# audio-stuck: sockets that take every connection and never answer
+cat > "$W/stuck-sockets" <<'EOF'
+import os, select, socket, sys
+held = []
+listeners = []
+for path in sys.argv[1:]:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.bind(path)
+    s.listen(64)
+    listeners.append(s)
+print('ready', flush=True)
+while True:
+    for s in select.select(listeners, [], [])[0]:
+        held.append(s.accept()[0])
+EOF
+# services-stuck: the names held on a bus, and nothing read from it, so no call is ever answered
+cat > "$W/stuck-names" <<'EOF'
+import signal, sys, dbus
+bus = dbus.bus.BusConnection(sys.argv[1])
+for name in sys.argv[2:]:
+    bus.request_name(name, dbus.bus.NAME_FLAG_DO_NOT_QUEUE)
+print('ready', flush=True)
+signal.pause()
+EOF
+# offline: the GStreamer registry the apps start with, made once, the way they would (no devices, no network)
+cat > "$W/make-registry" <<'EOF'
+import gi
+gi.require_version('Gst', '1.0')
+from gi.repository import Gst
+Gst.init(None)
+print('plugins', len(Gst.Registry.get().get_plugin_list()))
+EOF
+chmod 644 "$W/stuck-sockets" "$W/stuck-names" "$W/make-registry"
+
+# inside the namespaces, as root: loopback up (and net-dead's network), a /dev with only what any program needs, the
+# system bus and the users' runtime directories (PipeWire's, PulseAudio's and Wayland's sockets) hidden; then the
+# rest as nobody
 cat > "$W/inside" <<'EOF'
 T=$1
 ip link set lo up 2> /dev/null
+if [ "$3" = net-dead ]; then
+	ip link add dead0 type dummy && ip addr add 10.255.0.2/24 dev dead0 && ip link set dead0 up &&
+		ip route add default via 10.255.0.1 dev dead0 || echo "net-dead: no dummy link" >> "$T/report"
+	mount --bind "$T/../resolv.conf" /etc/resolv.conf 2> /dev/null || echo "net-dead: resolv.conf kept" >> "$T/report"
+	# a lookup goes to the name server, not to a cache that answers
+	for d in /run/systemd/resolve /var/run/nscd; do
+		[ -d $d ] && mount -t tmpfs -o mode=755 tmpfs $d
+	done
+fi
 mount -t tmpfs -o mode=755,nosuid tmpfs /dev
 for n in null:1:3 zero:1:5 full:1:7 random:1:8 urandom:1:9 tty:5:0; do
 	mknod -m 666 /dev/${n%%:*} c $(echo $n | cut -d: -f2) $(echo $n | cut -d: -f3)
 done
 # one video node that refuses to open, as a codec's whose firmware may not load
-[ "$3" = play-sound ] && mknod -m 000 /dev/video0 c 81 0
+[ "$4" = play-sound ] && mknod -m 000 /dev/video0 c 81 0
 mkdir /dev/pts /dev/shm
 mount -t devpts -o newinstance,ptmxmode=0666,mode=620 devpts /dev/pts
 ln -s pts/ptmx /dev/ptmx
@@ -101,46 +230,126 @@ ln -s /proc/self/fd /dev/fd
 for d in /run/dbus /run/user /var/run/pulse; do
 	[ -d $d ] && mount -t tmpfs -o mode=755 tmpfs $d
 done
+# nobody's shell is nologin, which ends at once, and a terminal with it: sh here, as a user's would be
+sed 's|^\(nobody:\([^:]*:\)\{5\}\).*|\1/bin/sh|' /etc/passwd > "$T/passwd" && mount --bind "$T/passwd" /etc/passwd
 exec setpriv --reuid=65534 --regid=65534 --clear-groups sh "$T/../as-nobody" "$@"
 EOF
 
-# as nobody: the session bus and the Broadway display, then the app, the D-Bus check after $ALIVE s, the app's end
+# as nobody: the buses, the sound and the Broadway display the case has, then the app, the D-Bus check after
+# $ALIVE s, the app's end
 cat > "$W/as-nobody" <<'EOF'
-T=$1 id=$2 mode=$3 alive=$4
-shift 4
+T=$1 id=$2 case=$3 mode=$4 alive=$5
+shift 5
 cd "$T"
 mkdir -p home run config data cache
 chmod 700 run
+# the app's own settings, if it has any here: GSettings' keyfile, [PATH] KEY=VALUE
+if [ -n "${SETTINGS:-}" ]; then
+	mkdir -p config/glib-2.0/settings
+	for s in $SETTINGS; do
+		printf '[%s]\n%s\n' "${s%%:*}" "${s#*:}"
+	done > config/glib-2.0/settings/keyfile
+fi
+system="unix:path=$T/run/no-system-bus"
+case $case in all|no-system-bus) ;; *) system="unix:path=$T/run/system-bus" ;; esac
+registry="$T/gst-registry.bin" scanner="$T/../gst-plugin-scanner"
+case $case in all|gst-hang) ;; *)
+	scanner=
+	[ -f "$T/../gst-registry.bin" ] && cp "$T/../gst-registry.bin" "$registry" ;;
+esac
 set -- env -i PATH="${START_PATH:+$START_PATH:}/usr/bin:/bin:/usr/sbin:/sbin" LD_LIBRARY_PATH="${START_LIBRARY_PATH:-}" \
 	HOME="$T/home" LANG=C.UTF-8 XDG_RUNTIME_DIR="$T/run" \
 	XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" \
-	DBUS_SESSION_BUS_ADDRESS="unix:path=$T/run/bus" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$T/run/no-system-bus" \
+	DBUS_SESSION_BUS_ADDRESS="unix:path=$T/run/bus" DBUS_SYSTEM_BUS_ADDRESS="$system" \
 	GDK_BACKEND=broadway BROADWAY_DISPLAY=:5 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 GTK_A11Y=none \
-	GST_REGISTRY_1_0="$T/gst-registry.bin" GST_REGISTRY="$T/gst-registry.bin" \
-	GST_PLUGIN_SCANNER_1_0="$T/../gst-plugin-scanner" GST_PLUGIN_SCANNER="$T/../gst-plugin-scanner" ${START_ENV:-} "$@"
+	GDK_DEBUG=no-portals GST_REGISTRY_1_0="$registry" GST_REGISTRY="$registry" \
+	${scanner:+GST_PLUGIN_SCANNER_1_0="$scanner" GST_PLUGIN_SCANNER="$scanner"} ${START_ENV:-} "$@"
+wait_for() { i=0; while [ $i -lt 300 ] && [ ! -e "$1" ]; do sleep 0.1; i=$((i + 1)); done; }
+# without the data services: a session bus that starts every service installed but those
+config=--session
+case $case in all|no-session-services)
+	mkdir -p "$T/services"
+	for f in /usr/share/dbus-1/services/*.service; do
+		case ${f##*/} in
+		org.gnome.evolution.dataserver.*|org.gnome.OnlineAccounts*|org.gnome.Identity*|org.gtk.vfs.*) ;;
+		*) ln -s "$f" "$T/services/" ;;
+		esac
+	done
+	cat > "$T/session.conf" <<CONF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <keep_umask/>
+  <listen>unix:tmpdir=/tmp</listen>
+  <servicedir>$T/services</servicedir>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+CONF
+	config=--config-file="$T/session.conf" ;;
+esac
 # the services the app starts on its bus get the same surroundings, without the report
-"$@" dbus-daemon --session --address="unix:path=$T/run/bus" --nofork --nopidfile > "$T/bus.log" 2>&1 &
+"$@" dbus-daemon "$config" --address="unix:path=$T/run/bus" --nofork --nopidfile > "$T/bus.log" 2>&1 &
+if [ "$system" = "unix:path=$T/run/system-bus" ]; then
+	"$@" dbus-daemon --session --address="$system" --nofork --nopidfile > "$T/system-bus.log" 2>&1 &
+fi
 "$@" gtk4-broadwayd --unixsocket="$T/run/broadway-http" :5 > "$T/broadway.log" 2>&1 &
-i=0
-while [ $i -lt 50 ] && { [ ! -S "$T/run/bus" ] || [ ! -S "$T/run/broadway6.socket" ]; }; do sleep 0.1; i=$((i + 1)); done
-# a film's cases: PipeWire and WirePlumber as installed, with no sound card (the sound devices are not in /dev); for
-# video-sound an output that takes the sound at its pace, a null sink as a real one
-case $mode in play-*)
+wait_for "$T/run/bus"; wait_for "$T/run/broadway6.socket"
+[ "$system" = "unix:path=$T/run/system-bus" ] && wait_for "$T/run/system-bus"
+if [ $case = services-stuck ]; then
+	"$@" python3 "$T/../stuck-names" "$system" $STUCK_NAMES > "$T/stuck.log" 2>&1 &
+	i=0; while [ $i -lt 300 ] && ! grep -q ready "$T/stuck.log"; do sleep 0.1; i=$((i + 1)); done
+fi
+if [ $case = app-services-stuck ]; then
+	"$@" python3 "$T/../stuck-names" "unix:path=$T/run/bus" $STUCK_APP_NAMES > "$T/stuck.log" 2>&1 &
+	i=0; while [ $i -lt 300 ] && ! grep -q ready "$T/stuck.log"; do sleep 0.1; i=$((i + 1)); done
+fi
+if [ $case = audio-stuck ]; then
+	"$@" python3 "$T/../stuck-sockets" "$T/run/pipewire-0" "$T/run/pulse/native" > "$T/stuck.log" 2>&1 &
+	i=0; while [ $i -lt 300 ] && ! grep -q ready "$T/stuck.log"; do sleep 0.1; i=$((i + 1)); done
+fi
+# PipeWire and WirePlumber as installed, with no sound card (the sound devices are not in /dev): for a film's cases
+# (video-sound: an output that takes the sound at its pace, a null sink as a real one), and in the cases with sound,
+# an output and a microphone that take and give silence, and PipeWire's PulseAudio server
+sound=
+case $mode in play-*) sound=$mode ;; esac
+case $case in offline|net-dead|gst-hang|no-system-bus|no-session-services|services-stuck|app-services-stuck) sound=full ;;
+esac
+if [ -n "$sound" ]; then
 	mkdir -p config/pipewire/pipewire.conf.d
-	[ $mode = play-sound ] && cat > config/pipewire/pipewire.conf.d/50-output.conf <<'CONF'
+	[ $sound = play-sound ] && cat > config/pipewire/pipewire.conf.d/50-output.conf <<'CONF'
 context.objects = [
   { factory = adapter
     args = { factory.name = support.null-audio-sink node.name = "test-output" node.description = "Test output"
              media.class = "Audio/Sink" audio.position = [ FL FR ] } }
 ]
 CONF
+	[ $sound = full ] && cat > config/pipewire/pipewire.conf.d/50-output.conf <<'CONF'
+context.objects = [
+  { factory = adapter
+    args = { factory.name = support.null-audio-sink node.name = "test-output" node.description = "Test output"
+             media.class = "Audio/Sink" audio.position = [ FL FR ] } }
+  { factory = adapter
+    args = { factory.name = support.null-audio-sink node.name = "test-microphone" node.description = "Test microphone"
+             media.class = "Audio/Source/Virtual" audio.position = [ MONO ] } }
+]
+CONF
 	"$@" pipewire > "$T/pipewire.log" 2>&1 &
-	i=0
-	while [ $i -lt 50 ] && [ ! -S "$T/run/pipewire-0" ]; do sleep 0.1; i=$((i + 1)); done
+	wait_for "$T/run/pipewire-0"
 	"$@" wireplumber > "$T/wireplumber.log" 2>&1 &
-	sleep 1 ;;
-esac
-"$@" LD_PRELOAD="$T/../start-shim.so" VIBEOS_START_REPORT="$T/report" $APP_COMMAND > "$T/app.log" 2>&1 &
+	if [ $sound = full ] && command -v pipewire-pulse > /dev/null; then
+		"$@" pipewire-pulse > "$T/pipewire-pulse.log" 2>&1 &
+		wait_for "$T/run/pulse/native"
+	fi
+	sleep 1
+fi
+"$@" LD_PRELOAD="$T/../start-shim.so" VIBEOS_START_REPORT="$T/report" VIBEOS_START_TEXTS=$((alive - 3)) \
+	${SHOTS:+VIBEOS_START_SHOT="$T/shot.png"} ${SETTINGS:+GSETTINGS_BACKEND=keyfile} $APP_COMMAND \
+	> "$T/app.log" 2>&1 &
 app=$!
 i=0
 while [ $i -lt $((alive * 10)) ] && kill -0 $app 2> /dev/null; do sleep 0.1; i=$((i + 1)); done
@@ -148,55 +357,111 @@ if ! kill -0 $app 2> /dev/null; then
 	wait $app
 	echo "exit $?" >> "$T/report"
 fi
-# org.gtk.Actions is answered from the application's main loop, unlike org.freedesktop.DBus.Peer
+# org.gtk.Actions is answered from the application's main loop, unlike org.freedesktop.DBus.Peer; not started
+# again by the asking (the bus would start an app that is gone)
 path=/$(echo "$id" | tr . /)
-if busctl --address="unix:path=$T/run/bus" --timeout=3 call "$id" "$path" org.gtk.Actions List > /dev/null 2>&1; then
+if busctl --address="unix:path=$T/run/bus" --auto-start=no --timeout=$ANSWER call "$id" "$path" org.gtk.Actions List > /dev/null 2>&1; then
 	echo "alive yes" >> "$T/report"
 else
 	echo "alive no" >> "$T/report"
 fi
 EOF
 
+# the registry the cases with a working GStreamer start with, made in the same surroundings as the apps
+case " $CASES " in *" offline "*|*" net-dead "*|*" no-audio "*|*" audio-stuck "*|*" no-system-bus "*|*" no-session-services "*|\
+	*" services-stuck "*|*" app-services-stuck "*)
+	if command -v python3 > /dev/null; then
+		mkdir -p "$W/registry"
+		chown 65534:65534 "$W/registry"
+		cat > "$W/registry/run" <<'EOF'
+cd "$1" && mkdir -p home && env -i PATH=/usr/bin:/bin HOME="$1/home" GST_REGISTRY_1_0="$1/../gst-registry.bin" \
+	timeout 900 python3 "$1/../make-registry" > "$1/out" 2>&1
+EOF
+		chmod 777 "$W"
+		unshare --net --mount --pid --fork --mount-proc --propagation private sh -c \
+			"mount -t tmpfs -o mode=755 tmpfs /dev && for n in null:1:3 zero:1:5 urandom:1:9; do
+				mknod -m 666 /dev/\${n%%:*} c \$(echo \$n | cut -d: -f2) \$(echo \$n | cut -d: -f3); done &&
+			setpriv --reuid=65534 --regid=65534 --clear-groups sh '$W/registry/run' '$W/registry'"
+		chmod 755 "$W"
+		[ -f "$W/gst-registry.bin" ] || echo "vibeos-start-test: no GStreamer registry made ($(tail -1 "$W/registry/out"))" >&2
+	fi ;;
+esac
+
 value() { sed -n "s/^$2 //p" "$1" | head -1; }
-fail=0
-printf '%-16s %6s %6s %6s  %-5s  %s\n' NAME run map frame alive result
-echo "$APPS" | while IFS='|' read -r name command id mode; do
+# what the app says on screen in one case and not in the offline case
+said() {
+	sed -n 's/^text //p' "$1" | sort -u > "$1.texts"
+	if [ -f "$2" ] && [ "$1" != "$2" ]; then
+		sed -n 's/^text //p' "$2" | sort -u | comm -13 - "$1.texts"
+	else
+		cat "$1.texts"
+	fi | head -4 | cut -c1-48 | tr '\n' '|' | sed 's/|$//; s/|/ | /g'
+}
+printf '%-16s %-14s %7s %7s %7s %7s  %-5s  %s\n' NAME CASE run frame loaded waited alive result
+for name in $(echo "$APPS" | cut -d'|' -f1); do
 	if [ $# -gt 0 ]; then
 		case " $* " in *" $name "*) ;; *) continue ;; esac
 	fi
+	line=$(echo "$APPS" | grep "^$name|")
+	command=$(echo "$line" | cut -d'|' -f2) id=$(echo "$line" | cut -d'|' -f3) mode=$(echo "$line" | cut -d'|' -f4)
+	settings=$(echo "$line" | cut -d'|' -f5 -s)
 	case $mode in play-*) [ -n "$CLIP" ] || { printf '%-16s no film (no ffmpeg; START_CLIP)\n' "$name"; continue; } ;; esac
 	command=$(echo "$command" | sed "s|@CLIP@|$CLIP|")
-	T=$W/$name
-	mkdir -p "$T"
-	chown 65534:65534 "$T"
-	APP_COMMAND=$command unshare --net --mount --pid --fork --mount-proc --propagation private \
-		sh "$W/inside" "$T" "$id" "$mode" "$ALIVE" > "$T/inside.log" 2>&1
-	run=$(value "$T/report" run) map=$(value "$T/report" map) frame=$(value "$T/report" frame)
-	alive=$(value "$T/report" alive) ended=$(value "$T/report" exit)
-	play=$(value "$T/report" play3) ao=$(value "$T/report" ao)
-	if [ "$mode" = bus ]; then shown=$run; else shown=$frame; fi
-	# a film: played 3 s within PLAY_LIMIT of the window showing, silent with no output, with sound with one
-	played=yes
-	case $mode in play-*)
-		if [ -z "$play" ] || [ -z "$frame" ] || ! awk "BEGIN { exit !($play - $frame <= $PLAY_LIMIT) }"; then played=no
-		elif [ $mode = play-nosink ] && [ "$ao" != null ]; then played=no
-		elif [ $mode = play-sound ] && [ "$ao" = null ]; then played=no
-		fi ;;
-	esac
-	if [ -n "$shown" ] && [ "$alive" = yes ] && [ $played = yes ] && awk "BEGIN { exit !($shown <= $LIMIT) }"; then
-		result=ok
-		[ -n "$play" ] && result="ok (3 s played at ${play} s, sound: $ao)"
-	else
-		result="FAIL"
-		[ -z "$shown" ] && result="$result (no ${mode%%-*})"
-		[ -n "$shown" ] && awk "BEGIN { exit !($shown > $LIMIT) }" && result="$result (over ${LIMIT} s)"
-		[ "$alive" = yes ] || result="$result (not answering after ${ALIVE} s)"
-		[ $played = yes ] || result="$result (3 s played at ${play:-never}, sound: ${ao:-?})"
-		[ -n "$ended" ] && result="$result (ended: $ended)"
-		echo "--- $name: the end of its output" >> "$W/failed"
-		tail -5 "$T/app.log" >> "$W/failed"
-	fi
-	printf '%-16s %6s %6s %6s  %-5s  %s\n' "$name" "${run:--}" "${map:--}" "${frame:--}" "${alive:--}" "$result"
+	ref_waited=
+	for case in $CASES; do
+		# a film is played with everything missing ("all") only
+		case $mode in play-*) [ $case = all ] || continue ;; esac
+		T=$W/$name-$case
+		mkdir -p "$T"
+		chown 65534:65534 "$T"
+		APP_COMMAND=$command SETTINGS=$settings STUCK_NAMES=$(echo $STUCK_NAMES) STUCK_APP_NAMES=$(echo $STUCK_APP_NAMES) ANSWER=$ANSWER SHOTS=${START_SHOTS:-} unshare --net --mount --pid --fork --mount-proc \
+			--propagation private sh "$W/inside" "$T" "$id" "$case" "$mode" "$ALIVE" > "$T/inside.log" 2>&1
+		touch "$T/report"
+		run=$(value "$T/report" run) map=$(value "$T/report" map) frame=$(value "$T/report" frame)
+		loaded=$(value "$T/report" loaded) wait=$(value "$T/report" waited) alive=$(value "$T/report" alive)
+		ended=$(value "$T/report" exit)
+		play=$(value "$T/report" play3) ao=$(value "$T/report" ao)
+		[ $case = offline ] && ref_waited=$wait
+		if [ "$mode" = bus ]; then shown=$run; else shown=$frame; fi
+		# in time: within LIMIT of the exec; emulated, within EMULATED_LIMIT and having waited at most LIMIT more
+		# than offline did, or than FLOOR if that is more (a wait of a few tenths, or one measured just below 0, is
+		# what any start may wait)
+		intime=no
+		if [ -n "$shown" ]; then
+			if [ -z "$EMULATED" ]; then
+				awk "BEGIN { exit !($shown <= $LIMIT) }" && intime=yes
+			elif [ "$mode" = bus ] || [ -z "$wait" ]; then
+				awk "BEGIN { exit !($shown <= $EMULATED_LIMIT) }" && intime=yes
+			else
+				awk "BEGIN { base = \"${ref_waited}\" == \"\" || ${ref_waited:-0} < $FLOOR ? $FLOOR : ${ref_waited:-0}
+					exit !($shown <= $EMULATED_LIMIT && $wait <= base + $LIMIT) }" && intime=yes
+			fi
+		fi
+		# a film: played 3 s within PLAY_LIMIT of the window showing, silent with no output, with sound with one
+		played=yes
+		case $mode in play-*)
+			if [ -z "$play" ] || [ -z "$frame" ] || ! awk "BEGIN { exit !($play - $frame <= $PLAY_LIMIT) }"; then played=no
+			elif [ $mode = play-nosink ] && [ "$ao" != null ]; then played=no
+			elif [ $mode = play-sound ] && [ "$ao" = null ]; then played=no
+			fi ;;
+		esac
+		if [ $intime = yes ] && [ "$alive" = yes ] && [ $played = yes ]; then
+			result=ok
+			[ -n "$play" ] && result="ok (3 s played at ${play} s, sound: $ao)"
+		else
+			result="FAIL"
+			[ -z "$shown" ] && result="$result (no ${mode%%-*})"
+			[ -n "$shown" ] && [ $intime = no ] && result="$result (late)"
+			[ "$alive" = yes ] || result="$result (not answering after ${ALIVE} s)"
+			[ $played = yes ] || result="$result (3 s played at ${play:-never}, sound: ${ao:-?})"
+			[ -n "$ended" ] && result="$result (ended: $ended)"
+			echo "--- $name $case: the end of its output" >> "$W/failed"
+			tail -5 "$T/app.log" >> "$W/failed"
+		fi
+		[ "$mode" = window ] && result="$result  said: $(said "$T/report" "$W/$name-offline/report")"
+		printf '%-16s %-14s %7s %7s %7s %7s  %-5s  %s\n' "$name" "$case" "${run:--}" "${frame:--}" "${loaded:--}" \
+			"${wait:--}" "${alive:--}" "$result"
+	done
 done
 if [ -s "$W/failed" ]; then
 	cat "$W/failed"
