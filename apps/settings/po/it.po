@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-28 09:47+0100\n"
+"POT-Creation-Date: 2026-11-28 09:48+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Italian\n"
@@ -1867,6 +1867,12 @@ msgstr "Dimensioni di visualizzazione"
 #: src/ns-displays.c
 msgid "Displays"
 msgstr "Display"
+
+#: src/ns-net.c
+msgid "The network service is not running. Networks show here once it starts."
+msgstr ""
+"Il servizio di rete non è in esecuzione. Le reti compariranno qui non appena "
+"si avvia."
 
 #: src/ns-net.c
 msgid "WPA Enterprise"

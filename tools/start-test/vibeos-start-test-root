@@ -1,0 +1,64 @@
+#!/bin/sh
+# Runs vibeos-start-test in a root filesystem instead of on a device: an arm64 build root on a PC (under qemu-user),
+# with the packages to test unpacked into layers over it (dpkg -x, then their schemas, caches and ldconfig). Nothing
+# is written to the root or the layers: the test runs in an overlay of them, in a mount namespace of its own, with
+# its own /proc, a /dev with no camera, sound, input or GPU nodes, and /sys with those classes hidden, so no device of
+# the PC is seen.
+#
+# Usage, as root:
+#   vibeos-start-test-root ROOT WORK [-l LAYER]... [-- vibeos-start-test ARGS...]
+# ROOT   the root filesystem (the build chroot)
+# WORK   a directory of this run's own: the overlay's writes (WORK/upper), its work directory, and the test's kept
+#        directories (WORK/tmp, the root's /tmp)
+# LAYER  directories over ROOT, the first one on top (the packages to test, unpacked)
+# The test and its shim are copied from next to this script (the shim built in the root, for its processor); the
+# table is printed. In a root under qemu-user, VIBEOS_TEST_EMULATED=1 START_ALIVE=60 START_ANSWER=10 are set unless
+# given. ionice and nice keep it from taking the PC from a build.
+set -eu
+[ $# -ge 2 ] || { sed -n '2,18p' "$0"; exit 2; }
+root=$(realpath "$1") work=$(realpath -m "$2")
+shift 2
+lowers=
+while [ $# -gt 0 ] && [ "$1" = -l ]; do
+	lowers="$lowers${lowers:+:}$(realpath "$2")"
+	shift 2
+done
+[ "${1:-}" = -- ] && shift
+here=$(cd "$(dirname "$0")" && pwd)
+[ -e "$work/upper" ] && { echo "$work/upper is left from an earlier run: move it away first" >&2; exit 1; }
+mkdir -p "$work/upper/start-test" "$work/work" "$work/merged" "$work/tmp"
+chmod 1777 "$work/tmp"
+cp "$here/vibeos-start-test" "$here/start-shim.c" "$work/upper/start-test/"
+emulated=
+[ "$(uname -m)" != "$(chroot "$root" uname -m 2>/dev/null || echo ?)" ] && emulated=1
+exec unshare -m sh -s "$root" "$work" "$lowers" "$emulated" "$@" <<'INSIDE'
+set -eu
+root=$1 work=$2 lowers=$3 emulated=$4
+shift 4
+m=$work/merged
+mount --make-rprivate /
+mount -t overlay overlay -o "lowerdir=${lowers:+$lowers:}$root,upperdir=$work/upper,workdir=$work/work" "$m"
+mount -t proc proc "$m/proc"
+mount -t tmpfs -o mode=755,size=8m dev "$m/dev"
+for n in null:1:3 zero:1:5 full:1:7 random:1:8 urandom:1:9 tty:5:0; do
+	mknod -m 666 "$m/dev/${n%%:*}" c $(echo "$n" | cut -d: -f2) $(echo "$n" | cut -d: -f3)
+done
+mkdir "$m/dev/pts" "$m/dev/shm"
+mount -t devpts -o newinstance,ptmxmode=666 devpts "$m/dev/pts"
+ln -s pts/ptmx "$m/dev/ptmx"
+mount -t tmpfs -o mode=1777 shm "$m/dev/shm"
+ln -s /proc/self/fd "$m/dev/fd"
+mount --rbind /sys "$m/sys"
+for d in class/video4linux class/sound class/input class/drm bus/media; do
+	[ -d "$m/sys/$d" ] && mount -t tmpfs -o ro,size=4k hide "$m/sys/$d"
+done
+mount --bind "$work/tmp" "$m/tmp"
+set -- sh /start-test/vibeos-start-test "$@"
+if [ -n "$emulated" ]; then
+	set -- env VIBEOS_TEST_EMULATED=${VIBEOS_TEST_EMULATED:-1} START_ALIVE=${START_ALIVE:-60} \
+		START_ANSWER=${START_ANSWER:-10} "$@"
+fi
+exec ionice -c3 nice -n 19 chroot "$m" sh -c 'cd /start-test &&
+	cc -O2 -shared -fPIC -o start-shim.so start-shim.c $(pkg-config --cflags --libs gtk4) -ldl &&
+	exec "$@"' sh "$@"
+INSIDE

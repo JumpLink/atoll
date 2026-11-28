@@ -1966,8 +1966,8 @@ dictate_talk_init (DictateTalk *self)
   /* NULL-terminated */
   self->facts = g_ptr_array_new_with_free_func (g_free);
   g_ptr_array_add (self->facts, NULL);
-  /* made here, on the main thread, where it hears the network change: the brain's thread only reads it */
-  g_network_monitor_get_default ();
+  /* the network monitor is made by the env's worker (dictate-env.c), off the main thread; the brain's thread only
+   * reads it (GIO makes it once, and a second caller waits for the first) */
   self->jobs = g_async_queue_new ();
   self->says = g_async_queue_new ();
   self->brain_thread = g_thread_new ("dictate-brain", brain_thread, self);

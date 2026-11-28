@@ -94,6 +94,7 @@ struct _CtStore {
   GHashTable *entries;          /* uid → CtEntry */
   guint changed_idle;
   gboolean ready;
+  gboolean unavailable;         /* the registry could not be reached (EDS is not running) */
   /* "My info": EDS's self contact (e_book_client_set_self), kept out of the entries and so
    * out of the list. @eds_settings is the schema whose "self-contact-uid" e_book_client_is_self reads; NULL when
    * EDS's schemas are not installed, and then there is no profile */
@@ -434,6 +435,7 @@ on_registry (GObject *source, GAsyncResult *result, gpointer data)
       if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
         {
           g_warning ("contacts: no evolution-data-server: %s", error->message);
+          self->unavailable = TRUE;
           self->ready = TRUE;
           g_signal_emit (self, signals[READY], 0);
         }
@@ -512,6 +514,23 @@ gboolean
 ct_store_is_ready (CtStore *self)
 {
   return self->ready;
+}
+
+gboolean
+ct_store_is_unavailable (CtStore *self)
+{
+  return self->unavailable;
+}
+
+void
+ct_store_retry (CtStore *self)
+{
+  if (!self->unavailable)
+    return;
+  self->unavailable = FALSE;
+  self->ready = FALSE;
+  queue_changed (self);
+  e_source_registry_new (self->cancellable, on_registry, self);
 }
 
 GPtrArray *

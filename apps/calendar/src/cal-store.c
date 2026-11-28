@@ -29,6 +29,7 @@ struct _CalStore {
   GHashTable *connections;              /* uid -> Connection */
   guint rebuild_id, changed_id;
   gboolean registry_done;
+  gboolean unavailable;                 /* the registry could not be reached (EDS is not running) */
 };
 
 G_DEFINE_FINAL_TYPE (CalStore, cal_store, G_TYPE_OBJECT)
@@ -531,8 +532,10 @@ on_registry (GObject *source, GAsyncResult *result, gpointer data)
   self->registry_done = TRUE;
   if (!registry)
     {
-      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-        g_warning ("no calendars: %s", error->message);
+      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+        return;
+      g_warning ("no calendars: %s", error->message);
+      self->unavailable = TRUE;
       g_signal_emit (self, signals[CALENDARS_CHANGED], 0);
       return;
     }
@@ -670,6 +673,23 @@ ESourceRegistry *
 cal_store_get_registry (CalStore *self)
 {
   return self->registry;
+}
+
+gboolean
+cal_store_is_unavailable (CalStore *self)
+{
+  return self->unavailable;
+}
+
+void
+cal_store_retry (CalStore *self)
+{
+  if (!self->unavailable)
+    return;
+  self->unavailable = FALSE;
+  self->registry_done = FALSE;
+  g_signal_emit (self, signals[CALENDARS_CHANGED], 0);
+  e_source_registry_new (self->cancellable, on_registry, g_object_ref (self));
 }
 
 gboolean

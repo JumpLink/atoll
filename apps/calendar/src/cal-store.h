@@ -54,6 +54,10 @@ ESourceRegistry   *cal_store_get_registry  (CalStore *self);
 void               cal_store_zone_changed  (CalStore *self);
 /* the registry has answered and every calendar has connected or failed */
 gboolean           cal_store_is_ready      (CalStore *self);
+/* the registry could not be reached (evolution-data-server is not running): there are no calendars until
+ * cal_store_retry reaches it ("calendars-changed" as it starts, and as it ends) */
+gboolean           cal_store_is_unavailable (CalStore *self);
+void               cal_store_retry         (CalStore *self);
 
 /* the shown occurrences between @start and @end (Unix seconds), sorted by cal_event_compare; NULL on cancel.
  * "changed" says the answer may be different now: ask again. */

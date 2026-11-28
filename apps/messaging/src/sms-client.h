@@ -23,8 +23,11 @@ gboolean   sms_client_get_available (SmsClient *self);
 /* the network's country for formatting numbers ("DE"), or NULL */
 const char *sms_client_get_country (SmsClient *self);
 
-/* the conversation with exactly these numbers (as typed), made if new: its id, or 0 (the service did not answer) */
-gint64     sms_client_get_conversation (SmsClient *self, const char * const *numbers);
+/* the conversation with exactly these numbers (as typed), made if new: its id, or 0 (the service did not answer
+ * within 5 s, or there is no service); asked without waiting, since the service may be starting, or stuck */
+void       sms_client_get_conversation (SmsClient *self, const char * const *numbers, GAsyncReadyCallback callback,
+                                        gpointer data);
+gint64     sms_client_get_conversation_finish (SmsClient *self, GAsyncResult *result);
 void       sms_client_send (SmsClient *self, gint64 conversation, const char *text);
 void       sms_client_resend (SmsClient *self, gint64 message);
 void       sms_client_mark_read (SmsClient *self, gint64 conversation);

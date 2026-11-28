@@ -10,6 +10,7 @@
  *
  * The alarms, timers and stopwatch themselves are not here: the clock service (vibeos-clock-alarms) keeps them, rings
  * them and wakes the phone for them, whether or not this app runs. */
+#include "alarms-client.h"
 #include "clock-window.h"
 #include "expired-window.h"
 #include "ringing-window.h"
@@ -94,10 +95,31 @@ on_volume_key (GSimpleAction *action, GVariant *parameter, gpointer data)
   expired_window_volume_key ();
 }
 
+static void on_activate_ringing (GApplication *app, gpointer data);
+
+/* the alarm service reached: what rings is known now */
+static void
+on_alarms_ready (AlarmsClient *client, GApplication *app)
+{
+  g_signal_handlers_disconnect_by_func (client, on_alarms_ready, app);
+  on_activate_ringing (app, NULL);
+  g_application_release (app);
+}
+
 /* each has its window, either or both; with nothing ringing (any more) there is none, and the application ends */
 static void
 on_activate_ringing (GApplication *app, gpointer data)
 {
+  /* the service that started us has the ringing alarm: asked for it without waiting, we wait for its answer here */
+  if (!alarms_client_is_ready (alarms_client_get ()))
+    {
+      if (!g_signal_handler_find (alarms_client_get (), G_SIGNAL_MATCH_FUNC, 0, 0, NULL, on_alarms_ready, NULL))
+        {
+          g_application_hold (app);
+          g_signal_connect (alarms_client_get (), "ready", G_CALLBACK (on_alarms_ready), app);
+        }
+      return;
+    }
   if (!alarm_window)
     {
       alarm_window = ringing_window_new (GTK_APPLICATION (app), settings);

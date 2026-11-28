@@ -11,11 +11,13 @@ struct _AlarmsClient
   GDBusProxy *proxy;
   GPtrArray *alarms;            /* ClockAlarm */
   GCancellable *fetching;
+  GCancellable *connecting;     /* the proxy being made */
+  gboolean ready;               /* the proxy is made, or cannot be */
 };
 
 G_DEFINE_FINAL_TYPE (AlarmsClient, alarms_client, G_TYPE_OBJECT)
 
-enum { CHANGED, RINGING_CHANGED, NEXT_ALARM_CHANGED, N_SIGNALS };
+enum { CHANGED, RINGING_CHANGED, NEXT_ALARM_CHANGED, READY, N_SIGNALS };
 static guint signals[N_SIGNALS];
 
 void
@@ -148,6 +150,8 @@ alarms_client_dispose (GObject *object)
   if (self->fetching)
     g_cancellable_cancel (self->fetching);
   g_clear_object (&self->fetching);
+  g_cancellable_cancel (self->connecting);
+  g_clear_object (&self->connecting);
   g_clear_object (&self->proxy);
   g_clear_pointer (&self->alarms, g_ptr_array_unref);
   G_OBJECT_CLASS (alarms_client_parent_class)->dispose (object);
@@ -163,26 +167,56 @@ alarms_client_class_init (AlarmsClientClass *klass)
                                            NULL, NULL, NULL, G_TYPE_NONE, 0);
   signals[NEXT_ALARM_CHANGED] = g_signal_new ("next-alarm-changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0,
                                               NULL, NULL, NULL, G_TYPE_NONE, 0);
+  signals[READY] = g_signal_new ("ready", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0,
+                                 NULL, NULL, NULL, G_TYPE_NONE, 0);
+}
+
+static void
+on_proxy (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  GDBusProxy *proxy = g_dbus_proxy_new_for_bus_finish (result, &error);
+  AlarmsClient *self;
+
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  self = data;
+  g_clear_object (&self->connecting);
+  self->ready = TRUE;
+  if (!proxy)
+    {
+      g_warning ("no session bus for the alarm service: %s", error->message);
+      g_signal_emit (self, signals[READY], 0);
+      return;
+    }
+  self->proxy = proxy;
+  g_signal_connect (self->proxy, "g-signal", G_CALLBACK (on_signal), self);
+  g_signal_connect (self->proxy, "g-properties-changed", G_CALLBACK (on_properties), self);
+  g_signal_connect (self->proxy, "notify::g-name-owner", G_CALLBACK (on_owner), self);
+  fetch (self);
+  g_signal_emit (self, signals[READY], 0);
+  g_signal_emit (self, signals[RINGING_CHANGED], 0);
+  g_signal_emit (self, signals[NEXT_ALARM_CHANGED], 0);
 }
 
 static void
 alarms_client_init (AlarmsClient *self)
 {
-  g_autoptr(GError) error = NULL;
-
   self->alarms = g_ptr_array_new_with_free_func ((GDestroyNotify) clock_alarm_free);
-  /* synchronous: the app has nothing to show before it, and the service answers at once */
-  self->proxy = g_dbus_proxy_new_for_bus_sync (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, NULL,
-                                               SERVICE, PATH, INTERFACE, NULL, &error);
+  /* not waited for: the service is started on the way (it may take its time, or hang), and the window is up
+   * before it answers; the list, the next alarm and the ringing one follow when it does */
+  self->connecting = g_cancellable_new ();
+  g_dbus_proxy_new_for_bus (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, NULL, SERVICE, PATH, INTERFACE,
+                            self->connecting, on_proxy, self);
+}
+
+/* a request before the service is reached is not sent anywhere */
+static gboolean
+reached (AlarmsClient *self, const char *what)
+{
   if (!self->proxy)
-    {
-      g_warning ("no session bus for the alarm service: %s", error->message);
-      return;
-    }
-  g_signal_connect (self->proxy, "g-signal", G_CALLBACK (on_signal), self);
-  g_signal_connect (self->proxy, "g-properties-changed", G_CALLBACK (on_properties), self);
-  g_signal_connect (self->proxy, "notify::g-name-owner", G_CALLBACK (on_owner), self);
-  fetch (self);
+    g_warning ("%s: the alarm service is not reached yet", what);
+  return self->proxy != NULL;
 }
 
 AlarmsClient *
@@ -193,6 +227,12 @@ alarms_client_get (void)
   if (!client)
     client = g_object_new (ALARMS_TYPE_CLIENT, NULL);
   return client;
+}
+
+gboolean
+alarms_client_is_ready (AlarmsClient *self)
+{
+  return self->ready;
 }
 
 GPtrArray *
@@ -269,6 +309,11 @@ alarms_client_add (AlarmsClient *self, const ClockAlarm *alarm, AlarmsAdded adde
   GVariantBuilder dict;
   Adding *adding = g_new (Adding, 1);
 
+  if (!reached (self, "AddAlarm"))
+    {
+      g_free (adding);
+      return;
+    }
   *adding = (Adding) { added, data };
   g_variant_builder_init (&dict, G_VARIANT_TYPE_VARDICT);
   g_variant_builder_add (&dict, "{sv}", "hour", g_variant_new_int32 (alarm->hour));
@@ -296,6 +341,11 @@ on_done (GObject *source, GAsyncResult *result, gpointer data)
 void
 alarms_client_update (AlarmsClient *self, guint id, GVariant *changes)
 {
+  if (!reached (self, "UpdateAlarm"))
+    {
+      g_variant_unref (g_variant_ref_sink (changes));
+      return;
+    }
   g_dbus_proxy_call (self->proxy, "UpdateAlarm", g_variant_new ("(u@a{sv})", id, changes), G_DBUS_CALL_FLAGS_NONE,
                      -1, NULL, on_done, "UpdateAlarm");
 }
@@ -303,6 +353,8 @@ alarms_client_update (AlarmsClient *self, guint id, GVariant *changes)
 void
 alarms_client_delete (AlarmsClient *self, guint id)
 {
+  if (!reached (self, "DeleteAlarm"))
+    return;
   g_dbus_proxy_call (self->proxy, "DeleteAlarm", g_variant_new ("(u)", id), G_DBUS_CALL_FLAGS_NONE, -1, NULL,
                      on_done, "DeleteAlarm");
 }
@@ -310,6 +362,8 @@ alarms_client_delete (AlarmsClient *self, guint id)
 void
 alarms_client_snooze (AlarmsClient *self, guint instance)
 {
+  if (!reached (self, "Snooze"))
+    return;
   g_dbus_proxy_call (self->proxy, "Snooze", g_variant_new ("(u)", instance), G_DBUS_CALL_FLAGS_NONE, -1, NULL,
                      on_done, "Snooze");
 }
@@ -317,6 +371,8 @@ alarms_client_snooze (AlarmsClient *self, guint instance)
 void
 alarms_client_dismiss (AlarmsClient *self, guint instance)
 {
+  if (!reached (self, "Dismiss"))
+    return;
   g_dbus_proxy_call (self->proxy, "Dismiss", g_variant_new ("(u)", instance), G_DBUS_CALL_FLAGS_NONE, -1, NULL,
                      on_done, "Dismiss");
 }

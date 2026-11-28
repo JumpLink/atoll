@@ -11,6 +11,7 @@ struct _TimersClient
   GDBusProxy *proxy;
   GPtrArray *timers;            /* Timer; NULL before the first answer */
   GCancellable *fetching;
+  GCancellable *connecting;     /* the proxy being made */
 };
 
 G_DEFINE_FINAL_TYPE (TimersClient, timers_client, G_TYPE_OBJECT)
@@ -105,6 +106,8 @@ timers_client_dispose (GObject *object)
   if (self->fetching)
     g_cancellable_cancel (self->fetching);
   g_clear_object (&self->fetching);
+  g_cancellable_cancel (self->connecting);
+  g_clear_object (&self->connecting);
   g_clear_object (&self->proxy);
   g_clear_pointer (&self->timers, g_ptr_array_unref);
   G_OBJECT_CLASS (timers_client_parent_class)->dispose (object);
@@ -119,20 +122,34 @@ timers_client_class_init (TimersClientClass *klass)
 }
 
 static void
-timers_client_init (TimersClient *self)
+on_proxy (GObject *source, GAsyncResult *result, gpointer data)
 {
   g_autoptr(GError) error = NULL;
+  GDBusProxy *proxy = g_dbus_proxy_new_for_bus_finish (result, &error);
+  TimersClient *self;
 
-  self->proxy = g_dbus_proxy_new_for_bus_sync (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES, NULL,
-                                               SERVICE, PATH, INTERFACE, NULL, &error);
-  if (!self->proxy)
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  self = data;
+  g_clear_object (&self->connecting);
+  if (!proxy)
     {
       g_warning ("no session bus for the clock service: %s", error->message);
       return;
     }
+  self->proxy = proxy;
   g_signal_connect (self->proxy, "g-signal", G_CALLBACK (on_signal), self);
   g_signal_connect (self->proxy, "notify::g-name-owner", G_CALLBACK (on_owner), self);
   fetch (self);
+}
+
+static void
+timers_client_init (TimersClient *self)
+{
+  /* not waited for: the service is started on the way, and the window is up before it answers */
+  self->connecting = g_cancellable_new ();
+  g_dbus_proxy_new_for_bus (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES, NULL, SERVICE, PATH,
+                            INTERFACE, self->connecting, on_proxy, self);
 }
 
 TimersClient *
@@ -193,6 +210,12 @@ timers_client_add (TimersClient *self, gint64 length, const char *label, TimersA
 {
   Adding *adding = g_new (Adding, 1);
 
+  if (!self->proxy)
+    {
+      g_warning ("AddTimer: the clock service is not reached yet");
+      g_free (adding);
+      return;
+    }
   *adding = (Adding) { added, data };
   g_dbus_proxy_call (self->proxy, "AddTimer", g_variant_new ("(xsb)", length, label ? label : "", FALSE),
                      G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_added, adding);
@@ -211,6 +234,13 @@ on_done (GObject *source, GAsyncResult *result, gpointer data)
 static void
 call (TimersClient *self, const char *method, GVariant *parameters)
 {
+  if (!self->proxy)
+    {
+      g_warning ("%s: the clock service is not reached yet", method);
+      if (parameters)
+        g_variant_unref (g_variant_ref_sink (parameters));
+      return;
+    }
   g_dbus_proxy_call (self->proxy, method, parameters, G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_done, (gpointer) method);
 }
 

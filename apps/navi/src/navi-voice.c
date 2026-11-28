@@ -18,6 +18,20 @@
 #include "navi-route.h"
 
 #define KEEP_CLIPS    32 /* prompts kept made */
+
+#ifdef HAVE_PIPER
+/* gst_init () has returned: started on a thread of its own with the voice, since it may hang for good (a driver
+ * under the plugin scanner); the main thread uses GStreamer only after it */
+static gint gst_up;
+
+static void
+gst_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  gst_init (NULL, NULL);
+  g_atomic_int_set (&gst_up, 1);
+  g_task_return_boolean (task, TRUE);
+}
+#endif
 #define PIPER_THREADS 2  /* ONNX Runtime's, as Agent's: the other cores stay the map's */
 
 typedef enum {
@@ -437,10 +451,15 @@ played (NaviVoice *self)
   close_pipeline (&self->pipeline);
 }
 
-/* a pipeline for the next prompt, READY: connected to the sound server */
+/* a pipeline for the next prompt, READY: connected to the sound server. On the main thread (@on_main) only once
+ * GStreamer is up, NULL before */
 static GstElement *
-make_pipeline (void)
+make_pipeline (gboolean on_main)
 {
+  if (on_main && !g_atomic_int_get (&gst_up)) {
+    g_message ("voice: GStreamer is not up yet");
+    return NULL;
+  }
   gst_init (NULL, NULL);
   g_autoptr (GstElementFactory) pulse = gst_element_factory_find ("pulsesink");
   /* a media role, so that the phone's policy can treat it as directions, not as music */
@@ -465,7 +484,7 @@ static void
 spare_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
 {
   gint64 t0 = g_get_monotonic_time ();
-  GstElement *pipeline = make_pipeline ();
+  GstElement *pipeline = make_pipeline (FALSE);
   if (pipeline && ((NaviVoice *) data)->stats)
     g_print ("navi: voice: the next output ready in %.1f ms, on a thread\n", (g_get_monotonic_time () - t0) / 1000.0);
   g_task_return_pointer (task, pipeline, NULL);
@@ -525,7 +544,7 @@ start_playing (NaviVoice *self, Clip *c)
 {
   self->pipeline = g_steal_pointer (&self->spare);
   if (!self->pipeline)
-    self->pipeline = make_pipeline ();
+    self->pipeline = make_pipeline (TRUE);
   if (!self->pipeline)
     return FALSE;
   g_autoptr (GstElement) src = gst_bin_get_by_name (GST_BIN (self->pipeline), "src");
@@ -593,6 +612,10 @@ navi_voice_new (void)
   self->clips = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, clip_free);
   self->order = g_queue_new ();
   self->turns = g_queue_new ();
+  {
+    g_autoptr (GTask) task = g_task_new (NULL, NULL, NULL, NULL);
+    g_task_run_in_thread (task, gst_thread);
+  }
 #endif
   return self;
 }
