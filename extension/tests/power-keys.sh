@@ -37,6 +37,19 @@ cat > "$t/schemas/test-keyboard.gschema.xml" <<'EOF2'
   </schema>
 </schemalist>
 EOF2
+# gnome-settings-daemon's settings of the volume keys (volumegrabs.js changes them to have it grab the keys again)
+cat > "$t/schemas/test-media-keys.gschema.xml" <<'EOF2'
+<schemalist>
+  <schema id="org.gnome.settings-daemon.plugins.media-keys" path="/org/gnome/settings-daemon/plugins/media-keys/">
+    <key name="volume-down" type="as"><default>['']</default></key>
+    <key name="volume-up" type="as"><default>['']</default></key>
+    <key name="volume-down-quiet" type="as"><default>['']</default></key>
+    <key name="volume-up-quiet" type="as"><default>['']</default></key>
+    <key name="volume-down-precise" type="as"><default>['']</default></key>
+    <key name="volume-up-precise" type="as"><default>['']</default></key>
+  </schema>
+</schemalist>
+EOF2
 glib-compile-schemas "$t/schemas"
 # nothing of the session's: no GVFS daemon started on the test's bus, the runtime directory the test's own
 mkdir -m 700 "$t/run"
