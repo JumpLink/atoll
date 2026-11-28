@@ -45,6 +45,60 @@ case "$(readlink -f "$W")" in */research-dl/*) exit 1 ;; esac
 # enable UNIT...: the links "systemctl enable" makes, made in the package's own tree (the zip has no systemctl)
 enable() { systemctl --root="$P" enable "$@" > "$L/enable.txt" 2>&1 || { cat "$L/enable.txt" >&2; exit 1; }; }
 mask() { for u; do mkdir -p "$P/etc/systemd/system"; ln -sfn /dev/null "$P/etc/systemd/system/$u"; done; }
+# boost LINE...: input-boost (vibeos-daemons: the GPU's and CPUs' clock floors while the screen is touched) with this
+# device's floors, LINE... as its drop-in; the postinst enables it (the unit is the system's, not in this tree) and
+# takes over from a touchboost.py still running (boost_handover). The package depends on VIBEOS_DAEMONS_MIN, the first
+# vibeos-daemons whose input-boost reads these settings
+boost() {
+	: "${VIBEOS_DAEMONS_MIN:?set VIBEOS_DAEMONS_MIN (image/local.conf): the first vibeos-daemons that reads the device floors of input-boost}"
+	dpkg --validate-version "$VIBEOS_DAEMONS_MIN" 2>/dev/null || { echo "VIBEOS_DAEMONS_MIN=$VIBEOS_DAEMONS_MIN: not a version" >&2; exit 1; }
+	install -d "$P/etc/systemd/system/input-boost.service.d"
+	printf '%s\n' "# $DEV's floors for input-boost (man input-boost)" "$@" > "$P/etc/systemd/system/input-boost.service.d/device.conf"
+	chmod 644 "$P/etc/systemd/system/input-boost.service.d/device.conf"
+	POSTINST_EXTRA="$POSTINST_EXTRA input-boost.service"
+	# the drop-in's environment as shell words, for the postinst's input-boost --rest: Environment=A=b or
+	# Environment="A=b c" (one assignment a line, no quote or specifier inside)
+	BOOST_ENV=
+	for l; do
+		case $l in Environment=*) ;; *) continue ;; esac
+		w=${l#Environment=}; w=${w#\"}; w=${w%\"}
+		case $w in *[\"\'%\\]*) echo "boost: $l: a quote, % or \\ in it" >&2; exit 1 ;; esac
+		BOOST_ENV="$BOOST_ENV '$w'"
+	done
+	POSTINST_BOOST=$(boost_handover)
+	log "input-boost: its drop-in device.conf ($(sha256sum < "$P/etc/systemd/system/input-boost.service.d/device.conf" | cut -c1-16)), enabled by the postinst; Depends: vibeos-daemons (>= $VIBEOS_DAEMONS_MIN)"
+}
+# boost_handover: the postinst's part, at configure. A touchboost.py running (0.1.5's POCO and Tab S5e: the upgrade
+# has removed its files, not stopped it) gives way to input-boost now, not at the next boot; never are both
+# writing min_freq. The POCO's touchboost.py leaves its floors where they are on a stop (no SIGTERM handler):
+# input-boost --rest puts them at rest, with this device's settings, also when input-boost then fails to start. An
+# input-boost running already (a developer install) is restarted with the drop-in
+boost_handover() {
+	cat <<EOT
+if systemctl is-active -q touchboost.service 2>/dev/null; then
+		systemctl stop touchboost.service || true
+		if systemctl is-active -q touchboost.service 2>/dev/null; then
+			echo "touchboost.service did not stop: input-boost starts at the next boot" >&2
+		else
+			env -i$BOOST_ENV /usr/sbin/input-boost --rest || true
+			systemctl daemon-reload || true
+			systemctl restart input-boost.service || true
+		fi
+	elif systemctl is-active -q input-boost.service 2>/dev/null; then
+		systemctl daemon-reload || true
+		systemctl restart input-boost.service || true
+	fi
+EOT
+}
+# no_touchboost: the stage's own touch boost (touchboost.py and its unit, the POCO's and the Tab S5e's) left out:
+# input-boost does what it did. Not conffiles, so an upgrade from a package that had them removes them
+no_touchboost() {
+	for f in usr/local/sbin/touchboost.py etc/systemd/system/touchboost.service etc/systemd/system/touchboost.service.d \
+		etc/systemd/system/multi-user.target.wants/touchboost.service; do
+		[ -e "$P/$f" ] || [ -L "$P/$f" ] || continue
+		rm -rf "${P:?}/$f"; log "/$f: left out (input-boost)"
+	done
+}
 # not_held UNIT TIME WHY: a start timeout for a oneshot the GUI waits for (they wait for ever by default; a hang
 # would keep gdm from ever starting). Past TIME it is stopped and the boot goes on
 not_held() {
@@ -134,7 +188,7 @@ regdb_append() {
 	log "initramfs $(basename "$1"): regulatory.db and .p7s appended (at byte $n, padded to $(((n + 3) / 4 * 4)))"
 	REGDB_RD=done
 }
-DEPS= DESC= KVER= POSTINST_EXTRA= POSTINST_SH= REGDB_KERNEL= REGDB_RD=
+DEPS= DESC= KVER= POSTINST_EXTRA= POSTINST_SH= REGDB_KERNEL= REGDB_RD= POSTINST_BOOST=
 
 case $DEV in
 s10e)
@@ -233,6 +287,9 @@ s10e)
 		s10e-bt-addr.service s10e-arm-reset.service s10e-boot-ok.service s10e-usb-net.service s10e-usb-watch.service \
 		s10e-firstboot.service s10e-dp-audio.service s10e-cec-recheck.timer s10e-wifi-revive.service
 	mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+	# the Mali-G76 floored at 572 MHz while touched (156 MHz rest: the first frames of a gesture at a quarter of the
+	# clock they needed, 2026-11-04); panfrost is loaded by s10e-gpu-load
+	boost "[Unit]" "After=s10e-gpu-load.service" "[Service]" "Environment=INPUT_BOOST_GPU_HZ=572000000"
 	# boot: U-Boot (recovery, and boot for a whole-phone install): the first 4 MiB of v51-pinsleep (the S10e
 	# kit's default since 11-1x, r7's zip); the kernel, initramfs and arguments are in /boot/s10e above
 	head -c 4194304 "${S10E_UBOOT:?set S10E_UBOOT}" > "$W/boot/uboot.img"
@@ -252,6 +309,17 @@ poco)
 	KIMG=${POCO_K22_IMG:?set POCO_K22_IMG}
 	[ -d "$KR/usr/lib/modules/7.2.15-surya" ] || { echo "mount the k22 root at $KR first" >&2; exit 1; }
 	(cd "$ST/root" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
+	# touchboost.py's floors (0.1.5: a540e67a), in input-boost: the CPUs at the Zix/Android input-boost values and
+	# the Adreno 618 at 565 MHz while touched, the GPU's rest the 267 MHz its udev rule sets (61-gpu-devfreq.rules);
+	# the GPU held while a camera streams (it debayers every frame: the 20 MP front camera made 23 fps instead of 28
+	# at 267 MHz, 2026-10-14), every floor while a video records (camss and venus up: the soft ISP and the
+	# conversion for the encoder are 2.5 cores at 1080p60)
+	no_touchboost
+	boost "[Service]" "Environment=INPUT_BOOST_GPU=/sys/class/devfreq/5000000.gpu" \
+		"Environment=INPUT_BOOST_GPU_HZ=565000000" "Environment=INPUT_BOOST_GPU_REST=267000000" \
+		"Environment=\"INPUT_BOOST_CPU=policy0=1324800 policy6=1209600\"" \
+		"Environment=INPUT_BOOST_GPU_WHILE=/sys/devices/platform/soc@0/ace0000.camss/power/runtime_status" \
+		"Environment=\"INPUT_BOOST_ALL_WHILE=/sys/devices/platform/soc@0/ace0000.camss/power/runtime_status /sys/devices/platform/soc@0/aa00000.video-codec/power/runtime_status\""
 	# The stage's /var/lib/hexagonrpc/surya/persist is our POCO's own sensor registry (copied from its persist
 	# partition on 10-05, then written by its ADSP: calibration among it): never shipped. The directory goes in
 	# empty. On the first boot the postinst seeds it from the registry the payload ships anyway (sensors/registry:
@@ -298,7 +366,7 @@ poco)
 	# what build.sh did in the chroot, as files: the units it enabled (and masked), the kernel hooks diverted
 	for u in surya-grow-root.service neo-charge-guard.service neo-gps-unlock.service neo-audio-heal.service \
 		hexagonrpcd-resume.service hexagonrpcd-adsp-rootpd.service hexagonrpcd-adsp-sensorspd.service surya-sleepd.service \
-		surya-cameras.service surya-call-uplink.service touchboost.service; do
+		surya-cameras.service surya-call-uplink.service; do
 		[ -e "$P/etc/systemd/system/$u" ] || [ -e "$P/usr/lib/systemd/system/$u" ] || [ -e "$P/lib/systemd/system/$u" ] ||
 			{ echo "  $u: not in the stage, postinst enables it" >> "$L/build.txt"; POSTINST_EXTRA="$POSTINST_EXTRA $u"; continue; }
 		enable "$u"
@@ -427,9 +495,10 @@ s5e)
 	# The Tab S5e: device stage device-20261111-dual (device.sh, read from the tablet 11-11; its firmware from
 	# the tablet's vendor/modem partitions), with the tablet's kernel since 11-19 (7.2.15-gts4lv-uc: slot image
 	# linux-k11-uc.img e57e0831, modules from that build's modules_install) and the two device files the tablet
-	# changed since, from work-20261119/tabk: touchboost.py 4d633e7c, and gts4lv-powerkey as the tablet runs it
-	# on 11-24 (5ef44a11: radios left as they are for a sleep since 11-20, the power key passed on to the shell,
-	# and only the upside-down portrait swaps the volume keys, as the volume slider is vertical)
+	# changed since, from work-20261119/tabk: gts4lv-powerkey as the tablet runs it on 11-24 (5ef44a11: radios
+	# left as they are for a sleep since 11-20, the power key passed on to the shell, and only the upside-down
+	# portrait swaps the volume keys, as the volume slider is vertical). Its touchboost.py (0.1.5: tabk's, c083032f)
+	# is input-boost since 0.1.6
 	ST=${S5E_STAGE:?set S5E_STAGE}
 	TK=${S5E_TABK:?set S5E_TABK}
 	[ "$(sha256sum < "$TK/gts4lv-powerkey.20261124" | cut -c1-16)" = 5ef44a117b8b5dda ] ||
@@ -437,7 +506,16 @@ s5e)
 	(cd "$ST/root" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
 	KVER=7.2.15-gts4lv-uc
 	rm -rf "$P/usr/lib/modules"; modules $KVER "${S5E_MODULES:?set S5E_MODULES}"
-	for f in $(cd "$P" && find . -name touchboost.py | sed 's|^\./||'); do install -m 755 "$TK/touchboost.py" "$P/$f"; log "/$f <- tabk/touchboost.py"; done
+	# touchboost.py's floors, in input-boost: the CPUs at 1.32 and 1.36 GHz, the Adreno 615 at 355 MHz while touched (its
+	# drop-in gpu.conf), at rest at its lowest; the GPU yielded while a game holds it (gts4lv-gpu-boost's
+	# /run/gts4lv-gpu-boost: a touch's release used to put it back to 180 MHz in the middle of a match), held while
+	# a camera streams, every floor while a video records
+	no_touchboost
+	boost "[Service]" "Environment=INPUT_BOOST_GPU=/sys/class/devfreq/5000000.gpu" "Environment=INPUT_BOOST_GPU_HZ=355000000" \
+		"Environment=\"INPUT_BOOST_CPU=policy0=1324800 policy6=1363200\"" \
+		"Environment=INPUT_BOOST_GPU_YIELD=/run/gts4lv-gpu-boost" \
+		"Environment=INPUT_BOOST_GPU_WHILE=/sys/devices/platform/soc@0/acb3000.isp/power/runtime_status" \
+		"Environment=\"INPUT_BOOST_ALL_WHILE=/sys/devices/platform/soc@0/acb3000.isp/power/runtime_status /sys/devices/platform/soc@0/aa00000.video-codec/power/runtime_status\""
 	for f in $(cd "$P" && find . -name gts4lv-powerkey -type f | sed 's|^\./||'); do install -m 755 "$TK/gts4lv-powerkey.20261124" "$P/$f"; log "/$f <- tabk/gts4lv-powerkey.20261124"; done
 	(cd "$P/usr/lib/firmware" && find . -type f | sed 's|^\./||') > "$L/stage-firmware.txt"
 	echo "stage firmware: $(wc -l < "$L/stage-firmware.txt") files from $ST/root (the tablet's vendor/modem partitions, 11-11)" >> "$L/firmware.txt"
@@ -446,6 +524,7 @@ s5e)
 	# tablet's own registry at the first start). Ruling 2026-11-27: shipped as they are
 	echo "sensor config: Samsung per-model (from the vendor persist layout); each tablet uses its own persist calibration at first boot" >> "$L/firmware.txt"
 	for u in $(sed -e 's/#.*//' "$ST/enable"); do
+		[ "$u" != touchboost.service ] || continue	# input-boost (above)
 		[ -e "$P/etc/systemd/system/$u" ] || [ -e "$P/usr/lib/systemd/system/$u" ] || [ -e "$P/lib/systemd/system/$u" ] ||
 			{ POSTINST_EXTRA="$POSTINST_EXTRA $u"; continue; }
 		enable "$u"
@@ -810,7 +889,8 @@ for f in "$W"/debs/firmware-*.deb; do
 	done || exit 1
 	rm -rf "${FX:?}"
 done
-# the package
+# the package; input-boost's device floors need the vibeos-daemons that reads them (boost)
+[ -z "$POSTINST_BOOST" ] || DEPS="${DEPS:+$DEPS, }vibeos-daemons (>= $VIBEOS_DAEMONS_MIN)"
 cat > "$P/DEBIAN/control" <<EOF
 Package: vibeos-device-$DEV
 Version: $V
@@ -837,6 +917,7 @@ if [ "\$1" = configure ]; then
 	for u in $POSTINST_EXTRA; do
 		case \$u in --global:*) systemctl --global enable "\${u#--global:}" || true ;; *) systemctl enable "\$u" 2>/dev/null || true ;; esac
 	done
+	$POSTINST_BOOST
 	depmod -a $KVER || true
 	$POSTINST_SH
 	$REGDB_SH
