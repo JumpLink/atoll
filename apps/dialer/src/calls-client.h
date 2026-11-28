@@ -34,6 +34,9 @@ G_DECLARE_FINAL_TYPE (CallsClient, calls_client, CALLS, CLIENT, GObject)
 /* the one client of the process */
 CallsClient *calls_client_get (void);
 
+/* the service is reached, or cannot be: before it there are no calls ("ready" when it is) */
+gboolean calls_client_is_ready (CallsClient *self);
+
 /* CallInfo, oldest first, owned by the client (valid until the next "changed") */
 GPtrArray  *calls_client_get_calls (CallsClient *self);
 CallInfo   *calls_client_find (CallsClient *self, guint id);
