@@ -11,6 +11,8 @@ ExecStart=/usr/local/sbin/input-boost
 ExecStopPost=/usr/local/sbin/input-boost --rest
 Restart=on-failure
 RestartSec=5
+# a touch's floor written before the frames it is for, also while the CPUs are busy (touchboost.py's -10)
+Nice=-10
 
 [Install]
 WantedBy=multi-user.target
