@@ -1,5 +1,6 @@
 /* SwImage: see sw-image.h */
 #include "sw-image.h"
+#include "sw-api.h"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <glib/gstdio.h>
@@ -255,24 +256,31 @@ on_downloaded (GObject *source, GAsyncResult *res, gpointer data)
 }
 
 static void
-on_disk_read (GObject *source, GAsyncResult *res, gpointer data)
+download (gpointer data)
 {
   Pending *p = data;
-  g_autoptr (GdkTexture) texture = g_task_propagate_pointer (G_TASK (res), NULL);
-  g_autoptr (SoupMessage) msg = NULL;
+  g_autoptr (SoupMessage) msg = soup_message_new ("GET", p->url);
 
-  if (texture)
-    {
-      pending_finish (p, texture);
-      return;
-    }
-  msg = soup_message_new ("GET", p->url);
   if (!msg)
     {
       pending_finish (p, NULL);
       return;
     }
   soup_session_send_and_read_async (session, msg, G_PRIORITY_DEFAULT, NULL, on_downloaded, p);
+}
+
+static void
+on_disk_read (GObject *source, GAsyncResult *res, gpointer data)
+{
+  Pending *p = data;
+  g_autoptr (GdkTexture) texture = g_task_propagate_pointer (G_TASK (res), NULL);
+
+  if (texture)
+    {
+      pending_finish (p, texture);
+      return;
+    }
+  sw_api_when_network_known (download, p);
 }
 
 static void

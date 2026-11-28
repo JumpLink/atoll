@@ -27,6 +27,8 @@ struct _SwUpdates {
   gint64        answered_at;  /* and when the last check answered */
   gint64        saved_at;     /* the suggested-updates file's change time when Software last wrote it */
   gint64        refreshed_for; /* that file's change time Software last checked again for (sw_updates_mark_seen) */
+  GNetworkMonitor *monitor;   /* GLib's, for a metered network: NULL until it is made (sw_api_when_network_known) */
+  gboolean      waiting;      /* a check nobody asked for came before it, and is made when it is */
 };
 
 G_DEFINE_FINAL_TYPE (SwUpdates, sw_updates, G_TYPE_OBJECT)
@@ -35,13 +37,34 @@ static guint changed_signal;
 
 static void check_now (SwUpdates *self);
 
-/* the setting allows a check nobody asked for */
+/* the setting allows a check nobody asked for; not known before the network monitor is made, and made then */
 static gboolean
 may_check (SwUpdates *self)
 {
   g_autofree char *mode = self->settings ? g_settings_get_string (self->settings, "update-mode") : g_strdup ("wifi");
 
-  return sw_check_allowed (mode, g_network_monitor_get_network_metered (g_network_monitor_get_default ()));
+  if (!self->monitor)
+    {
+      self->waiting = TRUE;
+      return FALSE;
+    }
+  return sw_check_allowed (mode, g_network_monitor_get_network_metered (self->monitor));
+}
+
+/* GLib's network monitor is made on a worker (sw_api_when_network_known): the NetworkManager one reads NetworkManager's
+ * properties synchronously, which takes 25 s when NetworkManager owns its name and does not answer, and the window
+ * would show nothing so long */
+static void
+on_network_known (gpointer data)
+{
+  SwUpdates *self = data;
+
+  self->monitor = g_object_ref (g_network_monitor_get_default ());
+  if (self->waiting)
+    {
+      self->waiting = FALSE;
+      sw_updates_check (self, FALSE);
+    }
 }
 
 static void
@@ -288,6 +311,7 @@ sw_updates_init (SwUpdates *self)
   g_signal_connect (sw_installer_get_default (), "changed", G_CALLBACK (on_installed_changed), self);
   g_signal_connect (sw_installer_get_default (), "package-changed", G_CALLBACK (on_package_changed), self);
   self->tick = g_timeout_add_seconds (TICK_S, on_tick, self);
+  sw_api_when_network_known (on_network_known, self);
 }
 
 SwUpdates *
