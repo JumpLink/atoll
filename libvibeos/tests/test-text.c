@@ -210,6 +210,8 @@ test_settings (void)
   _vibeos_text_set_following (FALSE);
   g_assert_cmpint (changes, ==, 6);
   g_assert_cmpfloat (vibeos_sp (14), ==, 14);
+  /* `changes` ends with this test: the next one's changes must not count into it */
+  g_signal_handlers_disconnect_by_data (text, &changes);
 }
 
 /* the font, in an app that does not follow the font sizes as in one that does */
@@ -254,6 +256,7 @@ test_font (void)
   g_assert_cmpint (changes, ==, 3);
   g_assert_null (vibeos_font_family ());
   g_assert_cmpstr (vibeos_font_families ("VibeOS Roboto"), ==, "VibeOS Roboto");
+  g_signal_handlers_disconnect_by_data (text, &changes);
 }
 
 static void
@@ -277,6 +280,7 @@ test_environment (void)
   /* VIBEOS_FONT=P052 (meson.build), over the setting's "system" */
   _vibeos_text_follow_font ();
   g_assert_cmpstr (vibeos_font_family (), ==, "P052");
+  g_signal_handlers_disconnect_by_data (text, &changes);
 }
 
 static void
