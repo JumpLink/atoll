@@ -44,6 +44,7 @@ typedef struct {
 
   /* the main screen */
   GtkWidget *main;
+  GtkWidget *notice;                    /* that the calendars cannot be read, with "Try again" */
   GtkWidget *title, *subtitle, *today_icon;
   GtkWidget *views;
   GtkWidget *view_widgets[N_VIEWS];
@@ -270,7 +271,35 @@ refresh (Shell *shell)
 static void
 on_store_changed (CalStore *store, Shell *shell)
 {
+  gtk_widget_set_visible (shell->notice, cal_store_is_unavailable (store));
   refresh (shell);
+}
+
+static void
+on_try_again (GtkWidget *button, Shell *shell)
+{
+  cal_store_retry (shell->store);
+}
+
+/* under the toolbar while the calendar service cannot be reached: what is wrong, and "Try again" */
+static GtkWidget *
+make_notice (Shell *shell)
+{
+  /* the button under the text, at its end: beside it, a long "Try again" (German, large text) left the text a
+   * column of a word or two on a phone */
+  GtkWidget *notice = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *text = gtk_label_new (_("The calendar service is not running, so events cannot be shown."));
+  GtkWidget *again = vibeos_text_button_new (_("Try again"));
+
+  gtk_widget_add_css_class (notice, "cal-notice");
+  gtk_label_set_wrap (GTK_LABEL (text), TRUE);
+  gtk_label_set_xalign (GTK_LABEL (text), 0);
+  gtk_widget_set_halign (again, GTK_ALIGN_END);
+  g_signal_connect (again, "clicked", G_CALLBACK (on_try_again), shell);
+  gtk_box_append (GTK_BOX (notice), text);
+  gtk_box_append (GTK_BOX (notice), again);
+  gtk_widget_set_visible (notice, cal_store_is_unavailable (shell->store));
+  return notice;
 }
 
 /* --- views */
@@ -1653,6 +1682,8 @@ cal_window_new (GtkApplication *app, CalStore *store, GSettings *settings)
   apply_month_details (shell);
 
   gtk_box_append (GTK_BOX (main), make_toolbar (shell));
+  shell->notice = make_notice (shell);
+  gtk_box_append (GTK_BOX (main), shell->notice);
 
   /* a tablet's date row, under the toolbar */
   shell->date_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);

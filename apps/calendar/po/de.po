@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-calendar\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-24 14:29+0100\n"
+"POT-Creation-Date: 2026-11-28 05:16+0100\n"
 "PO-Revision-Date: 2026-11-24 03:42+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: German\n"
@@ -1440,6 +1440,15 @@ msgstr "Suche löschen"
 #: src/cal-tz-picker.c
 msgid "No results found"
 msgstr "Keine Ergebnisse gefunden"
+
+#: src/cal-window.c
+msgid "The calendar service is not running, so events cannot be shown."
+msgstr ""
+"Der Kalenderdienst läuft nicht, daher können keine Termine angezeigt werden."
+
+#: src/cal-window.c
+msgid "Try again"
+msgstr "Erneut versuchen"
 
 #: src/cal-window.c
 msgid "About Calendar"
