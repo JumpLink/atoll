@@ -210,6 +210,13 @@ test_rest (void)
   put (GPU, "565000000");
   CHECK (configure (0));
   CHECK (!strcmp (floors[0].rest, "180000000"));
+  /* a game held the GPU when we started (its yield file there): its floor is not our rest, the lowest is */
+  reset ();
+  setenv ("INPUT_BOOST_GPU_HZ", "565000000", 1);
+  put ("run/vibeos/gpu-boost", "");
+  put (GPU, "430000000");
+  CHECK (configure (0));
+  CHECK (!strcmp (floors[0].rest, "180000000"));
   /* the CPUs' rest given */
   reset ();
   poco ();

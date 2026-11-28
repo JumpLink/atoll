@@ -14,7 +14,7 @@
  *   INPUT_BOOST_GPU        the GPU's devfreq directory (default: the first /sys/class/devfreq/<*.gpu>)
  *   INPUT_BOOST_GPU_HZ     its floor while boosted (default 572000000; 0: no GPU floor)
  *   INPUT_BOOST_GPU_REST   its floor otherwise (default: its floor at the start, or its lowest frequency if that
- *                          was the boost itself: a boost that died boosted)
+ *                          was the boost itself, a boost that died boosted, or a game's, the yield file there)
  *   INPUT_BOOST_CPU        CPU floors while boosted, as "policy0=1324800 policy6=1209600" (kHz; default none)
  *   INPUT_BOOST_CPU_REST   their floors otherwise, the same way (default: as for the GPU, the lowest being
  *                          cpuinfo_min_freq)
@@ -126,9 +126,9 @@ write_str (const char *path, const char *value)
 }
 
 /* A floor rests at REST if given, else at what it was when we started, unless that is the boost itself (a boost that
- * died boosted): then at the lowest the hardware allows */
+ * died boosted) or someone else's (OWNED: a game's, on the GPU): then at the lowest the hardware allows */
 static void
-add_floor (const char *path, const char *boost, const char *rest, const char *lowest, bool gpu)
+add_floor (const char *path, const char *boost, const char *rest, const char *lowest, bool gpu, bool owned)
 {
   if (n_floors == MAX_FLOORS)
     return;
@@ -141,7 +141,7 @@ add_floor (const char *path, const char *boost, const char *rest, const char *lo
   *f = (Floor) { .gpu = gpu };
   snprintf (f->path, sizeof f->path, "%s", path);
   snprintf (f->boost, sizeof f->boost, "%s", boost);
-  snprintf (f->rest, sizeof f->rest, "%s", rest && *rest ? rest : strcmp (now, boost) ? now : lowest);
+  snprintf (f->rest, sizeof f->rest, "%s", rest && *rest ? rest : strcmp (now, boost) && !owned ? now : lowest);
   snprintf (f->written, sizeof f->written, "%s", now);
   n_floors++;
   printf (NOTICE "input-boost: %s %s while boosted, %s at rest\n", f->path, f->boost, f->rest);
@@ -188,6 +188,13 @@ wait_gpu (char *dir, size_t size, int wait)
   }
 }
 
+/* While the yield file exists, the GPU's floor is a game's */
+static bool
+yielded (void)
+{
+  return *gpu_yield && access (gpu_yield, F_OK) == 0;
+}
+
 static void
 add_gpu (int wait)
 {
@@ -207,7 +214,7 @@ add_gpu (int wait)
   if (read_str (path, freqs, sizeof freqs))
     sscanf (freqs, "%23s", lowest);
   snprintf (path, sizeof path, "%s/min_freq", dir);
-  add_floor (path, hz, getenv ("INPUT_BOOST_GPU_REST"), lowest, true);
+  add_floor (path, hz, getenv ("INPUT_BOOST_GPU_REST"), lowest, true, yielded ());
 }
 
 /* POLICY's value in a "policy0=1324800 policy6=1209600" list, or NULL */
@@ -237,7 +244,7 @@ add_cpus (void)
     if (!read_str (path, lowest, sizeof lowest))
       snprintf (lowest, sizeof lowest, "0");
     snprintf (path, sizeof path, "%s/%s/scaling_min_freq", cpufreq_dir, policy);
-    add_floor (path, khz, policy_value (rests, policy, rest, sizeof rest), lowest, false);
+    add_floor (path, khz, policy_value (rests, policy, rest, sizeof rest), lowest, false, false);
     env += n;
   }
 }
@@ -275,13 +282,6 @@ busy_level (void)
     if (is_active (gpu_while[i]))
       return LEVEL_GPU;
   return LEVEL_REST;
-}
-
-/* While the yield file exists, the GPU's floor is a game's */
-static bool
-yielded (void)
-{
-  return *gpu_yield && access (gpu_yield, F_OK) == 0;
 }
 
 /* Each floor at what LEVEL wants, written when that is not what we wrote last (FORCE: written anyway) */

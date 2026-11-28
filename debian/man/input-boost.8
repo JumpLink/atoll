@@ -21,7 +21,7 @@ The GPU's devfreq directory (default: the first /sys/class/devfreq/*.gpu).
 Its floor while boosted, in Hz (default 572000000; 0: no GPU floor).
 .TP
 .B INPUT_BOOST_GPU_REST
-Its floor otherwise, in Hz (default: its floor when input-boost started, or its lowest frequency if that was the boost itself).
+Its floor otherwise, in Hz (default: its floor when input-boost started, or its lowest frequency if that was the boost itself or a game held it then).
 .TP
 .B INPUT_BOOST_CPU
 CPU floors while boosted, as "policy0=1324800 policy6=1209600" (kHz; default none).
