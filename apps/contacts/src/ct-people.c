@@ -212,7 +212,14 @@ refresh (People *people, gboolean to_top)
   /* the empty states: nobody at all, nobody in this book or with these filters, nobody with this label. Before the
    * address books have answered, the list is not empty but unknown, so it says nothing. */
   gtk_widget_set_visible (people->empty, n == 0 && ready);
-  if (people->view == VIEW_LABEL)
+  if (ct_store_is_unavailable (people->store))
+    {
+      gtk_label_set_label (GTK_LABEL (people->empty_text),
+                           _("The address book service is not running, so contacts cannot be shown."));
+      gtk_label_set_label (GTK_LABEL (vibeos_pressable_get_child (VIBEOS_PRESSABLE (people->empty_button))),
+                           _("Try again"));
+    }
+  else if (people->view == VIEW_LABEL)
     {
       gtk_label_set_label (GTK_LABEL (people->empty_text), _("No contacts with this label"));
       gtk_label_set_label (GTK_LABEL (vibeos_pressable_get_child (VIBEOS_PRESSABLE (people->empty_button))),
@@ -1245,7 +1252,9 @@ add_members (People *people)
 static void
 on_empty_button (VibeosPressable *button, People *people)
 {
-  if (people->view == VIEW_LABEL)
+  if (ct_store_is_unavailable (people->store))
+    ct_store_retry (people->store);
+  else if (people->view == VIEW_LABEL)
     add_members (people);
   else
     ct_window_new_contact (people->window, NULL);
