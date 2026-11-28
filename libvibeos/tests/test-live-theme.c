@@ -5,12 +5,15 @@
  *   - the colour of libvibeos's own styles (.vibeos-text-button),
  *   - the colour and the fill of the app's own stylesheet, which names @vibeos_primary (as every app's does),
  * and an app that keeps a colour of its own gets VibeosTheme::changed once to read it again. The pixels are the
- * window's, rendered by its own renderer. */
+ * window's, rendered by its own renderer. Then a font picked (vibeos.Interface font), and back to the system's: it
+ * comes first in libvibeos's styles and in the app's own sans-serif ones, monospaced text keeps its font, and what the
+ * app lays out itself with vibeos_font_families () is drawn again in it, with VibeosText::changed. */
 #include "vibeos.h"
 
 static int draws;
 static int changes;
 static GdkRGBA kept;
+static const char *drawn_families;
 
 static void
 draw (GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data)
@@ -19,7 +22,22 @@ draw (GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data)
 
   gdk_cairo_set_source_rgba (cr, &c);
   cairo_paint (cr);
+  /* the families its text would be laid out in */
+  drawn_families = vibeos_font_families ("VibeOS Roboto");
   draws++;
+}
+
+static void
+on_text_changed (VibeosText *text, int *count)
+{
+  (*count)++;
+}
+
+/* the font families `widget`'s text is set in, as its style gives them */
+static const char *
+families (GtkWidget *widget)
+{
+  return pango_font_description_get_family (pango_context_get_font_description (gtk_widget_get_pango_context (widget)));
 }
 
 static void
@@ -89,7 +107,7 @@ drawn_since (gpointer data)
 }
 
 typedef struct {
-  GtkWidget *area, *library, *app_text, *app_fill;
+  GtkWidget *area, *library, *app_text, *app_fill, *app_mono;
 } Widgets;
 
 /* everything shows `want`, the theme's primary */
@@ -132,7 +150,7 @@ test_live (void)
   g_autoptr (GSettings) theme = g_settings_new ("vibeos.Theme");
   g_autoptr (GSettings) interface = g_settings_new ("org.gnome.desktop.interface");
   g_autoptr (GSettings) a11y = g_settings_new ("org.gnome.desktop.a11y.interface");
-  g_autoptr (GtkCssProvider) app_css = gtk_css_provider_new ();
+  g_autoptr (GSettings) fonts = g_settings_new ("vibeos.Interface");
   GtkWidget *window, *box;
   Widgets w;
   guint32 primary;
@@ -143,10 +161,10 @@ test_live (void)
   kept = vibeos_color (VIBEOS_PRIMARY);
 
   /* the app's own stylesheet, as an app adds it: the theme's colours by name */
-  gtk_css_provider_load_from_string (app_css, ".app-text { color: @vibeos_primary; }\n"
-                                              ".app-fill { background-color: @vibeos_primary; }\n");
-  gtk_style_context_add_provider_for_display (gdk_display_get_default (), GTK_STYLE_PROVIDER (app_css),
-                                              GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+  vibeos_css_load_string (".app-text { color: @vibeos_primary; font-family: \"VibeOS Roboto\", Roboto, sans-serif; }\n"
+                          ".app-fill { background-color: @vibeos_primary; }\n"
+                          ".app-mono { font-family: \"Droid Sans Mono\", monospace; }\n",
+                          GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 
   window = gtk_window_new ();
   gtk_widget_add_css_class (window, "vibeos");
@@ -166,6 +184,9 @@ test_live (void)
   gtk_widget_set_size_request (w.app_fill, 100, 100);
   gtk_widget_add_css_class (w.app_fill, "app-fill");
   gtk_box_append (GTK_BOX (box), w.app_fill);
+  w.app_mono = gtk_label_new ("0123");
+  gtk_widget_add_css_class (w.app_mono, "app-mono");
+  gtk_box_append (GTK_BOX (box), w.app_mono);
   gtk_window_set_child (GTK_WINDOW (window), box);
   gtk_window_present (GTK_WINDOW (window));
   g_assert_true (until (drawn_since, GINT_TO_POINTER (0)));
@@ -188,6 +209,36 @@ test_live (void)
     g_settings_set_value (theme, "applied", g_variant_new ("(usdb)", 0xe62d42, "tonal-spot", 0.0, FALSE));
     settle ();
     g_assert_cmpint (changes, ==, changed);
+  }
+
+  /* the font picked, then the system's again */
+  {
+    int drawn = draws, text_changes = 0;
+
+    g_assert_true (g_str_has_prefix (families (w.library), "VibeOS Roboto"));
+    g_assert_true (g_str_has_prefix (families (w.app_text), "VibeOS Roboto"));
+    g_assert_cmpstr (drawn_families, ==, "VibeOS Roboto");
+    g_signal_connect (vibeos_text_get_default (), "changed", G_CALLBACK (on_text_changed), &text_changes);
+    g_settings_set_string (fonts, "font", "DejaVu Serif");
+    g_assert_true (until (drawn_since, GINT_TO_POINTER (drawn)));
+    settle ();
+    g_assert_cmpint (text_changes, ==, 1);
+    g_test_message ("the font picked: %s; %s; %s", families (w.library), families (w.app_text), families (w.app_mono));
+    g_assert_true (g_str_has_prefix (families (w.library), "DejaVu Serif,VibeOS Roboto"));
+    g_assert_true (g_str_has_prefix (families (w.app_text), "DejaVu Serif,VibeOS Roboto"));
+    g_assert_cmpstr (families (w.app_mono), ==, "Droid Sans Mono,monospace");
+    g_assert_cmpstr (drawn_families, ==, "DejaVu Serif, VibeOS Roboto");
+    /* the colours stay */
+    assert_primary (&w, primary, "the font picked");
+
+    drawn = draws;
+    g_settings_set_string (fonts, "font", "system");
+    g_assert_true (until (drawn_since, GINT_TO_POINTER (drawn)));
+    settle ();
+    g_assert_cmpint (text_changes, ==, 2);
+    g_assert_true (g_str_has_prefix (families (w.library), "VibeOS Roboto"));
+    g_assert_true (g_str_has_prefix (families (w.app_text), "VibeOS Roboto"));
+    g_assert_cmpstr (drawn_families, ==, "VibeOS Roboto");
   }
   gtk_window_destroy (GTK_WINDOW (window));
 }

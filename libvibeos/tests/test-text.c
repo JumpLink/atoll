@@ -1,10 +1,12 @@
-/* Font size and Bold text without a display: the font-size curve, the stylesheet conversion, and what an app that
- * follows the settings gets as they change (GSETTINGS_BACKEND=memory), with the environment's overrides and without
- * the schemas. */
+/* Font size, Bold text and the font without a display: the font-size curve, the stylesheet conversion, and what an
+ * app that follows the settings gets as they change (GSETTINGS_BACKEND=memory), with the environment's overrides and
+ * without the schemas. */
 #include "vibeos.h"
 
-/* VIBEOS_INIT_SCALED_TEXT without vibeos_init_full, which needs a display (vibeos-text.c) */
+/* VIBEOS_INIT_SCALED_TEXT, and the font every app follows, without vibeos_init_full, which needs a display
+ * (vibeos-text.c) */
 extern void _vibeos_text_set_following (gboolean following);
+extern void _vibeos_text_follow_font (void);
 
 #define assert_px(sp, scale, px) g_assert_cmpfloat_with_epsilon (vibeos_sp_at_scale ((sp), (scale)), (px), 1e-4)
 
@@ -99,6 +101,40 @@ test_css (void)
 }
 
 static void
+assert_font (const char *css, const char *family, const char *expected)
+{
+  g_autofree char *converted = vibeos_css_convert_full (css, 1, FALSE, family);
+
+  g_assert_cmpstr (converted, ==, expected);
+}
+
+/* the font picked: first in every font-family that names a system sans-serif family, nothing else changed */
+static void
+test_css_font (void)
+{
+  assert_font (".a { font-family: \"VibeOS Roboto\", Roboto, sans-serif; font-size: 14sp; }", "DejaVu Serif",
+               ".a { font-family: \"DejaVu Serif\", \"VibeOS Roboto\", Roboto, sans-serif; font-size: 14px; }");
+  assert_font ("a{font-family:'Google Sans Flex','VibeOS Roboto'}b { font-family:\n  sans-serif }", "P052",
+               "a{font-family:\"P052\", 'Google Sans Flex','VibeOS Roboto'}b { font-family:\n  \"P052\", sans-serif }");
+  assert_font ("a { font-family: system-ui; } b { font-family: ROBOTO }", "Nimbus Sans",
+               "a { font-family: \"Nimbus Sans\", system-ui; } b { font-family: \"Nimbus Sans\", ROBOTO }");
+  /* monospaced and other families stay, and so does what is not a font-family */
+  assert_font (".m { font-family: \"Droid Sans Mono\", \"Noto Mono\", monospace; } .n { font-family: monospace }",
+               "DejaVu Serif",
+               ".m { font-family: \"Droid Sans Mono\", \"Noto Mono\", monospace; } .n { font-family: monospace }");
+  assert_font ("/* font-family: Roboto */ .a { content: \"font-family: Roboto\"; } .roboto { color: red; }",
+               "DejaVu Serif",
+               "/* font-family: Roboto */ .a { content: \"font-family: Roboto\"; } .roboto { color: red; }");
+  /* in nested blocks too, and families with letters of any script */
+  assert_font ("@media (prefers-contrast: more) { .a { font-family: Roboto; } }", "Шрифт Sans",
+               "@media (prefers-contrast: more) { .a { font-family: \"Шрифт Sans\", Roboto; } }");
+  /* no font, or a name no font has (a stylesheet's syntax in it): as they are */
+  assert_font (".a { font-family: Roboto; }", NULL, ".a { font-family: Roboto; }");
+  assert_font (".a { font-family: Roboto; }", "x\"; } * { color: red; } .b {", ".a { font-family: Roboto; }");
+  assert_font (".a { font-family: Roboto; }", "A, B", ".a { font-family: Roboto; }");
+}
+
+static void
 on_changed (VibeosText *text, int *count)
 {
   (*count)++;
@@ -176,6 +212,50 @@ test_settings (void)
   g_assert_cmpfloat (vibeos_sp (14), ==, 14);
 }
 
+/* the font, in an app that does not follow the font sizes as in one that does */
+static void
+test_font (void)
+{
+  g_autoptr (GSettings) settings = g_settings_new ("vibeos.Interface");
+  VibeosText *text = vibeos_text_get_default ();
+  int changes = 0;
+
+  g_signal_connect (text, "changed", G_CALLBACK (on_changed), &changes);
+  g_assert_cmpstr (g_settings_get_string (settings, "font"), ==, "system");
+  _vibeos_text_follow_font ();
+  g_assert_null (vibeos_font_family ());
+  g_assert_cmpstr (vibeos_font_families ("VibeOS Roboto"), ==, "VibeOS Roboto");
+  g_assert_cmpint (changes, ==, 0);
+
+  g_settings_set_string (settings, "font", "DejaVu Serif");
+  settle ();
+  g_assert_cmpint (changes, ==, 1);
+  g_assert_cmpstr (vibeos_font_family (), ==, "DejaVu Serif");
+  g_assert_cmpstr (vibeos_font_families ("Google Sans Flex, VibeOS Roboto"), ==,
+                   "DejaVu Serif, Google Sans Flex, VibeOS Roboto");
+  /* the same string each time: it stays valid */
+  g_assert_true (vibeos_font_families ("VibeOS Roboto") == vibeos_font_families ("VibeOS Roboto"));
+  /* the font sizes followed: the font stays */
+  _vibeos_text_set_following (TRUE);
+  g_assert_cmpstr (vibeos_font_family (), ==, "DejaVu Serif");
+  changes = 0;
+
+  /* a name no font has is the system's, and the system's again */
+  g_test_expect_message (NULL, G_LOG_LEVEL_WARNING, "*not a font's name*");
+  g_settings_set_string (settings, "font", "a\"b");
+  settle ();
+  g_test_assert_expected_messages ();
+  g_assert_cmpint (changes, ==, 1);
+  g_assert_null (vibeos_font_family ());
+  g_settings_set_string (settings, "font", "Quicksand");
+  settle ();
+  g_settings_set_string (settings, "font", "system");
+  settle ();
+  g_assert_cmpint (changes, ==, 3);
+  g_assert_null (vibeos_font_family ());
+  g_assert_cmpstr (vibeos_font_families ("VibeOS Roboto"), ==, "VibeOS Roboto");
+}
+
 static void
 test_environment (void)
 {
@@ -194,11 +274,16 @@ test_environment (void)
   settle ();
   g_assert_cmpint (changes, ==, 1);
   g_assert_cmpfloat (vibeos_font_scale (), ==, 1.5);
+  /* VIBEOS_FONT=P052 (meson.build), over the setting's "system" */
+  _vibeos_text_follow_font ();
+  g_assert_cmpstr (vibeos_font_family (), ==, "P052");
 }
 
 static void
 test_no_schema (void)
 {
+  _vibeos_text_follow_font ();
+  g_assert_null (vibeos_font_family ());
   _vibeos_text_set_following (TRUE);
   g_assert_cmpfloat (vibeos_font_scale (), ==, 1);
   g_assert_true (vibeos_bold_text ());
@@ -212,7 +297,10 @@ main (int argc, char **argv)
 
   g_test_init (&argc, &argv, NULL);
   if (g_str_equal (which, "settings"))
-    g_test_add_func ("/text/settings", test_settings);
+    {
+      g_test_add_func ("/text/settings", test_settings);
+      g_test_add_func ("/text/font", test_font);
+    }
   else if (g_str_equal (which, "environment"))
     g_test_add_func ("/text/environment", test_environment);
   else if (g_str_equal (which, "no-schema"))
@@ -221,6 +309,7 @@ main (int argc, char **argv)
     {
       g_test_add_func ("/text/curve", test_curve);
       g_test_add_func ("/text/css", test_css);
+      g_test_add_func ("/text/css-font", test_css_font);
     }
   return g_test_run ();
 }

@@ -10,7 +10,7 @@ test_theme = executable('test-theme', 'test-theme.c', test_schemas, dependencies
 # no system or user schemas at all (XDG_DATA_DIRS, XDG_DATA_HOME), so that what is installed on the build machine plays no part
 test_env = ['GSETTINGS_BACKEND=memory', 'XDG_DATA_DIRS=/nonexistent', 'XDG_DATA_HOME=/nonexistent',
             'VIBEOS_COLOR_SCHEME=', 'VIBEOS_SEED=',
-            'VIBEOS_CONTRAST=']
+            'VIBEOS_CONTRAST=', 'VIBEOS_FONT=']
 test('theme', test_theme, args: ['settings'],
   env: test_env + ['GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir()])
 test('theme-no-schema', test_theme, args: ['no-schema'], env: test_env + ['GSETTINGS_SCHEMA_DIR='])
@@ -19,20 +19,21 @@ test('theme-environment', test_theme, args: ['environment'],
                    'VIBEOS_SEED=#24222D'])
 
 # an app following the theme at once on a display: what it draws itself, libvibeos's styles and its own stylesheet in
-# the new primary after a new seed, dark and High contrast, redrawn without the app doing anything
-# (tests/test-live-theme.sh: a headless weston of its own; skipped without weston)
+# the new primary after a new seed, dark and High contrast, redrawn without the app doing anything; then in a font
+# picked, monospaced text in its own (tests/test-live-theme.sh: a headless weston of its own; skipped without weston)
 test_live = executable('test-live-theme', 'test-live-theme.c', test_schemas, dependencies: vibeos_dep)
 test('live-theme', find_program('test-live-theme.sh'), args: [test_live],
   env: test_env + ['GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir()], timeout: 60)
 
-# Font size and Bold text: the curve and the stylesheets, then the settings as they change, the environment over them,
-# and no schemas at all
+# Font size, Bold text and the font: the curve and the stylesheets, then the settings as they change, the environment
+# over them, and no schemas at all
 test_text = executable('test-text', 'test-text.c', test_schemas, dependencies: vibeos_dep)
 text_env = test_env + ['VIBEOS_FONT_SCALE=', 'VIBEOS_BOLD_TEXT=']
 test('text', test_text, env: text_env + ['GSETTINGS_SCHEMA_DIR='])
 test('text-settings', test_text, args: ['settings'], env: text_env + ['GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir()])
 test('text-environment', test_text, args: ['environment'],
-  env: test_env + ['GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir(), 'VIBEOS_FONT_SCALE=1.5', 'VIBEOS_BOLD_TEXT=0'])
+  env: test_env + ['GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir(), 'VIBEOS_FONT_SCALE=1.5', 'VIBEOS_BOLD_TEXT=0',
+                   'VIBEOS_FONT=P052'])
 test('text-no-schema', test_text, args: ['no-schema'], env: text_env + ['GSETTINGS_SCHEMA_DIR='])
 
 # the theme's colours by the original rules, against what the reference phone draws, in both modes

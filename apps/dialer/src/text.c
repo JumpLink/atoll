@@ -32,7 +32,8 @@ void
 text_layout_set_style (PangoLayout *layout, TextStyle style)
 {
   g_autoptr(PangoFontDescription) font =
-    pango_font_description_from_string (style.family == TEXT_ROBOTO ? "VibeOS Roboto" : "Google Sans Flex, VibeOS Roboto");
+    pango_font_description_from_string (vibeos_font_families (style.family == TEXT_ROBOTO ? "VibeOS Roboto"
+                                                                                          : "Google Sans Flex, VibeOS Roboto"));
 
   pango_font_description_set_absolute_size (font, text_px (style) * PANGO_SCALE);
   /* the style's weight is Bold text's: the regular one is 300 lighter */

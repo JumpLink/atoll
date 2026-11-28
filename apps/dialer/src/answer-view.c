@@ -348,7 +348,7 @@ run_tweens (AnswerView *self, gint64 now)
 static void
 set_style (PangoLayout *layout, const char *family, double size, int weight, gboolean italic)
 {
-  g_autoptr(PangoFontDescription) font = pango_font_description_from_string (family);
+  g_autoptr(PangoFontDescription) font = pango_font_description_from_string (vibeos_font_families (family));
 
   pango_font_description_set_absolute_size (font, vibeos_sp (size) * PANGO_SCALE);
   pango_font_description_set_weight (font, vibeos_font_weight (weight - 300));

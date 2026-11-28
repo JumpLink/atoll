@@ -1003,7 +1003,7 @@ cal_today_icon_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
   g_autoptr(GDateTime) now = g_date_time_new_now_local ();
   g_autofree char *number = g_strdup_printf ("%d", g_date_time_get_day_of_month (now));
   PangoLayout *layout = gtk_widget_create_pango_layout (widget, number);
-  PangoFontDescription *font = pango_font_description_from_string ("VibeOS Roboto, Roboto");
+  PangoFontDescription *font = pango_font_description_from_string (vibeos_font_families ("VibeOS Roboto, Roboto"));
   int w, h;
 
   /* the Today icon: its outline with the day's date in bold inside, the baseline at (bottom + height + 1) / 1.75 */

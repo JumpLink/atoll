@@ -71,7 +71,7 @@ rgb (DialerDialpad *pad, PadColor color, double alpha)
 static void
 gsf_style (PangoLayout *layout, double size)
 {
-  g_autoptr(PangoFontDescription) font = pango_font_description_from_string ("Google Sans Flex, VibeOS Roboto");
+  g_autoptr(PangoFontDescription) font = pango_font_description_from_string (vibeos_font_families ("Google Sans Flex, VibeOS Roboto"));
 
   pango_font_description_set_absolute_size (font, size * PANGO_SCALE);
   pango_font_description_set_weight (font, vibeos_font_weight (400));
