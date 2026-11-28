@@ -292,11 +292,13 @@ class Gsd {
         this.ungrabFailed = 0;
         this.grabFailed = 0;
         this.changed = 0;
+        this.seen = [];                     // each value a change was told of with
         this._toSync = new Set();
         this._changedId = this.settings.connect('changed', (settings, key) => {
             if (!(key in GSD_STATIC))
                 return;
             this.changed++;
+            this.seen.push(settings.get_strv(key));
             this._toSync.add(key);
             this._syncId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
                 this._syncId = 0;
@@ -399,6 +401,7 @@ async function main() {
             [display.grabbed.get(raise).flags, gsd.knows(raise), display.grabbed.get(lower).flags, gsd.knows(lower)],
             [RELEASE, false, RELEASE, false]);
         gsd.changed = 0;
+        gsd.seen = [];
         grabs.destroy();
         await wait(150);
         const now = volumeGrabsNow(display, gsd);
@@ -408,6 +411,8 @@ async function main() {
         check('... the user\'s setting as it was, the others at their defaults; each key told of',
             [gsd.settings.get_strv('volume-down'), gsd.settings.get_user_value('volume-up'), gsd.changed],
             [['<Super>d'], null, GSD_VOLUME_KEYS.length * 2]);
+        check('... every value it was told of binds the same keys as before (a shell that dies between two writes)',
+            gsd.seen.map(v => v.filter(b => b)).filter(v => v.length).map(v => v.join()), ['<Super>d', '<Super>d']);
         gsd.destroy();
         gsd.settings.reset('volume-down');
     }
