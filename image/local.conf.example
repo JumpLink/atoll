@@ -70,6 +70,8 @@ S20_SHUB_KO=				# bcm4775-shub.ko as the phone runs it (linux-r8s-gnss 45d57acf:
 					# /dev/bcm4775-gnss), built against S20_KBUILD, in place of that tree's own; checked: its vermagic and
 					# every symbol CRC. Unset, the package has the tree's module, without the GNSS device
 # DEVICE_VERSION=			# a device package's version instead of the system image's (SYSIMG)
+VIBEOS_DAEMONS_MIN=			# the S10e's, POCO's and S5e's packages depend on vibeos-daemons (>= this): the first one whose
+					# input-boost reads their drop-ins' floors (1:0.1.6, set at release time; a test set names its own)
 NABU_STAGE=				# Xiaomi Pad 5: device stage (root/, debs/ with debs.sha256, firmware.txt)
 NABU_MODULES=				# its kernel build's modules_install tree (lib/modules)
 NABU_BOOT=				# its boot_b image (b3)

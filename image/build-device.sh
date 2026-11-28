@@ -46,13 +46,49 @@ case "$(readlink -f "$W")" in */research-dl/*) exit 1 ;; esac
 enable() { systemctl --root="$P" enable "$@" > "$L/enable.txt" 2>&1 || { cat "$L/enable.txt" >&2; exit 1; }; }
 mask() { for u; do mkdir -p "$P/etc/systemd/system"; ln -sfn /dev/null "$P/etc/systemd/system/$u"; done; }
 # boost LINE...: input-boost (vibeos-daemons: the GPU's and CPUs' clock floors while the screen is touched) with this
-# device's floors, LINE... as its drop-in; the postinst enables it (the unit is the system's, not in this tree)
+# device's floors, LINE... as its drop-in; the postinst enables it (the unit is the system's, not in this tree) and
+# takes over from a touchboost.py still running (boost_handover). The package depends on VIBEOS_DAEMONS_MIN, the first
+# vibeos-daemons whose input-boost reads these settings
 boost() {
+	: "${VIBEOS_DAEMONS_MIN:?set VIBEOS_DAEMONS_MIN (image/local.conf): the first vibeos-daemons that reads the device floors of input-boost}"
+	dpkg --validate-version "$VIBEOS_DAEMONS_MIN" 2>/dev/null || { echo "VIBEOS_DAEMONS_MIN=$VIBEOS_DAEMONS_MIN: not a version" >&2; exit 1; }
 	install -d "$P/etc/systemd/system/input-boost.service.d"
 	printf '%s\n' "# $DEV's floors for input-boost (man input-boost)" "$@" > "$P/etc/systemd/system/input-boost.service.d/device.conf"
 	chmod 644 "$P/etc/systemd/system/input-boost.service.d/device.conf"
 	POSTINST_EXTRA="$POSTINST_EXTRA input-boost.service"
-	log "input-boost: its drop-in device.conf ($(sha256sum < "$P/etc/systemd/system/input-boost.service.d/device.conf" | cut -c1-16)), enabled by the postinst"
+	# the drop-in's environment as shell words, for the postinst's input-boost --rest: Environment=A=b or
+	# Environment="A=b c" (one assignment a line, no quote or specifier inside)
+	BOOST_ENV=
+	for l; do
+		case $l in Environment=*) ;; *) continue ;; esac
+		w=${l#Environment=}; w=${w#\"}; w=${w%\"}
+		case $w in *[\"\'%\\]*) echo "boost: $l: a quote, % or \\ in it" >&2; exit 1 ;; esac
+		BOOST_ENV="$BOOST_ENV '$w'"
+	done
+	POSTINST_BOOST=$(boost_handover)
+	log "input-boost: its drop-in device.conf ($(sha256sum < "$P/etc/systemd/system/input-boost.service.d/device.conf" | cut -c1-16)), enabled by the postinst; Depends: vibeos-daemons (>= $VIBEOS_DAEMONS_MIN)"
+}
+# boost_handover: the postinst's part, at configure. A touchboost.py running (0.1.5's POCO and Tab S5e: the upgrade
+# has removed its files, not stopped it) gives way to input-boost now, not at the next boot; never are both
+# writing min_freq. The POCO's touchboost.py leaves its floors where they are on a stop (no SIGTERM handler):
+# input-boost --rest puts them at rest, with this device's settings, also when input-boost then fails to start. An
+# input-boost running already (a developer install) is restarted with the drop-in
+boost_handover() {
+	cat <<EOT
+if systemctl is-active -q touchboost.service 2>/dev/null; then
+		systemctl stop touchboost.service || true
+		if systemctl is-active -q touchboost.service 2>/dev/null; then
+			echo "touchboost.service did not stop: input-boost starts at the next boot" >&2
+		else
+			env -i$BOOST_ENV /usr/sbin/input-boost --rest || true
+			systemctl daemon-reload || true
+			systemctl restart input-boost.service || true
+		fi
+	elif systemctl is-active -q input-boost.service 2>/dev/null; then
+		systemctl daemon-reload || true
+		systemctl restart input-boost.service || true
+	fi
+EOT
 }
 # no_touchboost: the stage's own touch boost (touchboost.py and its unit, the POCO's and the Tab S5e's) left out:
 # input-boost does what it did. Not conffiles, so an upgrade from a package that had them removes them
@@ -152,7 +188,7 @@ regdb_append() {
 	log "initramfs $(basename "$1"): regulatory.db and .p7s appended (at byte $n, padded to $(((n + 3) / 4 * 4)))"
 	REGDB_RD=done
 }
-DEPS= DESC= KVER= POSTINST_EXTRA= POSTINST_SH= REGDB_KERNEL= REGDB_RD=
+DEPS= DESC= KVER= POSTINST_EXTRA= POSTINST_SH= REGDB_KERNEL= REGDB_RD= POSTINST_BOOST=
 
 case $DEV in
 s10e)
@@ -853,7 +889,8 @@ for f in "$W"/debs/firmware-*.deb; do
 	done || exit 1
 	rm -rf "${FX:?}"
 done
-# the package
+# the package; input-boost's device floors need the vibeos-daemons that reads them (boost)
+[ -z "$POSTINST_BOOST" ] || DEPS="${DEPS:+$DEPS, }vibeos-daemons (>= $VIBEOS_DAEMONS_MIN)"
 cat > "$P/DEBIAN/control" <<EOF
 Package: vibeos-device-$DEV
 Version: $V
@@ -880,6 +917,7 @@ if [ "\$1" = configure ]; then
 	for u in $POSTINST_EXTRA; do
 		case \$u in --global:*) systemctl --global enable "\${u#--global:}" || true ;; *) systemctl enable "\$u" 2>/dev/null || true ;; esac
 	done
+	$POSTINST_BOOST
 	depmod -a $KVER || true
 	$POSTINST_SH
 	$REGDB_SH
