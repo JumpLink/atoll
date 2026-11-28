@@ -580,6 +580,20 @@ s5e)
 		"Environment=INPUT_BOOST_GPU_WHILE=/sys/devices/platform/soc@0/acb3000.isp/power/runtime_status" \
 		"Environment=\"INPUT_BOOST_ALL_WHILE=/sys/devices/platform/soc@0/acb3000.isp/power/runtime_status /sys/devices/platform/soc@0/aa00000.video-codec/power/runtime_status\""
 	for f in $(cd "$P" && find . -name gts4lv-powerkey -type f | sed 's|^\./||'); do install -m 755 "$TK/gts4lv-powerkey.20261124" "$P/$f"; log "/$f <- tabk/gts4lv-powerkey.20261124"; done
+	# gts4lv-modem's RAM copies of the modem's own storage (modemst1/2, fsg, fsc in /run/gts4lv/efs: this tablet's NV
+	# data, which rmtfs serves the modem) and its rmtfs and tqftpserv logs were world-readable (0644 in a 0755 folder):
+	# root's alone now, UMask=0077 for the unit (rmtfs and tqftpserv are its own children, root's; nothing else reads
+	# them). /run/gts4lv itself stays 0755 when this unit is the first to make it (the init's dualboot marker in it is
+	# the Boot Android launcher's TryExec, read in the user's session)
+	U=$P/etc/systemd/system/gts4lv-modem.service
+	grep -qx 'ExecStart=/usr/local/sbin/gts4lv-modem' "$U" && grep -q 'mkdir -p /run/gts4lv/efs' "$P/usr/local/sbin/gts4lv-modem" &&
+		grep -q 'rmtfs -r -o /run/gts4lv/efs' "$P/usr/local/sbin/gts4lv-modem" || { echo "$U: not the gts4lv-modem that copies the modem storage" >&2; exit 1; }
+	! grep -q '^User=\|^UMask=' "$U" || { echo "$U: a User= or UMask= of its own" >&2; exit 1; }
+	mkdir -p "$U.d"
+	printf '%s\n' '[Service]' '# the modem storage copies (/run/gts4lv/efs) and the logs of rmtfs and tqftpserv: root'"'"'s alone' 'UMask=0077' \
+		'ExecStartPre=/usr/bin/mkdir -p -m 0755 /run/gts4lv' > "$U.d/50-vibeos-private.conf"
+	chmod 644 "$U.d/50-vibeos-private.conf"
+	log "gts4lv-modem: UMask=0077 (the modem storage copies and their logs root's alone; /run/gts4lv 0755)"
 	(cd "$P/usr/lib/firmware" && find . -type f | sed 's|^\./||') > "$L/stage-firmware.txt"
 	echo "stage firmware: $(wc -l < "$L/stage-firmware.txt") files from $ST/root (the tablet's vendor/modem partitions, 11-11)" >> "$L/firmware.txt"
 	# the SSC's sensor configs (sensors/config, 18 files): Samsung's per-model values, as the tablet's persist keeps
