@@ -326,6 +326,24 @@ License: OFL-1.1
 Comment:
  Roboto 3.011 (variable), renamed "VibeOS Roboto".
 
+Files: fonts/sansflex/*
+Copyright: 2015 Google LLC
+           2022 The Google Sans Flex Project Authors (https://github.com/googlefonts/googlesans-flex)
+License: OFL-1.1
+Comment:
+ Google Sans Flex 5.000, unmodified, without Reserved Font Names, from the
+ upstream release v5.000 (tag commit cedf1e9cef08ddf33d711dd259601ea3017b7cd4):
+ https://github.com/googlefonts/googlesans-flex/releases/download/v5.000/GoogleSansFlex-v5.000.zip
+ sha256 c20b00878dd801d1bfc06d771732447940c7255bf94cf538ce0102c7fb06fa85,
+ the release's own digest. The zip holds one file,
+ GoogleSansFlex[ROND,opsz,slnt,wdth,wght].ttf (sha256
+ a9ac770798857d5e8ac593ced42b22e40a7c08cec98319f92b0eccc2783a77ba), here
+ GoogleSansFlex.ttf: renamed, not changed, and byte for byte the file Google
+ Fonts ships in ofl/googlesansflex. OFL.txt and TRADEMARKS.txt are the
+ repository's at the tag. "Google", "Google Sans" and "Google Sans Flex" are
+ trademarks of Google LLC (TRADEMARKS.txt, installed with the package's
+ documentation): the package's name leaves them out.
+
 Files: patches/mutter/*.patch
        patches/gnome-shell/*.patch
        patches/modemmanager/*/*.patch

@@ -360,6 +360,22 @@ Description: Roboto variable font as Android ships it, for the VibeOS apps
  installed on the system never stands in for it. libvibeos draws the VibeOS
  apps' text with it.
 
+Package: fonts-vibeos-sansflex
+Architecture: all
+Multi-Arch: foreign
+Section: fonts
+Depends: ${misc:Depends},
+Description: Google Sans Flex variable font, as Google releases it
+ Google Sans Flex 5.000, Google's variable sans-serif (weight 1-1000, width
+ 25-151, optical size, roundness and slant), unmodified from its upstream
+ release, for Latin and Vietnamese text. With it installed, the VibeOS shell
+ sets its own text in it, as it is designed for, and Settings offers it as a
+ font in the languages it covers; VibeOS Roboto stays the apps' font unless
+ it is picked.
+ .
+ "Google", "Google Sans" and "Google Sans Flex" are trademarks of Google LLC;
+ this package is not affiliated with or endorsed by Google.
+
 Package: vibeos-calculator
 Architecture: any
 Depends: ${shlibs:Depends},

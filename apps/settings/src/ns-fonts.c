@@ -4,11 +4,12 @@
 #include <fontconfig/fontconfig.h>
 #include <string.h>
 
-/* What the image ships: Adwaita Sans (GNOME's), DejaVu (fonts-dejavu-core), URW's base 35 (fonts-urw-base35: Nimbus
- * Sans, URW Gothic, C059, P052, URW Bookman) and Quicksand (fonts-quicksand). Left out: monospaced, script and CJK
- * faces, and the system's own VibeOS Roboto, which is "System". */
-const char *const ns_fonts[] = { "Adwaita Sans", "DejaVu Sans", "Nimbus Sans", "URW Gothic", "Quicksand",
-                                 "DejaVu Serif", "C059", "P052", "URW Bookman", NULL };
+/* Google Sans Flex where fonts-vibeos-sansflex is installed (the shell's own font), then what the image ships: Adwaita
+ * Sans (GNOME's), DejaVu (fonts-dejavu-core), URW's base 35 (fonts-urw-base35: Nimbus Sans, URW Gothic, C059, P052,
+ * URW Bookman) and Quicksand (fonts-quicksand). A font not installed is not offered. Left out: monospaced, script and
+ * CJK faces, and the system's own VibeOS Roboto, which is "System". */
+const char *const ns_fonts[] = { "Google Sans Flex", "Adwaita Sans", "DejaVu Sans", "Nimbus Sans", "URW Gothic",
+                                 "Quicksand", "DejaVu Serif", "C059", "P052", "URW Bookman", NULL };
 
 gboolean
 ns_font_covers (const char *family, const char *lang)
