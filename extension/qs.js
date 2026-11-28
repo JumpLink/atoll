@@ -120,15 +120,15 @@ const MOBILE_ICONS = ['ic_signal_cellular_0_4_bar', 'ic_signal_cellular_1_4_bar'
     'ic_signal_cellular_3_4_bar', 'ic_signal_cellular_4_4_bar'];
 
 // The tiles, in a tablet's order (a phone's is PHONE_LARGE, PHONE_SMALL; no power-profiles-daemon: battery saver shows
-// unavailable). state: 'active' | 'inactive' | 'unavailable'. A phone's large tile shows phoneLabel and phoneSecondary
-// where a spec has them.
+// unavailable). state: 'active' | 'inactive' | 'unavailable'. A wide tile's second line is secondary; a phone's large
+// tile shows phoneLabel and phoneSecondary instead where a spec has them.
 const TILES = [
     {
         id: 'wifi', label: N_('Wi-Fi'), panel: 'wifi',
         icon: s => !s.wifi.enabled ? 'ic_signal_wifi_off'
             : s.wifi.connected ? `ic_wifi_${[0, 1, 2, 2, 3][s.wifi.level] ?? 0}` : 'ic_wifi_0',
         state: s => !s.wifi.available ? 'unavailable' : s.wifi.enabled ? 'active' : 'inactive',
-        phoneSecondary: s => s.wifi.enabled && s.wifi.connected ? s.wifi.name : '',
+        secondary: s => s.wifi.enabled && s.wifi.connected ? s.wifi.name : '',
         toggle: s => s.setWifiEnabled(!s.wifi.enabled),
     },
     {
@@ -136,7 +136,7 @@ const TILES = [
         icon: s => !s.bluetooth.powered ? 'qs_bluetooth_icon_off'
             : s.bluetooth.connected ? 'qs_bluetooth_icon_on' : 'qs_bluetooth_icon_disconnected',
         state: s => !s.bluetooth.available ? 'unavailable' : s.bluetooth.powered ? 'active' : 'inactive',
-        phoneSecondary: s => s.bluetooth.powered && s.bluetooth.connected ? s.bluetooth.name : '',
+        secondary: s => s.bluetooth.powered && s.bluetooth.connected ? s.bluetooth.name : '',
         toggle: s => s.setBluetooth(!s.bluetooth.powered),
     },
     {
