@@ -45,6 +45,32 @@ case "$(readlink -f "$W")" in */research-dl/*) exit 1 ;; esac
 # enable UNIT...: the links "systemctl enable" makes, made in the package's own tree (the zip has no systemctl)
 enable() { systemctl --root="$P" enable "$@" > "$L/enable.txt" 2>&1 || { cat "$L/enable.txt" >&2; exit 1; }; }
 mask() { for u; do mkdir -p "$P/etc/systemd/system"; ln -sfn /dev/null "$P/etc/systemd/system/$u"; done; }
+# gnss BOX SLEEPCONF (the S10e and the S20, 0.1.6): GNSS_DEBS, the folder of the tested GNSS set (DEBS.SHA256SUMS,
+# vibeos-gnss and this phone's vibeos-gnss-box-BOX, at a release version): both go into debs/, which the first boot
+# installs in one dpkg -i (vibeos-device-setup; the box depends on vibeos-gnss). With them the sleep daemon's file
+# SLEEPCONF (from the stage) must run gnss-sleep before and after a sleep (the stage's GNSS copy), and without them it
+# must not (gnss-sleep would not be there). GNSS_DEBS unset: no GNSS, as before 0.1.6
+gnss() {
+	if [ -z "${GNSS_DEBS:-}" ]; then
+		! grep -q gnss-sleep "$2" || { echo "$2 runs gnss-sleep, but there is no GNSS_DEBS" >&2; exit 1; }
+		log "GNSS: none (no GNSS_DEBS)"
+		return 0
+	fi
+	grep -q '^before_sleep=.*/usr/lib/vibeos-gnss/gnss-sleep before' "$2" && grep -q '^after_sleep=.*/usr/lib/vibeos-gnss/gnss-sleep after' "$2" ||
+		{ echo "$2: no gnss-sleep hooks (with GNSS_DEBS the stage's GNSS copy)" >&2; exit 1; }
+	(cd "$GNSS_DEBS" && sha256sum -c --quiet DEBS.SHA256SUMS) || { echo "$GNSS_DEBS: DEBS.SHA256SUMS fails" >&2; exit 1; }
+	for g in vibeos-gnss vibeos-gnss-box-$1; do
+		f=$(ls "$GNSS_DEBS"/${g}_*_arm64.deb 2> /dev/null || true)
+		[ -n "$f" ] && [ "$(echo "$f" | wc -l)" = 1 ] || { echo "$GNSS_DEBS: not one $g package" >&2; exit 1; }
+		grep -q "  ${f##*/}\$" "$GNSS_DEBS/DEBS.SHA256SUMS" || { echo "$f: not in DEBS.SHA256SUMS" >&2; exit 1; }
+		[ "$(dpkg-deb -f "$f" Package)" = "$g" ] || { echo "$f: not $g" >&2; exit 1; }
+		v=$(dpkg-deb -f "$f" Version)
+		case $v in *~*) echo "$f: $v is not a release version" >&2; exit 1 ;; esac
+		cp "$f" "$W/debs/"
+		log "GNSS: $g $v ($(sha256sum < "$f" | cut -c1-16)) in debs/; $2 runs gnss-sleep"
+	done
+}
+
 # boost LINE...: input-boost (vibeos-daemons: the GPU's and CPUs' clock floors while the screen is touched) with this
 # device's floors, LINE... as its drop-in; the postinst enables it (the unit is the system's, not in this tree) and
 # takes over from a touchboost.py still running (boost_handover). The package depends on VIBEOS_DAEMONS_MIN, the first
@@ -294,6 +320,7 @@ s10e)
 	install -D -m 644 "$T/s10e/s10e-wifi-revive.service" "$P/etc/systemd/system/s10e-wifi-revive.service"
 	install -d -m 700 "$P/var/lib/exynos-cp"; install -d "$P/var/lib/s10e"
 	identity s10e "Galaxy S10e" Samsung "Galaxy S10e"
+	gnss s10e "$P/etc/s10e-sleepd.conf"
 	video h264,hevc		# MFC; VP9 not tried yet
 	enable exynos-modem.service s10e-sleepd.service s10e-gpu-load.service s10e-touch-bind.service \
 		s10e-bt-addr.service s10e-arm-reset.service s10e-boot-ok.service s10e-usb-net.service s10e-usb-watch.service \
@@ -757,6 +784,7 @@ s20)
 	mask console-setup.service keyboard-setup.service exim4.service lm-sensors.service systemd-binfmt.service \
 		proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount neard.service
 	identity r8s "Galaxy S20 FE" Samsung "Galaxy S20 FE"
+	gnss s20 "$P/etc/r8s-sleepd.conf"
 	video h264,hevc		# MFC; VP9 not tried yet
 	cp "$SB" "$W/boot/boot.img"
 	# the power-on logo, which the device zip puts into up_param as the S10e's does: src/s10e-logo (the same tar

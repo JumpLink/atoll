@@ -70,6 +70,9 @@ S20_SHUB=				# the sensor hub's bcm4775b1-shub-r8s.patch (3b2a01e5): the C strin
 S20_SHUB_KO=				# bcm4775-shub.ko as the phone runs it (linux-r8s-gnss 45d57acf: the GNSS engine as
 					# /dev/bcm4775-gnss), built against S20_KBUILD, in place of that tree's own; checked: its vermagic and
 					# every symbol CRC. Unset, the package has the tree's module, without the GNSS device
+GNSS_DEBS=				# the S10e's and the S20's GNSS (0.1.6): DEBS.SHA256SUMS, vibeos-gnss and vibeos-gnss-box-s10e/-s20 at a
+					# release version, into the device zip's debs/; the stage's sleep file then runs gnss-sleep (its GNSS
+					# copy; S20_SLEEP for the S20). Unset: no GNSS
 # DEVICE_VERSION=			# a device package's version instead of the system image's (SYSIMG)
 VIBEOS_DAEMONS_MIN=			# the S10e's, POCO's and S5e's packages depend on vibeos-daemons (>= this): the first one whose
 					# input-boost reads their drop-ins' floors (1:0.1.6, set at release time; a test set names its own)
