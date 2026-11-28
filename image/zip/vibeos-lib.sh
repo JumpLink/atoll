@@ -247,11 +247,26 @@ grow() {
 	[ "$(tune2fs -l "$1" | sed -n 's/^Block size: *//p')" = 4096 ] || die "the root file system's blocks are not 4 KiB"
 	nb=$(($(fs_blocks "$1") + $2)); pb=$(blocks4k "$1")
 	[ $nb -le $pb ] || nb=$pb
-	resize2fs "$1" $nb > $T-resize.log 2>&1 || die "cannot grow the root file system: $(tail -n 2 $T-resize.log)"
+	resize2fs "$1" $nb > $T-resize.log 2>&1 || die "cannot grow the root file system: $(lastlines $T-resize.log)"
+}
+# lastlines LOG: the last two lines of LOG that are not empty, on one line (e2fsck's output ends in blank lines, so
+# its last two lines said nothing)
+lastlines() { grep -v '^[[:space:]]*$' "$1" | tail -n 2 | tr '\n' ' '; }
+# holders DEV: what holds DEV below a file system, as "dm-0 (NAME)" words: a device-mapper map over it, such as the
+# one a recovery with metadata encryption keeps over userdata after /data is unmounted; nothing when DEV is free.
+# e2fsck, resize2fs and mount cannot open a held device ("is in use"), and writing under such a map is not ours to do
+holders() {
+	for x in /sys/class/block/$(sysname "$1")/holders/*; do
+		[ -e "$x" ] || continue
+		n=$(cat "$x/dm/name" 2>/dev/null)
+		printf '%s ' "${x##*/}${n:+ ($n)}"
+	done
 }
 fsck_root() {
+	HELD=$(holders "$1")
+	[ -z "$HELD" ] || die "the root's partition is held by $HELD, so it cannot be checked: restart into recovery and install again"
 	e2fsck -fy "$1" > $T-fsck.log 2>&1
-	[ $? -lt 4 ] || die "the root file system does not check: $(tail -n 2 $T-fsck.log)"
+	[ $? -lt 4 ] || die "the root file system does not check: $(lastlines $T-fsck.log)"
 }
 # check DEV NAME SUMS: the first BYTES of DEV against "NAME BYTES SHA256" in SUMS, read from the device itself
 check() {
