@@ -1,5 +1,6 @@
 // Power and a volume key together, as Android's key chords: with volume down a screenshot, with volume up the power
-// menu (onPowerMenu: the menu's own chord, since holding the power key talks to Agent, keylaunch.js), the screen on.
+// menu (onPowerMenu: the menu's own chord, the way to it while holding the power key talks to Agent, keylaunch.js),
+// the screen on.
 // A screenshot is Android's chord: the second key's down within 150 ms of the first's, the first still held. The power
 // menu forgives more: volume up pressed at any time while the power key is held, or the power key pressed at any time
 // while volume up is held, as a hand does it, holding one key and then finding the other (a press of volume up 150 ms

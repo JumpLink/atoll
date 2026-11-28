@@ -36,8 +36,8 @@ const WAKE_FROM_OFF_MS = 667;
 const DECELERATE = t => 1 - (1 - t) * (1 - t);
 // the lock screen's and the bouncer's own screen timeout: shorter than the session's, nobody is using the phone
 const KEYGUARD_TIMEOUT_MS = 10000;
-// a press of the power key held this long is a long press: Agent listens from then on (keylaunch.js), else the power
-// menu
+// a press of the power key held this long is a long press: the power menu, or Vibe (Agent) listens from then on
+// (vibeos.Shell power-key-hold, keylaunch.js)
 const LONG_PRESS_MS = 500;
 // a press whose down comes less than this after a short press's down is a double press (keylaunch.js), as Android's
 // GestureLauncherService counts one, down to down
@@ -210,9 +210,9 @@ export class Power extends Signals.EventEmitter {
             this._wokeByPress = !this.interactive;
             if (this._wokeByPress)
                 this.wakeUp('power');
-            // ... and held, has Agent listen, on after it is let go until the speaker pauses (Settings > System >
-            // Gestures, on by default; on a locked phone too, where Agent only reads), else opens the power menu;
-            // either with a long-press tick
+            // ... and held, opens the power menu, or has Agent listen, on after it is let go until the speaker pauses
+            // (Settings > System > Gestures > Press & hold power button: the power menu unless Vibe is picked; on a
+            // locked phone too, where Agent only reads); either with a long-press tick
             this._cancelLongPress();
             this._longPressId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LONG_PRESS_MS, () => {
                 this._longPressId = 0;

@@ -1,6 +1,7 @@
 // The power key's presses, repeats and releases handed straight to power.js's handler (power-keys.sh runs it on copies
 // whose GNOME Shell imports are stand-ins), the keys repeating as mutter repeats them: a short press, a hold for Agent
-// (unlocked, locked, the screen off), the switch off, Agent missing, power and volume up for the power menu (together,
+// (unlocked, locked, the screen off), the power menu instead (the default), Agent missing, power and volume up for the
+// power menu (together,
 // or one held and the other pressed later, with Agent listening already), power and volume down for a screenshot (only
 // together), a volume key on its own, and the double press. A release that never comes: a volume key's (the shell
 // was never told of one before 11-28, and a short press of the power key opened the power menu) and the power key's;
@@ -145,7 +146,8 @@ function check(what, got, want) {
 
 // a Power with only what the key's handler uses (its constructor builds the screen-off layer and talks to mutter),
 // wired as extension.js wires it: the chord, the power menu, KeyLaunch
-function phone({locked = false, holdAgent = true, agentInstalled = true, asleep = false, oldAgent: old = false} = {}) {
+// @hold: vibeos.Shell power-key-hold, null for its default
+function phone({locked = false, hold = 'vibe', agentInstalled = true, asleep = false, oldAgent: old = false} = {}) {
     stopRepeat();
     ticks = 0;
     oldAgent = old;
@@ -179,7 +181,10 @@ function phone({locked = false, holdAgent = true, agentInstalled = true, asleep 
         this.launched.push(app.get_id());
     }};
     const launch = new KeyLaunch({service, keyguard, power, shade: null});
-    launch._settings.set_boolean('power-hold-agent', holdAgent);
+    if (hold)
+        launch._settings.set_string('power-key-hold', hold);
+    else
+        launch._settings.reset('power-key-hold');
     launch._settings.reset('power-double-press-app');
     power.doublePress = launch;
     state.apps.clear();
@@ -324,13 +329,24 @@ async function main() {
     check('held from a dark screen: woken, Agent on the locked phone', [t.power.woke, t.power.slept, holds],
         [1, 0, ['hold [true,true]', 'hold [false,true]']]);
 
-    t = phone({holdAgent: false});
+    t = phone({hold: null});
+    check('Press & hold power button: the power menu by default',
+        t.power.doublePress._settings.get_default_value('power-key-hold').unpack(), 'power-menu');
     press(t.power);
     await wait(700);
     release(t.power);
     await wait(150);
     await delivered();
-    check('switch off: held opens the power menu', [t.menu.opened, holds, t.power.slept], [1, [], 0]);
+    check('the default: held opens the power menu, Agent not told', [t.menu.opened, holds, t.power.slept],
+        [1, [], 0]);
+
+    t = phone({hold: 'power-menu'});
+    press(t.power);
+    await wait(700);
+    release(t.power);
+    await wait(150);
+    await delivered();
+    check('the power menu picked: held opens it', [t.menu.opened, holds, t.power.slept], [1, [], 0]);
 
     t = phone({agentInstalled: false});
     press(t.power);
@@ -340,7 +356,7 @@ async function main() {
     await delivered();
     check('Agent not installed: held opens the power menu', [t.menu.opened, holds], [1, []]);
 
-    t = phone({holdAgent: false, locked: true});
+    t = phone({hold: 'power-menu', locked: true});
     press(t.power);
     await wait(700);
     release(t.power);
@@ -348,7 +364,7 @@ async function main() {
     await delivered();
     check('held on the lock screen: the power menu', [t.menu.opened, t.power.slept], [1, 0]);
 
-    t = phone({holdAgent: false, asleep: true});
+    t = phone({hold: 'power-menu', asleep: true});
     press(t.power);
     await wait(700);
     release(t.power);
@@ -358,7 +374,7 @@ async function main() {
         [1, 0, 0]);
 
     // a release that never comes: the power key down and no repeat after it (it was let go)
-    t = phone({holdAgent: false});
+    t = phone({hold: 'power-menu'});
     t.power._powerKey(true, 0);
     await wait(1200);
     await delivered();
@@ -379,7 +395,7 @@ async function main() {
 
     // keys that do not repeat: the press's time and its up alone
     keyboard.set_boolean('repeat', false);
-    t = phone({holdAgent: false});
+    t = phone({hold: 'power-menu'});
     t.power._powerKey(true, 0);
     await wait(700);
     t.power._powerKey(false, 0);
@@ -492,7 +508,7 @@ async function main() {
     check('volume up alone: the volume, after the chord\'s 150 ms', [key.acted, t.menu.opened], [1, 0]);
 
     // volume up let go, and the shell not told (gnome-settings-daemon's grab, before 11-28): no repeat either
-    t = phone({holdAgent: false});
+    t = phone({hold: 'power-menu'});
     key = {acted: 0};
     t.chord.volumeKey(+1, () => key.acted++, false);
     await wait(1000);
@@ -504,7 +520,7 @@ async function main() {
     check('volume up let go untold, power pressed 1 s later: the screen goes off, no power menu',
         [key.acted, t.menu.opened, t.power.slept], [1, 0, 1]);
 
-    t = phone({holdAgent: false});
+    t = phone({hold: 'power-menu'});
     key = volume(t.chord, +1);
     await wait(1500);
     press(t.power);
