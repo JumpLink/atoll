@@ -85,9 +85,10 @@ endif
 # seed's, High contrast over them; the shell's text in the font picked (vibeos.Interface font) at once; and no palette
 # colour baked into an actor as it is made (tests/theme-colors.sh).
 # Against libtonal's vibeos-theme when VIBEOS_THEME_TOOL names it (debian/rules: then the colours the shell starts with
-# are checked against the default seed's), otherwise a stand-in; needs gjs and glib-compile-schemas
+# are checked against the default seed's), otherwise a stand-in; needs gjs and glib-compile-schemas. About 11 s on a
+# PC, 95 s under qemu-user on a busy one (the package build's), so a timeout for that
 if gjs.found() and glib_compile_schemas.found()
-  test('theme-colors', find_program('tests/theme-colors.sh'), args: [meson.current_source_dir()], timeout: 120)
+  test('theme-colors', find_program('tests/theme-colors.sh'), args: [meson.current_source_dir()], timeout: 600)
 endif
 
 # every name a module uses is declared or imported (tests/undefined-names.sh); needs TypeScript's checker
