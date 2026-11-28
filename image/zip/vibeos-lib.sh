@@ -252,15 +252,17 @@ grow() {
 # lastlines LOG: the last two lines of LOG that are not empty, on one line (e2fsck's output ends in blank lines, so
 # its last two lines said nothing)
 lastlines() { grep -v '^[[:space:]]*$' "$1" | tail -n 2 | tr '\n' ' '; }
-# holders DEV: what holds DEV below a file system, as "dm-0 (NAME)" words: a device-mapper map over it, such as the
+# holders DEV: what holds DEV below a file system, as "dm-0 (NAME)", comma-separated: a device-mapper map over it, such as the
 # one a recovery with metadata encryption keeps over userdata after /data is unmounted; nothing when DEV is free.
 # e2fsck, resize2fs and mount cannot open a held device ("is in use"), and writing under such a map is not ours to do
 holders() {
+	o=
 	for x in /sys/class/block/$(sysname "$1")/holders/*; do
 		[ -e "$x" ] || continue
 		n=$(cat "$x/dm/name" 2>/dev/null)
-		printf '%s ' "${x##*/}${n:+ ($n)}"
+		o="$o${o:+, }${x##*/}${n:+ ($n)}"
 	done
+	echo "$o"
 }
 fsck_root() {
 	HELD=$(holders "$1")
