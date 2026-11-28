@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- How big and how heavy the system draws things, besides org.gnome.desktop.interface: its text-scaling-factor is
-     the font size, which GNOME's apps follow too. -->
+<!-- How big and how heavy the system draws things, and in which font, besides org.gnome.desktop.interface: its
+     text-scaling-factor is the font size, which GNOME's apps follow too. -->
 <schemalist>
   <schema id="vibeos.Interface" path="/vibeos/Interface/">
     <key name="bold-text" type="b">
@@ -9,6 +9,15 @@
       <description>On, the VibeOS apps that follow the font settings draw every weight 300 heavier, up to 1000:
         regular text (400) at 700, medium (500) at 800. Apps that do not follow them yet are always drawn so.
       </description>
+    </key>
+    <key name="font" type="s">
+      <default>"system"</default>
+      <summary>The font the system's text is set in</summary>
+      <description>"system": each program's own (the apps' VibeOS Roboto, the shell's Google Sans Flex). Otherwise
+        a font family's name, as Settings' Wallpaper and style offers the fonts installed that have the letters of
+        the language in use: the shell and the VibeOS apps set their text in it at once, with their own font for any
+        letter it lacks. Monospaced text keeps its font. GNOME's own apps follow org.gnome.desktop.interface
+        font-name, which Settings sets with it.</description>
     </key>
     <key name="display-size" type="(di)">
       <default>(0.0, 0)</default>

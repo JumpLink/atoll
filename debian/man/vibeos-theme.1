@@ -27,7 +27,7 @@ Takes the seed from an image: its colours are quantized and the best one for a t
 .B \-\-print
 (or without
 .BR \-\-apply )
-the candidates are listed, best first.
+the candidates are listed, best first. Settings does not offer it: the system's colours are the presets of Settings' Wallpaper and style, and a wallpaper's are only ever taken by hand, with this.
 .TP
 .BI \-\-style " STYLE"
 tonal-spot (the default), neutral, vibrant, expressive, fidelity, content, monochrome, rainbow or fruit-salad.
@@ -43,7 +43,7 @@ Prints every role in light and dark, and the palettes' stops in each mode. The d
 .BR \-\-apply .
 .TP
 .B \-\-apply
-Stores the seed (and its source: the wallpaper or a preset), the style, the contrast, the pure-black setting and the computed colours in vibeos.Theme.
+Stores the seed (and its source: the wallpaper or a preset), the style, the contrast, the pure-black setting and the computed colours in vibeos.Theme: the roles, every tone of each palette in light and dark (light-tones, dark-tones) and what they were computed from (applied). The shell draws with the stored palettes, and follows them as they change; where they were computed from other settings than vibeos.Theme's (a seed set with gsettings), it runs vibeos-theme --apply itself.
 .SH ENVIRONMENT
 The apps take VIBEOS_COLOR_SCHEME (light or dark), VIBEOS_SEED and VIBEOS_CONTRAST over the settings, for tests.
 .SH SEE ALSO

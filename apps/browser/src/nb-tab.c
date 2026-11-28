@@ -623,10 +623,19 @@ on_tls_error (WebKitWebView *v, const char *uri, GTlsCertificate *cert, GTlsCert
   return FALSE;
 }
 
+/* a colour of the theme as CSS */
+static char *
+css_color (VibeosColor color)
+{
+  GdkRGBA c = vibeos_color (color);
+  return g_strdup_printf ("#%02x%02x%02x", (int) lround (c.red * 255), (int) lround (c.green * 255),
+                          (int) lround (c.blue * 255));
+}
+
 /* The page's process ended under it (a crash, or the kernel ending the biggest process when the phone ran out of
- * memory): the tab says so, with a Reload, instead of staying blank (WebKit's own is an empty grey view). Its
- * address stays the page's. The button navigates to it: location.reload () there only reloaded the error page's
- * own about:blank. Ended on purpose (a closed tab): nothing. */
+ * memory): the tab says so, with a Reload, instead of staying blank (WebKit's own is an empty grey view), in the
+ * theme's colours as they are when it ends. Its address stays the page's. The button navigates to it:
+ * location.reload () there only reloaded the error page's own about:blank. Ended on purpose (a closed tab): nothing. */
 static void
 on_web_process_terminated (WebKitWebView *v, WebKitWebProcessTerminationReason reason, NbTab *t)
 {
@@ -641,15 +650,17 @@ on_web_process_terminated (WebKitWebView *v, WebKitWebProcessTerminationReason r
   g_autofree char *body = g_markup_escape_text (_("Reload it to try again."), -1);
   g_autofree char *button = g_markup_escape_text (_("Reload"), -1);
   g_autofree char *target = g_markup_escape_text (uri && *uri ? uri : "about:blank", -1);
+  g_autofree char *surface = css_color (VIBEOS_SURFACE), *on_surface = css_color (VIBEOS_ON_SURFACE);
+  g_autofree char *primary = css_color (VIBEOS_PRIMARY), *on_primary = css_color (VIBEOS_ON_PRIMARY);
   g_autofree char *html = g_strdup_printf (
     "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
     "<title>%s</title><style>body{font:16px system-ui,sans-serif;margin:0;display:flex;min-height:100vh;"
-    "align-items:center;justify-content:center;background:#fff;color:#1b1b1f}main{max-width:28em;padding:24px;"
+    "align-items:center;justify-content:center;background:%s;color:%s}main{max-width:28em;padding:24px;"
     "text-align:center}h1{font-size:22px;font-weight:600}button{font:inherit;font-weight:600;border:0;"
-    "border-radius:20px;padding:10px 24px;background:#0b57d0;color:#fff}</style></head><body><main><h1>%s</h1>"
+    "border-radius:20px;padding:10px 24px;background:%s;color:%s}</style></head><body><main><h1>%s</h1>"
     "<p>%s</p><button id=\"reload\" data-uri=\"%s\" onclick=\"location.replace(this.dataset.uri)\">%s</button>"
     "</main></body></html>",
-    title, title, body, target, button);
+    title, surface, on_surface, primary, on_primary, title, body, target, button);
   webkit_web_view_load_alternate_html (v, html, uri && *uri ? uri : "about:blank", NULL);
 }
 

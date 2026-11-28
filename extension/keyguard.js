@@ -29,7 +29,7 @@ import {Canvas, paintIcon} from './icons.js';
 import {_, DATE_SHORT, formatDate} from './l10n.js';
 import {animate, clamp, EMPHASIZED_ACCELERATE, FAST_OUT_SLOW_IN, lerp, LINEAR, MIN_FLING_VELOCITY,
     TOUCH_RESPONSE, VelocityTracker} from './motion.js';
-import {Color, rgba, SHADE_PANEL} from './palette.js';
+import {Color, rgba, SHADE_PANEL, themed} from './palette.js';
 import {chargingText} from './state.js';
 import {notificationIcon, SystemIcons, systemEnd} from './statusbar.js';
 import {AndroidText} from './text.js';
@@ -57,9 +57,7 @@ const DATE_INK_TOP = 541.5;
 const CARRIER_LEFT = 48;
 const CARRIER_INK_TOP = 42;
 const SYSTEM_INSET = 9;                 // the icons end this much left of the home status bar's (880 on the S10e)
-const PILL = {x: 48, y: 664, h: 144, pad: 39, slot: 66, icon: 45, max: 3};
-const PILL_COLOUR = [19, 27, 28];
-const PILL_ICON = [221, 231, 233];
+const PILL = {x: 48, y: 664, h: 144, pad: 39, slot: 66, icon: 45, max: 3};  // in Color.lockPill, icons onSurface
 const LOCK_ICON = {cx: 540, cy: 1950, size: 65 * 2.54};
 const INDICATION_SIZE = 14;
 const INDICATION_WGHT = 700;
@@ -382,10 +380,12 @@ export class Keyguard extends Signals.EventEmitter {
         this._blur.enabled = false;
         this._blurLayer.add_effect(this._blur);
         this.actor.add_child(this._blurLayer);
-        const flat = SHADE_PANEL[0].map(v => Math.round(v * SHADE_PANEL[1]));
-        this._scrim = new St.Widget({opacity: 0,
-            style: TABLET ? `background-color: rgb(${flat.join(', ')});`
-                : `background-color: ${rgba(SHADE_PANEL[0].map(Math.round), SHADE_PANEL[1])};`});
+        this._scrim = new St.Widget({opacity: 0});
+        themed(this._scrim, () => {
+            const flat = SHADE_PANEL[0].map(v => Math.round(v * SHADE_PANEL[1]));
+            this._scrim.style = TABLET ? `background-color: rgb(${flat.join(', ')});`
+                : `background-color: ${rgba(SHADE_PANEL[0].map(Math.round), SHADE_PANEL[1])};`;
+        });
         this.actor.add_child(this._scrim);
 
         // what the lock screen shows
@@ -413,8 +413,13 @@ export class Keyguard extends Signals.EventEmitter {
         }
         this._date = new AndroidText('', DATE_SIZE, DATE_WGHT, {colour: Color.white});
         this._content.add_child(this._date);
-        this._pill = new St.Widget({x: px(PILL.x), y: px(PILL.y), height: px(PILL.h), visible: false,
-            style: `background-color: rgb(${PILL_COLOUR.join(', ')}); border-radius: ${px(PILL.h / 2)}px;`});
+        this._pill = new St.Widget({x: px(PILL.x), y: px(PILL.y), height: px(PILL.h), visible: false});
+        themed(this._pill, () => {
+            this._pill.style = `background-color: ${rgba(Color.lockPill)}; border-radius: ${px(PILL.h / 2)}px;`;
+            // its icons' glyphs are in the theme's colour too
+            if (this._pill.visible)
+                this._syncPill();
+        });
         this._content.add_child(this._pill);
         this._lockIcon = new LockIcon();
         this._content.add_child(this._lockIcon);
@@ -623,7 +628,7 @@ export class Keyguard extends Signals.EventEmitter {
         this._pill.width = px(this._pillWidth);
         this._placePill();
         sources.slice(0, sources.length > PILL.max + 1 ? PILL.max : n).forEach((source, k) => {
-            const icon = notificationIcon(source, px(PILL.icon), {glyph: `rgb(${PILL_ICON.join(', ')})`});
+            const icon = notificationIcon(source, px(PILL.icon), {glyph: rgba(Color.onSurface)});
             icon.opacity = 255;
             icon.set_position(px(PILL.pad + PILL.slot * k + (PILL.slot - PILL.icon) / 2), px((PILL.h - PILL.icon) / 2));
             this._pill.add_child(icon);

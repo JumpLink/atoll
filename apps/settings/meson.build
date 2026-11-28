@@ -42,6 +42,9 @@ ip = static_library('ip', 'src/ns-ip.c', dependencies: gio)
 
 # whether there is a vibration motor (what the keyboard and volume sounds default to): the app's and the tests'
 motor = static_library('motor', 'src/ns-motor.c', dependencies: gio)
+# the fonts Wallpaper and style offers in the language it is in: the app's and the tests'
+fontconfig = dependency('fontconfig')
+fonts = static_library('fonts', 'src/ns-fonts.c', dependencies: [gio, fontconfig])
 
 executable('vibeos-settings',
   'src/main.c', 'src/ns-ui.c', 'src/ns-pages.c', 'src/ns-parallax.c', 'src/ns-net.c', 'src/ns-bt.c',
@@ -49,7 +52,7 @@ executable('vibeos-settings',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
   'src/ns-perms.c', 'src/ns-buttons.c',
   resources,
-  link_with: [monitors, motor, mobile_modes, ip],
+  link_with: [monitors, motor, mobile_modes, ip, fonts],
   dependencies: deps,
   install: true)
 test('monitors', executable('test-monitors', 'tests/test-monitors.c', link_with: monitors, dependencies: gio,
@@ -58,6 +61,14 @@ test('motor', executable('test-motor', 'tests/test-motor.c', link_with: motor, d
 test('mobile-modes', executable('test-mobile-modes', 'tests/test-mobile-modes.c', link_with: mobile_modes,
                                 dependencies: gio))
 test('ip', executable('test-ip', 'tests/test-ip.c', link_with: ip, dependencies: gio))
+fonts_conf = configuration_data()
+fonts_conf.set('ROBOTO', meson.current_source_dir() / '..' / '..' / 'libvibeos' / 'fonts')
+fonts_conf.set('MONO', meson.current_source_dir() / '..' / 'camera' / 'data' / 'fonts')
+fonts_conf.set('SANSFLEX', meson.current_source_dir() / '..' / '..' / 'fonts' / 'sansflex')
+fonts_conf.set('CACHE', meson.current_build_dir() / 'test-fonts-cache')
+test('fonts', executable('test-fonts', 'tests/test-fonts.c', link_with: fonts, dependencies: [gio, fontconfig]),
+     env: ['FONTCONFIG_FILE=' + configure_file(input: 'tests/fonts.conf.in', output: 'test-fonts.conf',
+                                               configuration: fonts_conf).full_path()])
 i18n.merge_file(input: 'data/vibeos.Settings.desktop.in', output: 'vibeos.Settings.desktop', type: 'desktop',
                 po_dir: 'po', install: true, install_dir: get_option('datadir') / 'applications')
 install_data('data/vibeos.Settings.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')

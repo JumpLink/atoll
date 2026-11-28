@@ -3,6 +3,7 @@
  * answers fill the page when they come. */
 #include "ns-caps.h"
 #include "ns-charge.h"
+#include "ns-fonts.h"
 #include "ns-pages.h"
 #include "ns-parallax.h"
 #include "ns-ui.h"
@@ -1626,6 +1627,109 @@ accent_picker (GSettings *theme)
   return flow;
 }
 
+/* ---- Font: below Color ----
+ *
+ * "System" (each app's own font) and the fonts installed that have every letter of the language Settings is in
+ * (ns-fonts.c), each shown in its own face: a sample in the language's alphabet over its name. The shell and the
+ * VibeOS apps follow vibeos.Interface font at once (libvibeos, extension/theme.js); GNOME's own apps follow
+ * org.gnome.desktop.interface font-name, set with it. */
+
+/* a label in `family`'s face, NULL for the system's (the apps' VibeOS Roboto), over the stylesheet's family */
+static GtkWidget *
+font_label (const char *text, const char *family, const char *css_class)
+{
+  GtkWidget *label = gtk_label_new (text);
+  PangoAttrList *attrs = pango_attr_list_new ();
+
+  pango_attr_list_insert (attrs, pango_attr_family_new (family ? family : "VibeOS Roboto"));
+  gtk_label_set_attributes (GTK_LABEL (label), attrs);
+  pango_attr_list_unref (attrs);
+  gtk_widget_add_css_class (label, css_class);
+  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
+  return label;
+}
+
+static void
+font_toggled (GtkToggleButton *b, GSettings *ui)
+{
+  const char *family = g_object_get_data (G_OBJECT (b), "ns-font");
+  g_autofree char *now = NULL;
+
+  if (!gtk_toggle_button_get_active (b))
+    return;
+  now = g_settings_get_string (ui, "font");
+  if (!g_strcmp0 (now, family ? family : "system"))
+    return;
+  g_settings_set_string (ui, "font", family ? family : "system");
+  g_autoptr (GSettings) iface = ns_settings ("org.gnome.desktop.interface");
+  if (iface && ns_has_key (iface, "font-name")) {
+    if (family) {
+      g_autofree char *name = g_strdup_printf ("%s 11", family);
+      g_settings_set_string (iface, "font-name", name);
+    } else {
+      g_settings_reset (iface, "font-name");
+    }
+  }
+}
+
+/* the button of the font set checked, the others not: set elsewhere too (gsettings, another Settings). A font set
+ * that is not offered here (it lacks the language's letters) leaves none checked. */
+static void
+font_changed (GSettings *ui, const char *key, GtkWidget *flow)
+{
+  g_autofree char *now = g_settings_get_string (ui, "font");
+
+  if (!*now)
+    g_set_str (&now, "system");
+  for (GtkWidget *c = gtk_widget_get_first_child (flow); c; c = gtk_widget_get_next_sibling (c)) {
+    GtkWidget *b = gtk_flow_box_child_get_child (GTK_FLOW_BOX_CHILD (c));
+    const char *family = g_object_get_data (G_OBJECT (b), "ns-font");
+    gboolean on = !g_strcmp0 (now, family ? family : "system");
+    if (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (b)) != on)
+      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (b), on);
+  }
+}
+
+static GtkWidget *
+font_picker (GSettings *ui)
+{
+  g_autofree char *lang = ns_font_language ();
+  g_autoptr (GPtrArray) choices = ns_font_choices (ns_fonts, lang);
+  GtkWidget *flow = gtk_flow_box_new ();
+  GtkWidget *first = NULL;
+
+  gtk_widget_add_css_class (flow, "ns-fonts");
+  gtk_flow_box_set_selection_mode (GTK_FLOW_BOX (flow), GTK_SELECTION_NONE);
+  gtk_flow_box_set_homogeneous (GTK_FLOW_BOX (flow), TRUE);
+  gtk_flow_box_set_min_children_per_line (GTK_FLOW_BOX (flow), 3);
+  gtk_flow_box_set_max_children_per_line (GTK_FLOW_BOX (flow), 5);
+  /* System first, then the fonts */
+  g_ptr_array_insert (choices, 0, NULL);
+  for (guint i = 0; i < choices->len; i++) {
+    const char *family = choices->pdata[i];
+    GtkWidget *b = gtk_toggle_button_new ();
+    GtkWidget *v = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_add_css_class (b, "ns-font");
+    /* TRANSLATORS: a font's preview, shown in each font Settings offers: a capital and a small letter of your
+     * alphabet (in an alphabet without capitals, two of its letters) */
+    gtk_box_append (GTK_BOX (v), font_label (_("Aa"), family, "ns-font-sample"));
+    gtk_box_append (GTK_BOX (v), font_label (family ? family : _("System"), family, "ns-font-name"));
+    gtk_button_set_child (GTK_BUTTON (b), v);
+    gtk_accessible_update_property (GTK_ACCESSIBLE (b), GTK_ACCESSIBLE_PROPERTY_LABEL, family ? family : _("System"),
+                                    -1);
+    if (first)
+      gtk_toggle_button_set_group (GTK_TOGGLE_BUTTON (b), GTK_TOGGLE_BUTTON (first));
+    else
+      first = b;
+    g_object_set_data (G_OBJECT (b), "ns-font", (gpointer) family);
+    g_signal_connect (b, "toggled", G_CALLBACK (font_toggled), ui);
+    gtk_flow_box_append (GTK_FLOW_BOX (flow), b);
+  }
+  font_changed (ui, "font", flow);
+  g_signal_connect_object (ui, "changed::font", G_CALLBACK (font_changed), flow, 0);
+  return flow;
+}
+
 static void
 picture_changed (GSettings *bg, const char *key, GtkWidget *row)
 {
@@ -1678,6 +1782,9 @@ ns_page_wallpaper (GtkWidget *row, gpointer data)
   GSettings *theme = ns_page_settings (page, "vibeos.Theme");
   if (theme)
     ns_row_widget (g, _("Color"), accent_picker (theme));
+  GSettings *ui = ns_page_settings (page, "vibeos.Interface");
+  if (ui && ns_has_key (ui, "font"))
+    ns_row_widget (g, _("Font"), font_picker (ui));
   /* the launcher's own options (its grid, its icons) are the Home screen entry's, under the main menu */
   ns_push (page);
 }

@@ -15,6 +15,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {cubic} from './launch.js';
 import {Animator, VelocityTracker} from './motion.js';
+import {BackGesture, themed} from './palette.js';
 import {overWindows} from './scanout.js';
 import {SCREEN_H, SCREEN_W, Spring, clamp, lerp} from './task.js';
 import {geometry, SCALE} from './units.js';
@@ -29,7 +30,6 @@ const curve = (...p) => {
 export const PANEL_W = 105 * DP, PANEL_H = 268 * DP;
 const FINGER_OFFSET = 64 * DP, MIN_ARROW_Y = 64 * DP;
 const ARROW_THICKNESS = 4 * DP;
-const BACKGROUND = [38, 62, 66], ARROW = [168, 195, 198];
 
 // the touch slops and the shortest, slowest fling
 const EDGE_SLOP = 12 * DP, TOUCH_SLOP = 8 * DP, MIN_FLING_DISTANCE = TOUCH_SLOP * 3, MIN_FLING_V = 50 * DP;
@@ -262,10 +262,11 @@ class AnimatedFloat {
 
 // The panel is drawn on the GPU: drawn with Cairo, its texture went up again every frame and the stall halved
 // the frame rate. The pill and the chevron are distances in the panel's own pixels, under its translation and its
-// scale about the pivot; the right edge's panel is the left's mirrored.
-const rgb = c => c.map(v => (v / 255).toFixed(4)).join(', ');
-
+// scale about the pivot; the right edge's panel is the left's mirrored. Its two colours (palette.js BackGesture: the
+// theme's, as it changes) are uniforms.
 const PANEL_DECLARATIONS = `
+uniform vec3 fgc;      // the arrow's colour
+uniform vec3 bgc;      // the pill's
 uniform vec4 bounds;   // the effect's texture in actor coordinates: x, y, width, height
 uniform float mirror;  // 1: the right edge's panel
 uniform vec4 xf;       // horizontal translation, vertical translation, scale, the scale's pivot x
@@ -300,7 +301,7 @@ if (len > 0.0) {
         sd = max(sd, v.x - hw * dy / len);
     fg = clamp(0.5 - sd / aa, 0.0, 1.0) * min(arrow.w, arrow.z);
 }
-cogl_color_out = vec4(vec3(${rgb(ARROW)}) * fg + vec3(${rgb(BACKGROUND)}) * bg * (1.0 - fg), fg + bg * (1.0 - fg));
+cogl_color_out = vec4(fgc * fg + bgc * bg * (1.0 - fg), fg + bg * (1.0 - fg));
 `;
 
 const PanelEffect = GObject.registerClass(
@@ -324,6 +325,11 @@ class BackPanel {
         this.actor = new Clutter.Actor({name: 'vibeosBackPanel', width: PANEL_W / SCALE, height: PANEL_H / SCALE,
             visible: false, reactive: false, background_color: new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 255})});
         this._effect = new PanelEffect();
+        themed(this.actor, () => {
+            this._effect.set_uniform_float('fgc', 3, BackGesture.arrow.map(v => v / 255));
+            this._effect.set_uniform_float('bgc', 3, BackGesture.background.map(v => v / 255));
+            this.actor.queue_redraw();
+        });
         this.actor.add_effect(this._effect);
         Main.layoutManager.uiGroup.add_child(this.actor);
         overWindows(this.actor);

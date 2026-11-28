@@ -63,7 +63,7 @@ static void
 snapshot_letter (GtkSnapshot *snapshot, GtkWidget *widget, double cx, double cy, double diameter, const char *letter)
 {
   g_autoptr(PangoLayout) layout = gtk_widget_create_pango_layout (widget, letter);
-  g_autoptr(PangoFontDescription) font = pango_font_description_from_string ("VibeOS Roboto");
+  g_autoptr(PangoFontDescription) font = pango_font_description_from_string (vibeos_font_families ("VibeOS Roboto"));
   PangoRectangle ink;
   GdkRGBA white;
 

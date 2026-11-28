@@ -35,7 +35,7 @@ static guint signals[N_SIGNALS];
 static void
 update_label_font (InCallButton *self)
 {
-  g_autoptr(PangoFontDescription) font = pango_font_description_from_string ("VibeOS Roboto");
+  g_autoptr(PangoFontDescription) font = pango_font_description_from_string (vibeos_font_families ("VibeOS Roboto"));
 
   pango_font_description_set_absolute_size (font, vibeos_sp (LABEL_SIZE) * PANGO_SCALE);
   pango_font_description_set_weight (font, vibeos_font_weight (400));

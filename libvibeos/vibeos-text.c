@@ -1,4 +1,4 @@
-/* vibeos-text: Font size, Bold text and the stylesheets that follow them. See vibeos-text.h. */
+/* vibeos-text: Font size, Bold text, the font and the stylesheets that follow them. See vibeos-text.h. */
 #include "vibeos-text.h"
 #include "vibeos-style.h"
 
@@ -148,8 +148,64 @@ string_end (const char *p)
   return *p ? p + 1 : p;
 }
 
+/* the system's sans-serif families: a font-family that names one of them takes the font picked first */
+static const char *const system_families[] = { "VibeOS Roboto", "Roboto", "Google Sans Flex", "Adwaita Sans",
+                                                "sans-serif", "system-ui" };
+
+/* a family usable in a stylesheet's string and in a Pango family list: letters (any script), digits, spaces, '-',
+ * '_' and '.', as fonts' names have */
+static gboolean
+family_is_valid (const char *family)
+{
+  if (!family || !*family || strlen (family) > 100 || !g_utf8_validate (family, -1, NULL))
+    return FALSE;
+  for (const char *p = family; *p; p++)
+    if (!g_ascii_isalnum (*p) && !strchr (" -_.", *p) && (guchar) *p < 0x80)
+      return FALSE;
+  return TRUE;
+}
+
+/* the end of a declaration's value that starts at `p`: its ';' or '}', or the end; strings skipped */
+static const char *
+value_end (const char *p)
+{
+  while (*p && *p != ';' && *p != '}')
+    p = *p == '"' || *p == '\'' ? string_end (p) : p + 1;
+  return p;
+}
+
+/* whether a font-family's value, `p` to `end`, names one of the system's sans-serif families */
+static gboolean
+names_system_family (const char *p, const char *end)
+{
+  g_autofree char *value = g_strndup (p, end - p);
+  g_auto (GStrv) names = g_strsplit (value, ",", -1);
+
+  for (char **n = names; *n; n++)
+    {
+      char *name = g_strstrip (*n);
+      gsize length = strlen (name);
+
+      if (length >= 2 && (name[0] == '"' || name[0] == '\'') && name[length - 1] == name[0])
+        {
+          name[length - 1] = '\0';
+          name++;
+        }
+      for (gsize i = 0; i < G_N_ELEMENTS (system_families); i++)
+        if (g_ascii_strcasecmp (name, system_families[i]) == 0)
+          return TRUE;
+    }
+  return FALSE;
+}
+
 char *
 vibeos_css_convert (const char *css, double scale, gboolean bold)
+{
+  return vibeos_css_convert_full (css, scale, bold, NULL);
+}
+
+char *
+vibeos_css_convert_full (const char *css, double scale, gboolean bold, const char *family)
 {
   GString *out;
   const char *p = css;
@@ -158,6 +214,8 @@ vibeos_css_convert (const char *css, double scale, gboolean bold)
   gboolean font_weight = FALSE;         /* in a font-weight declaration */
 
   g_return_val_if_fail (css != NULL, NULL);
+  if (family && !family_is_valid (family))
+    family = NULL;
   out = g_string_sized_new (strlen (css) + 64);
   while (*p)
     {
@@ -236,6 +294,20 @@ vibeos_css_convert (const char *css, double scale, gboolean bold)
             {
               font_weight = length == 11 && g_ascii_strncasecmp (start, "font-weight", 11) == 0;
               g_string_append_len (out, start, length);
+              if (family && length == 11 && g_ascii_strncasecmp (start, "font-family", 11) == 0)
+                {
+                  const char *value = after + 1;
+
+                  while (*value == ' ' || *value == '\t' || *value == '\n' || *value == '\r')
+                    value++;
+                  if (names_system_family (value, value_end (value)))
+                    {
+                      /* up to the value as it is, then the font picked, then the value */
+                      g_string_append_len (out, p, value - p);
+                      g_string_append_printf (out, "\"%s\", ", family);
+                      p = value;
+                    }
+                }
             }
           else if (font_weight && bold && length == 6 && g_ascii_strncasecmp (start, "normal", 6) == 0)
             g_string_append_printf (out, "%d", weight_for (400, TRUE));
@@ -263,8 +335,10 @@ struct _VibeosText {
   gboolean   following;         /* the app follows the settings (VIBEOS_INIT_SCALED_TEXT) */
   GSettings *interface;         /* org.gnome.desktop.interface, NULL without its schema */
   GSettings *settings;          /* vibeos.Interface, NULL without its schema */
+  GSettings *fonts;             /* vibeos.Interface for its font, in every app; NULL without the key */
   double     scale;             /* in effect */
   gboolean   bold;
+  char      *family;            /* the font picked in effect, NULL for the system's */
   GArray    *sheets;
 };
 
@@ -329,10 +403,28 @@ read_settings (VibeosText *self, double *scale, gboolean *bold)
   *scale = CLAMP (*scale, MIN_SCALE, MAX_SCALE);
 }
 
+/* the font picked in effect: the environment's or the setting's; NULL for the system's, or for a name no font has */
+static char *
+read_family (VibeosText *self)
+{
+  const char *env = g_getenv ("VIBEOS_FONT");
+  g_autofree char *family = env && *env ? g_strdup (env)
+                            : self->fonts ? g_settings_get_string (self->fonts, "font") : NULL;
+
+  if (!family || !*family || g_str_equal (family, "system"))
+    return NULL;
+  if (!family_is_valid (family))
+    {
+      g_warning ("the font \"%s\" is not a font's name: the system's", family);
+      return NULL;
+    }
+  return g_steal_pointer (&family);
+}
+
 static void
 load_sheet (VibeosText *self, Sheet *sheet)
 {
-  g_autofree char *css = vibeos_css_convert (sheet->source, self->scale, self->bold);
+  g_autofree char *css = vibeos_css_convert_full (sheet->source, self->scale, self->bold, self->family);
 
   gtk_css_provider_load_from_string (sheet->provider, css);
 }
@@ -343,12 +435,15 @@ update (VibeosText *self)
 {
   double scale;
   gboolean bold;
+  g_autofree char *family = read_family (self);
 
   read_settings (self, &scale, &bold);
-  if (scale == self->scale && !bold == !self->bold)
+  if (scale == self->scale && !bold == !self->bold && !g_strcmp0 (family, self->family))
     return;
   self->scale = scale;
   self->bold = bold;
+  g_free (self->family);
+  self->family = g_steal_pointer (&family);
   for (guint i = 0; i < self->sheets->len; i++)
     load_sheet (self, &g_array_index (self->sheets, Sheet, i));
   vibeos_style_reload ();
@@ -358,6 +453,23 @@ update (VibeosText *self)
 static void
 on_setting_changed (GSettings *settings, const char *key, VibeosText *self)
 {
+  update (self);
+}
+
+/* vibeos_init_full: the font followed in every app, before the stylesheet is first loaded; exported for the tests,
+ * which have no display to init */
+void _vibeos_text_follow_font (void);
+
+void
+_vibeos_text_follow_font (void)
+{
+  VibeosText *self = vibeos_text_get_default ();
+
+  if (self->fonts)
+    return;
+  self->fonts = settings_if_installed ("vibeos.Interface", "font");
+  if (self->fonts)
+    g_signal_connect (self->fonts, "changed::font", G_CALLBACK (on_setting_changed), self);
   update (self);
 }
 
@@ -384,11 +496,13 @@ _vibeos_text_set_following (gboolean following)
   update (self);
 }
 
-/* every widget measured again: those that size their text themselves read vibeos_sp () as they measure */
+/* every widget measured and drawn again: those that size their text themselves read vibeos_sp () as they measure,
+ * those that draw it vibeos_font_families () as they draw */
 static void
 queue_resize_all (GtkWidget *widget)
 {
   gtk_widget_queue_resize (widget);
+  gtk_widget_queue_draw (widget);
   for (GtkWidget *child = gtk_widget_get_first_child (widget); child; child = gtk_widget_get_next_sibling (child))
     queue_resize_all (child);
 }
@@ -424,6 +538,8 @@ vibeos_text_dispose (GObject *object)
 
   g_clear_object (&self->interface);
   g_clear_object (&self->settings);
+  g_clear_object (&self->fonts);
+  g_clear_pointer (&self->family, g_free);
   g_clear_pointer (&self->sheets, g_array_unref);
   G_OBJECT_CLASS (vibeos_text_parent_class)->dispose (object);
 }
@@ -464,6 +580,25 @@ gboolean
 vibeos_bold_text (void)
 {
   return vibeos_text_get_default ()->bold;
+}
+
+const char *
+vibeos_font_family (void)
+{
+  return vibeos_text_get_default ()->family;
+}
+
+const char *
+vibeos_font_families (const char *own)
+{
+  const char *family = vibeos_font_family ();
+  g_autofree char *list = NULL;
+
+  g_return_val_if_fail (own != NULL, NULL);
+  if (!family)
+    return g_intern_string (own);
+  list = g_strdup_printf ("%s, %s", family, own);
+  return g_intern_string (list);
 }
 
 double

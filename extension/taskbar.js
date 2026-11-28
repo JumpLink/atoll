@@ -25,7 +25,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Canvas} from './icons.js';
 import {PathInterpolator} from './launch.js';
-import {TabletTaskbar, rgba, setSource} from './palette.js';
+import {TabletTaskbar, rgba, setSource, themedStyle} from './palette.js';
 import {animate, appGicon, clamp, lerp, lerpRect} from './task.js';
 import {dp, geometry} from './units.js';
 
@@ -94,11 +94,9 @@ export class Taskbar {
         this.actor = new Clutter.Actor({name: 'vibeosTaskbar', reactive: false});
         this._handleDark = 0;           // the light handle (0) to the dark one (1)
         this._handle = new St.Widget({style: this._handleStyle()});
-        this._pill = new St.Widget({
-            reactive: true,
-            style: `background-color: ${rgba(TabletTaskbar.fill)}; border: 1px solid ${rgba(TabletTaskbar.outline)};` +
-                ` border-radius: ${dp(PILL_H)}px;`,
-        });
+        this._pill = new St.Widget({reactive: true});
+        themedStyle(this._pill, () => `background-color: ${rgba(TabletTaskbar.fill)}; ` +
+            `border: 1px solid ${rgba(TabletTaskbar.outline)}; border-radius: ${dp(PILL_H)}px;`);
         this._content = new Clutter.Actor();
         this.actor.add_child(this._handle);
         this.actor.add_child(this._pill);
@@ -262,10 +260,12 @@ export class Taskbar {
     }
 
     _divider(x) {
-        this._content.add_child(new St.Widget({
+        const divider = new St.Widget({
             x: dp(x - DIVIDER_W / 2), y: dp((PILL_H - DIVIDER_H) / 2), width: dp(DIVIDER_W), height: dp(DIVIDER_H),
-            style: `background-color: ${rgba(TabletTaskbar.divider)}; border-radius: ${dp(DIVIDER_W / 2)}px;`,
-        }));
+        });
+        themedStyle(divider,
+            () => `background-color: ${rgba(TabletTaskbar.divider)}; border-radius: ${dp(DIVIDER_W / 2)}px;`);
+        this._content.add_child(divider);
     }
 
     // ---- where it is -------------------------------------------------------------------------------------------

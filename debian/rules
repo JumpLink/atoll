@@ -16,6 +16,8 @@ BUILDDIRS := $(foreach p,$(PROJECTS),obj-$(firstword $(subst :, ,$(p))))
 # the libraries being built come before anything installed (a hand-built libspongy or libvibeos in /usr/local)
 export PKG_CONFIG_PATH := $(CURDIR)/obj-top/meson-uninstalled:$(CURDIR)/obj-libvibeos/meson-uninstalled
 TEST_LIBS := $(CURDIR)/obj-top/libspongy:$(CURDIR)/obj-libvibeos:$(CURDIR)/obj-top/libtonal
+# the extension's theme test against the vibeos-theme being built (extension/tests/theme-colors.sh)
+TEST_ENV := LD_LIBRARY_PATH=$(TEST_LIBS) VIBEOS_THEME_TOOL=$(CURDIR)/obj-top/libtonal/vibeos-theme
 
 %:
 	dh $@
@@ -34,7 +36,7 @@ override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 	set -e; for p in $(PROJECTS); do \
 		b=obj-$${p%%:*}; s=$${p#*:}; \
-		LD_LIBRARY_PATH=$(TEST_LIBS) dh_auto_test --sourcedirectory=$$s --builddirectory=$$b; \
+		$(TEST_ENV) dh_auto_test --sourcedirectory=$$s --builddirectory=$$b; \
 	done
 endif
 

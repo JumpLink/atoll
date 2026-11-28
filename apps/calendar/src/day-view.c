@@ -104,7 +104,7 @@ static PangoLayout *
 layout_px (CalDayView *self, const char *text, double px, int weight)
 {
   PangoLayout *layout = gtk_widget_create_pango_layout (GTK_WIDGET (self), text);
-  PangoFontDescription *description = pango_font_description_from_string ("VibeOS Roboto, Roboto");
+  PangoFontDescription *description = pango_font_description_from_string (vibeos_font_families ("VibeOS Roboto, Roboto"));
 
   pango_font_description_set_absolute_size (description, px * PANGO_SCALE);
   pango_font_description_set_weight (description, weight);

@@ -25,7 +25,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {VectorIcon} from './icons.js';
 import {_} from './l10n.js';
 import {animate, bezier, LINEAR} from './motion.js';
-import {Color, cogl, rgba} from './palette.js';
+import {Color, cogl, rgba, themed} from './palette.js';
 import {AndroidText} from './text.js';
 import {HEIGHT, px, WIDTH} from './units.js';
 
@@ -130,7 +130,8 @@ export class PowerMenu {
         this._scrim = new St.Button({button_mask: St.ButtonMask.PRIMARY});
         this._scrim.connect('clicked', () => this.close());
         this.layer.add_child(this._scrim);
-        this._panel = new St.Widget({reactive: true, style: shapeStyle(Color.surfaceContainerLow, CORNER)});
+        this._panel = new St.Widget({reactive: true});
+        themed(this._panel, () => (this._panel.style = shapeStyle(Color.surfaceContainerLow, CORNER)));
         this.layer.add_child(this._panel);
     }
 
@@ -230,8 +231,9 @@ export class PowerMenu {
         });
         button.set_pivot_point(0.5, 0.5);
         const box = new St.Widget({width: px(BUTTON), height: px(height)});
-        box.add_child(new St.Widget({width: px(BUTTON), height: px(BUTTON),
-            style: shapeStyle(Color.surfaceContainerHighest, BUTTON / 2)}));
+        const circle = new St.Widget({width: px(BUTTON), height: px(BUTTON)});
+        themed(circle, () => (circle.style = shapeStyle(Color.surfaceContainerHighest, BUTTON / 2)));
+        box.add_child(circle);
         const glyph = new VectorIcon(icon, px(ICON), Color.onSurface);
         glyph.set_position(px((BUTTON - ICON) / 2), px((BUTTON - ICON) / 2));
         box.add_child(glyph);

@@ -17,16 +17,13 @@ import {Canvas, paintIcon} from './icons.js';
 import {N_, ngettext} from './l10n.js';
 import {Animator, animate, bezier, clamp, FAST_OUT_LINEAR_IN, FAST_OUT_SLOW_IN, lerp, LINEAR,
     LINEAR_OUT_SLOW_IN} from './motion.js';
-import {Color, setSource, SurfaceEffect} from './palette.js';
+import {Color, fontFamily, fonted, pickedFont, setSource, SurfaceEffect, themed} from './palette.js';
 import {AndroidText} from './text.js';
 import {HEIGHT, landscape, px, SCALE, screenPixels, TABLET, WIDTH} from './units.js';
 
 const STANDARD = bezier(0.2, 0, 0, 1);
 const STANDARD_DECELERATE = bezier(0, 0, 0, 1);
 const ACCELERATE_DECELERATE = t => 0.5 - 0.5 * Math.cos(Math.PI * t);
-
-// the pressed key: a dark tone of the primary's hue
-const PRIMARY_CONTAINER = [16, 78, 86];
 
 // --- the messages: a primary line and a secondary one, centred
 const MESSAGE_BASELINE = 288;
@@ -241,11 +238,18 @@ const DIGIT_FONT = `Google Sans Flex ${DIGIT_SIZE * 3}px @wght=600,wdth=100,ROND
 const DIGIT_WIDEST = 1.35;
 let digitBox = null;
 
+// the digits' font: the system's, or the font picked (palette.js fonts), measured again when it changes
+function digitFont() {
+    return Pango.FontDescription.from_string(pickedFont()
+        ? `${fontFamily()} Semi-Bold ${DIGIT_SIZE * 3}px @wght=600,wdth=100,ROND=100` : DIGIT_FONT);
+}
+fonted(null, () => (digitBox = null));
+
 // the canvas for a digit, screen px, even so it centres on a whole pixel: the widest digit's logical box, 1.35 wide
 function digitCanvasSize() {
     if (!digitBox) {
         const layout = Pango.Layout.new(PangoCairo.FontMap.get_default().create_context());
-        layout.set_font_description(Pango.FontDescription.from_string(DIGIT_FONT));
+        layout.set_font_description(digitFont());
         let w = 0, h = 0;
         for (const digit of '0123456789') {
             layout.set_text(digit, -1);
@@ -281,7 +285,7 @@ class DigitFace extends Canvas {
     draw(cr) {
         screenPixels(cr);
         const layout = PangoCairo.create_layout(cr);
-        layout.set_font_description(Pango.FontDescription.from_string(DIGIT_FONT));
+        layout.set_font_description(digitFont());
         layout.set_text(this._digit, -1);
         const [, logical] = layout.get_pixel_extents();
         const [colour] = mixColour([Color.onSurface, 1], [Color.accent1_100, 1], this._press);
@@ -317,7 +321,7 @@ class PinKey extends St.Widget {
         this._layers = new St.Widget({width: px(KEY), height: px(KEY)});
         this.add_child(this._layers);
         this._shape = new KeyShape(action ? SurfaceEffect[3] : SurfaceEffect[1], SQUIRCLE_REST);
-        this._pressedShape = new KeyShape([PRIMARY_CONTAINER, 1], SQUIRCLE_PRESSED);
+        this._pressedShape = new KeyShape([Color.primaryContainer, 1], SQUIRCLE_PRESSED);
         this._pressedShape.opacity = 0;
         this._face = icon ? new IconFace(icon) : new DigitFace(digit);
         this._layers.add_child(this._shape);
@@ -819,8 +823,9 @@ export const PatternView = GObject.registerClass({
             cell.set_position(px(CELL_X[i % 3] - DOT_ACTIVE / 2), px(CELL_Y[Math.floor(i / 3)] - DOT_ACTIVE / 2));
             this._grid.add_child(cell);
             this._cells.push({cell, dot, size: DOT, colour: 0, anim: null});
-            this._styleDot(i);
         }
+        // the dots in the theme's colours, as it changes too
+        themed(this, () => this._cells.forEach((c, i) => this._styleDot(i)));
         this._current = new St.Widget({visible: false});
         this._lines.add_child(this._current);
 

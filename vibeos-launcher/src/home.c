@@ -156,6 +156,13 @@ home_layout (void)
   home_clock_tick ();
 }
 
+/* the font picked changed (main.c font_apply): the clock's fonts asked for again, by home_layout next */
+void
+home_font_changed (void)
+{
+  H.time_font = H.date_font = NULL;
+}
+
 void
 home_clock_tick (void)
 {

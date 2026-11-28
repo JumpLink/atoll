@@ -109,6 +109,7 @@ shell; the device images do.
 | `sim-apn` | Sets up a mobile data profile for every new SIM |
 | `vibeos-unifiedpush` | Push messages for the apps: one connection to the push server for all of them (UnifiedPush) |
 | `libvibeos-1-0`, `libspongy-1-0`, `libspongy-gtk-1-0`, `gir1.2-spongy-1`, `fonts-vibeos-roboto` | The apps' Material 3 widgets, Android-style scroll physics, and Roboto |
+| `fonts-vibeos-sansflex` | Google Sans Flex, unmodified from Google's release: the shell's own font where it is installed, and a choice in Settings' Font (not installed by `vibeos`) |
 
 Dictate's speech recognisers are [Moonshine](https://github.com/moonshine-ai/moonshine) (MIT; English, German,
 Spanish, with punctuation) and [Vosk](https://alphacephei.com/vosk/) (Apache-2.0; French, Italian, Russian). They are
@@ -213,6 +214,7 @@ device zip for each phone, both installed from LineageOS's recovery) are made wi
 VibeOS's own code is under the [MIT license](LICENSE). Icons, images and the world-clock table converted from AOSP
 and LineageOS are Apache-2.0, as are the Material Symbols glyphs of both icon packs. The solar-system wallpaper's
 planets, Moon and Sun are NASA's public-domain images; its README credits each one. The calculator's constructive
-reals are under the SGI/HP CRCalc notice, and Roboto is OFL-1.1. [`debian/copyright`](debian/copyright) lists every
-file. The patches in [`patches/`](patches/README.md) are under the licences of what they change (the mutter patches
-are GPL-2.0-or-later, like mutter); each folder's README names its licence.
+reals are under the SGI/HP CRCalc notice, and Roboto and Google Sans Flex are OFL-1.1 ("Google Sans Flex" is Google's
+trademark: [`fonts/sansflex/TRADEMARKS.txt`](fonts/sansflex/TRADEMARKS.txt)). [`debian/copyright`](debian/copyright)
+lists every file. The patches in [`patches/`](patches/README.md) are under the licences of what they change (the
+mutter patches are GPL-2.0-or-later, like mutter); each folder's README names its licence.

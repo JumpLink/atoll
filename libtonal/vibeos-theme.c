@@ -123,6 +123,29 @@ palettes_variant (guint32 (*stops)[TONAL_N_STOPS])
   return g_variant_builder_end (&builder);
 }
 
+/* each palette's colours at every whole tone, 0 to 100, as the scheme of that mode makes them: for programs that take
+ * a tone the stops do not have (the shell's tints at tones 4 and 6, Android's lStar colours) */
+static GVariant *
+tones_variant (guint32 seed, TonalVariant variant, gboolean dark, double contrast)
+{
+  GVariantBuilder builder;
+  TonalScheme scheme;
+
+  tonal_scheme_init (&scheme, seed, variant, dark, contrast, TONAL_SPEC_2025);
+  g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{sau}"));
+  for (int p = 0; p < TONAL_N_PALETTES; p++)
+    {
+      guint32 tones[101];
+
+      for (int t = 0; t <= 100; t++)
+        tones[t] = tonal_palette_tone (&scheme.palettes[p], t);
+      g_variant_builder_add (&builder, "{s@au}", tonal_palette_name (p),
+                             g_variant_new_fixed_array (G_VARIANT_TYPE_UINT32, tones, G_N_ELEMENTS (tones),
+                                                        sizeof (guint32)));
+    }
+  return g_variant_builder_end (&builder);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -228,6 +251,13 @@ main (int argc, char **argv)
       g_settings_set_value (settings, "dark-roles", roles_variant (theme.dark));
       g_settings_set_value (settings, "light-palettes", palettes_variant (theme.light_stops));
       g_settings_set_value (settings, "dark-palettes", palettes_variant (theme.dark_stops));
+      g_settings_set_value (settings, "light-tones", tones_variant (seed, variant, FALSE, contrast));
+      g_settings_set_value (settings, "dark-tones", tones_variant (seed, variant, TRUE, contrast));
+      /* what they all were computed from, last: a program that finds it differs from the keys above knows the colours
+       * are not the theme's yet */
+      g_settings_set_value (settings, "applied",
+                            g_variant_new ("(usdb)", seed & 0xffffff, tonal_variant_name (variant), contrast,
+                                           pure_black));
       g_settings_apply (settings);
       g_settings_sync ();
     }

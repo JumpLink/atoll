@@ -170,7 +170,7 @@ static PangoLayout *
 new_layout (RingingView *self, double size, int weight)
 {
   PangoLayout *layout = gtk_widget_create_pango_layout (GTK_WIDGET (self), NULL);
-  g_autoptr(PangoFontDescription) font = pango_font_description_from_string ("VibeOS Roboto");
+  g_autoptr(PangoFontDescription) font = pango_font_description_from_string (vibeos_font_families ("VibeOS Roboto"));
 
   pango_font_description_set_absolute_size (font, size * PANGO_SCALE);
   /* a weight from 700 up is Bold text's, which draws the regular ones 300 heavier */

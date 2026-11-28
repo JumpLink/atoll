@@ -611,7 +611,7 @@ pad_draw (GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer dat
   GdkRGBA pressed_fill = vibeos_color (VIBEOS_PRIMARY_CONTAINER), pressed_ink = vibeos_color (VIBEOS_ON_PRIMARY_CONTAINER);
   PangoLayout *layout = gtk_widget_create_pango_layout (w, NULL);
   /* the lock screen's digits: a size that fits the key whatever Font size is, a weight that follows Bold text */
-  PangoFontDescription *font = pango_font_description_from_string ("Google Sans Flex");
+  PangoFontDescription *font = pango_font_description_from_string (vibeos_font_families ("Google Sans Flex"));
   pango_font_description_set_weight (font, vibeos_font_weight (300));
   pango_font_description_set_absolute_size (font, PAD_DIGIT_PX * PANGO_SCALE);
   pango_layout_set_font_description (layout, font);

@@ -18,7 +18,7 @@ import {vibrate} from './haptics.js';
 import {Canvas, paintIcon, VectorIcon} from './icons.js';
 import {_, pgettext} from './l10n.js';
 import {animate, animateSpring, bezier, clamp, EMPHASIZED_DECELERATE, lerp, Spring} from './motion.js';
-import {Color, rgba, setSource} from './palette.js';
+import {Color, rgba, setSource, themed} from './palette.js';
 import {openSettings} from './settings.js';
 import {sounds} from './sounds.js';
 import {HEIGHT, px, SCALE, screenPixels, TABLET} from './units.js';
@@ -270,8 +270,6 @@ class VolumeDialog extends St.Widget {
         this._body = new St.Widget({
             x: px(PILL_X), y: px(BODY_TOP), width: px(PILL_W), height: px(PILL_BOTTOM - BODY_TOP),
             reactive: true,
-            style: `background-color: ${rgba(Color.surface)}; ` +
-                `border-radius: 0 0 ${px(PILL_RADIUS).toFixed(2)}px ${px(PILL_RADIUS).toFixed(2)}px;`,
         });
         this.add_child(this._body);
         this._ringerBg = new St.Widget({x: px(PILL_X), width: px(PILL_W), reactive: true});
@@ -302,9 +300,9 @@ class VolumeDialog extends St.Widget {
         const ripple = new St.Widget({
             x: px((BUTTON - SETTINGS_RIPPLE) / 2), y: px((BUTTON - SETTINGS_RIPPLE) / 2),
             width: px(SETTINGS_RIPPLE), height: px(SETTINGS_RIPPLE),
-            style: shapeStyle(Color.onSurface, SETTINGS_RIPPLE / 2, 0.1),
             opacity: 0,
         });
+        this._settingsRipple = ripple;
         const box = new St.Widget({width: px(BUTTON), height: px(BUTTON)});
         box.add_child(ripple);
         box.add_child(dots);
@@ -316,6 +314,9 @@ class VolumeDialog extends St.Widget {
         this.add_child(this._settings);
 
         this._setupRinger();
+        // the pill, the ripple and the ringer in the theme's colours, as it changes too (the slider and the dots draw
+        // with them)
+        themed(this, () => this._restyle());
 
         // show/hide spring on f; the pill is opaque whenever any of it is on screen
         this._f = 0;
@@ -667,6 +668,14 @@ class VolumeDialog extends St.Widget {
                 b.shapeAnim = null;
             });
         });
+        this._layoutRinger();
+    }
+
+    _restyle() {
+        this._body.style = `background-color: ${rgba(Color.surface)}; ` +
+            `border-radius: 0 0 ${px(PILL_RADIUS).toFixed(2)}px ${px(PILL_RADIUS).toFixed(2)}px;`;
+        this._settingsRipple.style = shapeStyle(Color.onSurface, SETTINGS_RIPPLE / 2, 0.1);
+        // the ringer's background and buttons
         this._layoutRinger();
     }
 

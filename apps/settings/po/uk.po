@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-11-28 01:01+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -3010,6 +3010,12 @@ msgstr "Фіолетовий"
 msgid "Slate"
 msgstr "Сланцевий"
 
+#. TRANSLATORS: a font's preview, shown in each font Settings offers: a capital and a small letter of your
+#. * alphabet (in an alphabet without capitals, two of its letters)
+#: src/ns-pages.c
+msgid "Aa"
+msgstr "Аа"
+
 #: src/ns-pages.c
 msgid "Parallax wallpaper"
 msgstr "Паралакс фонового малюнка"
@@ -3037,6 +3043,10 @@ msgstr "Зображення"
 #: src/ns-pages.c
 msgid "Style"
 msgstr "Стиль"
+
+#: src/ns-pages.c
+msgid "Font"
+msgstr "Шрифт"
 
 #: src/ns-pages.c
 msgid "Pack / system"
