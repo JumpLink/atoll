@@ -1,10 +1,10 @@
-# modules.sh DIR: the stand-ins power.js, chord.js and keylaunch.js import, written into DIR beside copies of them
+# modules.sh DIR: the stand-ins power.js, chord.js, keylaunch.js and volumegrabs.js import, written into DIR beside copies of them
 # (power-keys.sh), each a small module re-exporting mock/shell.js or saying what the real one would
 d=$1
 for m in Clutter Meta Shell St; do
 	printf "import {%s as m} from './shell.js';\nexport default m;\n" "$m" > "$d/gi-$m.js"
 done
-printf "import {Main} from './shell.js';\nexport const {layoutManager} = Main;\n" > "$d/main.js"
+printf "import {Main} from './shell.js';\nexport const {layoutManager, wm} = Main;\n" > "$d/main.js"
 printf "export class EventEmitter {\n    emit() {}\n}\n" > "$d/signals.js"
 printf "export const captureScreenshot = async () => {};\n" > "$d/screenshot.js"
 printf "export class Aod {}\nexport class Panel {}\n" > "$d/aod.js"

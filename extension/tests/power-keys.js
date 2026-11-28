@@ -1,9 +1,12 @@
-// The power key's presses and releases handed straight to power.js's handler (power-keys.sh runs it on copies whose
-// GNOME Shell imports are stand-ins): a short press, a hold for Agent (unlocked, locked, the screen off), the switch
-// off, Agent missing, power and volume up for the power menu (together, or one held and the other pressed later, with
-// Agent listening already), power and volume down for a screenshot (only together), a volume key on its own, and the
-// double press. Agent is this test, on the test's own bus: the "hold" and "hold-cancel" actions it is sent are checked.
-// Then a tablet's cover, as UPower's LidIsClosed: UPower is this test too, on the test's bus as the system bus.
+// The power key's presses, repeats and releases handed straight to power.js's handler (power-keys.sh runs it on copies
+// whose GNOME Shell imports are stand-ins), the keys repeating as mutter repeats them: a short press, a hold for Agent
+// (unlocked, locked, the screen off), the switch off, Agent missing, power and volume up for the power menu (together,
+// or one held and the other pressed later, with Agent listening already), power and volume down for a screenshot (only
+// together), a volume key on its own, and the double press. A release that never comes: a volume key's (the shell
+// was never told of one before 11-28, and a short press of the power key opened the power menu) and the power key's;
+// and the volume keys' grabs made to report releases. Agent is this test, on the test's own bus: the "hold" and
+// "hold-cancel" actions it is sent are checked. Then a tablet's cover, as UPower's LidIsClosed: UPower is this test
+// too, on the test's bus as the system bus.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
@@ -12,6 +15,8 @@ import {state} from './shell.js';
 import {Power} from './power.js';
 import {ScreenshotChord} from './chord.js';
 import {KeyLaunch} from './keylaunch.js';
+import {Meta, Main} from './shell.js';
+import {VolumeGrabs} from './volumegrabs.js';
 
 const AGENT_IFACE = `<node>
   <interface name="org.freedesktop.Application">
@@ -92,6 +97,31 @@ const wait = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT
     resolve();
     return GLib.SOURCE_REMOVE;
 }));
+// the keys' autorepeat (keyrepeat.js reads it): mutter's defaults, stretched as the rest
+const keyboard = new Gio.Settings({schema_id: 'org.gnome.desktop.peripherals.keyboard'});
+keyboard.set_uint('delay', 500 * SLOW);
+keyboard.set_uint('repeat-interval', 30 * SLOW);
+// ... as mutter makes it: only the key pressed last repeats, from the delay on, until that key is let go
+let repeating = null;
+function repeatKey(key, fn) {
+    stopRepeat();
+    const r = {key, id: 0};
+    const next = ms => {
+        r.id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            next(keyboard.get_uint('repeat-interval'));
+            fn();
+            return GLib.SOURCE_REMOVE;
+        });
+    };
+    next(keyboard.get_uint('delay'));
+    repeating = r;
+}
+function stopRepeat(key) {
+    if (!repeating || (key && repeating.key !== key))
+        return;
+    GLib.source_remove(repeating.id);
+    repeating = null;
+}
 // and under emulation each check waits until what the handlers sent so far has arrived: a round trip to the bus daemon
 // comes back after every message sent before it, on the session's connection (Agent, the feedback) and the system's
 // (UPower). Only before a check, never between a press and its release, where it would lengthen the press
@@ -116,6 +146,7 @@ function check(what, got, want) {
 // a Power with only what the key's handler uses (its constructor builds the screen-off layer and talks to mutter),
 // wired as extension.js wires it: the chord, the power menu, KeyLaunch
 function phone({locked = false, holdAgent = true, agentInstalled = true, asleep = false, oldAgent: old = false} = {}) {
+    stopRepeat();
     ticks = 0;
     oldAgent = old;
     const keyguard = {showing: locked, dismissThen: then => then()};
@@ -172,17 +203,86 @@ async function covered() {
     }};
 }
 
-const press = p => p._powerKey(true, 0);
-const release = p => p._powerKey(false, 0);
-// a volume key: what it did of its own, so far
+// the power key down, repeating while it is held, and up
+function press(p) {
+    p._powerKey(true, 0);
+    repeatKey('power', () => p._powerKey(true, 0, true));
+}
+function release(p) {
+    stopRepeat('power');
+    p._powerKey(false, 0);
+}
+// a volume key down, repeating: what it did of its own, so far; and up
 function volume(chord, direction) {
     const key = {acted: 0};
-    chord.volumeKey(direction, () => key.acted++, false);
+    const act = () => key.acted++;
+    chord.volumeKey(direction, act, false);
+    repeatKey('volume', () => chord.volumeKey(direction, act, true));
     return key;
+}
+function volumeUp(chord) {
+    stopRepeat('volume');
+    chord.volumeRelease();
+}
+
+// the volume keys' grabs: mutter's (global.display) and the shell's D-Bus service (ui/shellDBus.js), as far as
+// volumegrabs.js uses them
+function volumeGrabs() {
+    let next = 10;
+    const display = {
+        grabbed: new Map(),         // action -> {accelerator, flags}
+        grab_accelerator(accelerator, flags) {
+            this.grabbed.set(next, {accelerator, flags});
+            return next++;
+        },
+        ungrab_accelerator(action) {
+            return this.grabbed.delete(action);
+        },
+        get_keybinding_action(keycode, mask) {
+            const name = {122: 'XF86AudioLowerVolume', 123: 'XF86AudioRaiseVolume'}[keycode];
+            return [...this.grabbed].find(([, g]) => g.accelerator === name && mask === 0)?.[0] ?? 0;
+        },
+    };
+    globalThis.global = {display};
+    const dbus = {
+        _grabbedAccelerators: new Map(),
+        _grabAcceleratorForSender(accelerator, modeFlags, grabFlags, sender) {
+            const action = global.display.grab_accelerator(accelerator, grabFlags);
+            Main.wm._allowedKeybindings[Meta.external_binding_name_for_action(action)] = modeFlags;
+            this._grabbedAccelerators.set(action, sender);
+            return action;
+        },
+        _ungrabAccelerator(action) {
+            const ungrabbed = global.display.ungrab_accelerator(action);
+            if (ungrabbed)
+                this._grabbedAccelerators.delete(action);
+            return ungrabbed;
+        },
+    };
+    return {display, dbus};
 }
 
 async function main() {
     let t;
+
+    // gnome-settings-daemon's grabs of the volume keys, which ask for no release
+    const RELEASE = Meta.KeyBindingFlags.TRIGGER_RELEASE;
+    const {display, dbus} = volumeGrabs();
+    const before = dbus._grabAcceleratorForSender('XF86AudioRaiseVolume', 5, 0, ':1.7');
+    const grabs = new VolumeGrabs(dbus);
+    const up = [...display.grabbed].filter(([, g]) => g.accelerator === 'XF86AudioRaiseVolume');
+    check('volume up, grabbed before: grabbed again for its client and modes, its release reported',
+        [display.grabbed.has(before), up.map(([, g]) => g.flags), dbus._grabbedAccelerators.get(up[0]?.[0]),
+            Main.wm._allowedKeybindings[`external-grab-${up[0]?.[0]}`], [...grabs.released]],
+        [false, [RELEASE], ':1.7', 5, [up[0]?.[0]]]);
+    const down = dbus._grabAcceleratorForSender('<Shift>XF86AudioLowerVolume', 5, 0, ':1.7');
+    const play = dbus._grabAcceleratorForSender('XF86AudioPlay', 5, 0, ':1.7');
+    check('grabbed after: a volume key\'s release reported, another key\'s as asked',
+        [display.grabbed.get(down).flags, display.grabbed.get(play).flags, grabs.released.has(down),
+            grabs.released.has(play)], [RELEASE, 0, true, false]);
+    grabs.destroy();
+    const later = dbus._grabAcceleratorForSender('XF86AudioLowerVolume', 5, 0, ':1.7');
+    check('given up: the service grabs as asked again', display.grabbed.get(later).flags, 0);
 
     t = phone();
     press(t.power);
@@ -240,13 +340,61 @@ async function main() {
     await delivered();
     check('Agent not installed: held opens the power menu', [t.menu.opened, holds], [1, []]);
 
+    t = phone({holdAgent: false, locked: true});
+    press(t.power);
+    await wait(700);
+    release(t.power);
+    await wait(150);
+    await delivered();
+    check('held on the lock screen: the power menu', [t.menu.opened, t.power.slept], [1, 0]);
+
+    t = phone({holdAgent: false, asleep: true});
+    press(t.power);
+    await wait(700);
+    release(t.power);
+    await wait(150);
+    await delivered();
+    check('a press that woke the screen, held: only woken, no power menu', [t.power.woke, t.menu.opened, t.power.slept],
+        [1, 0, 0]);
+
+    // a release that never comes: the power key down and no repeat after it (it was let go)
+    t = phone({holdAgent: false});
+    t.power._powerKey(true, 0);
+    await wait(1200);
+    await delivered();
+    check('power down, its up lost: no power menu', [t.menu.opened, ticks], [0, 0]);
+    press(t.power);
+    await wait(100);
+    release(t.power);
+    await wait(150);
+    await delivered();
+    check('... and the next short press turns the screen off', [t.menu.opened, t.power.slept], [0, 1]);
+
+    t = phone();
+    t.power._powerKey(true, 0);
+    await wait(1200);
+    await delivered();
+    check('the same with Agent: Agent not told', holds, []);
+    t.power._powerKey(false, 0);
+
+    // keys that do not repeat: the press's time and its up alone
+    keyboard.set_boolean('repeat', false);
+    t = phone({holdAgent: false});
+    t.power._powerKey(true, 0);
+    await wait(700);
+    t.power._powerKey(false, 0);
+    await wait(150);
+    await delivered();
+    check('keys that do not repeat: held, the power menu', [t.menu.opened, t.power.slept], [1, 0]);
+    keyboard.set_boolean('repeat', true);
+
     t = phone();
     press(t.power);
     await wait(50);
     let key = volume(t.chord, +1);
     await wait(700);
     release(t.power);
-    t.chord.volumeRelease();
+    volumeUp(t.chord);
     await wait(150);
     await delivered();
     check('power, then volume up: the power menu only', [t.menu.opened, t.menu.shown, key.acted, holds, t.power.slept],
@@ -258,7 +406,7 @@ async function main() {
     press(t.power);
     await wait(700);
     release(t.power);
-    t.chord.volumeRelease();
+    volumeUp(t.chord);
     await wait(150);
     await delivered();
     check('volume up, then power: the power menu only, and it stays open',
@@ -271,7 +419,7 @@ async function main() {
     key = volume(t.chord, +1);
     await wait(700);
     release(t.power);
-    t.chord.volumeRelease();
+    volumeUp(t.chord);
     await wait(150);
     await delivered();
     check('power held, volume up 250 ms later: the power menu, the volume as it was, no Agent',
@@ -283,7 +431,7 @@ async function main() {
     key = volume(t.chord, +1);
     await wait(150);
     release(t.power);
-    t.chord.volumeRelease();
+    volumeUp(t.chord);
     await wait(150);
     await delivered();
     check('power held, Agent listening, then volume up: the power menu, Agent stops without the key\'s up',
@@ -306,7 +454,7 @@ async function main() {
     press(t.power);
     await wait(700);
     release(t.power);
-    t.chord.volumeRelease();
+    volumeUp(t.chord);
     await wait(150);
     await delivered();
     check('volume up held, power 400 ms later: the power menu, the volume\'s step kept, no Agent, no sleep',
@@ -318,7 +466,7 @@ async function main() {
     key = volume(t.chord, -1);
     await wait(200);
     release(t.power);
-    t.chord.volumeRelease();
+    volumeUp(t.chord);
     await wait(150);
     await delivered();
     check('power held, volume down 250 ms later: no screenshot, the volume and the sleep as without a chord',
@@ -330,7 +478,7 @@ async function main() {
     press(t.power);
     await wait(100);
     release(t.power);
-    t.chord.volumeRelease();
+    volumeUp(t.chord);
     await wait(150);
     await delivered();
     check('volume down held, power 300 ms later: no screenshot, the screen goes off',
@@ -339,9 +487,34 @@ async function main() {
     t = phone();
     key = volume(t.chord, +1);
     await wait(250);
-    t.chord.volumeRelease();
+    volumeUp(t.chord);
     await delivered();
     check('volume up alone: the volume, after the chord\'s 150 ms', [key.acted, t.menu.opened], [1, 0]);
+
+    // volume up let go, and the shell not told (gnome-settings-daemon's grab, before 11-28): no repeat either
+    t = phone({holdAgent: false});
+    key = {acted: 0};
+    t.chord.volumeKey(+1, () => key.acted++, false);
+    await wait(1000);
+    press(t.power);
+    await wait(100);
+    release(t.power);
+    await wait(150);
+    await delivered();
+    check('volume up let go untold, power pressed 1 s later: the screen goes off, no power menu',
+        [key.acted, t.menu.opened, t.power.slept], [1, 0, 1]);
+
+    t = phone({holdAgent: false});
+    key = volume(t.chord, +1);
+    await wait(1500);
+    press(t.power);
+    await wait(100);
+    release(t.power);
+    volumeUp(t.chord);
+    await wait(150);
+    await delivered();
+    check('volume up held 1.5 s, repeating, then power: the power menu, and it stays open',
+        [t.menu.opened, t.menu.shown, t.power.slept], [1, true, 0]);
 
     t = phone();
     press(t.power);
@@ -349,7 +522,7 @@ async function main() {
     key = volume(t.chord, -1);
     await wait(100);
     release(t.power);
-    t.chord.volumeRelease();
+    volumeUp(t.chord);
     await wait(150);
     await delivered();
     check('power and volume down: a screenshot', [t.chord.shots, t.menu.opened, key.acted, t.power.slept], [1, 0, 0, 0]);

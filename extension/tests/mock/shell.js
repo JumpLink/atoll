@@ -18,9 +18,15 @@ export const Clutter = {
     EventFlags: {FLAG_REPEATED: 1},
 };
 
-export const Meta = {};
+// as much of the key bindings as volumegrabs.js uses; the grabs themselves are the test's (global.display)
+export const Meta = {
+    KeyBindingFlags: {NONE: 0, TRIGGER_RELEASE: 1 << 7},
+    KeyBindingAction: {NONE: 0},
+    external_binding_name_for_action: action => `external-grab-${action}`,
+};
 
 export const Shell = {
+    ActionMode: {NORMAL: 1, ALL: ~0},
     AppSystem: {get_default: () => ({lookup_app: id => state.apps.get(id) ?? null})},
     Screenshot: class {},
 };
@@ -31,6 +37,7 @@ export const St = {
 };
 
 export const Main = {
+    wm: {_allowedKeybindings: {}},
     layoutManager: {
         primaryMonitor: {x: 0, y: 0, width: 1080, height: 2280},
         uiGroup: {add_child() {}, set_child_above_sibling() {}},

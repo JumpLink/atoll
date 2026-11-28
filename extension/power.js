@@ -18,6 +18,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {Aod, Panel} from './aod.js';
+import {keyRepeat} from './keyrepeat.js';
 import {HardwareKeys} from './keys.js';
 import {animate, bezier, LINEAR} from './motion.js';
 import {displayConfig, STATE_TYPE} from './rotation.js';
@@ -153,7 +154,7 @@ export class Power extends Signals.EventEmitter {
         geometry.connectObject('changed', () => this._fit(), this);
 
         this._keys = new HardwareKeys({
-            onPower: (pressed, time) => this._powerKey(pressed, time),
+            onPower: (pressed, time, repeat) => this._powerKey(pressed, time, repeat),
             onWake: () => this._doubleTap(),
         });
 
@@ -184,7 +185,11 @@ export class Power extends Signals.EventEmitter {
 
     // --- the keys
 
-    _powerKey(pressed, time) {
+    _powerKey(pressed, time, repeat = false) {
+        if (repeat) {
+            this._powerRepeat();
+            return;
+        }
         const now = GLib.get_monotonic_time();
         // the event's own time where it has one: the gap between two presses as the keys made it
         const at = time || now / 1000;
@@ -195,6 +200,7 @@ export class Power extends Signals.EventEmitter {
         if (pressed) {
             this._pressedAt = now;
             this._pressedTime = at;
+            this._repeated = false;
             // a press with the menu up closes it; the key then does what it would have. First: after the chord, it
             // closed the menu that this very press opened with volume up held (11-24)
             this._menu?.closeNow();
@@ -210,7 +216,7 @@ export class Power extends Signals.EventEmitter {
             this._cancelLongPress();
             this._longPressId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LONG_PRESS_MS, () => {
                 this._longPressId = 0;
-                this._longPress();
+                this._heldLong();
                 return GLib.SOURCE_REMOVE;
             });
             return;
@@ -239,6 +245,39 @@ export class Power extends Signals.EventEmitter {
         this.goToSleep('power');
     }
 
+    // a repeat of the key held down (keyrepeat.js): down still, and a long press waiting for that goes ahead
+    _powerRepeat() {
+        if (this._pressedAt === null || this._pressedAt === undefined)
+            return;
+        this._repeated = true;
+        this._chord?.powerRepeat();
+        if (this._holdDue) {
+            this._cancelLongPress();
+            this._longPress();
+        }
+    }
+
+    // LONG_PRESS_MS after the key's down, and no up: a long press, once the key is known to be down still. An up can go
+    // missing, and a press whose up never came was a long press to the shell however short it was. So the key must be
+    // repeating by now as well (keyrepeat.js), or the press waits for its first repeat; one that is overdue means the
+    // key was let go, and the press is no long press. Not for keys that do not repeat, or not until long after, nor
+    // with a volume key pressed meanwhile, which mutter repeats instead: the up alone tells then.
+    _heldLong() {
+        const r = keyRepeat();
+        if (!r || this._repeated || r.delay > 2 * LONG_PRESS_MS || this._chord?.volumeSince(this._pressedAt / 1000)) {
+            this._longPress();
+            return;
+        }
+        const elapsed = (GLib.get_monotonic_time() - this._pressedAt) / 1000;
+        this._holdDue = true;
+        this._longPressId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.max(0, r.delay + r.slack - elapsed), () => {
+            this._longPressId = 0;
+            this._holdDue = false;
+            log(`vibeos: power key: no repeat ${r.delay + r.slack} ms after its down, so it was let go and its up lost`);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     // the key held LONG_PRESS_MS, neither part of a chord nor a double press
     _longPress() {
         if (this._chord?.powerTaken)
@@ -250,7 +289,9 @@ export class Power extends Signals.EventEmitter {
             this.doublePress.hold(true);
             return;
         }
-        if (!this.interactive)
+        // the power menu, for the key held with the screen on, the lock screen's too, and never for a press that woke the
+        // screen, as Android's default has it (config_supportLongPressPowerWhenNonInteractive)
+        if (!this.interactive || this._wokeByPress)
             return;
         haptic();
         this._menu?.open();
@@ -274,6 +315,7 @@ export class Power extends Signals.EventEmitter {
         if (this._longPressId)
             GLib.source_remove(this._longPressId);
         this._longPressId = 0;
+        this._holdDue = false;
     }
 
     // A down within DOUBLE_PRESS_MS of a short press's down, while a double press opens something. The first press
