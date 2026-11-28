@@ -1382,18 +1382,21 @@ on_talk_person (DictateTalk *talk, const char *name, Window *self)
     dictate_orb_set_look (dictate_stage_get_orb (DICTATE_STAGE (self->stage)), DICTATE_ORB_CALLER, self->ex_person);
 }
 
-/* holding the power key talks to Vibe (the shell's power-hold-agent), so it is the way back from an app */
+/* holding the power key talks to Vibe (the shell's power-key-hold is 'vibe': Settings > System > Gestures > Press &
+ * hold power button, the power menu unless Vibe is picked), so it is the way back from an app */
 static gboolean
 hold_comes_back (void)
 {
   GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
   g_autoptr (GSettingsSchema) schema = source ? g_settings_schema_source_lookup (source, "vibeos.Shell", TRUE) : NULL;
   g_autoptr (GSettings) shell = NULL;
+  g_autofree char *hold = NULL;
 
-  if (!schema || !g_settings_schema_has_key (schema, "power-hold-agent"))
+  if (!schema || !g_settings_schema_has_key (schema, "power-key-hold"))
     return FALSE;
   shell = g_settings_new ("vibeos.Shell");
-  return g_settings_get_boolean (shell, "power-hold-agent");
+  hold = g_settings_get_string (shell, "power-key-hold");
+  return g_str_equal (hold, "vibe");
 }
 
 /* names and texts written, not spoken (private mode on the speaker) */

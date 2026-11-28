@@ -568,11 +568,14 @@ export const SystemState = GObject.registerClass({
     _syncBluetooth() {
         const devices = this._bt.get_devices();
         let connected = null;
+        let nConnected = 0;
+        let nPaired = 0;
         for (let i = 0; i < devices.get_n_items(); i++) {
             const device = devices.get_item(i);
+            nPaired += device.paired;
             if (device.connected) {
-                connected = device;
-                break;
+                connected ??= device;
+                nConnected++;
             }
         }
         this.bluetooth = {
@@ -581,6 +584,14 @@ export const SystemState = GObject.registerClass({
             connected: !!connected,
             name: connected?.alias ?? '',
         };
+        // a journal line each time what the status bar's icon is drawn from changes (counts only: no names, no
+        // addresses), to set beside bluetoothd's own lines when the icon is missing with a car connected. Paired, not
+        // all devices: the ones found while Settings looks come and go by the dozen
+        const line = `${this.bluetooth.powered ? 'on' : 'off'}, ${nPaired} paired, ${nConnected} connected`;
+        if (line !== this._bluetoothLine) {
+            this._bluetoothLine = line;
+            console.log(`vibeos: Bluetooth: ${line}`);
+        }
         this._changed();
     }
 

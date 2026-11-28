@@ -388,6 +388,10 @@ done
 rm -rf "$M"/var/lib/swcatalog/icons/debian-* "$M"/var/lib/swcatalog/yaml/*
 for w in $FORBID; do find "$M" -xdev -iname "*$w*"; done > "$L/forbidden.txt"
 [ ! -s "$L/forbidden.txt" ] || { echo "forbidden files, see $L/forbidden.txt" >&2; exit 1; }
+# Bluetooth: bluetoothd starts without the plugins that pair for the user, whatever drop-in came last, each name it
+# skips one of the plugins its binary has (session/check-bluetooth.py)
+python3 -I "$T/../session/check-bluetooth.py" "$M" > "$L/bluetooth-check.txt" 2>&1 ||
+	{ grep -v '^ok' "$L/bluetooth-check.txt" >&2; exit 1; }
 # a release image: none of the developer image's ways in, under any name the units or their files have
 if [ "$DEV" = 0 ]; then
 	find "$M" -xdev -name 'vibeos-usb-net*' > "$L/dev-only.txt"

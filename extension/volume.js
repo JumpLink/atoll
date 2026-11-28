@@ -22,6 +22,7 @@ import {Color, rgba, setSource, themed} from './palette.js';
 import {openSettings} from './settings.js';
 import {sounds} from './sounds.js';
 import {HEIGHT, px, SCALE, screenPixels, TABLET} from './units.js';
+import {VolumeGrabs} from './volumegrabs.js';
 
 // --- geometry, screen px; the window runs from the status bar's bottom to the screen's
 const ROOT_W = 528;                     // how far the panel slides
@@ -354,11 +355,14 @@ class VolumeDialog extends St.Widget {
         this._dbus = dbus;
         this._volumeActions = new Map();       // accelerator action -> +1 / -1
         this._takenKeys = new Set();           // ... handed to the app that took the keys, or dropped, until let go
+        // the keys' grabs report their releases, which the chord needs
+        const grabs = new VolumeGrabs(dbus);
         const activated = dbus._emitAcceleratorActivated;
         const deactivated = dbus._emitAcceleratorDeactivated;
         this._restoreKeys = () => {
             dbus._emitAcceleratorActivated = activated;
             dbus._emitAcceleratorDeactivated = deactivated;
+            grabs.destroy();
         };
         dbus._emitAcceleratorActivated = (action, device, timestamp) => {
             const direction = this._volumeKey(action);
@@ -368,10 +372,14 @@ class VolumeDialog extends St.Widget {
             }
             const event = Clutter.get_current_event();
             const repeat = !!(event && event.get_flags() & Clutter.EventFlags.FLAG_REPEATED);
+            // a press of its own: whatever an earlier one's release was to do, it is not coming any more
+            if (!repeat)
+                this._takenKeys.delete(action);
             // The app in front took the volume keys (service.js TakeVolumeKeys): it gets this one, and the release
             // is swallowed. On the press, where Android acts on the release: the shell is not always told of the
-            // release (none came for a key from a virtual keyboard, 2026-11-07), and a ringing timer that a press
-            // could not stop would go on ringing.
+            // release (none came for a key from a virtual keyboard, 2026-11-07; none came for any key until
+            // volumegrabs.js asked for them, 11-28), and a ringing timer that a press could not stop would go on
+            // ringing.
             const taker = this.keysTaker?.();
             if (taker) {
                 this._takenKeys.add(action);
@@ -385,8 +393,9 @@ class VolumeDialog extends St.Widget {
                 return;
             }
             // a volume key waits for the power key: with volume down the two are a screenshot, with volume up the
-            // power menu (chord.js)
-            if (this.chord)
+            // power menu (chord.js). Only a key whose release is reported: one that was never let go would make a
+            // chord with every later press of the power key
+            if (this.chord && grabs.released.has(action))
                 this.chord.volumeKey(direction, () => this.volumeKey(direction, repeat), repeat);
             else
                 this.volumeKey(direction, repeat);

@@ -237,7 +237,7 @@ export default class VibeosExtension extends Extension {
         // ... and while it is off, the volume keys do nothing (an app that took them still gets them: a call)
         this._volume.screenOff = () => this._power && !this._power.interactive;
         // the apps a double press of the power key and the side button open (Settings > System > Gestures), or the
-        // side button's recents; and Agent, listening while the power key is held
+        // side button's recents; and Agent, listening while the power key is held, once Vibe is picked for it
         this._keyLaunch = new KeyLaunch({service: this._service, keyguard: this._keyguard, power: this._power,
             shade: this._shade});
         this._power.doublePress = this._keyLaunch;

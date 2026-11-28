@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-28 01:01+0100\n"
+"POT-Creation-Date: 2026-11-28 09:47+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: French\n"
@@ -514,6 +514,18 @@ msgstr "Bouton latéral"
 #: src/main.c
 msgid "side key button app recents camera shortcut"
 msgstr "touche latérale bouton appli récentes appareil photo raccourci"
+
+# android: Settings power_menu_setting_name
+#: src/main.c src/ns-buttons.c
+msgid "Press & hold power button"
+msgstr "Appui prolongé sur le bouton Marche/Arrêt"
+
+#: src/main.c
+msgid ""
+"power key long press hold menu power off restart digital assistant vibe agent"
+msgstr ""
+"bouton marche/arrêt appui prolongé maintenir menu éteindre redémarrer "
+"assistant numérique vibe agent"
 
 #: src/main.c src/ns-pages.c src/ns-system.c
 msgid "Mouse and touchpad"
@@ -1581,16 +1593,19 @@ msgid "Shown to Bluetooth devices and on the network."
 msgstr "Visible par les appareils Bluetooth et sur le réseau."
 
 #: src/ns-bt.c
-msgid "Visible to Bluetooth devices"
-msgstr "Visible par les appareils Bluetooth"
+msgid ""
+"The phone is visible to nearby devices only while the Bluetooth page is open."
+msgstr ""
+"Le téléphone n'est visible par les appareils à proximité que tant que la "
+"page Bluetooth est ouverte."
 
 #: src/ns-bt.c
-msgid "Others can find the phone and pair with it"
-msgstr "Les autres peuvent trouver le téléphone et s'y associer"
-
-#: src/ns-bt.c
-msgid "Others can find the tablet and pair with it"
-msgstr "Les autres peuvent trouver la tablette et s'y associer"
+msgid ""
+"The tablet is visible to nearby devices only while the Bluetooth page is "
+"open."
+msgstr ""
+"La tablette n'est visible par les appareils à proximité que tant que la page "
+"Bluetooth est ouverte."
 
 #: src/ns-buttons.c
 msgid "Use double-press"
@@ -1656,35 +1671,48 @@ msgstr "Activé / Ouvrir %s"
 msgid "Recent apps"
 msgstr "Applis récentes"
 
+# android: Settings power_menu_long_press_category_title
 #: src/ns-buttons.c
-msgid "Hold power button for Vibe"
-msgstr "Maintenir le bouton Marche/Arrêt pour Vibe"
+msgid "Press & hold power button to access"
+msgstr "Appuyer de manière prolongée sur le bouton pour afficher"
+
+# android: Settings power_menu_long_press_for_assistant_title
+#. the assistant is Vibe, named under the row as its launcher entry is
+#: src/ns-buttons.c
+msgid "Digital assistant"
+msgstr "Assistant numérique"
+
+# android: Settings power_menu_long_press_for_power_menu_title
+#: src/ns-buttons.c
+msgid "Power menu"
+msgstr "Menu Marche/Arrêt"
+
+# android: Settings power_menu_power_volume_up_hint
+#: src/ns-buttons.c
+msgid ""
+"Power menu:\n"
+"Press the power button and the volume up button at the same time"
+msgstr ""
+"Menu Marche/Arrêt :\n"
+"Appuyez simultanément sur les boutons Marche/Arrêt et volume+"
 
 #: src/ns-buttons.c
 msgid ""
-"Hold it to talk to Vibe; it listens until you stop speaking. Power menu: "
-"power and volume up together"
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked phone, Vibe only answers questions until you unlock it."
 msgstr ""
-"Maintenez-le pour parler à Vibe ; Vibe écoute jusqu'à ce que vous cessiez de "
-"parler. Menu Marche/Arrêt : bouton Marche/Arrêt et Volume + en même temps"
+"Vibe écoute tant que vous maintenez le bouton, et jusqu'à ce que vous "
+"cessiez de parler. Si le téléphone est verrouillé, Vibe se contente de "
+"répondre aux questions jusqu'au déverrouillage."
 
 #: src/ns-buttons.c
 msgid ""
-"Off: holding the power button opens the power menu. On a locked phone, Vibe "
-"only answers questions until you unlock it."
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked tablet, Vibe only answers questions until you unlock it."
 msgstr ""
-"Désactivé : maintenir le bouton Marche/Arrêt ouvre le menu Marche/Arrêt. Si "
-"le téléphone est verrouillé, Vibe se contente de répondre aux questions "
-"jusqu'au déverrouillage."
-
-#: src/ns-buttons.c
-msgid ""
-"Off: holding the power button opens the power menu. On a locked tablet, Vibe "
-"only answers questions until you unlock it."
-msgstr ""
-"Désactivé : maintenir le bouton Marche/Arrêt ouvre le menu Marche/Arrêt. Si "
-"la tablette est verrouillée, Vibe se contente de répondre aux questions "
-"jusqu'au déverrouillage."
+"Vibe écoute tant que vous maintenez le bouton, et jusqu'à ce que vous "
+"cessiez de parler. Si la tablette est verrouillée, Vibe se contente de "
+"répondre aux questions jusqu'au déverrouillage."
 
 #: src/ns-caps.c
 msgid "About tablet"
@@ -3507,6 +3535,16 @@ msgstr "Autorisations"
 #: src/ns-perms.c
 msgid "Not sandboxed: full access"
 msgstr "Hors bac à sable : accès complet"
+
+# android: Settings power_menu_summary_long_press_for_assistant
+#: src/ns-power-hold.c
+msgid "Access digital assistant"
+msgstr "Accéder à l'assistant numérique"
+
+# android: Settings power_menu_summary_long_press_for_power_menu
+#: src/ns-power-hold.c
+msgid "Access power menu"
+msgstr "Accéder au menu Marche/Arrêt"
 
 # android: Etar recurrence_end_continously (other app, short)
 #: src/ns-privacy.c

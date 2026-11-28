@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-28 01:01+0100\n"
+"POT-Creation-Date: 2026-11-28 09:47+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Dutch\n"
@@ -508,6 +508,18 @@ msgstr "Zijknop"
 #: src/main.c
 msgid "side key button app recents camera shortcut"
 msgstr "zijknop knop app recent camera snelkoppeling"
+
+# android: Settings power_menu_setting_name
+#: src/main.c src/ns-buttons.c
+msgid "Press & hold power button"
+msgstr "Aan/uit-knop ingedrukt houden"
+
+#: src/main.c
+msgid ""
+"power key long press hold menu power off restart digital assistant vibe agent"
+msgstr ""
+"aan/uit-knop lang indrukken ingedrukt houden menu uitzetten opnieuw "
+"opstarten digitale assistent vibe agent"
 
 #: src/main.c src/ns-pages.c src/ns-system.c
 msgid "Mouse and touchpad"
@@ -1566,16 +1578,19 @@ msgid "Shown to Bluetooth devices and on the network."
 msgstr "Zichtbaar voor bluetooth-apparaten en op het netwerk."
 
 #: src/ns-bt.c
-msgid "Visible to Bluetooth devices"
-msgstr "Zichtbaar voor bluetooth-apparaten"
+msgid ""
+"The phone is visible to nearby devices only while the Bluetooth page is open."
+msgstr ""
+"De telefoon is alleen zichtbaar voor apparaten in de buurt zolang de "
+"Bluetooth-pagina open is."
 
 #: src/ns-bt.c
-msgid "Others can find the phone and pair with it"
-msgstr "Anderen kunnen de telefoon vinden en ermee koppelen"
-
-#: src/ns-bt.c
-msgid "Others can find the tablet and pair with it"
-msgstr "Anderen kunnen de tablet vinden en ermee koppelen"
+msgid ""
+"The tablet is visible to nearby devices only while the Bluetooth page is "
+"open."
+msgstr ""
+"De tablet is alleen zichtbaar voor apparaten in de buurt zolang de Bluetooth-"
+"pagina open is."
 
 #: src/ns-buttons.c
 msgid "Use double-press"
@@ -1639,33 +1654,46 @@ msgstr "Aan / %s openen"
 msgid "Recent apps"
 msgstr "Recente apps"
 
+# android: Settings power_menu_long_press_category_title
 #: src/ns-buttons.c
-msgid "Hold power button for Vibe"
-msgstr "Aan/uit-knop ingedrukt houden voor Vibe"
+msgid "Press & hold power button to access"
+msgstr "Aan/uit-knop ingedrukt houden voor toegang tot"
+
+# android: Settings power_menu_long_press_for_assistant_title
+#. the assistant is Vibe, named under the row as its launcher entry is
+#: src/ns-buttons.c
+msgid "Digital assistant"
+msgstr "Digitale assistent"
+
+# android: Settings power_menu_long_press_for_power_menu_title
+#: src/ns-buttons.c
+msgid "Power menu"
+msgstr "Aan/uit-menu"
+
+# android: Settings power_menu_power_volume_up_hint
+#: src/ns-buttons.c
+msgid ""
+"Power menu:\n"
+"Press the power button and the volume up button at the same time"
+msgstr ""
+"Aan/uit-menu:\n"
+"Druk tegelijkertijd op de aan/uit-knop en de knop Volume omhoog"
 
 #: src/ns-buttons.c
 msgid ""
-"Hold it to talk to Vibe; it listens until you stop speaking. Power menu: "
-"power and volume up together"
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked phone, Vibe only answers questions until you unlock it."
 msgstr ""
-"Houd hem ingedrukt om met Vibe te praten; Vibe luistert tot je stopt met "
-"praten. Aan/uit-menu: aan/uit-knop en volume omhoog tegelijk"
-
-#: src/ns-buttons.c
-msgid ""
-"Off: holding the power button opens the power menu. On a locked phone, Vibe "
-"only answers questions until you unlock it."
-msgstr ""
-"Uit: als je de aan/uit-knop ingedrukt houdt, wordt het aan/uit-menu geopend. "
+"Vibe luistert zolang je de knop ingedrukt houdt en tot je stopt met praten. "
 "Op een vergrendelde telefoon beantwoordt Vibe alleen vragen totdat je "
 "ontgrendelt."
 
 #: src/ns-buttons.c
 msgid ""
-"Off: holding the power button opens the power menu. On a locked tablet, Vibe "
-"only answers questions until you unlock it."
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked tablet, Vibe only answers questions until you unlock it."
 msgstr ""
-"Uit: als je de aan/uit-knop ingedrukt houdt, wordt het aan/uit-menu geopend. "
+"Vibe luistert zolang je de knop ingedrukt houdt en tot je stopt met praten. "
 "Op een vergrendelde tablet beantwoordt Vibe alleen vragen totdat je "
 "ontgrendelt."
 
@@ -3487,6 +3515,16 @@ msgstr "Rechten"
 #: src/ns-perms.c
 msgid "Not sandboxed: full access"
 msgstr "Niet in een sandbox: volledige toegang"
+
+# android: Settings power_menu_summary_long_press_for_assistant
+#: src/ns-power-hold.c
+msgid "Access digital assistant"
+msgstr "Open de digitale assistent"
+
+# android: Settings power_menu_summary_long_press_for_power_menu
+#: src/ns-power-hold.c
+msgid "Access power menu"
+msgstr "Open het aan/uit-menu"
 
 #: src/ns-privacy.c
 msgid "Forever"

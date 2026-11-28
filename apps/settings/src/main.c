@@ -221,6 +221,8 @@ static const Inner inner[] = {
     ns_page_general },
   { N_("Side button"), N_("side key button app recents camera shortcut"), "gestures", ns_page_general,
     NS_CAP_SIDE_KEY },
+  { N_("Press & hold power button"), N_("power key long press hold menu power off restart digital assistant vibe agent"),
+    "gestures", ns_page_general },
   { N_("Mouse and touchpad"), N_("pointer speed scrolling cursor"), "mouse", ns_page_general },
   { N_("Date and time"), N_("clock time zone timezone 24-hour automatic"), "datetime", ns_page_general },
   { N_("Users"), N_("user account password name avatar picture"), "users", ns_page_general },

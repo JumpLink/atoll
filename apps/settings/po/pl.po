@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-28 01:01+0100\n"
+"POT-Creation-Date: 2026-11-28 09:47+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Polish\n"
@@ -520,6 +520,18 @@ msgstr "Przycisk boczny"
 #: src/main.c
 msgid "side key button app recents camera shortcut"
 msgstr "boczny klawisz przycisk aplikacja ostatnie aparat skrót"
+
+# android: Settings power_menu_setting_name
+#: src/main.c src/ns-buttons.c
+msgid "Press & hold power button"
+msgstr "Naciśnij i przytrzymaj przycisk zasilania"
+
+#: src/main.c
+msgid ""
+"power key long press hold menu power off restart digital assistant vibe agent"
+msgstr ""
+"przycisk zasilania długie naciśnięcie przytrzymaj menu wyłącz uruchom "
+"ponownie asystent cyfrowy vibe agent"
 
 #: src/main.c src/ns-pages.c src/ns-system.c
 msgid "Mouse and touchpad"
@@ -1575,16 +1587,19 @@ msgid "Shown to Bluetooth devices and on the network."
 msgstr "Widoczna dla urządzeń Bluetooth i w sieci."
 
 #: src/ns-bt.c
-msgid "Visible to Bluetooth devices"
-msgstr "Widoczność dla urządzeń Bluetooth"
+msgid ""
+"The phone is visible to nearby devices only while the Bluetooth page is open."
+msgstr ""
+"Telefon jest widoczny dla urządzeń w pobliżu tylko wtedy, gdy strona "
+"Bluetooth jest otwarta."
 
 #: src/ns-bt.c
-msgid "Others can find the phone and pair with it"
-msgstr "Inne urządzenia mogą znaleźć telefon i się z nim sparować"
-
-#: src/ns-bt.c
-msgid "Others can find the tablet and pair with it"
-msgstr "Inne urządzenia mogą znaleźć tablet i się z nim sparować"
+msgid ""
+"The tablet is visible to nearby devices only while the Bluetooth page is "
+"open."
+msgstr ""
+"Tablet jest widoczny dla urządzeń w pobliżu tylko wtedy, gdy strona "
+"Bluetooth jest otwarta."
 
 #: src/ns-buttons.c
 msgid "Use double-press"
@@ -1648,33 +1663,46 @@ msgstr "Włączono / Otwórz: %s"
 msgid "Recent apps"
 msgstr "Ostatnio używane aplikacje"
 
+# android: Settings power_menu_long_press_category_title
 #: src/ns-buttons.c
-msgid "Hold power button for Vibe"
-msgstr "Przytrzymaj przycisk zasilania, by wywołać Vibe"
+msgid "Press & hold power button to access"
+msgstr "Wybierz, co chcesz otwierać przyciskiem zasilania"
+
+# android: Settings power_menu_long_press_for_assistant_title
+#. the assistant is Vibe, named under the row as its launcher entry is
+#: src/ns-buttons.c
+msgid "Digital assistant"
+msgstr "Asystent cyfrowy"
+
+# android: Settings power_menu_long_press_for_power_menu_title
+#: src/ns-buttons.c
+msgid "Power menu"
+msgstr "Menu zasilania"
+
+# android: Settings power_menu_power_volume_up_hint
+#: src/ns-buttons.c
+msgid ""
+"Power menu:\n"
+"Press the power button and the volume up button at the same time"
+msgstr ""
+"Menu zasilania:\n"
+"Naciśnij jednocześnie przycisk zasilania i przycisk zwiększania głośności."
 
 #: src/ns-buttons.c
 msgid ""
-"Hold it to talk to Vibe; it listens until you stop speaking. Power menu: "
-"power and volume up together"
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked phone, Vibe only answers questions until you unlock it."
 msgstr ""
-"Przytrzymaj go, aby mówić do Vibe. Vibe słucha, dopóki nie skończysz mówić. "
-"Menu zasilania: przycisk zasilania i zwiększania głośności jednocześnie"
-
-#: src/ns-buttons.c
-msgid ""
-"Off: holding the power button opens the power menu. On a locked phone, Vibe "
-"only answers questions until you unlock it."
-msgstr ""
-"Wyłączone: przytrzymanie przycisku zasilania otwiera menu zasilania. Gdy "
+"Vibe słucha, dopóki trzymasz przycisk i dopóki nie skończysz mówić. Gdy "
 "telefon jest zablokowany, Vibe tylko odpowiada na pytania, dopóki go nie "
 "odblokujesz."
 
 #: src/ns-buttons.c
 msgid ""
-"Off: holding the power button opens the power menu. On a locked tablet, Vibe "
-"only answers questions until you unlock it."
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked tablet, Vibe only answers questions until you unlock it."
 msgstr ""
-"Wyłączone: przytrzymanie przycisku zasilania otwiera menu zasilania. Gdy "
+"Vibe słucha, dopóki trzymasz przycisk i dopóki nie skończysz mówić. Gdy "
 "tablet jest zablokowany, Vibe tylko odpowiada na pytania, dopóki go nie "
 "odblokujesz."
 
@@ -3499,6 +3527,16 @@ msgstr "Uprawnienia"
 #: src/ns-perms.c
 msgid "Not sandboxed: full access"
 msgstr "Bez piaskownicy: pełny dostęp"
+
+# android: Settings power_menu_summary_long_press_for_assistant
+#: src/ns-power-hold.c
+msgid "Access digital assistant"
+msgstr "Otwórz asystenta cyfrowego"
+
+# android: Settings power_menu_summary_long_press_for_power_menu
+#: src/ns-power-hold.c
+msgid "Access power menu"
+msgstr "Otwórz menu zasilania"
 
 #: src/ns-privacy.c
 msgid "Forever"

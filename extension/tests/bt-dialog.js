@@ -11,6 +11,8 @@
 //   H  BlueZ gives up on it while locked: the line says so; unlocked, a notification whose tap pairs again; given up
 //      on while unlocked, the notification at once
 //   F  a service question; the agent made and taken down where no BlueZ is
+//   F2 a paired device that never had the user's yes connects: "wants to connect", Remove (REMOVE) or Allow; locked,
+//      the lock screen's line
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -147,7 +149,7 @@ export async function run() {
     const swap = new kb.KeyboardSwap();
     check('the extension\'s keyboard is in', swap.active);
     const {PairingUI} = await import(`file://${DIR}/ext/pairdialog.js`);
-    const {Bluetooth} = await import(`file://${DIR}/ext/bluetooth.js`);
+    const {Bluetooth, REMOVE} = await import(`file://${DIR}/ext/bluetooth.js`);
     Main.overview.hide();
     await until(() => !Main.overview.visible, 10000);
 
@@ -310,6 +312,33 @@ export async function run() {
     await tap(button(dialogLayer(), "Don't allow"));
     answer = await Promise.race([h.answer, sleep(2000).then(() => 'none')]);
     check('F: Don\'t allow answers no', answer === null, `${answer}`);
+
+    // F2: a paired device that never had the user's yes connects: "wants to connect", Remove or Allow; locked, it
+    // waits behind the lock screen's line for a connection
+    h = ui.ask({kind: 'connect', device: '/test/dev_7', name: 'Silent car', uuid: '0000111e'});
+    await until(() => ui.showing, 3000);
+    await sleep(400);
+    await shot('connect');
+    const texts = [...actors(dialogLayer())].filter(a => a instanceof St.Label).map(a => a.text);
+    check('F2: the title says it wants to connect', texts.includes('Silent car wants to connect'), texts.join(' | '));
+    check('F2: Remove and Allow', !!button(dialogLayer(), 'Remove') && !!button(dialogLayer(), 'Allow') &&
+        !button(dialogLayer(), "Don't allow"));
+    await tap(button(dialogLayer(), 'Remove'));
+    answer = await Promise.race([h.answer, sleep(2000).then(() => 'none')]);
+    check('F2: Remove answers REMOVE', answer === REMOVE, `${answer}`);
+    h = ui.ask({kind: 'connect', device: '/test/dev_7', name: 'Silent car', uuid: '0000111e'});
+    await until(() => ui.showing, 3000);
+    await tap(button(dialogLayer(), 'Allow'));
+    answer = await Promise.race([h.answer, sleep(2000).then(() => 'none')]);
+    check('F2: Allow answers yes', answer === true, `${answer}`);
+    keyguard.set(true);
+    h = ui.ask({kind: 'connect', device: '/test/dev_7', name: 'Silent car', uuid: '0000111e'});
+    await sleep(300);
+    check('F2: locked, the lock screen says to unlock', keyguard.notice === 'Unlock to let Silent car connect',
+        `${keyguard.notice}`);
+    h.close(null);
+    keyguard.set(false);
+    await sleep(200);
     let made = false;
     try {
         const bt = new Bluetooth({ui});
