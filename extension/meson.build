@@ -91,6 +91,13 @@ if gjs.found() and glib_compile_schemas.found()
   test('theme-colors', find_program('tests/theme-colors.sh'), args: [meson.current_source_dir()], timeout: 600)
 endif
 
+# the cover a power off or a restart from the power menu puts over the screen (tests/end-cover.sh): the boot splash's
+# pictures on each monitor, the cover up and the input taken before logind is asked, and gone again when it says no;
+# needs gjs (and GdkPixbuf's typelib, else skipped)
+if gjs.found()
+  test('end-cover', find_program('tests/end-cover.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # every name a module uses is declared or imported (tests/undefined-names.sh); needs TypeScript's checker
 # TypeScript 5 or later: tests/tsconfig.json's moduleResolution "bundler" is 5.0's (4.x refuses the configuration, and
 # 6 no longer reads 4.x's "node"); an older checker leaves the test out

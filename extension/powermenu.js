@@ -15,6 +15,10 @@
 //   helper=<path>   a program run through pkexec instead, for a device that also has to set the bootloader message
 //                   in misc (the Tab S5e, the POCO X3); its polkit action lets the active session run it
 // A device without the file (no Android beside VibeOS) has no Android item.
+//
+// Power off, Restart and Android end the session: the menu goes at once, under the end cover (endcover.js), black with
+// the boot splash's logo over everything and taking every touch and key, and the system is asked once it is on the
+// panel. The cover stays until the shell goes; when the system says no, it goes and the shell is usable again.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
@@ -22,6 +26,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {EndCover} from './endcover.js';
 import {VectorIcon} from './icons.js';
 import {_} from './l10n.js';
 import {animate, bezier, LINEAR} from './motion.js';
@@ -30,6 +35,7 @@ import {AndroidText} from './text.js';
 import {HEIGHT, px, WIDTH} from './units.js';
 
 Gio._promisify(Gio.DBusConnection.prototype, 'call');
+Gio._promisify(Gio.Subprocess.prototype, 'wait_async');
 
 // screen px
 const PAD = 72;                 // around the grid and between its cells
@@ -76,15 +82,24 @@ function login1(method, params) {
 }
 
 // PowerOff or Reboot, a reboot with the kernel's reboot mode `mode` ('' for the default: this system again); the
-// shell's session may (polkit says yes without asking)
+// shell's session may (polkit says yes without asking). Throws when logind says no
 async function logind(method, mode = '') {
     try {
         if (method === 'Reboot')
             await login1('SetRebootParameter', new GLib.Variant('(s)', [mode]));
         await login1(method, new GLib.Variant('(b)', [false]));
     } catch (e) {
-        log(`vibeos: ${method}: ${e.message}`);
+        throw new Error(`${method}: ${e.message}`);
     }
+}
+
+// The helper run through pkexec; throws when it (or pkexec: the action not allowed, the helper missing) says no by its
+// exit status. One that a signal ended is the shutdown it asked for taking the session down: not a no.
+async function runHelper(helper) {
+    const proc = Gio.Subprocess.new(['pkexec', helper], Gio.SubprocessFlags.NONE);
+    await proc.wait_async(null);
+    if (proc.get_if_exited() && proc.get_exit_status() !== 0)
+        throw new Error(`${helper}: exit status ${proc.get_exit_status()}`);
 }
 
 const ANDROID_CONF = '/etc/vibeos/android';
@@ -104,15 +119,8 @@ function androidRestart() {
         if (m)
             keys[m[1]] = m[2];
     }
-    if (keys.helper) {
-        return () => {
-            try {
-                Gio.Subprocess.new(['pkexec', keys.helper], Gio.SubprocessFlags.NONE);
-            } catch (e) {
-                log(`vibeos: ${keys.helper}: ${e.message}`);
-            }
-        };
-    }
+    if (keys.helper)
+        return () => runHelper(keys.helper);
     return keys.reboot ? () => logind('Reboot', keys.reboot) : null;
 }
 
@@ -124,6 +132,7 @@ export class PowerMenu {
         this._closing = false;
         this._grab = null;
         this._anim = null;
+        this._cover = new EndCover();
 
         this.layer = new St.Widget({visible: false});
         // the dim, which a tap closes the menu on
@@ -140,7 +149,7 @@ export class PowerMenu {
     }
 
     open() {
-        if (this.layer.visible)
+        if (this.layer.visible || this._cover.showing)
             return;
         this._build();
         this.layer.show();
@@ -190,15 +199,21 @@ export class PowerMenu {
         });
     }
 
+    // the session ends: the menu gone and the cover up in the same frame, then the system asked (@ask)
+    _end(ask) {
+        this.closeNow();
+        this._cover.end(ask);
+    }
+
     _build() {
         const items = [];
         if (this._secure())
             items.push([_('Lockdown'), 'ic_lock_lockdown_round', () => this._lockdown()]);
-        items.push([_('Power off'), 'ic_lock_power_off_round', () => logind('PowerOff')]);
+        items.push([_('Power off'), 'ic_lock_power_off_round', () => logind('PowerOff'), true]);
         const android = androidRestart();
         if (android)
-            items.push(['Android', 'ic_android', android]);
-        items.push([_('Restart'), 'ic_restart_round', () => logind('Reboot')]);
+            items.push(['Android', 'ic_android', android, true]);
+        items.push([_('Restart'), 'ic_restart_round', () => logind('Reboot'), true]);
 
         const labels = items.map(([label]) => itemLabel(label));
         const cellH = BUTTON + LABEL_GAP + Math.max(...labels.map(l => l.textHeight));
@@ -213,16 +228,18 @@ export class PowerMenu {
         this._scrim.set_size(monitor.width, monitor.height);
         this._panel.set_position(px(Math.round((WIDTH - w) / 2)), px(Math.round((HEIGHT - h) / 2)));
         this._panel.set_size(px(w), px(h));
-        items.forEach(([label, icon, action], i) => {
+        items.forEach(([label, icon, action, ends], i) => {
             const row = Math.floor(i / COLUMNS);
             const inRow = Math.min(COLUMNS, items.length - row * COLUMNS);
             const rowX = (w - inRow * BUTTON - (inRow - 1) * PAD) / 2;
             const x = rowX + (i % COLUMNS) * (BUTTON + PAD);
-            this._panel.add_child(this._item(label, labels[i], icon, action, x, PAD + row * (cellH + PAD), cellH));
+            this._panel.add_child(this._item(label, labels[i], icon, action, ends ?? false, x,
+                PAD + row * (cellH + PAD), cellH));
         });
     }
 
-    _item(label, text, icon, action, x, y, height) {
+    // @ends: the item ends the session (Power off, Restart, Android), under the cover
+    _item(label, text, icon, action, ends, x, y, height) {
         const button = new St.Button({
             x: px(x), y: px(y), width: px(BUTTON), height: px(height),
             can_focus: true,
@@ -251,12 +268,18 @@ export class PowerMenu {
                 onUpdate: s => button.set_scale(s, s),
             });
         });
-        button.connect('clicked', () => this.close(action));
+        button.connect('clicked', () => {
+            if (ends)
+                this._end(action);
+            else
+                this.close(action);
+        });
         return button;
     }
 
     destroy() {
         this.closeNow();
+        this._cover.destroy();
         this.layer.destroy();
     }
 }
