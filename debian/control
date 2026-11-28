@@ -179,9 +179,10 @@ Description: VibeOS system helpers
   * vibeos-wakeup wakes the phone from suspend at the times apps ask for (alarm
     clocks, calendar reminders), over D-Bus (vibeos.Wakeup), and publishes
     the next alarm clock;
-  * input-boost raises the GPU's (and optionally the CPUs') clock floor while
-    the touchscreen is touched. It is not enabled by default: its floor must
-    be tuned for the device;
+  * input-boost raises the GPU's and the CPUs' clock floors while the screen
+    is touched (with a finger or a pen) and while a camera or a recording
+    runs. It is not enabled by default: the device's package enables it, with
+    floors tuned for the device;
   * vibeos-theme computes the system's colours from a seed colour or the
     wallpaper and stores them in vibeos.Theme (whose schema is here), which
     the apps follow, light or dark.
