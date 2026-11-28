@@ -23,7 +23,7 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {_} from './l10n.js';
 import {animate, bezier} from './motion.js';
-import {Color, cogl, font, rgba} from './palette.js';
+import {Color, cogl, font, pickedFont, rgba} from './palette.js';
 import {openSettings} from './settings.js';
 import {WIDTH, dp, sp} from './units.js';
 
@@ -169,7 +169,8 @@ export class Dialog {
             height: dp(FIELD_H_DP),
             style: `border: ${dp(2)}px solid ${rgba(Color.primary)}; border-radius: ${dp(4)}px; ` +
                 `padding: 0 ${dp(16)}px; background-color: transparent; color: ${rgba(Color.onSurface)}; ` +
-                `caret-color: ${rgba(Color.primary)}; font-size: ${sp(16)}px; font-family: "Google Sans Flex";`,
+                `caret-color: ${rgba(Color.primary)}; font-size: ${sp(16)}px; ` +
+                `font-family: ${pickedFont() ? `"${pickedFont()}", ` : ''}"Google Sans Flex";`,
         });
         const ct = entry.clutter_text;
         ct.max_length = max;

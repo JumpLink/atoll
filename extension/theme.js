@@ -8,11 +8,15 @@
 // seed. Where they are not (the seed set some other way, or a system updated from a version that stored less: the
 // `applied` key says what they were computed from), the shell runs vibeos-theme --apply itself, once for each seed,
 // and takes the colours when they are stored. Until then it draws with the ones it has.
+//
+// The font picked in Wallpaper and style (vibeos.Interface font, as the apps follow it: libvibeos) is followed the same
+// way: the shell's text is set in it at once (palette.js fonts, fontsChanged).
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
-import {runThemed, setThemeTones} from './palette.js';
+import {fontName, runFonted, runThemed, setFontFamily, setThemeTones} from './palette.js';
 
 const SCHEMA = 'vibeos.Theme';
 const INPUTS = ['seed', 'style', 'contrast', 'pure-black'];
@@ -36,6 +40,31 @@ export function colorsChanged() {
     repaintAll(global.stage);
 }
 
+// every Clutter.Text under `actor` in the shell's own font (palette.js font()) in the font of now
+function refont(actor) {
+    if (actor instanceof Clutter.Text) {
+        const name = fontName(actor.font_name);
+        if (name !== actor.font_name)
+            actor.font_name = name;
+    }
+    for (const child of actor.get_children())
+        refont(child);
+}
+
+// after the font changed: the shell's texts in the new one, the text modules measure themselves measured again, then
+// everything drawn again
+export function fontsChanged() {
+    refont(global.stage);
+    runFonted();
+    repaintAll(global.stage);
+}
+
+// a font's name, as vibeos.Interface font has it: letters of any script, digits, spaces, '.', '-' and '_' (libvibeos's
+// rule: anything else is no font's name, and the system's font is used)
+function validFamily(name) {
+    return /^[\p{L}\p{N} ._-]{1,100}$/u.test(name);
+}
+
 export class SystemTheme {
     // tool: vibeos-theme's path (the tests give theirs), null for none (the colours are then the stored ones only)
     constructor({tool = GLib.find_program_in_path('vibeos-theme'), wait = APPLY_WAIT_MS} = {}) {
@@ -44,6 +73,13 @@ export class SystemTheme {
         this._asked = null;             // the inputs vibeos-theme --apply was last run for
         this._waitId = 0;
         this._applying = null;
+        // the font first: it does not need the colours
+        const fonts = Gio.SettingsSchemaSource.get_default()?.lookup('vibeos.Interface', true);
+        if (fonts?.has_key('font')) {
+            this._fonts = new Gio.Settings({settings_schema: fonts});
+            this._fonts.connectObject('changed::font', () => this._loadFont(), this);
+            this._loadFont();
+        }
         const schema = Gio.SettingsSchemaSource.get_default()?.lookup(SCHEMA, true);
         if (!schema?.has_key('dark-tones') || !schema.has_key('applied')) {
             log('vibeos: theme: no vibeos.Theme with its tones: the default colours');
@@ -54,6 +90,21 @@ export class SystemTheme {
         // before anything is drawn: nothing to draw again yet
         this._load();
         this._check();
+    }
+
+    // the font picked taken: the shell's text in it, at once
+    _loadFont() {
+        let name = this._fonts.get_string('font');
+        if (name === 'system' || !name) {
+            name = null;
+        } else if (!validFamily(name)) {
+            log(`vibeos: theme: the font "${name}" is not a font's name: the system's`);
+            name = null;
+        }
+        if (setFontFamily(name)) {
+            log(`vibeos: theme: the font ${name ?? 'of the system'}`);
+            fontsChanged();
+        }
     }
 
     // the stored palettes taken, true when the colours changed
@@ -131,7 +182,10 @@ export class SystemTheme {
         this._waitId = 0;
         this._settings?.disconnectObject(this);
         this._settings = null;
+        this._fonts?.disconnectObject(this);
+        this._fonts = null;
         // as High contrast leaves them (contrast.js): what is left of the shell is being taken down
         setThemeTones(null);
+        setFontFamily(null);
     }
 }

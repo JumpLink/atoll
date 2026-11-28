@@ -1,8 +1,9 @@
 #!/bin/sh
-# theme-colors.sh SOURCE_DIR: the shell's colours following the system theme, driven by theme-colors.js on copies of
-# palette.js, theme.js and contrast.js whose GNOME Shell imports are stand-ins of the test's (nothing is drawn: the
-# stand-in stage counts what is drawn again). GLib and GSettings are real: the keyfile backend in a directory of the
-# test's own, vibeos.Theme's schema (libtonal/data, beside the extension in the source tree) and a High contrast key.
+# theme-colors.sh SOURCE_DIR: the shell's colours following the system theme, driven by theme-colors.js, then its
+# text following the font picked, by theme-font.js, on copies of palette.js, theme.js and contrast.js whose GNOME
+# Shell imports are stand-ins of the test's (nothing is drawn: the stand-in stage counts what is drawn again). GLib
+# and GSettings are real: the keyfile backend in a directory of the test's own, vibeos.Theme's and vibeos.Interface's
+# schemas (libtonal/data and libvibeos/data, beside the extension in the source tree) and a High contrast key.
 #
 # vibeos-theme is a stand-in that stores made-up palettes for the seed (every tone of six palettes, as the real one
 # stores them), unless VIBEOS_THEME_TOOL names the real one (libtonal's build): then its own palettes, and the default
@@ -15,14 +16,15 @@ set -eu
 src=$1
 here=$(cd "$(dirname "$0")" && pwd)
 schema=$src/../libtonal/data/vibeos.Theme.gschema.xml
-if [ ! -f "$schema" ] || ! command -v glib-compile-schemas > /dev/null; then
-	echo "theme-colors: skipped: no $schema or glib-compile-schemas"
+interface=$src/../libvibeos/data/vibeos.Interface.gschema.xml
+if [ ! -f "$schema" ] || [ ! -f "$interface" ] || ! command -v glib-compile-schemas > /dev/null; then
+	echo "theme-colors: skipped: no $schema, $interface or glib-compile-schemas"
 	exit 77
 fi
 t=$(mktemp -d)
 trap 'rm -rf "${t:?}"' EXIT
 mkdir -p "$t/schemas" "$t/config"
-cp "$schema" "$t/schemas/"
+cp "$schema" "$interface" "$t/schemas/"
 cat > "$t/schemas/a11y.gschema.xml" << 'EOF'
 <schemalist>
   <schema id="org.gnome.desktop.a11y.interface" path="/org/gnome/desktop/a11y/interface/">
@@ -34,12 +36,14 @@ glib-compile-schemas --strict "$t/schemas"
 export GSETTINGS_SCHEMA_DIR="$t/schemas" GSETTINGS_BACKEND=keyfile XDG_CONFIG_HOME="$t/config"
 
 for f in palette.js theme.js contrast.js; do
-	sed -E -e "s#'gi://(St|Cogl)'#'./gi-\1.js'#" \
+	sed -E -e "s#'gi://(St|Cogl|Clutter)'#'./gi-\1.js'#" \
 	    -e "s#'resource:///org/gnome/shell/misc/signals.js'#'./signals.js'#" "$src/$f" > "$t/$f"
 done
-# the test imports the stand-ins first: GNOME Shell's connectObject on every GObject, and its global.stage
-cp "$here/theme-colors.js" "$t/test.js"
-sed -i "1i import './shell-env.js';" "$t/test.js"
+# the tests import the stand-ins first: GNOME Shell's connectObject on every GObject, and its global.stage
+for test in theme-colors theme-font; do
+	cp "$here/$test.js" "$t/$test.js"
+	sed -i "1i import './shell-env.js';" "$t/$test.js"
+done
 cat > "$t/shell-env.js" << 'EOF'
 import GObject from 'gi://GObject';
 const tracked = new Map();
@@ -97,11 +101,18 @@ export class DrawingArea extends Widget {
         this.repaints++;
     }
 }
+export class Text extends Widget {
+    constructor(fontName) {
+        super();
+        this.font_name = fontName;
+    }
+}
 export const stage = new Widget();
 globalThis.global = {stage};
 export default {Widget, DrawingArea};
 EOF
 printf "export default {Color: class {\n    constructor(p) {\n        Object.assign(this, p);\n    }\n}};\n" > "$t/gi-Cogl.js"
+printf "import {Text} from './gi-St.js';\nexport default {Text};\n" > "$t/gi-Clutter.js"
 printf "export const sp = v => v;\n" > "$t/units.js"
 printf "export class EventEmitter {\n    emit() {}\n}\n" > "$t/signals.js"
 
@@ -142,7 +153,8 @@ EOF
 	printf '#!/bin/sh\necho run >> "%s"\nexec gjs -m "%s"\n' "$counter" "$t/stand-in.js" > "$t/tool"
 fi
 chmod +x "$t/tool"
-gjs -m "$t/test.js" "$t/tool" "$real" "$counter"
+gjs -m "$t/theme-colors.js" "$t/tool" "$real" "$counter"
+gjs -m "$t/theme-font.js"
 
 # the lint: a palette colour in an actor's construction properties
 names='Color|SurfaceEffect|TabletShade|TabletTaskbar|SHADE_PANEL|BackGesture|CHIP_COLOUR|BUTTON_COLOUR|PILL_FILL|GLYPH_COLOR|SCRIM|TABLET_TILE'

@@ -82,7 +82,8 @@ endif
 
 # the shell's colours following the system theme (Settings' Wallpaper and style) at once: the colours in place, the ones
 # baked into actors set again, everything drawn again, vibeos-theme --apply run where the stored palettes are not the
-# seed's, High contrast over them; and no palette colour baked into an actor as it is made (tests/theme-colors.sh).
+# seed's, High contrast over them; the shell's text in the font picked (vibeos.Interface font) at once; and no palette
+# colour baked into an actor as it is made (tests/theme-colors.sh).
 # Against libtonal's vibeos-theme when VIBEOS_THEME_TOOL names it (debian/rules: then the colours the shell starts with
 # are checked against the default seed's), otherwise a stand-in; needs gjs and glib-compile-schemas
 if gjs.found() and glib_compile_schemas.found()

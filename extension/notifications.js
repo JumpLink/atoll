@@ -21,7 +21,7 @@ import {animate, animateSpring, Animator, bezier, clamp, FAST_OUT_LINEAR_IN, FAS
 import {magnetic} from './magnetic.js';
 import {RoundRect} from './roundrect.js';
 import {SpongyList, stretchUnmap} from './spongy.js';
-import {Color, cogl, font, rgba, SurfaceEffect, TabletShade, themed} from './palette.js';
+import {Color, cogl, font, fontName, rgba, SurfaceEffect, TabletShade, themed} from './palette.js';
 import {openSettings} from './settings.js';
 import {symbolicIcon} from './statusbar.js';
 import {HEIGHT, px, SCALE, SCREEN_H, SCREEN_W, WIDTH} from './units.js';
@@ -120,9 +120,9 @@ const CAP_HEIGHT = 0.73;                // of the em
 const fadeIn = p => ALPHA_IN(clamp((p - 0.5) / 0.5));
 const fadeOut = p => 1 - ALPHA_OUT(clamp(p / 0.5));
 
-// in `color` (a palette colour: as the theme changes too)
-function makeText(fontName, color, params = {}) {
-    const text = new Clutter.Text({font_name: fontName, ...params});
+// in `color` (a palette colour: as the theme changes too), in the font of now (palette.js fonts)
+function makeText(name, color, params = {}) {
+    const text = new Clutter.Text({font_name: fontName(name), ...params});
     themed(text, () => (text.color = cogl(color)));
     return text;
 }
@@ -153,7 +153,7 @@ function bodyLineFactor(text) {
 // The lines @markup wraps to at @width (screen px), on a layout of its own: the text's may be cut to its old height
 function countLines(text, markup, width) {
     const layout = text.create_pango_layout(null);
-    layout.set_font_description(Pango.FontDescription.from_string(TEXT_FONT));
+    layout.set_font_description(Pango.FontDescription.from_string(fontName(TEXT_FONT)));
     layout.set_wrap(Pango.WrapMode.WORD_CHAR);
     layout.set_width(Math.round(px(width) * Pango.SCALE));
     layout.set_markup(markup, -1);

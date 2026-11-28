@@ -6,12 +6,8 @@ import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
 
 import {Canvas} from './icons.js';
-import {setSource} from './palette.js';
+import {fontFamily, fonted, pickedFont, setSource} from './palette.js';
 import {SCALE, screenPixels, sp} from './units.js';
-
-// Google Sans Flex, and for the letters it has none of (Cyrillic) VibeOS Roboto, as Android's system UI falls back
-// to Roboto
-const FAMILY = 'Google Sans Flex, VibeOS Roboto';
 
 // Skia's fake bold: the outline stroked at 1/24 of the size up to 9 px, 1/32 from 36 px (kStdFakeBoldInterpKeys)
 export function fakeBoldWidth(sizePx) {
@@ -19,9 +15,14 @@ export function fakeBoldWidth(sizePx) {
     return sizePx * (1 / 24 + (1 / 32 - 1 / 24) * t);
 }
 
+// in the system's font (Google Sans Flex, with VibeOS Roboto for the letters it has none of, as Android's system UI
+// falls back to Roboto) or the one picked (palette.js fonts), the weight named for a font of separate weights
 function description(sizePx, wght, {wdth = 100, rond = 100, opsz}) {
-    return Pango.FontDescription.from_string(
-        `${FAMILY} ${sizePx.toFixed(3)}px @wght=${wght},wdth=${wdth},ROND=${rond},opsz=${opsz}`);
+    const d = Pango.FontDescription.from_string(
+        `${fontFamily()} ${sizePx.toFixed(3)}px @wght=${wght},wdth=${wdth},ROND=${rond},opsz=${opsz}`);
+    if (pickedFont())
+        d.set_weight(Math.min(Math.max(Math.round(wght / 100) * 100, 100), 1000));
+    return d;
 }
 
 let measureContext = null;
@@ -35,6 +36,11 @@ class AndroidText extends Canvas {
         super();
         this._sizePx = sp(sizeSp) * SCALE;
         this._font = description(this._sizePx, wght, {wdth, rond, opsz});
+        // in the font picked as it changes: measured again (its size with it)
+        fonted(this, () => {
+            this._font = description(this._sizePx, wght, {wdth, rond, opsz});
+            this.setText(this._text);
+        });
         this._letterSpacing = letterSpacing;
         this._embolden = embolden ? fakeBoldWidth(this._sizePx) : 0;
         this._colour = colour;

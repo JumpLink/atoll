@@ -17,7 +17,7 @@ import {Canvas, paintIcon} from './icons.js';
 import {N_, ngettext} from './l10n.js';
 import {Animator, animate, bezier, clamp, FAST_OUT_LINEAR_IN, FAST_OUT_SLOW_IN, lerp, LINEAR,
     LINEAR_OUT_SLOW_IN} from './motion.js';
-import {Color, setSource, SurfaceEffect, themed} from './palette.js';
+import {Color, fontFamily, fonted, pickedFont, setSource, SurfaceEffect, themed} from './palette.js';
 import {AndroidText} from './text.js';
 import {HEIGHT, landscape, px, SCALE, screenPixels, TABLET, WIDTH} from './units.js';
 
@@ -238,11 +238,18 @@ const DIGIT_FONT = `Google Sans Flex ${DIGIT_SIZE * 3}px @wght=600,wdth=100,ROND
 const DIGIT_WIDEST = 1.35;
 let digitBox = null;
 
+// the digits' font: the system's, or the font picked (palette.js fonts), measured again when it changes
+function digitFont() {
+    return Pango.FontDescription.from_string(pickedFont()
+        ? `${fontFamily()} Semi-Bold ${DIGIT_SIZE * 3}px @wght=600,wdth=100,ROND=100` : DIGIT_FONT);
+}
+fonted(null, () => (digitBox = null));
+
 // the canvas for a digit, screen px, even so it centres on a whole pixel: the widest digit's logical box, 1.35 wide
 function digitCanvasSize() {
     if (!digitBox) {
         const layout = Pango.Layout.new(PangoCairo.FontMap.get_default().create_context());
-        layout.set_font_description(Pango.FontDescription.from_string(DIGIT_FONT));
+        layout.set_font_description(digitFont());
         let w = 0, h = 0;
         for (const digit of '0123456789') {
             layout.set_text(digit, -1);
@@ -278,7 +285,7 @@ class DigitFace extends Canvas {
     draw(cr) {
         screenPixels(cr);
         const layout = PangoCairo.create_layout(cr);
-        layout.set_font_description(Pango.FontDescription.from_string(DIGIT_FONT));
+        layout.set_font_description(digitFont());
         layout.set_text(this._digit, -1);
         const [, logical] = layout.get_pixel_extents();
         const [colour] = mixColour([Color.onSurface, 1], [Color.accent1_100, 1], this._press);

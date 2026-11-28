@@ -1,5 +1,6 @@
 // Colours and type of the shell's system UI: the colours it draws with, each a tone of one of the system theme's
-// palettes as Android's system UI takes them, and the variable Google Sans Flex its text is set in.
+// palettes as Android's system UI takes them, and the variable Google Sans Flex its text is set in, or the font
+// picked in Settings (below: fonts).
 //
 // The colours follow the theme (Settings' Wallpaper and style: vibeos.Theme) and Accessibility's High contrast as they
 // change, in place: every array below stays the same object and takes the new values (setThemeTones, setHighContrast),
@@ -292,13 +293,100 @@ export function themedCount() {
     return themedFns.size;
 }
 
-// Google Sans Flex, and for the letters it has none of (Cyrillic) VibeOS Roboto, as Android's system UI falls back
-// to Roboto
-const FAMILY = 'Google Sans Flex, VibeOS Roboto';
+// ---- fonts
+//
+// The system's: Google Sans Flex, and for the letters it has none of (Cyrillic) VibeOS Roboto, as Android's system UI
+// falls back to Roboto. The font picked in Settings' Wallpaper and style (vibeos.Interface font: theme.js follows it)
+// comes first instead, with VibeOS Roboto for the letters it lacks. The variable axes stay: a variable font takes them,
+// and the weight is named too, for a font of separate weights (most have Regular and Bold only).
+//
+// A description made with font() has the font of the moment; fontName() gives one made earlier (a module's constant)
+// the font of now. When the font changes, theme.js gives every Clutter.Text on the stage that is in one of these
+// families the new one (refont) and runs every fonted() function: text measured or laid out by a module itself.
+const SYSTEM_FAMILY = 'Google Sans Flex, VibeOS Roboto';
+let family = SYSTEM_FAMILY;
+let picked = null;
+// every family list the shell's text has been in: a description in one of them is the shell's own
+const families = new Set([SYSTEM_FAMILY]);
+const fontedFns = new Set();
+
+// Pango's weight names (400 has none: Regular), for a description with the font picked
+const WEIGHTS = [[100, 'Thin'], [200, 'Ultra-Light'], [300, 'Light'], [400, ''], [500, 'Medium'], [600, 'Semi-Bold'],
+    [700, 'Bold'], [800, 'Ultra-Bold'], [900, 'Heavy'], [1000, 'Ultra-Heavy']];
+
+function weightWord(wght) {
+    let best = WEIGHTS[0];
+    for (const w of WEIGHTS) {
+        if (Math.abs(w[0] - wght) <= Math.abs(best[0] - wght))
+            best = w;
+    }
+    return best[1] ? ` ${best[1]}` : '';
+}
+
+// the families text is set in now, a Pango family list
+export function fontFamily() {
+    return family;
+}
+
+// the font picked, null for the system's
+export function pickedFont() {
+    return picked;
+}
+
+// the font picked in Settings (a family's name), null for the system's: true when that changed
+export function setFontFamily(name) {
+    name = name || null;
+    if (name === picked)
+        return false;
+    picked = name;
+    family = name ? `${name}, VibeOS Roboto` : SYSTEM_FAMILY;
+    families.add(family);
+    return true;
+}
 
 // A Pango font description for a Clutter.Text: size in sp, the variable axes set for rounded terminals
 export function font(sizeSp, wght, {wdth = 100, rond = 100, opsz = sizeSp} = {}) {
-    return `${FAMILY} ${sp(sizeSp).toFixed(3)}px @wght=${wght},wdth=${wdth},ROND=${rond},opsz=${opsz}`;
+    return `${family}${picked ? weightWord(wght) : ''} ${sp(sizeSp).toFixed(3)}px ` +
+        `@wght=${wght},wdth=${wdth},ROND=${rond},opsz=${opsz}`;
+}
+
+// A description `name` that is the shell's own (made by font(), in a font of before) in the font of now; anything else
+// as it is
+export function fontName(name) {
+    if (!name)
+        return name;
+    let rest = null;
+    for (const f of families) {
+        if (name.startsWith(`${f} `) && (rest === null || f.length > name.length - rest.length - 1))
+            rest = name.slice(f.length + 1);
+    }
+    if (rest === null)
+        return name;
+    // its weight word (a font picked before), then the size and the axes
+    const word = WEIGHTS.find(([, w]) => w && rest.startsWith(`${w} `));
+    if (word)
+        rest = rest.slice(word[1].length + 1);
+    const wght = Number(/@wght=(\d+(?:\.\d+)?)/.exec(rest)?.[1] ?? 400);
+    return `${family}${picked ? weightWord(wght) : ''} ${rest}`;
+}
+
+// fn() whenever the font changes, for as long as `actor` lives (null: as long as the shell runs): text a module
+// measured or laid out itself, in fontFamily()
+export function fonted(actor, fn) {
+    fontedFns.add(fn);
+    actor?.connect('destroy', () => fontedFns.delete(fn));
+    return fn;
+}
+
+// every fonted() function, after the font changed (theme.js)
+export function runFonted() {
+    for (const fn of [...fontedFns]) {
+        try {
+            fn();
+        } catch (e) {
+            logError(e, 'vibeos: text set again in the font');
+        }
+    }
 }
 
 // The type scale of the shell's text roles: [size (sp(), units of 3 screen px), weight, variable axes]

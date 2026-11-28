@@ -19,7 +19,7 @@ import {addEndMark} from './endmark.js';
 import {Canvas, hasIcon, paintIcon, VectorIcon} from './icons.js';
 import {_, DATE_SHORT, formatDate, N_, ngettext, pgettext} from './l10n.js';
 import {animate, animateSpring, clamp, lerp, Spring} from './motion.js';
-import {Color, cogl, font, mix, rgba, setSource, SurfaceEffect, TabletShade, themed} from './palette.js';
+import {Color, cogl, font, fontName, mix, rgba, setSource, SurfaceEffect, TabletShade, themed} from './palette.js';
 import {openSettings} from './settings.js';
 import {BAR_HEIGHT, inkBox, SYSTEM_SPAN, SystemIcons} from './statusbar.js';
 import {px, screenPixels, SCALE, SCREEN_H, SCREEN_W, TABLET} from './units.js';
@@ -266,8 +266,8 @@ class Tile extends St.Button {
         this._content.add_child(this._icon);
         if (this.wide) {
             const ellipsize = Pango.EllipsizeMode.END;
-            this._label = new Clutter.Text({font_name: TILE_LABEL_FONT, text: label, ellipsize});
-            this._secondary = new Clutter.Text({font_name: TILE_SECONDARY_FONT, ellipsize});
+            this._label = new Clutter.Text({font_name: fontName(TILE_LABEL_FONT), text: label, ellipsize});
+            this._secondary = new Clutter.Text({font_name: fontName(TILE_SECONDARY_FONT), ellipsize});
             this._content.add_child(this._label);
             this._content.add_child(this._secondary);
         }
@@ -723,7 +723,7 @@ class ActiveAppsPill extends St.Button {
         this._box = new St.Widget({x_expand: true, y_expand: true});
         this.set_child(this._box);
         this._info = new VectorIcon('ic_qs_footer_info', px(PILL_ICON), Color.onSurface);
-        this._text = new Clutter.Text({font_name: PILL_FONT, ellipsize: Pango.EllipsizeMode.END});
+        this._text = new Clutter.Text({font_name: fontName(PILL_FONT), ellipsize: Pango.EllipsizeMode.END});
         themed(this, () => {
             this.style = `background-color: ${colorStyle(TABLET_TILE)}; border-radius: ${px(FOOTER_BUTTON / 2)}px;`;
             this._text.color = cogl(Color.onSurface);
@@ -861,10 +861,11 @@ class ShadeHeader extends St.Widget {
         super({width: px(SCREEN_W), height: px(TABLET_HEADER_H)});
         this._state = state;
 
-        this._clock = new Clutter.Text({font_name: CLOCK_FONT, color: cogl(Color.white)});
-        this._bigClock = new Clutter.Text({font_name: CLOCK_BIG_FONT, color: cogl(Color.white), visible: false});
-        this._date = new Clutter.Text({font_name: DATE_FONT, color: cogl(Color.white)});
-        this._carrier = new Clutter.Text({font_name: CARRIER_FONT, color: cogl(Color.white), opacity: 0});
+        this._clock = new Clutter.Text({font_name: fontName(CLOCK_FONT), color: cogl(Color.white)});
+        this._bigClock = new Clutter.Text({font_name: fontName(CLOCK_BIG_FONT), color: cogl(Color.white),
+            visible: false});
+        this._date = new Clutter.Text({font_name: fontName(DATE_FONT), color: cogl(Color.white)});
+        this._carrier = new Clutter.Text({font_name: fontName(CARRIER_FONT), color: cogl(Color.white), opacity: 0});
         // the icons are the status bar's, on a canvas of its size: a drawing area of a fractional size stretches its
         // whole-pixel texture over it, and two sizes would draw the same icons a fraction apart
         this._icons = new SystemIcons(state, {height: BAR_HEIGHT, span: SYSTEM_SPAN});

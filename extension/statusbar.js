@@ -18,7 +18,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {appCircle, sourceApp} from './appicon.js';
 import {Canvas, paintIcon} from './icons.js';
-import {Color, cogl, font, setSource, Type} from './palette.js';
+import {Color, cogl, font, fontName, setSource, Type} from './palette.js';
 import {px, screenPixels, SCALE, SCREEN_W, TABLET} from './units.js';
 
 // --- geometry, screen px of the 1080x2280 reference
@@ -161,9 +161,14 @@ export function paintSignal(cr, x, bottom, level, color, alpha = 1) {
 }
 
 // The network type, right-aligned at @right and its capitals centred on @centerY. Returns the width drawn.
-let dataTypeFont = null;
+let dataTypeFont = null, dataTypeFontName = null;
 export function paintDataType(cr, text, right, centerY, color, alpha = 1) {
-    dataTypeFont ??= Pango.FontDescription.from_string(DATA_TYPE_FONT);
+    // in the font of now (palette.js fonts)
+    const name = fontName(DATA_TYPE_FONT);
+    if (name !== dataTypeFontName) {
+        dataTypeFont = Pango.FontDescription.from_string(name);
+        dataTypeFontName = name;
+    }
     const layout = PangoCairo.create_layout(cr);
     layout.set_font_description(dataTypeFont);
     layout.set_text(text, -1);
