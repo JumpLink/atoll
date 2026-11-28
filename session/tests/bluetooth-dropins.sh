@@ -78,9 +78,14 @@ expect obex-misspelt 1
 if command -v dbus-run-session > /dev/null; then
 	cmd=$(sed -n 's/^ExecStart=\(..*\)$/\1/p' "$src/systemd-user/obex.service.d/50-vibeos.conf" | tail -n 1)
 	mkdir -p "$t/home" && mkdir -m 700 "$t/run"
-	# shellcheck disable=SC2086 # the command's words, as systemd splits them (no quoting in it)
+	# its bus is also the system bus it sees: its bluetooth plugin (the transport) loads only with a system bus to
+	# connect to, which a build chroot does not have, and a machine's real one would get its OPP profile registered
+	# with that machine's bluetoothd
+	# shellcheck disable=SC2016,SC2086 # the inner shell expands $DBUS_SESSION_BUS_ADDRESS; $cmd: the command's words,
+	# as systemd splits them (no quoting in it)
 	env -i PATH=/usr/bin:/bin HOME="$t/home" XDG_RUNTIME_DIR="$t/run" XDG_CACHE_HOME="$t/home/.cache" \
-		dbus-run-session -- timeout 3 $cmd -n -d > "$t/obexd.log" 2>&1
+		dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec timeout 3 "$@" -n -d' sh $cmd \
+		> "$t/obexd.log" 2>&1
 	loaded=$(sed -n 's/.*Plugin \([a-z0-9_-]*\) loaded.*/\1/p' "$t/obexd.log" | sort | tr '\n' ' ')
 	if [ "$loaded" = "bluetooth filesystem opp " ]; then
 		echo "ok: obexd, as the drop-in starts it, loads: $loaded"
