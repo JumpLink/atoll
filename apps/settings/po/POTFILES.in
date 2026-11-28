@@ -17,6 +17,7 @@ src/ns-pages.c
 src/ns-parallax.c
 src/ns-pattern.c
 src/ns-perms.c
+src/ns-power-hold.c
 src/ns-privacy.c
 src/ns-shell.c
 src/ns-sound.c

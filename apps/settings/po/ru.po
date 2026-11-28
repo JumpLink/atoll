@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 23:01+0100\n"
+"POT-Creation-Date: 2026-11-28 01:20+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Russian\n"
@@ -514,6 +514,18 @@ msgstr "Боковая кнопка"
 #: src/main.c
 msgid "side key button app recents camera shortcut"
 msgstr "боковая клавиша кнопка приложение недавние камера быстрый запуск"
+
+# android: Settings power_menu_setting_name
+#: src/main.c src/ns-buttons.c
+msgid "Press & hold power button"
+msgstr "Долгое нажатие кнопки питания"
+
+#: src/main.c
+msgid ""
+"power key long press hold menu power off restart digital assistant vibe agent"
+msgstr ""
+"кнопка питания долгое нажатие удержание меню выключить перезагрузить "
+"цифровой помощник vibe агент"
 
 #: src/main.c src/ns-pages.c src/ns-system.c
 msgid "Mouse and touchpad"
@@ -1641,33 +1653,46 @@ msgstr "Включено / Открыть %s"
 msgid "Recent apps"
 msgstr "Недавние приложения"
 
+# android: Settings power_menu_long_press_category_title
 #: src/ns-buttons.c
-msgid "Hold power button for Vibe"
-msgstr "Вызов Vibe удержанием кнопки питания"
+msgid "Press & hold power button to access"
+msgstr "Выберите, что открывается при долгом нажатии кнопки питания"
+
+# android: Settings power_menu_long_press_for_assistant_title
+#. the assistant is Vibe, named under the row as its launcher entry is
+#: src/ns-buttons.c
+msgid "Digital assistant"
+msgstr "Цифровой помощник"
+
+# android: Settings power_menu_long_press_for_power_menu_title
+#: src/ns-buttons.c
+msgid "Power menu"
+msgstr "Меню кнопки питания"
+
+# android: Settings power_menu_power_volume_up_hint
+#: src/ns-buttons.c
+msgid ""
+"Power menu:\n"
+"Press the power button and the volume up button at the same time"
+msgstr ""
+"Как открыть меню кнопки питания\n"
+"Одновременно нажмите кнопку питания и кнопку увеличения громкости."
 
 #: src/ns-buttons.c
 msgid ""
-"Hold it to talk to Vibe; it listens until you stop speaking. Power menu: "
-"power and volume up together"
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked phone, Vibe only answers questions until you unlock it."
 msgstr ""
-"Удерживайте её, чтобы поговорить с Vibe; Vibe слушает, пока вы не замолчите. "
-"Меню питания: кнопки питания и увеличения громкости вместе"
+"Vibe слушает, пока вы удерживаете кнопку, и дальше, пока вы не замолчите. "
+"Пока телефон заблокирован, Vibe только отвечает на вопросы."
 
 #: src/ns-buttons.c
 msgid ""
-"Off: holding the power button opens the power menu. On a locked phone, Vibe "
-"only answers questions until you unlock it."
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked tablet, Vibe only answers questions until you unlock it."
 msgstr ""
-"Если отключено, удержание кнопки питания открывает меню питания. Пока "
-"телефон заблокирован, Vibe только отвечает на вопросы."
-
-#: src/ns-buttons.c
-msgid ""
-"Off: holding the power button opens the power menu. On a locked tablet, Vibe "
-"only answers questions until you unlock it."
-msgstr ""
-"Если отключено, удержание кнопки питания открывает меню питания. Пока "
-"планшет заблокирован, Vibe только отвечает на вопросы."
+"Vibe слушает, пока вы удерживаете кнопку, и дальше, пока вы не замолчите. "
+"Пока планшет заблокирован, Vibe только отвечает на вопросы."
 
 #: src/ns-caps.c
 msgid "About tablet"
@@ -3474,6 +3499,16 @@ msgstr "Разрешения"
 #: src/ns-perms.c
 msgid "Not sandboxed: full access"
 msgstr "Без изоляции: полный доступ"
+
+# android: Settings power_menu_summary_long_press_for_assistant
+#: src/ns-power-hold.c
+msgid "Access digital assistant"
+msgstr "Открытие цифрового помощника"
+
+# android: Settings power_menu_summary_long_press_for_power_menu
+#: src/ns-power-hold.c
+msgid "Access power menu"
+msgstr "Открытие меню кнопки питания"
 
 #: src/ns-privacy.c
 msgid "Forever"

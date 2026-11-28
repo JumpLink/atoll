@@ -55,6 +55,8 @@ languages = static_library('languages', 'src/ns-languages.c', dependencies: [gio
 
 # whether there is a vibration motor (what the keyboard and volume sounds default to): the app's and the tests'
 motor = static_library('motor', 'src/ns-motor.c', dependencies: gio)
+# what holding the power key does (Press & hold power button): the app's and the tests'
+power_hold = static_library('power-hold', 'src/ns-power-hold.c', dependencies: gio)
 
 executable('vibeos-settings',
   'src/main.c', 'src/ns-ui.c', 'src/ns-pages.c', 'src/ns-parallax.c', 'src/ns-net.c', 'src/ns-bt.c',
@@ -62,7 +64,7 @@ executable('vibeos-settings',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
   'src/ns-perms.c', 'src/ns-buttons.c',
   resources,
-  link_with: [monitors, motor, mobile_modes, ip, languages],
+  link_with: [monitors, motor, mobile_modes, ip, languages, power_hold],
   dependencies: deps,
   install: true)
 test('monitors', executable('test-monitors', 'tests/test-monitors.c', link_with: monitors, dependencies: gio,
@@ -74,6 +76,10 @@ test('ip', executable('test-ip', 'tests/test-ip.c', link_with: ip, dependencies:
 test('languages', executable('test-languages', 'tests/test-languages.c', link_with: languages,
                              dependencies: [gio, dependency('vibeos-1')],
                              c_args: '-DTEST_LINGUAS="@0@"'.format(meson.current_source_dir() / 'po' / 'LINGUAS')))
+# what holding the power key does, against the shell's schema where the source tree has it: the choices, the default
+shell_schema = meson.current_source_dir() / '..' / '..' / 'vibeos-launcher' / 'data' / 'vibeos.Shell.gschema.xml'
+test('power-hold', executable('test-power-hold', 'tests/test-power-hold.c', link_with: power_hold, dependencies: gio,
+                              c_args: '-DTEST_SHELL_SCHEMA="@0@"'.format(fs.exists(shell_schema) ? shell_schema : '')))
 i18n.merge_file(input: 'data/vibeos.Settings.desktop.in', output: 'vibeos.Settings.desktop', type: 'desktop',
                 po_dir: 'po', install: true, install_dir: get_option('datadir') / 'applications')
 install_data('data/vibeos.Settings.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')
