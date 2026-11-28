@@ -133,6 +133,8 @@ struct _CamView {
 
   /* the shell */
   gboolean   volume_keys, bright_hook, bright_on;
+  GDBusNodeInfo *shell_node;            /* what the shell offers, NULL until it has said (or if it cannot) */
+  GCancellable  *asking_shell;
   guint      inhibit;
   CamThermal thermal;
 };
@@ -276,27 +278,54 @@ take_volume_keys (CamView *self, gboolean take)
                           NULL, NULL, NULL);
 }
 
+/* the shell offers @method: FALSE until it has said what it offers */
 static gboolean
 shell_has (CamView *self, const char *method)
 {
-  GDBusConnection *bus = session_bus (self);
-  g_autoptr(GVariant) reply = NULL;
-  const char *xml;
-  g_autoptr(GDBusNodeInfo) node = NULL;
+  GDBusNodeInfo *node = self->shell_node;
 
-  if (!bus)
-    return FALSE;
-  reply = g_dbus_connection_call_sync (bus, "vibeos.Shell", "/vibeos/Shell",
-                                       "org.freedesktop.DBus.Introspectable", "Introspect", NULL,
-                                       G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL, NULL);
-  if (!reply)
-    return FALSE;
-  g_variant_get (reply, "(&s)", &xml);
-  node = g_dbus_node_info_new_for_xml (xml, NULL);
   for (int i = 0; node && node->interfaces && node->interfaces[i]; i++)
     if (g_dbus_interface_info_lookup_method (node->interfaces[i], method))
       return TRUE;
   return FALSE;
+}
+
+static void update_settings_rows (CamView *self);
+
+static void
+on_shell_introspected (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(GCancellable) asking = data;
+  g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
+  CamView *self;
+  const char *xml;
+
+  /* the view is gone */
+  if (g_cancellable_is_cancelled (asking))
+    return;
+  self = g_object_get_data (G_OBJECT (asking), "cam-view");
+  if (!reply)
+    return;
+  g_variant_get (reply, "(&s)", &xml);
+  self->shell_node = g_dbus_node_info_new_for_xml (xml, NULL);
+  self->bright_hook = shell_has (self, "KeepScreenBright");
+  update_settings_rows (self);
+}
+
+/* what the shell offers (its KeepScreenBright, its TakeVolumeKeys), asked without waiting: the window does not wait
+ * for a shell that is busy or stuck; the rows that need them come when it answers */
+static void
+ask_shell (CamView *self)
+{
+  GDBusConnection *bus = session_bus (self);
+
+  if (!bus)
+    return;
+  self->asking_shell = g_cancellable_new ();
+  g_object_set_data (G_OBJECT (self->asking_shell), "cam-view", self);
+  g_dbus_connection_call (bus, "vibeos.Shell", "/vibeos/Shell", "org.freedesktop.DBus.Introspectable", "Introspect",
+                          NULL, G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NONE, 2000, self->asking_shell,
+                          on_shell_introspected, g_object_ref (self->asking_shell));
 }
 
 /* Bright screen and the screen flash: the window's brightness at 100 %. The shell owns the backlight,
@@ -2037,6 +2066,10 @@ cam_view_dispose (GObject *object)
   GtkWidget *child;
 
   self->closing = TRUE;
+  if (self->asking_shell)
+    g_cancellable_cancel (self->asking_shell);
+  g_clear_object (&self->asking_shell);
+  g_clear_pointer (&self->shell_node, g_dbus_node_info_unref);
   /* the window outlives this in its own dispose, and still notifies is-active */
   if (self->window)
     {
@@ -2502,7 +2535,7 @@ cam_window_new (GtkApplication *app)
   self->cameras = g_ptr_array_new ();
   self->sensors = cam_sensors_new ();
   self->storage = cam_storage_new ();
-  self->bright_hook = shell_has (self, "KeepScreenBright");
+  ask_shell (self);
   gtk_window_set_title (window, _("Camera"));
   vibeos_window_set_content (window, GTK_WIDGET (self));
   overlay = vibeos_window_get_overlay (GTK_WIDGET (window));
