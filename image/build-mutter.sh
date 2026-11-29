@@ -1,6 +1,6 @@
 #!/bin/sh
 # build-mutter.sh OUTDIR: mutter 51.0-3+gp1, the MUTTER of build-system.sh: Debian's mutter 51.0-3, unchanged but
-# for this repository's patches/mutter (0001-0005, as debian/patches/vibeos/) and the two symbols patch 0004
+# for this repository's patches/mutter (0001-0007, as debian/patches/vibeos/) and the two symbols patch 0004
 # exports (in debian/libmutter-51-0.symbols), built for arm64 in the build chroot (build-chroot.sh; qemu-user on a
 # PC). The .debs, .buildinfo and .changes go to OUTDIR (new).
 #
