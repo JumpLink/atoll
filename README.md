@@ -1,12 +1,13 @@
-# VibeOS
+<p align="center"><img src="docs/logo.svg" width="96" alt="VibeOS logo"></p>
+<h1 align="center">VibeOS</h1>
 
 **VibeOS is a GNOME-based operating system for touch devices.** It turns GNOME into a system you use with your
 fingers: a home screen with pages, a dock and an app drawer, gesture navigation, recents, a status bar, a
 notification shade with quick settings, a lock screen with a PIN pad, an always-on display, and its own set of apps
 written in GTK 4. Underneath it is plain Debian and GNOME — the same GNOME Shell, mutter, GLib, GTK, systemd,
 NetworkManager, ModemManager, PipeWire and evolution-data-server as on a desktop — so every GNOME app runs on it,
-and every VibeOS app runs on any Mobian or Debian device with the stock services. It speaks English, German, Spanish,
-French, Italian, Dutch and Russian: the shell, the launcher and every app.
+and every VibeOS app runs on any Mobian or Debian device with the stock services. It speaks ten languages, English,
+German, Spanish, French, Italian, Dutch, Russian, Polish, Ukrainian and Hebrew: the shell, the launcher and every app.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="19%" alt="Home screen">
@@ -28,25 +29,46 @@ French, Italian, Dutch and Russian: the shell, the launcher and every app.
 ## The apps
 
 <table>
-<tr><td><img src="docs/icons/dialer.png" width="48"></td><td><b>Phone</b> (<code>vibeos-dialer</code>)</td><td>Calls through ModemManager: favourites, recents, the dialpad, the call log, blocked numbers, the in-call and incoming-call screens; calls ring with the app closed</td></tr>
-<tr><td><img src="docs/icons/messaging.png" width="48"></td><td><b>Messages</b> (<code>vibeos-messaging</code>)</td><td>SMS through ModemManager: conversations, the composer, forwarding, archiving, blocked contacts; messages are notified with the app closed</td></tr>
-<tr><td><img src="docs/icons/contacts.png" width="48"></td><td><b>Contacts</b> (<code>vibeos-contacts</code>)</td><td>The contact list, a contact's details and the editor, on evolution-data-server's address books</td></tr>
-<tr><td><img src="docs/icons/browser.png" width="48"></td><td><b>Browser</b> (<code>vibeos-browser</code>)</td><td>A mobile browser on WebKitGTK 6: tab grid, bottom toolbar, incognito, home screen shortcuts</td></tr>
-<tr><td><img src="docs/icons/camera.png" width="48"></td><td><b>Camera</b> (<code>vibeos-camera</code>)</td><td>Photos, videos and barcode scanning on libcamera and GStreamer, with flash, timer, grid and level</td></tr>
-<tr><td><img src="docs/icons/video.png" width="48"></td><td><b>Video Player</b> (<code>vibeos-video</code>)</td><td>Videos on mpv under an Android player's controls: a tap shows them, a double tap skips 10 seconds, a slide over the picture sets the volume or the brightness, and where a film was left is remembered; H.264 and HEVC on the device's hardware decoder where it has one, films on a share through GVfs</td></tr>
-<tr><td><img src="docs/icons/files.png" width="48"></td><td><b>Files</b> (<code>vibeos-files</code>)</td><td>A file manager on GIO and GVfs: storage, removable media, the recycle bin, recent files, SMB/SFTP/FTP/WebDAV</td></tr>
-<tr><td><img src="docs/icons/clock.png" width="48"></td><td><b>Clock</b> (<code>vibeos-clock</code>)</td><td>Alarms and timers that ring with the app closed and wake the device from suspend, world clocks, the stopwatch</td></tr>
-<tr><td><img src="docs/icons/calendar.png" width="48"></td><td><b>Calendar</b> (<code>vibeos-calendar</code>)</td><td>Day, month and agenda views and the event editor on evolution-data-server; reminders notify with the app closed</td></tr>
-<tr><td><img src="docs/icons/calculator.png" width="48"></td><td><b>Calculator</b> (<code>vibeos-calculator</code>)</td><td>Exact real arithmetic that keeps every digit you scroll to, history, and the advanced pad</td></tr>
-<tr><td><img src="docs/icons/weather.png" width="48"></td><td><b>Weather</b> (<code>vibeos-weather</code>)</td><td>The weather where you are, or in a city you set: the next 24 hours, the week and the details, from Open-Meteo, the place from GeoClue</td></tr>
-<tr><td><img src="docs/icons/compass.png" width="48"></td><td><b>Compass</b> (<code>vibeos-compass</code>)</td><td>A compass with the heading from iio-sensor-proxy and the position from GeoClue</td></tr>
-<tr><td><img src="docs/icons/navi.png" width="48"></td><td><b>Navi</b> (<code>vibeos-navi</code>)</td><td>Turn-by-turn directions for driving on a vector map drawn by MapLibre Native: routes with lanes, speed limits and speed cameras, spoken prompts, search with a microphone, saved places and a reminder to leave; standing, the arrow points by the compass</td></tr>
-<tr><td><img src="docs/icons/dictate.png" width="48"></td><td><b>Dictate</b> (<code>vibeos-dictate</code>)</td><td>Speech to text on the device itself, with nothing sent anywhere, in English, German, Spanish, French, Italian or Russian</td></tr>
-<tr><td><img src="docs/icons/vibe.png" width="48"></td><td><b>Vibe</b> (<code>vibeos-dictate</code>)</td><td>An assistant you talk to, by holding the power key: it answers aloud, turns on the torch and the phone's switches, searches the web and finds a place's opening hours on OpenStreetMap; the answers come from a language model on VibeOS's server</td></tr>
-<tr><td><img src="docs/icons/software.png" width="48"></td><td><b>Software</b> (<code>vibeos-software</code>)</td><td>The app store, on the VibeOS store at vibeos.top: featured apps, apps and games by category, search, an app's page with screenshots, ratings and reviews, updates and Update all, and a store account to review apps and see them on every device. Installing, updating and uninstalling go through App Installer</td></tr>
-<tr><td><img src="docs/icons/installer.png" width="48"></td><td><b>App Installer</b> (<code>vibeos-installer</code>)</td><td>Installs .deb files tapped in Files, and installs and uninstalls apps from the software sources for Software (its D-Bus interface): shows the app, both versions when one is installed, and what else changes, before anything does; PackageKit installs, polkit asks</td></tr>
-<tr><td><img src="docs/icons/settings.png" width="48"></td><td><b>Settings</b> (<code>vibeos-settings</code>)</td><td>Settings made for touch: Wi-Fi, Bluetooth, mobile network and hotspot, sounds, notifications, display, battery, wallpaper and parallax, the home screen, the lock screen (PIN, pattern, password), location, accounts, apps, language, accessibility. VibeOS opens it wherever GNOME opens a Settings panel</td></tr>
-<tr><td><img src="docs/icons/terminal.png" width="48"></td><td><b>Terminal</b> (<code>vibeos-terminal</code>)</td><td>The shell in GNOME's terminal widget (VTE), made for touch: the keyboard comes up over it with a row of Esc, Tab, Ctrl, Alt and the arrows; a long press selects, with handles and Copy and Paste; one finger or two scroll, as a mouse wheel would in less, vim or htop; a pinch zooms the text</td></tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/icons/dialer.png" width="64" height="64" align="left" alt=""><b>Phone</b><br><code>vibeos-dialer</code><br>Calls through ModemManager: favourites, recents, the dialpad, the call log, blocked numbers, the in-call and incoming-call screens; calls ring with the app closed</td>
+<td width="50%" valign="top"><img src="docs/icons/messaging.png" width="64" height="64" align="left" alt=""><b>Messages</b><br><code>vibeos-messaging</code><br>SMS through ModemManager: conversations, the composer, forwarding, archiving, blocked contacts; messages are notified with the app closed</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/icons/contacts.png" width="64" height="64" align="left" alt=""><b>Contacts</b><br><code>vibeos-contacts</code><br>The contact list, a contact's details and the editor, on evolution-data-server's address books</td>
+<td width="50%" valign="top"><img src="docs/icons/browser.png" width="64" height="64" align="left" alt=""><b>Browser</b><br><code>vibeos-browser</code><br>A mobile browser on WebKitGTK 6: tab grid, bottom toolbar, incognito, home screen shortcuts</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/icons/camera.png" width="64" height="64" align="left" alt=""><b>Camera</b><br><code>vibeos-camera</code><br>Photos, videos and barcode scanning on libcamera and GStreamer, with flash, timer, grid and level</td>
+<td width="50%" valign="top"><img src="docs/icons/video.png" width="64" height="64" align="left" alt=""><b>Video Player</b><br><code>vibeos-video</code><br>Videos on mpv under an Android player's controls: a tap shows them, a double tap skips 10 seconds, a slide over the picture sets the volume or the brightness, and where a film was left is remembered; H.264 and HEVC on the device's hardware decoder where it has one, films on a share through GVfs</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/icons/files.png" width="64" height="64" align="left" alt=""><b>Files</b><br><code>vibeos-files</code><br>A file manager on GIO and GVfs: storage, removable media, the recycle bin, recent files, SMB/SFTP/FTP/WebDAV</td>
+<td width="50%" valign="top"><img src="docs/icons/clock.png" width="64" height="64" align="left" alt=""><b>Clock</b><br><code>vibeos-clock</code><br>Alarms and timers that ring with the app closed and wake the device from suspend, world clocks, the stopwatch</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/icons/calendar.png" width="64" height="64" align="left" alt=""><b>Calendar</b><br><code>vibeos-calendar</code><br>Day, month and agenda views and the event editor on evolution-data-server; reminders notify with the app closed</td>
+<td width="50%" valign="top"><img src="docs/icons/calculator.png" width="64" height="64" align="left" alt=""><b>Calculator</b><br><code>vibeos-calculator</code><br>Exact real arithmetic that keeps every digit you scroll to, history, and the advanced pad</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/icons/weather.png" width="64" height="64" align="left" alt=""><b>Weather</b><br><code>vibeos-weather</code><br>The weather where you are, or in a city you set: the next 24 hours, the week and the details, from Open-Meteo, the place from GeoClue</td>
+<td width="50%" valign="top"><img src="docs/icons/compass.png" width="64" height="64" align="left" alt=""><b>Compass</b><br><code>vibeos-compass</code><br>A compass with the heading from iio-sensor-proxy and the position from GeoClue</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/icons/navi.png" width="64" height="64" align="left" alt=""><b>Navi</b><br><code>vibeos-navi</code><br>Turn-by-turn directions for driving on a vector map drawn by MapLibre Native: routes with lanes, speed limits and speed cameras, spoken prompts, search with a microphone, saved places and a reminder to leave; standing, the arrow points by the compass</td>
+<td width="50%" valign="top"><img src="docs/icons/dictate.png" width="64" height="64" align="left" alt=""><b>Dictate</b><br><code>vibeos-dictate</code><br>Speech to text on the device itself, with nothing sent anywhere, in English, German, Spanish, French, Italian or Russian</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/icons/vibe.png" width="64" height="64" align="left" alt=""><b>Vibe</b><br><code>vibeos-dictate</code><br>An assistant you talk to, by holding the power key: it answers aloud, turns on the torch and the phone's switches, searches the web and finds a place's opening hours on OpenStreetMap; the answers come from a language model on VibeOS's server</td>
+<td width="50%" valign="top"><img src="docs/icons/software.png" width="64" height="64" align="left" alt=""><b>Software</b><br><code>vibeos-software</code><br>The app store, on the VibeOS store at vibeos.top: featured apps, apps and games by category, search, an app's page with screenshots, ratings and reviews, updates and Update all, and a store account to review apps and see them on every device. Installing, updating and uninstalling go through App Installer</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/icons/installer.png" width="64" height="64" align="left" alt=""><b>App Installer</b><br><code>vibeos-installer</code><br>Installs .deb files tapped in Files, and installs and uninstalls apps from the software sources for Software (its D-Bus interface): shows the app, both versions when one is installed, and what else changes, before anything does; PackageKit installs, polkit asks</td>
+<td width="50%" valign="top"><img src="docs/icons/settings.png" width="64" height="64" align="left" alt=""><b>Settings</b><br><code>vibeos-settings</code><br>Settings made for touch: Wi-Fi, Bluetooth, mobile network and hotspot, sounds, notifications, display, battery, wallpaper and parallax, the home screen, the lock screen (PIN, pattern, password), location, accounts, apps, language, accessibility. VibeOS opens it wherever GNOME opens a Settings panel</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/icons/terminal.png" width="64" height="64" align="left" alt=""><b>Terminal</b><br><code>vibeos-terminal</code><br>The shell in GNOME's terminal widget (VTE), made for touch: the keyboard comes up over it with a row of Esc, Tab, Ctrl, Alt and the arrows; a long press selects, with handles and Copy and Paste; one finger or two scroll, as a mouse wheel would in less, vim or htop; a pinch zooms the text</td>
+<td width="50%"></td>
+</tr>
 </table>
 
 <p align="center">
