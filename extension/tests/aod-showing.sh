@@ -2,7 +2,8 @@
 # aod-showing.sh SOURCE_DIR: the AOD and its panel (aod.js) on fake /sys/bus/mipi-dsi trees: which panel gets the
 # panel's own clock and which the time drawn by the shell, and that time put into the panel's low power mode; and
 # vibeos.Shell AodShowing (service.js, from power.js's state), which the sleep daemon reads before each sleep, on a bus
-# of the test's own. GNOME Shell's modules are stand-ins, GLib, Gio and GObject are real; no device, no shell.
+# of the test's own; and power.js's AOD on a charger only, for a panel without a low power mode. GNOME Shell's modules
+# are stand-ins, GLib, Gio and GObject are real; no device, no shell.
 set -eu
 src=$1
 here=$(cd "$(dirname "$0")" && pwd)
@@ -54,6 +55,10 @@ printf "export const dismissKeyboard = () => {};\nexport const keyboardOverlays 
 printf "export class LaunchTransition {\n    cancelSplash() {}\n    destroy() {}\n}\n" > "$t/p/launch.js"
 printf "export class Navigation {\n    setKeyguard() {}\n    destroy() {}\n}\n" > "$t/p/navigation.js"
 printf "export const setExpectWindow = () => {};\n" > "$t/p/settings.js"
+# q/: the same on a tablet (units.js TABLET), for power.js's wake floor
+cp -R "$t/p" "$t/q"
+sed -i 's/TABLET = false/TABLET = true/' "$t/q/units.js"
+grep -q 'TABLET = true' "$t/q/units.js" || { echo "aod-showing.sh: no TABLET in units.js" >&2; exit 1; }
 
 # a/: aod.js, its panels under the test's own /sys
 sed -E -e "s#'gi://(Clutter|GnomeDesktop|St)'#'./gi-\1.js'#" \

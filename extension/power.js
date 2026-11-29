@@ -150,6 +150,11 @@ export class Power extends Signals.EventEmitter {
         });
         this._aod = new Aod(this._panel, state);
         this.layer.add_child(this._aod);
+        // a charger plugged in or out while the screen is off (_syncPlugged)
+        this._system = state;
+        this._plugged = state?.battery.plugged ?? false;
+        this._plugWaitId = 0;
+        state?.connectObject('changed', () => this._syncPlugged(), this);
         // the screen as it is turned now: a layer left the size it was built at covered part of a turned screen
         geometry.connectObject('changed', () => this._fit(), this);
 
@@ -361,6 +366,61 @@ export class Power extends Signals.EventEmitter {
         return this._vibeos?.get_boolean('aod') ?? false;
     }
 
+    // The AOD where it stays true. A panel with a low power mode (the S10e's) shows it at a few nits, and its sleep
+    // daemon wakes the phone at every minute for the time. One without (the S20's) shows it at the backlight's level,
+    // and its daemon wakes the phone for it only on a charger (r8s-sleepd aod_clock=charging): on the battery its time
+    // and level would stand still for hours, so there it shows none and is black (the owner, 2026-11-29)
+    get _aodWanted() {
+        return this._aodEnabled && (this._panel.hasLowPower || this._plugged);
+    }
+
+    // A charger plugged in or out while the screen is off: its interrupts wake a sleeping phone, and the AOD comes or
+    // goes at once, with the time and the level as they are now. Only a panel without a low power mode changes
+    _syncPlugged() {
+        const plugged = this._system?.battery.plugged ?? false;
+        if (plugged === this._plugged)
+            return;
+        this._plugged = plugged;
+        this._applyPlugged();
+    }
+
+    _applyPlugged() {
+        const want = this._aodWanted ? State.DOZING : State.ASLEEP;
+        if (this.interactive || want === this._state)
+            return;
+        // a tablet's panel that went off only just now comes back once its wake floor is over, as on a wake
+        if (want === State.DOZING && TABLET && this._outputsAreOff && this._floorLeft() > 0) {
+            if (!this._plugWaitId) {
+                this._plugWaitId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._floorLeft(), () => {
+                    this._plugWaitId = 0;
+                    this._applyPlugged();
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+            return;
+        }
+        log(`vibeos: ${want === State.DOZING ? 'on a charger: the AOD' : 'on the battery: black'}`);
+        this._state = want;
+        this._aod.visible = want === State.DOZING;
+        if (want === State.DOZING) {
+            this._outputsOff(false);
+            this._panel.lowPower(false);
+            this._aod.prepare();
+        } else {
+            this._aod.hidden();
+        }
+        // a sleep's fade still under way ends in the new state by itself (goToSleep)
+        if (!this._fadeAnim) {
+            if (want === State.DOZING) {
+                this._aod.shown();
+            } else {
+                this._panel.lowPower(true);
+                this._outputsOff(true);
+            }
+        }
+        this.emit('state-changed');
+    }
+
     // the layer and the AOD over the whole screen as it is now
     _fit() {
         const monitor = Main.layoutManager.primaryMonitor;
@@ -376,7 +436,7 @@ export class Power extends Signals.EventEmitter {
             return;
         log(`vibeos: going to sleep (${reason})`);
         this._fit();
-        this._state = this._aodEnabled ? State.DOZING : State.ASLEEP;
+        this._state = this._aodWanted ? State.DOZING : State.ASLEEP;
         this._sleptAt = GLib.get_monotonic_time();
         this._menu?.closeNow();
         // As Android's KeyguardViewMediator has a pending lock: a sleep by the power key, while a double press opens an
@@ -723,6 +783,10 @@ export class Power extends Signals.EventEmitter {
         if (this._wakeWaitId)
             GLib.source_remove(this._wakeWaitId);
         this._wakeWaitId = 0;
+        if (this._plugWaitId)
+            GLib.source_remove(this._plugWaitId);
+        this._plugWaitId = 0;
+        this._system?.disconnectObject(this);
         if (this._activeId)
             GLib.source_remove(this._activeId);
         this._activeId = 0;
