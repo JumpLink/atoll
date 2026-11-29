@@ -24,6 +24,11 @@ G_DECLARE_FINAL_TYPE (SwImage, sw_image, SW, IMAGE, GtkWidget)
  * `radius` */
 GtkWidget *sw_image_new          (int width, int height, double radius);
 void       sw_image_set_url      (SwImage *self, const char *url);
+/* `url`'s picture, `width` by `height` pixels, or `large_url`'s (a larger copy of it) where the widget would draw
+ * `url`'s larger than it is, in screen pixels: a screenshot's 540 px picture on a screen that has more pixels for it.
+ * Which of the two is decided once, when it is near the screen; a larger copy in memory already is used at once, and
+ * if it cannot be had, `url`'s is. */
+void       sw_image_set_url_large (SwImage *self, const char *url, int width, int height, const char *large_url);
 /* width / height of the picture to come: the widget's height follows its width (banners, screenshots) */
 void       sw_image_set_aspect   (SwImage *self, double aspect);
 /* drawn when there is no URL, or the picture could not be loaded (an icon name, symbolic) */

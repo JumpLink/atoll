@@ -348,7 +348,10 @@ screenshots (JsonArray *list)
       const char *caption = sw_json_string (shot, "caption");
       g_autofree char *label = caption ? g_strdup (caption) : g_strdup_printf (_("Screenshot %u of %u"), i + 1, n);
 
-      sw_image_set_url (SW_IMAGE (image), sw_json_string (shot, "url"));
+      /* the 540 px picture, or its full-size one on a screen with more pixels for it than that (most phones' for a
+       * desktop app's screenshot): shrunk once to the tile, it stays sharp */
+      sw_image_set_url_large (SW_IMAGE (image), sw_json_string (shot, "url"), (int) w, (int) h,
+                              sw_json_string (sw_json_object (shot, "full"), "url"));
       button = vibeos_pressable_new (image);
       vibeos_pressable_set_ripple (VIBEOS_PRESSABLE (button), VIBEOS_RIPPLE_BOUNDED, 12);
       gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
