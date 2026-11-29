@@ -1,0 +1,140 @@
+// VibeOS: with the screen lock set to Swipe, the phone's owner is asked for nothing to install, update or uninstall
+// software, or to change what VibeOS's Settings changes (date and time, the device's name, languages, networks, the
+// modem, printers, power, removable storage). A secure lock (a PIN or a pattern) is untouched: polkit asks, and the
+// shell asks on its PIN pad or pattern grid.
+//
+// Swipe is root's state, never the user's: membership of the system group vibeos-swipe, which only
+// vibeos-set-screen-lock changes, and only after the current PIN or pattern (vibeos-set-own-password takes the user out
+// of it before it sets a new one). polkitd reads the subject's groups from /etc/group at every check, so a change counts
+// at once.
+//
+// It answers only for a process of a user in vibeos-swipe who is an administrator (in sudo, whose password would be
+// asked for otherwise), in the active session on the phone's own seat: an ssh login is remote (subject.local is false),
+// a session in the background is not active. Never for root, and never for pkexec running a program. Actions not
+// listed here are asked about as before: with Swipe the shell answers them with "Needs a screen lock". The exceptions
+// below give root to whoever can run them, or wipe the phone's own storage: running a program as root, installing a
+// package from a file (its scripts run as root), new software sources or signing keys, systemd's units, users and
+// passwords, the phone's own disks, firmware, and turning on remote logins.
+//
+// ES5 only: polkitd runs its rules in duktape. Everything is inside one function: every rules file shares polkitd's
+// global scope.
+(function () {
+    var GROUP = "vibeos-swipe";
+
+    // install, update and uninstall (PackageKit), from the configured, signed software sources
+    var ACTIONS = {
+        "org.freedesktop.packagekit.package-install": true,
+        "org.freedesktop.packagekit.package-remove": true,
+        "org.freedesktop.packagekit.package-reinstall": true,
+        "org.freedesktop.packagekit.package-downgrade": true,
+        "org.freedesktop.packagekit.package-eula-accept": true,
+        "org.freedesktop.packagekit.system-update": true,
+        "org.freedesktop.packagekit.trigger-offline-update": true,
+        "org.freedesktop.packagekit.trigger-offline-upgrade": true,
+        "org.freedesktop.packagekit.upgrade-system": true,
+        "org.freedesktop.packagekit.repair-system": true,
+        "org.freedesktop.packagekit.cancel-foreign": true,
+        // Settings: the device's name (Bluetooth), the language and keyboard, date and time, automatic login
+        "org.freedesktop.hostname1.set-hostname": true,
+        "org.freedesktop.hostname1.set-static-hostname": true,
+        "org.freedesktop.hostname1.set-machine-info": true,
+        "org.freedesktop.locale1.set-locale": true,
+        "org.freedesktop.locale1.set-keyboard": true,
+        "org.gnome.controlcenter.datetime.configure": true,
+        "org.gnome.controlcenter.set-keyboard": true,
+        "org.freedesktop.timesync1.set-runtime-servers": true,
+        "org.freedesktop.accounts.set-login-option": true,
+        // removable storage: a memory card or a USB stick, not the phone's own disks
+        "org.freedesktop.udisks2.filesystem-mount": true,
+        "org.freedesktop.udisks2.filesystem-mount-other-seat": true,
+        "org.freedesktop.udisks2.filesystem-mount-other-user": true,
+        "org.freedesktop.udisks2.filesystem-unmount-others": true,
+        "org.freedesktop.udisks2.eject-media": true,
+        "org.freedesktop.udisks2.eject-media-other-seat": true,
+        "org.freedesktop.udisks2.power-off-drive": true,
+        "org.freedesktop.udisks2.power-off-drive-other-seat": true,
+        "org.freedesktop.udisks2.encrypted-unlock": true,
+        "org.freedesktop.udisks2.encrypted-unlock-other-seat": true,
+        "org.freedesktop.udisks2.encrypted-lock-others": true,
+        "org.freedesktop.udisks2.loop-setup": true,
+        "org.freedesktop.udisks2.loop-modify-others": true,
+        "org.freedesktop.udisks2.loop-delete-others": true,
+        "org.freedesktop.udisks2.cancel-job-other-user": true
+    };
+    // whole services: date and time, networks, the modem, printers, power and the screen's colour profiles
+    var PREFIXES = [
+        "org.freedesktop.timedate1.",
+        "org.freedesktop.NetworkManager.",
+        "org.freedesktop.ModemManager1.",
+        "org.opensuse.cupspkhelper.mechanism.",
+        "org.freedesktop.login1.",
+        "org.freedesktop.upower.",
+        "org.freedesktop.color-manager."
+    ];
+    // never, also where a prefix above would take them in
+    var EXCEPT = {
+        "org.freedesktop.policykit.exec": true,
+        "org.freedesktop.packagekit.package-install-untrusted": true,
+        "org.freedesktop.packagekit.system-trust-signing-key": true,
+        "org.freedesktop.packagekit.system-sources-configure": true,
+        "org.freedesktop.accounts.user-administration": true,
+        "org.freedesktop.accounts.change-own-password": true,
+        "org.freedesktop.ModemManager1.Firmware": true,
+        "org.freedesktop.login1.manage": true,
+        "org.freedesktop.login1.attach-device": true,
+        "org.freedesktop.login1.flush-devices": true,
+        "org.freedesktop.udisks2.open-device": true,
+        "org.freedesktop.udisks2.open-device-system": true,
+        "org.freedesktop.udisks2.modify-device": true,
+        "org.freedesktop.udisks2.modify-device-system": true,
+        "org.freedesktop.udisks2.modify-device-other-seat": true,
+        "org.freedesktop.udisks2.modify-system-configuration": true,
+        "org.freedesktop.udisks2.read-system-configuration-secrets": true,
+        "org.freedesktop.udisks2.filesystem-fstab": true,
+        "org.freedesktop.udisks2.filesystem-mount-system": true,
+        "org.freedesktop.udisks2.filesystem-take-ownership": true,
+        "org.freedesktop.udisks2.encrypted-unlock-system": true,
+        "org.freedesktop.udisks2.encrypted-unlock-crypttab": true,
+        "org.freedesktop.udisks2.encrypted-change-passphrase-system": true,
+        "org.freedesktop.udisks2.ata-secure-erase": true,
+        "org.freedesktop.udisks2.nvme-format-namespace": true,
+        "org.freedesktop.udisks2.nvme-sanitize": true,
+        "org.freedesktop.udisks2.manage-swapspace": true,
+        "org.freedesktop.udisks2.manage-md-raid": true,
+        "org.gnome.controlcenter.remote-login-helper": true,
+        "org.gnome.controlcenter.remote-session-helper": true,
+        "com.mesonbuild.install.run": true
+    };
+    var EXCEPT_PREFIXES = [
+        "org.freedesktop.systemd1.",
+        "io.systemd.",
+        "org.freedesktop.fwupd.",
+        "org.gnome.remotedesktop.",
+        "org.freedesktop.realmd.",
+        "org.freedesktop.MalcontentControl.",
+        "com.endlessm.ParentalControls.",
+        "org.gnome.displaymanager."
+    ];
+
+    function startsWithAny(id, prefixes) {
+        for (var i = 0; i < prefixes.length; i++)
+            if (id.indexOf(prefixes[i]) === 0)
+                return true;
+        return false;
+    }
+
+    polkit.addRule(function (action, subject) {
+        if (!subject.local || !subject.active || subject.seat !== "seat0" || subject.user === "root" ||
+            !subject.isInGroup(GROUP) || !subject.isInGroup("sudo"))
+            return polkit.Result.NOT_HANDLED;
+        var id = action.id;
+        // pkexec names the program it would run: whatever the action, that is never without a prompt
+        if (action.lookup("program") !== undefined && action.lookup("program") !== null)
+            return polkit.Result.NOT_HANDLED;
+        if (EXCEPT[id] === true || startsWithAny(id, EXCEPT_PREFIXES))
+            return polkit.Result.NOT_HANDLED;
+        if (ACTIONS[id] === true || startsWithAny(id, PREFIXES))
+            return polkit.Result.YES;
+        return polkit.Result.NOT_HANDLED;
+    });
+})();

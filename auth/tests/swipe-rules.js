@@ -1,0 +1,186 @@
+// swipe-rules.js RULES_DIR: 45-vibeos-swipe.rules and 50-vibeos-set-screen-lock.rules as polkitd runs them, against a
+// stand-in of its polkit object and of its subjects. Runs under node or gjs (meson runs whichever it finds).
+//
+//   - with Swipe (the user in vibeos-swipe and in sudo, in the active local session on seat0), install, uninstall and
+//     the Settings actions are YES, at once and without a prompt;
+//   - every exception is left to polkit as before (NOT_HANDLED), pkexec running a program too, and so is any action
+//     the rule does not list;
+//   - nothing is granted to an ssh login (not local), a session in the background (not active), another seat, root, a
+//     user not in vibeos-swipe, or one in it who is not an administrator;
+//   - set-screen-lock: YES for the active local session, NO for anything else;
+//   - both files are ES5, as polkitd's duktape needs: no arrow functions, let, const, classes or template strings.
+/* eslint-disable no-var */
+var isNode = typeof process !== 'undefined' && !!(process.versions && process.versions.node);
+var readFile, args, out;
+if (isNode) {
+    var fs = require('fs');
+    readFile = function (p) { return fs.readFileSync(p, 'utf8'); };
+    args = process.argv.slice(2);
+    out = function (s) { console.log(s); };
+} else {
+    var GLib = imports.gi.GLib;
+    readFile = function (p) { return new TextDecoder().decode(GLib.file_get_contents(p)[1]); };
+    args = ARGV;
+    out = function (s) { print(s); };
+}
+
+var dir = args[0];
+var failures = 0;
+function check(name, ok, detail) {
+    out((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' ' + detail : ''));
+    if (!ok)
+        failures++;
+}
+
+var Result = {NOT_HANDLED: 'NOT_HANDLED', YES: 'YES', NO: 'NO', AUTH_SELF: 'AUTH_SELF', AUTH_ADMIN: 'AUTH_ADMIN'};
+
+// the rules of a file, as polkitd collects them (every file in one global scope)
+function load(file) {
+    var text = readFile(dir + '/' + file);
+    var rules = [];
+    var polkit = {
+        Result: Result,
+        addRule: function (f) { rules.push(f); },
+        addAdminRule: function () {},
+        log: function () {},
+        spawn: function () { throw new Error('the rules spawn nothing'); },
+    };
+    // eslint-disable-next-line no-new-func
+    new Function('polkit', text)(polkit);
+    // the ES5 that duktape takes: none of ES2015's syntax (comments aside)
+    var code = text.split('\n').map(function (l) { return l.replace(/\/\/.*$/, ''); }).join('\n');
+    check(file + ': ES5 only', !/=>|\blet\s|\bconst\s|\bclass\s|`/.test(code));
+    return function (action, subject) {
+        for (var i = 0; i < rules.length; i++) {
+            var r = rules[i](action, subject);
+            if (r !== undefined && r !== Result.NOT_HANDLED)
+                return r;
+        }
+        return Result.NOT_HANDLED;
+    };
+}
+
+function action(id, details) {
+    return {id: id, lookup: function (k) { return details && Object.prototype.hasOwnProperty.call(details, k) ? details[k] : undefined; }};
+}
+
+// the phone's owner, in its own session on its own screen, with Swipe
+function subject(over) {
+    var s = {user: 'user', groups: ['user', 'sudo', 'vibeos-swipe'], seat: 'seat0', session: '2', local: true,
+        active: true, pid: 4242};
+    for (var k in over)
+        s[k] = over[k];
+    s.isInGroup = function (g) { return s.groups.indexOf(g) >= 0; };
+    s.isInNetGroup = function () { return false; };
+    return s;
+}
+
+var swipe = load('45-vibeos-swipe.rules');
+
+var granted = [
+    'org.freedesktop.packagekit.package-install',
+    'org.freedesktop.packagekit.package-remove',
+    'org.freedesktop.packagekit.system-update',
+    'org.freedesktop.packagekit.package-reinstall',
+    'org.freedesktop.packagekit.package-downgrade',
+    'org.freedesktop.packagekit.repair-system',
+    'org.freedesktop.packagekit.cancel-foreign',
+    'org.freedesktop.timedate1.set-timezone',
+    'org.freedesktop.timedate1.set-ntp',
+    'org.freedesktop.timedate1.set-time',
+    'org.freedesktop.hostname1.set-machine-info',
+    'org.freedesktop.hostname1.set-static-hostname',
+    'org.freedesktop.locale1.set-locale',
+    'org.freedesktop.NetworkManager.settings.modify.system',
+    'org.freedesktop.ModemManager1.Device.Control',
+    'org.opensuse.cupspkhelper.mechanism.all-edit',
+    'org.freedesktop.login1.reboot-multiple-sessions',
+    'org.freedesktop.login1.power-off-ignore-inhibit',
+    'org.freedesktop.udisks2.filesystem-mount',
+    'org.freedesktop.udisks2.eject-media',
+    'org.freedesktop.accounts.set-login-option',
+];
+granted.forEach(function (id) {
+    check('swipe: ' + id + ' needs no prompt', swipe(action(id), subject({})) === Result.YES);
+});
+
+var exceptions = [
+    'org.freedesktop.policykit.exec',
+    'org.freedesktop.packagekit.package-install-untrusted',
+    'org.freedesktop.packagekit.system-trust-signing-key',
+    'org.freedesktop.packagekit.system-sources-configure',
+    'org.freedesktop.systemd1.manage-units',
+    'org.freedesktop.systemd1.manage-unit-files',
+    'org.freedesktop.systemd1.set-environment',
+    'org.freedesktop.systemd1.reload-daemon',
+    'org.freedesktop.accounts.user-administration',
+    'org.freedesktop.accounts.change-own-password',
+    'org.freedesktop.udisks2.open-device',
+    'org.freedesktop.udisks2.open-device-system',
+    'org.freedesktop.udisks2.modify-device',
+    'org.freedesktop.udisks2.modify-device-system',
+    'org.freedesktop.udisks2.modify-system-configuration',
+    'org.freedesktop.udisks2.filesystem-fstab',
+    'org.freedesktop.udisks2.filesystem-mount-system',
+    'org.freedesktop.udisks2.read-system-configuration-secrets',
+    'org.freedesktop.udisks2.ata-secure-erase',
+    'org.freedesktop.udisks2.nvme-format-namespace',
+    'org.freedesktop.udisks2.nvme-sanitize',
+    'org.freedesktop.udisks2.manage-swapspace',
+    'org.freedesktop.udisks2.manage-md-raid',
+    'org.freedesktop.fwupd.update-internal',
+    'org.freedesktop.fwupd.modify-remote',
+    'org.freedesktop.fwupd.self-sign',
+    'org.freedesktop.ModemManager1.Firmware',
+    'org.freedesktop.login1.manage',
+    'org.freedesktop.login1.attach-device',
+    'org.gnome.controlcenter.remote-login-helper',
+    'org.gnome.controlcenter.remote-session-helper',
+    'org.gnome.remotedesktop.configure-system-daemon',
+    'org.gnome.remotedesktop.enable-system-daemon',
+    'org.freedesktop.realmd.configure-realm',
+    'com.mesonbuild.install.run',
+    'org.freedesktop.MalcontentControl.administration',
+    // not listed at all: asked about as before
+    'org.freedesktop.bolt.enroll',
+    'org.example.unknown-action',
+];
+exceptions.forEach(function (id) {
+    check('swipe: ' + id + ' is still asked for', swipe(action(id), subject({})) === Result.NOT_HANDLED);
+});
+
+// pkexec running a program, whatever its action is called
+check('swipe: pkexec running a program is still asked for',
+    swipe(action('org.freedesktop.timedate1.set-time', {program: '/usr/bin/bash'}), subject({})) === Result.NOT_HANDLED);
+
+// who is never let through
+var others = {
+    'an ssh login (not local)': {local: false},
+    'a session in the background': {active: false},
+    'a session on another seat': {seat: 'seat1'},
+    'a process outside any seat': {seat: ''},
+    'root': {user: 'root', groups: ['root', 'sudo', 'vibeos-swipe']},
+    'a user with a secure lock': {groups: ['user', 'sudo']},
+    'another user, not an administrator': {user: 'guest', groups: ['guest', 'vibeos-swipe']},
+};
+Object.keys(others).forEach(function (who) {
+    check('swipe: nothing for ' + who,
+        swipe(action('org.freedesktop.packagekit.package-install'), subject(others[who])) === Result.NOT_HANDLED);
+});
+
+var setLock = load('50-vibeos-set-screen-lock.rules');
+check('set-screen-lock: the active local session without a prompt',
+    setLock(action('org.vibeos.set-screen-lock'), subject({groups: ['user']})) === Result.YES);
+check('set-screen-lock: no for an ssh login', setLock(action('org.vibeos.set-screen-lock'), subject({local: false})) === Result.NO);
+check('set-screen-lock: no for a session in the background',
+    setLock(action('org.vibeos.set-screen-lock'), subject({active: false})) === Result.NO);
+check('set-screen-lock: other actions are not its business',
+    setLock(action('org.freedesktop.packagekit.package-install'), subject({})) === Result.NOT_HANDLED);
+
+out(failures ? failures + ' FAILED' : 'ALL PASSED');
+if (failures) {
+    if (isNode)
+        process.exit(1);
+    else
+        imports.system.exit(1);
+}

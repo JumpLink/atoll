@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  VibeOS Settings' "Screen lock type": pkexec runs vibeos-set-screen-lock, and only it, for a process in the active
+  local session, without asking. Settings has asked for the current PIN or pattern on its own page before Swipe, and
+  the helper checks it again through PAM before the user joins vibeos-swipe; going back to a PIN or a pattern only takes
+  the grant away. Nobody else gets it, not even with an administrator's password: 50-vibeos-set-screen-lock.rules says
+  no to anything but an active local session.
+-->
+<policyconfig>
+  <vendor>VibeOS</vendor>
+  <action id="org.vibeos.set-screen-lock">
+    <description>Change your screen lock type</description>
+    <message>Changing the screen lock to Swipe requires the current PIN or pattern</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@libexecdir@/vibeos-set-screen-lock</annotate>
+  </action>
+</policyconfig>
