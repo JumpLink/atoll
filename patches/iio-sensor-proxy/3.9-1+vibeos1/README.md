@@ -27,7 +27,8 @@ Debian source package `iio-sensor-proxy` 3.9-1 (`iio-sensor-proxy_3.9-1.dsc`, sh
 
 ## Shipped in
 
-`iio-sensor-proxy` 3.9-1+vibeos1 in the Galaxy Tab S5e device image of VibeOS 0.1.5 (`vibeos-device-s5e` 0.1.5).
+`iio-sensor-proxy` 3.9-1+vibeos1 in the Galaxy Tab S5e device image of VibeOS 0.1.5 and 0.1.6 (`vibeos-device-s5e`
+0.1.5 and 0.1.6), and in the POCO X3 NFC and Xiaomi Pad 5 device images of 0.1.6: the same .deb in all of them.
 
 ## Licence
 

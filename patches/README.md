@@ -21,7 +21,7 @@ was checked against the build that made the shipped binaries; each README says h
 | [libcamera](libcamera/0.7.2-1+gts4lv1/) | 0.7.2-1+gts4lv1 | Debian libcamera 0.7.2-1 | Galaxy Tab S5e image | LGPL-2.1-or-later |
 | [webkit2gtk](webkit2gtk/2.54.2-2+neo1/) | 2.54.2-2+neo1 | Debian webkit2gtk 2.54.2-2 | system image | BSD-2-Clause (the files changed) |
 | [iio-sensor-proxy](iio-sensor-proxy/3.9-1+gts4lv3/) | 3.9-1+gts4lv3 | Debian iio-sensor-proxy 3.9-1 | Galaxy Tab S5e image, 0.1.4.3 | GPL-3 |
-| [iio-sensor-proxy](iio-sensor-proxy/3.9-1+vibeos1/) | 3.9-1+vibeos1 | Debian iio-sensor-proxy 3.9-1 | Galaxy Tab S5e image, 0.1.5 | GPL-3 |
+| [iio-sensor-proxy](iio-sensor-proxy/3.9-1+vibeos1/) | 3.9-1+vibeos1 | Debian iio-sensor-proxy 3.9-1 | Galaxy Tab S5e image, 0.1.5 and later; POCO X3 NFC and Xiaomi Pad 5 images, 0.1.6 | GPL-3 |
 | [hexagonrpc](hexagonrpc/0.5.0-24-g40e5041/) | 0.5.0-24-g40e5041 | hexagonrpc 598b591 + upstream pull request #27 | POCO X3 NFC, Galaxy Tab S5e and Xiaomi Pad 5 device packages | GPL-3.0-or-later |
 
 "System image" is the VibeOS system image (`vibeos-system`, 0.1.4.3 and later), which every device image is built
@@ -65,7 +65,7 @@ the kernel.
 
 | Device | Applies to | Shipped in | Licence |
 | --- | --- | --- | --- |
-| [Galaxy S10e](u-boot-s10e/) | [chiffathefox/u-boot](https://github.com/chiffathefox/u-boot) `exynos9820` at `dec4927b4ad5` | 0.1.4.3, 0.1.5 | GPL-2.0-or-later; see the README |
-| [Galaxy Tab S5e](u-boot-s5e/) | [sm7150-mainline/u-boot](https://github.com/sm7150-mainline/u-boot) at `f8c04469e828` | 0.1.4.3, 0.1.5 | GPL-2.0-or-later; logo LGPL-3.0-or-later |
-| [POCO X3 NFC](u-boot-poco/) | [sm7150-mainline/u-boot](https://github.com/sm7150-mainline/u-boot) at `f8c04469e828` | 0.1.4.3, 0.1.5 | GPL-2.0-or-later; logo LGPL-3.0-or-later |
-| [Galaxy S20 FE](u-boot-s20/) | [chiffathefox/u-boot](https://github.com/chiffathefox/u-boot) at `dec4927b4ad5` | 0.1.4.3, 0.1.5 | GPL-2.0-or-later; see the README |
+| [Galaxy S10e](u-boot-s10e/) | [chiffathefox/u-boot](https://github.com/chiffathefox/u-boot) `exynos9820` at `dec4927b4ad5` | 0.1.4.3, 0.1.5, 0.1.6 | GPL-2.0-or-later; see the README |
+| [Galaxy Tab S5e](u-boot-s5e/) | [sm7150-mainline/u-boot](https://github.com/sm7150-mainline/u-boot) at `f8c04469e828` | 0.1.4.3, 0.1.5, 0.1.6 | GPL-2.0-or-later; logo LGPL-3.0-or-later |
+| [POCO X3 NFC](u-boot-poco/) | [sm7150-mainline/u-boot](https://github.com/sm7150-mainline/u-boot) at `f8c04469e828` | 0.1.4.3, 0.1.5, 0.1.6 | GPL-2.0-or-later; logo LGPL-3.0-or-later |
+| [Galaxy S20 FE](u-boot-s20/) | [chiffathefox/u-boot](https://github.com/chiffathefox/u-boot) at `dec4927b4ad5` | 0.1.4.3, 0.1.5, 0.1.6 | GPL-2.0-or-later; see the README |

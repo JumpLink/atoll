@@ -1,4 +1,4 @@
-# U-Boot for the POCO X3 NFC (surya), VibeOS 0.1.4.3 and 0.1.5
+# U-Boot for the POCO X3 NFC (surya), VibeOS 0.1.4.3, 0.1.5 and 0.1.6
 
 The U-Boot the POCO X3 NFC starts Linux from (in the recovery partition: Xiaomi's ABL starts it, it boots the ESP of
 a "linux" partition). Four patches to the [sm7150-mainline U-Boot](https://github.com/sm7150-mainline/u-boot)
@@ -17,7 +17,7 @@ a "linux" partition). Four patches to the [sm7150-mainline U-Boot](https://githu
 ## What ships
 
 `u-boot.bin`, sha256 `c0f5e87bd44e4ab9...` (1390672 bytes, "U-Boot Tauchgang 2026.01-rc3-gf8c04469e828-dirty"), gzip-compressed
-as the kernel of an Android boot image (`boot.img`, sha256 `0bda775a9724f8de...` in the 0.1.4.3 device zip); ABL inflates it.
+as the kernel of an Android boot image (`boot.img`, sha256 `0bda775a9724f8de...` in the 0.1.4.3, 0.1.5 and 0.1.6 device zips); ABL inflates it.
 
 ## Build
 
