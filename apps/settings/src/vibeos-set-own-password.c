@@ -13,29 +13,39 @@
  *   - the current secret is checked through PAM (the vibeos-set-own-password service: the lock screen's stack,
  *     common-auth and common-account) before anything changes, with pam_unix's delay after a wrong one;
  *   - the new one is set by pam_chauthtok as root, through pam_unix alone (the service's password stage), so the
- *     shadow file is written the way passwd writes it.
+ *     shadow file is written the way passwd writes it;
+ *   - a new PIN or pattern is a secure screen lock: before the password changes, the user leaves vibeos-swipe, root's
+ *     state for the Swipe lock (vibeos-set-screen-lock), by gpasswd. Should that fail, nothing changes; should PAM
+ *     then not set the new password, the lock is secure with the current one, which the user has just entered.
  *
  * So whoever can run it can do nothing that passwd does not let them do already, given the current secret.
  *
  * Input, on stdin: the current secret, a NUL, the new one, a NUL; nothing else, each 1 to 127 bytes.
  * Exit status: 0 changed; 1 the current secret is wrong (nothing changed); 2 PAM did not change it; 3 a wrong call
- * (not run by pkexec, root, no such user, the input malformed). pkexec itself exits 126 or 127 when polkit refuses.
+ * (not run by pkexec, root, no such user, the input malformed); 4 the screen lock could not leave Swipe (nothing
+ * changed). pkexec itself exits 126 or 127 when polkit refuses.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
 #include <pwd.h>
 #include <security/pam_appl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
+#include <syslog.h>
 #include <unistd.h>
 
 #define SERVICE "vibeos-set-own-password"
 #define MAX_SECRET 128
+#define SWIPE_GROUP "vibeos-swipe"
+#define GPASSWD "/usr/bin/gpasswd"
 
-enum { CHANGED = 0, WRONG_CURRENT = 1, NOT_CHANGED = 2, WRONG_CALL = 3 };
+enum { CHANGED = 0, WRONG_CURRENT = 1, NOT_CHANGED = 2, WRONG_CALL = 3, STILL_SWIPE = 4 };
 
 /* both secrets as read, and the one the conversation answers with now (the current one while authenticating, the new
  * one while changing) */
@@ -84,6 +94,45 @@ fail:
   }
   free (r);
   return PAM_CONV_ERR;
+}
+
+/* the user out of vibeos-swipe (there is no such group, or the user is not in it: nothing to do); -1 when gpasswd
+ * failed and the user is still in it */
+static int
+leave_swipe (const char *user)
+{
+  char *const argv[] = { "gpasswd", "-d", (char *) user, SWIPE_GROUP, NULL };
+  char *const envp[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", NULL };
+  struct group *gr = getgrnam (SWIPE_GROUP);
+  int member = 0, status;
+  pid_t pid;
+
+  for (char **m = gr ? gr->gr_mem : NULL; m && *m; m++)
+    member |= !strcmp (*m, user);
+  if (!member)
+    return 0;
+  if ((pid = fork ()) < 0)
+    return -1;
+  if (pid == 0) {
+    int null = open ("/dev/null", O_RDWR);
+    if (null >= 0) {
+      dup2 (null, STDIN_FILENO);
+      dup2 (null, STDOUT_FILENO);
+    }
+    execve (GPASSWD, argv, envp);
+    _exit (127);
+  }
+  while (waitpid (pid, &status, 0) < 0)
+    if (errno != EINTR)
+      return -1;
+  if (!WIFEXITED (status) || WEXITSTATUS (status) != 0)
+    return -1;
+  gr = getgrnam (SWIPE_GROUP);
+  for (char **m = gr ? gr->gr_mem : NULL; m && *m; m++)
+    if (!strcmp (*m, user))
+      return -1;
+  syslog (LOG_AUTHPRIV | LOG_NOTICE, "screen lock of %s: PIN or pattern, no longer Swipe", user);
+  return 0;
 }
 
 /* the two secrets from stdin into `input`; the second one's offset in `second` */
@@ -140,6 +189,7 @@ main (int argc, char **argv)
     return WRONG_CALL;
   }
   strcpy (user, pw->pw_name);
+  openlog ("vibeos-set-own-password", LOG_PID, LOG_AUTHPRIV);
 
   /* the secrets stay out of swap and are wiped on the way out */
   mlock (input, sizeof input);
@@ -168,6 +218,11 @@ main (int argc, char **argv)
     status = WRONG_CURRENT;
   }
 
+  if (status == CHANGED && leave_swipe (user) < 0) {
+    fprintf (stderr, "%s: the screen lock is still Swipe (gpasswd could not take %s out of %s)\n", argv[0], user,
+             SWIPE_GROUP);
+    status = STILL_SWIPE;
+  }
   if (status == CHANGED) {
     answer = input + second;
     rc = pam_chauthtok (pam, PAM_SILENT);

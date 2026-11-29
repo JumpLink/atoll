@@ -65,8 +65,13 @@ install_data('data/vibeos-keyring-rekey', install_dir: get_option('libexecdir'),
 # Set PIN / Set pattern: the helper that changes the user's own password after checking the current one, run through
 # pkexec without a prompt for the active local session only (see src/vibeos-set-own-password.c), and its PAM service
 # (in libpam's vendor directory: an administrator's /etc/pam.d/vibeos-set-own-password comes first)
-executable('vibeos-set-own-password', 'src/vibeos-set-own-password.c', dependencies: cc.find_library('pam'),
-           install: true, install_dir: get_option('libexecdir'))
+set_own_password = executable('vibeos-set-own-password', 'src/vibeos-set-own-password.c',
+                              dependencies: cc.find_library('pam'), install: true,
+                              install_dir: get_option('libexecdir'))
+# the helper for real, in a user and mount namespace with an /etc of the test's own: a new PIN or pattern takes the user
+# out of vibeos-swipe first, and changes nothing when that fails (skipped where unshare cannot make one)
+test('set-own-password', find_program('sh'), args: [files('tests/set-own-password.sh'), set_own_password],
+     timeout: 120)
 policy = configuration_data()
 policy.set('libexecdir', get_option('prefix') / get_option('libexecdir'))
 configure_file(input: 'data/org.vibeos.set-own-password.policy.in', output: 'org.vibeos.set-own-password.policy',
