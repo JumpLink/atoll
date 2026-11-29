@@ -33,6 +33,7 @@ import {overWindows, restoreUnredirect} from './scanout.js';
 import {Power} from './power.js';
 import {PowerMenu} from './powermenu.js';
 import {Rotation} from './rotation.js';
+import {OwnerSecret} from './secret.js';
 import {Service} from './service.js';
 import {Shade} from './shade.js';
 import {destroySounds, sounds} from './sounds.js';
@@ -177,7 +178,10 @@ export default class VibeosExtension extends Extension {
         Main.layoutManager.addTopChrome(this._headsUp.layer);
         overWindows(this._headsUp.layer);
         // the lock screen, over them all (the heads-ups hold back while it is up)
-        this._keyguard = new Keyguard(this._state, this._cutout);
+        // the owner's secret: whether there is one (Swipe is root's state), how it is asked for, the wrong attempts
+        // counted, one for the lock screen and the admin prompts (secret.js)
+        this._secret = new OwnerSecret();
+        this._keyguard = new Keyguard(this._state, this._cutout, this._secret);
         Main.layoutManager.addTopChrome(this._keyguard.actor);
         overWindows(this._keyguard.actor);
         this._service.setKeyguard(this._keyguard);
@@ -362,6 +366,8 @@ export default class VibeosExtension extends Extension {
         this._whenLocked = null;
         this._keyguard?.destroy();
         this._keyguard = null;
+        this._secret?.destroy();
+        this._secret = null;
         this._headsUp?.destroy();
         this._headsUp = null;
         this._shade?.destroy();
