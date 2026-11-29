@@ -3738,16 +3738,6 @@ msgid "It is also your password"
 msgstr "Das ist auch dein Passwort"
 
 #: src/ns-shell.c
-msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
-msgstr ""
-"Wischen entsperrt ohne Passwort. Muster und PIN entsperren mit deinem "
-"Passwort: Ein hier festgelegtes Muster oder eine PIN wird zu deinem Passwort "
-"(auch für sudo, SSH und die Konsole)."
-
-#: src/ns-shell.c
 msgid "On the lock screen"
 msgstr "Auf dem Sperrbildschirm"
 
@@ -4226,3 +4216,30 @@ msgstr "%s verkleinern"
 #, c-format
 msgid "%s larger"
 msgstr "%s vergrößern"
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "Wischen wird festgelegt…"
+
+#: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "Die Displaysperre wurde nicht geändert. Versuch es noch einmal."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr "pkexec ist nicht installiert. Die Displaysperre wurde nicht geändert."
+
+#: src/ns-shell.c
+msgid ""
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
+msgstr ""
+"Wischen entsperrt ohne Passwort, und auch das Installieren oder Entfernen "
+"von Apps und das Ändern von Einstellungen fragt nach keinem. Muster und PIN "
+"entsperren mit deinem Passwort: Ein hier festgelegtes Muster oder eine PIN "
+"wird zu deinem Passwort (auch für sudo, SSH und die Konsole), und das "
+"Installieren von Apps oder Ändern von Einstellungen fragt danach wie die "
+"Displaysperre."

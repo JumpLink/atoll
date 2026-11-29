@@ -3730,16 +3730,6 @@ msgid "It is also your password"
 msgstr "Это также ваш пароль"
 
 #: src/ns-shell.c
-msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
-msgstr ""
-"Способ «Провести по экрану» не требует пароля. Графический ключ и PIN-код "
-"разблокируют экран вашим паролем: заданный здесь ключ или PIN-код становится "
-"вашим паролем (в том числе для sudo, SSH и консоли)."
-
-#: src/ns-shell.c
 msgid "On the lock screen"
 msgstr "На заблокированном экране"
 
@@ -4216,3 +4206,30 @@ msgstr "%s: меньше"
 #, c-format
 msgid "%s larger"
 msgstr "%s: больше"
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "Устанавливается разблокировка проведением…"
+
+#: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "Блокировка экрана не изменена. Повторите попытку."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr "pkexec не установлен: блокировка экрана не изменена."
+
+#: src/ns-shell.c
+msgid ""
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
+msgstr ""
+"Проведение по экрану разблокирует без пароля, и установка или удаление "
+"приложений и изменение настроек тоже его не запрашивают. Графический ключ и "
+"PIN-код разблокируют вашим паролем: заданные здесь ключ или PIN-код "
+"становятся вашим паролем (также для sudo, SSH и консоли), и при установке "
+"приложений или изменении настроек они запрашиваются так же, как на экране "
+"блокировки."

@@ -13,6 +13,12 @@
  * current PIN and a new one are typed on "the same numeric keyboard like on lock screen", the phone's first password
  * being a PIN). A current password that is not digits still has a text field, behind "Use password".
  *
+ * Swipe (ns_pattern_dialog_present_swipe) asks for the current PIN or pattern only, on the same page, and hands it to
+ * vibeos-set-screen-lock through pkexec, which checks it through PAM again and puts the user in the group
+ * vibeos-swipe: root's state for Swipe, which polkit follows (no prompt to install or uninstall software) and every
+ * reader of "is the screen lock secure" too (ns_screen_lock_swipe ()). The password stays: a PIN or pattern set again
+ * later asks for it first. A new PIN or pattern takes the user out of that group again (vibeos-set-own-password).
+ *
  * Taken from a Mobile Settings plugin written for the Poco X3 (ms-plugin-surya).
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -24,6 +30,7 @@
 #include "ns-caps.h"
 #include "ns-ui.h"
 
+#include <grp.h>
 #include <math.h>
 #include <pango/pangocairo.h>
 #include <security/pam_appl.h>
@@ -66,6 +73,7 @@ typedef struct {
   GtkWidget      *next;
   Stage           stage;
   gboolean        pin;          /* a PIN typed, not a pattern drawn */
+  gboolean        swipe;        /* the current secret only, for Swipe */
   char            seq[10];
   guint           len;
   char            first[128];
@@ -324,6 +332,104 @@ finish (PatternDialog *pd, gboolean ok)
 }
 
 
+/* the helpers' input: the current secret, a NUL, the new one, a NUL (Swipe: the current one and a NUL); wiped when the
+ * subprocess is done with it */
+#define SECRETS_SIZE (2 * sizeof ((PatternDialog *) 0)->current)
+
+static void
+secrets_free (gpointer data)
+{
+  explicit_bzero (data, SECRETS_SIZE);
+  g_free (data);
+}
+
+
+/* --- Swipe: vibeos-set-screen-lock, through pkexec ------------------------------------------------------------ */
+
+int
+ns_screen_lock_swipe (void)
+{
+  struct group *gr = getgrnam (NS_SWIPE_GROUP);
+  const char *me = g_get_user_name ();
+
+  if (!gr)
+    return -1;
+  for (char **m = gr->gr_mem; m && *m; m++)
+    if (!g_strcmp0 (*m, me))
+      return 1;
+  return 0;
+}
+
+
+static void
+on_swipe_set (GObject *source, GAsyncResult *res, gpointer data)
+{
+  PatternDialog *pd = data;
+  GSubprocess *proc = G_SUBPROCESS (source);
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GBytes) err_out = NULL;
+  int status = -1;
+
+  if (g_subprocess_communicate_finish (proc, res, NULL, &err_out, &error))
+    status = g_subprocess_get_if_exited (proc) ? g_subprocess_get_exit_status (proc) : -1;
+  else
+    g_warning ("vibeos-set-screen-lock: %s", error->message);
+  ns_page_set_busy (pd->dialog, FALSE);
+  if (status == 0) {
+    finish (pd, TRUE);
+    return;
+  }
+  if (err_out && g_bytes_get_size (err_out))
+    g_warning ("vibeos-set-screen-lock: %.*s", (int) g_bytes_get_size (err_out),
+               (const char *) g_bytes_get_data (err_out, NULL));
+  /* 1: the current secret changed since this page checked it; 126, 127: pkexec, polkit said no. The page asks for
+   * the current one again. */
+  memset (pd->current, 0, sizeof pd->current);
+  set_stage (pd, STAGE_CURRENT);
+  pd->error = TRUE;
+  gtk_label_set_text (GTK_LABEL (pd->message),
+                      status == 1 ? _("The current one was not accepted: nothing changed.")
+                      : status == 126 || status == 127
+                          ? ns_device_text (_("Only the person using the phone can change it: nothing changed."),
+                                            _("Only the person using the tablet can change it: nothing changed."))
+                          : _("The screen lock was not changed. Try again."));
+  gtk_widget_set_sensitive (pd->cancel, TRUE);
+  gtk_widget_set_sensitive (pd->pad, TRUE);
+}
+
+
+/* the current secret, then a NUL: what vibeos-set-screen-lock swipe reads */
+static void
+set_swipe (PatternDialog *pd)
+{
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GSubprocess) proc = NULL;
+  g_autoptr (GBytes) input = NULL;
+  char *secret = g_malloc0 (SECRETS_SIZE);
+  size_t current = strlen (pd->current);
+
+  memcpy (secret, pd->current, current + 1);
+  input = g_bytes_new_with_free_func (secret, current + 1, secrets_free, secret);
+  gtk_widget_set_sensitive (pd->next, FALSE);
+  gtk_widget_set_sensitive (pd->cancel, FALSE);
+  gtk_widget_set_sensitive (pd->pad, FALSE);
+  gtk_label_set_text (GTK_LABEL (pd->message), _("Setting Swipe…"));
+  proc = g_subprocess_new (G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_SILENCE |
+                           G_SUBPROCESS_FLAGS_STDERR_PIPE, &error,
+                           "pkexec", NS_SET_SCREEN_LOCK, "swipe", NULL);
+  if (!proc) {
+    g_warning ("pkexec: %s", error->message);
+    gtk_label_set_text (GTK_LABEL (pd->message), _("pkexec is not installed: the screen lock was not changed."));
+    gtk_widget_set_sensitive (pd->cancel, TRUE);
+    gtk_widget_set_sensitive (pd->pad, TRUE);
+    return;
+  }
+  /* the page stays until the answer is in: on_swipe_set writes to it */
+  ns_page_set_busy (pd->dialog, TRUE);
+  g_subprocess_communicate_async (proc, input, NULL, on_swipe_set, pd);
+}
+
+
 /* --- setting the password: vibeos-set-own-password, through pkexec ------------------------------------------ */
 
 /* The account password is set either way; a keyring left on the old password only means apps ask for it. */
@@ -363,15 +469,6 @@ rekey_keyring (PatternDialog *pd)
 }
 
 
-/* the helper's input: the current secret, a NUL, the new one, a NUL; wiped when the subprocess is done with it */
-#define SECRETS_SIZE (2 * sizeof ((PatternDialog *) 0)->current)
-
-static void
-secrets_free (gpointer data)
-{
-  explicit_bzero (data, SECRETS_SIZE);
-  g_free (data);
-}
 
 static void
 on_password_set (GObject *source, GAsyncResult *res, gpointer data)
@@ -474,7 +571,10 @@ on_checked (GObject *source, GAsyncResult *res, gpointer data)
   gtk_widget_set_sensitive (pd->cancel, TRUE);
   gtk_widget_set_sensitive (pd->pad, TRUE);
   if (g_task_propagate_boolean (G_TASK (res), NULL)) {
-    set_stage (pd, STAGE_DRAW);
+    if (pd->swipe)
+      set_swipe (pd);
+    else
+      set_stage (pd, STAGE_DRAW);
     return;
   }
   memset (pd->current, 0, sizeof pd->current);
@@ -780,8 +880,8 @@ on_closed (PatternDialog *pd)
 }
 
 
-void
-ns_pattern_dialog_present (GtkWidget *parent, gboolean pin, NsPatternDone callback, gpointer user_data)
+static void
+present (GtkWidget *parent, gboolean pin, gboolean swipe, NsPatternDone callback, gpointer user_data)
 {
   PatternDialog *pd = g_new0 (PatternDialog, 1);
   GtkWidget *box, *buttons;
@@ -790,6 +890,7 @@ ns_pattern_dialog_present (GtkWidget *parent, gboolean pin, NsPatternDone callba
   pd->callback = callback;
   pd->user_data = user_data;
   pd->pin = pin;
+  pd->swipe = swipe;
   pd->pressed = -1;
   {
     /* what unlocks the phone now: the dot grid for a pattern, a text field for a PIN or a password */
@@ -874,7 +975,7 @@ ns_pattern_dialog_present (GtkWidget *parent, gboolean pin, NsPatternDone callba
   gtk_box_append (GTK_BOX (box), buttons);
 
   /* a page of its own that does not scroll: a scrolling page would take the stroke that draws a pattern */
-  pd->dialog = ns_page_new_fixed (pin ? _("Set PIN") : _("Set pattern"), box);
+  pd->dialog = ns_page_new_fixed (swipe ? _("Swipe") : pin ? _("Set PIN") : _("Set pattern"), box);
   g_signal_connect_swapped (pd->dialog, "destroy", G_CALLBACK (on_closed), pd);
   {
     GtkEventController *keys = gtk_event_controller_key_new ();
@@ -884,4 +985,18 @@ ns_pattern_dialog_present (GtkWidget *parent, gboolean pin, NsPatternDone callba
 
   set_stage (pd, STAGE_CURRENT);
   ns_push (pd->dialog);
+}
+
+
+void
+ns_pattern_dialog_present (GtkWidget *parent, gboolean pin, NsPatternDone callback, gpointer user_data)
+{
+  present (parent, pin, FALSE, callback, user_data);
+}
+
+
+void
+ns_pattern_dialog_present_swipe (GtkWidget *parent, NsPatternDone callback, gpointer user_data)
+{
+  present (parent, FALSE, TRUE, callback, user_data);
 }

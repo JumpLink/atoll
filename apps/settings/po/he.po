@@ -3680,16 +3680,6 @@ msgid "It is also your password"
 msgstr "זו גם הסיסמה שלך"
 
 #: src/ns-shell.c
-msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
-msgstr ""
-"החלקה מבטלת את הנעילה בלי סיסמה. קו ביטול נעילה וקוד אימות מבטלים את הנעילה "
-"עם הסיסמה שלך: קו או קוד שמוגדרים כאן הופכים לסיסמה שלך (גם ל-sudo, ל-SSH "
-"ולמסוף)."
-
-#: src/ns-shell.c
 msgid "On the lock screen"
 msgstr "במסך הנעילה"
 
@@ -4164,3 +4154,28 @@ msgstr "%s: הקטנה"
 #, c-format
 msgid "%s larger"
 msgstr "%s: הגדלה"
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "ההחלקה מוגדרת…"
+
+#: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "נעילת המסך לא שונתה. יש לנסות שוב."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr "pkexec לא מותקן: נעילת המסך לא שונתה."
+
+#: src/ns-shell.c
+msgid ""
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
+msgstr ""
+"החלקה פותחת את הנעילה בלי סיסמה, וגם התקנה או הסרה של אפליקציות ושינוי "
+"הגדרות לא מבקשים סיסמה. קו פתיחת נעילה וקוד אימות פותחים את הנעילה עם הסיסמה"
+" שלך: קו או קוד שמוגדרים כאן הופכים לסיסמה שלך (גם עבור sudo,‏ SSH והמסוף), "
+"והם נדרשים להתקנת אפליקציות או לשינוי הגדרות כמו במסך הנעילה."

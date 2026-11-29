@@ -3756,16 +3756,6 @@ msgid "It is also your password"
 msgstr "C'est aussi votre mot de passe"
 
 #: src/ns-shell.c
-msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
-msgstr ""
-"Le balayage déverrouille sans mot de passe. Le schéma et le code PIN "
-"déverrouillent avec votre mot de passe : un schéma ou un code PIN défini ici "
-"devient votre mot de passe (également pour sudo, SSH et la console)."
-
-#: src/ns-shell.c
 msgid "On the lock screen"
 msgstr "Sur l'écran de verrouillage"
 
@@ -4244,3 +4234,31 @@ msgstr "%s : réduire"
 #, c-format
 msgid "%s larger"
 msgstr "%s : agrandir"
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "Définition du balayage…"
+
+#: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "Le verrouillage de l'écran n'a pas été modifié. Réessayez."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr ""
+"pkexec n'est pas installé : le verrouillage de l'écran n'a pas été modifié."
+
+#: src/ns-shell.c
+msgid ""
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
+msgstr ""
+"Le balayage déverrouille sans mot de passe, et l'installation ou la "
+"suppression d'applications et la modification des paramètres n'en demandent "
+"pas non plus. Le schéma et le code PIN déverrouillent avec votre mot de "
+"passe : un schéma ou un code PIN défini ici devient votre mot de passe "
+"(aussi pour sudo, SSH et la console), et il est demandé pour installer des "
+"applications ou modifier des paramètres comme sur l'écran de verrouillage."

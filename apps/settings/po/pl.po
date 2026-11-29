@@ -3750,16 +3750,6 @@ msgid "It is also your password"
 msgstr "To także Twoje hasło"
 
 #: src/ns-shell.c
-msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
-msgstr ""
-"Przesunięcie palcem odblokowuje bez hasła. Wzór i kod PIN odblokowują Twoim "
-"hasłem: ustawiony tu wzór lub kod PIN staje się Twoim hasłem (także dla "
-"sudo, SSH i konsoli)."
-
-#: src/ns-shell.c
 msgid "On the lock screen"
 msgstr "Na ekranie blokady"
 
@@ -4238,3 +4228,30 @@ msgstr "%s – zmniejsz"
 #, c-format
 msgid "%s larger"
 msgstr "%s – zwiększ"
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "Ustawiam przesunięcie palcem…"
+
+#: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "Blokada ekranu nie została zmieniona. Spróbuj ponownie."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr ""
+"Pakiet pkexec nie jest zainstalowany. Blokada ekranu nie została zmieniona."
+
+#: src/ns-shell.c
+msgid ""
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
+msgstr ""
+"Przesunięcie palcem odblokowuje bez hasła, a instalowanie lub usuwanie "
+"aplikacji i zmiana ustawień też go nie wymagają. Wzór i kod PIN odblokowują "
+"Twoim hasłem: ustawiony tu wzór lub kod PIN staje się Twoim hasłem (także "
+"dla sudo, SSH i konsoli), a instalowanie aplikacji lub zmiana ustawień prosi"
+" o niego tak jak ekran blokady."

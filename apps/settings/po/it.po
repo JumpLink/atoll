@@ -3739,16 +3739,6 @@ msgid "It is also your password"
 msgstr "È anche la tua password"
 
 #: src/ns-shell.c
-msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
-msgstr ""
-"Lo scorrimento sblocca senza password. Sequenza e PIN sbloccano con la tua "
-"password: una sequenza o un PIN impostati qui diventano la tua password "
-"(anche per sudo, SSH e la console)."
-
-#: src/ns-shell.c
 msgid "On the lock screen"
 msgstr "Nella schermata di blocco"
 
@@ -4223,3 +4213,29 @@ msgstr "%s: riduci"
 #, c-format
 msgid "%s larger"
 msgstr "%s: aumenta"
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "Impostazione dello scorrimento…"
+
+#: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "Il blocco schermo non è stato cambiato. Riprova."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr "pkexec non è installato: il blocco schermo non è stato cambiato."
+
+#: src/ns-shell.c
+msgid ""
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
+msgstr ""
+"Lo scorrimento sblocca senza password, e anche installare o rimuovere app e "
+"cambiare le impostazioni non ne chiede nessuna. Sequenza e PIN sbloccano con"
+" la tua password: una sequenza o un PIN impostati qui diventano la tua "
+"password (anche per sudo, SSH e la console), e installare app o cambiare "
+"impostazioni la chiede come la schermata di blocco."

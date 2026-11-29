@@ -9,6 +9,9 @@ add_project_arguments('-DNS_REKEY="@0@"'.format(get_option('prefix') / get_optio
 # and the helper that sets the new password (through pkexec)
 add_project_arguments('-DNS_SET_PASSWORD="@0@"'.format(get_option('prefix') / get_option('libexecdir') /
                                                        'vibeos-set-own-password'), language: 'c')
+# and the one that makes the screen lock Swipe (through pkexec; vibeos-daemons has it, auth/vibeos-set-screen-lock.c)
+add_project_arguments('-DNS_SET_SCREEN_LOCK="@0@"'.format(get_option('prefix') / get_option('libexecdir') /
+                                                          'vibeos-set-screen-lock'), language: 'c')
 
 gnome = import('gnome')
 i18n = import('i18n')
