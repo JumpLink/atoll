@@ -198,7 +198,13 @@ dictate_model_free (DictateModel *model)
 char *
 dictate_language_default (void)
 {
-  const char *const *locales = g_get_language_names ();
+  return dictate_language_default_in (NULL);
+}
+
+char *
+dictate_language_default_in (const char *const *names)
+{
+  const char *const *locales = names ? names : g_get_language_names ();
   g_autoptr (GPtrArray) models = dictate_models_installed ();
 
   if (models->len == 0)

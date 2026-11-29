@@ -42,6 +42,10 @@ void                   dictate_model_free       (DictateModel *model);
 /* what to listen in when the user has not chosen: the first of the user's languages with a model, else English, else
  * the first language with one; NULL when there is no model at all */
 char                  *dictate_language_default (void);
+/* the same with the user's languages @names ("ru_RU.UTF-8", "ru", ...; first first): the session's as Settings has
+ * just set them, which a running window has not taken into its own environment. NULL: the program's own
+ * (g_get_language_names) */
+char                  *dictate_language_default_in (const char *const *names);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (DictateModel, dictate_model_free)
 

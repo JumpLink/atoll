@@ -1,10 +1,10 @@
 /* The languages the Language page offers: English, the one VibeOS is written in, and those it is translated into
  * (NS_LINGUAS: po/LINGUAS, read by meson, the list update-po.py and check-po.py work through), never the hundreds of
  * locales the system has (locales-all). Each with the installed locale it is set as, and its name in its own
- * language, as Android's list has them. GLib and ICU only, so the tests use the same code as the page. */
+ * language, as Android's list has them. GLib, GIO and ICU only, so the tests use the same code as the page. */
 #pragma once
 
-#include <glib.h>
+#include <gio/gio.h>
 
 typedef struct {
   char *locale;      /* "de_DE.UTF-8" */
@@ -34,3 +34,9 @@ GPtrArray *ns_languages_regions (const char *const *installed, const char *const
                                  const char *in, NsLanguageNamer namer);
 
 void ns_language_free (NsLanguage *language);
+
+/* Vibe and Dictate back to the session's language, for a new one: the language picked in them (vibeos.Dictate's
+ * "language", which their introduction and their Language row set) reset, so that they listen and speak in the
+ * language the user has just set, as every app takes it (with the key empty they take the first of the user's
+ * languages they have a model for). In @source, NULL for the default; nothing where Vibe or that key is not there. */
+void ns_languages_dictate_follow (GSettingsSchemaSource *source);

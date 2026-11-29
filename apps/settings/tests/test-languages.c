@@ -2,12 +2,19 @@
  * languages of po/LINGUAS (never the hundreds of locales-all), each by its name in its own language, the user's first
  * and the rest by name, each set as the user's locale of it, else as its usual region's, else as another installed
  * one, and a language with no UTF-8 locale installed left out. Formats: those languages' regions, the one set first.
- * The names are libvibeos's (ICU's), as the page has them. */
+ * The names are libvibeos's (ICU's), as the page has them. And a new language resetting Vibe's own pick of one
+ * (ns_languages_dictate_follow), against the source tree's vibeos.Dictate schema (TEST_DICTATE_SCHEMA, empty when
+ * there is none) in GSettings' memory backend. */
 #include "../src/ns-languages.h"
 
+#include <glib/gstdio.h>
 #include <locale.h>
 #include <string.h>
 #include <vibeos.h>
+
+#ifndef TEST_DICTATE_SCHEMA
+#define TEST_DICTATE_SCHEMA ""
+#endif
 
 /* a part of what the image's locales-all gives: Arabic and others ahead of the languages, regions of each, and
  * locales that are no use (not UTF-8, a modifier) */
@@ -166,9 +173,115 @@ test_regions_named (void)
   g_assert_cmpstr (plain, ==, "de_DE.UTF-8=de_DE.UTF-8 en_US.UTF-8=en_US.UTF-8");
 }
 
+/* @xml as @file in a new directory, compiled there by glib-compile-schemas: its schemas, *dir the directory (for
+ * gone). NULL, and the test skipped, without the compiler */
+static GSettingsSchemaSource *
+schemas_of (const char *file, const char *xml, char **dir)
+{
+  g_autofree char *compiler = g_find_program_in_path ("glib-compile-schemas");
+  g_autoptr (GError) error = NULL;
+  if (!compiler) {
+    g_test_skip ("no glib-compile-schemas");
+    return NULL;
+  }
+  *dir = g_dir_make_tmp ("test-languages-XXXXXX", &error);
+  g_assert_no_error (error);
+  g_autofree char *path = g_build_filename (*dir, file, NULL);
+  g_assert_true (g_file_set_contents (path, xml, -1, &error));
+  const char *argv[] = { compiler, "--strict", *dir, NULL };
+  int status = 0;
+  g_assert_true (g_spawn_sync (NULL, (char **) argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, &status, &error));
+  g_assert_true (g_spawn_check_wait_status (status, &error));
+  GSettingsSchemaSource *source = g_settings_schema_source_new_from_directory (*dir, NULL, FALSE, &error);
+  g_assert_no_error (error);
+  return source;
+}
+
+/* @dir and what schemas_of put in it */
+static void
+gone (char *dir)
+{
+  g_autoptr (GDir) d = g_dir_open (dir, 0, NULL);
+  for (const char *name; d && (name = g_dir_read_name (d));) {
+    g_autofree char *path = g_build_filename (dir, name, NULL);
+    g_unlink (path);
+  }
+  g_rmdir (dir);
+  g_free (dir);
+}
+
+static GSettings *
+settings_of (GSettingsSchemaSource *source, const char *id)
+{
+  g_autoptr (GSettingsSchema) schema = g_settings_schema_source_lookup (source, id, FALSE);
+  g_assert_nonnull (schema);
+  return g_settings_new_full (schema, NULL, NULL);
+}
+
+/* Russian picked in Vibe's introduction, then English set: Vibe's pick is gone (the key back to its default, nothing
+ * the user set), and nothing else of Vibe's changed */
+static void
+test_dictate_follow (void)
+{
+  g_autofree char *xml = NULL;
+  char *dir = NULL;
+  if (!*TEST_DICTATE_SCHEMA) {
+    g_test_skip ("no vibeos.Dictate schema in this source tree");
+    return;
+  }
+  g_assert_true (g_file_get_contents (TEST_DICTATE_SCHEMA, &xml, NULL, NULL));
+  g_autoptr (GSettingsSchemaSource) source = schemas_of ("vibeos.Dictate.gschema.xml", xml, &dir);
+  if (!source)
+    return;
+  g_autoptr (GSettings) s = settings_of (source, "vibeos.Dictate");
+  g_settings_set_string (s, "language", "ru");
+  g_settings_set_double (s, "talk-speed", 1.5);
+  ns_languages_dictate_follow (source);
+  g_autofree char *language = g_settings_get_string (s, "language");
+  g_assert_cmpstr (language, ==, "");
+  g_autoptr (GVariant) mine = g_settings_get_user_value (s, "language");
+  g_assert_null (mine);
+  g_assert_cmpfloat (g_settings_get_double (s, "talk-speed"), ==, 1.5);
+  /* and again, with nothing picked: still nothing */
+  ns_languages_dictate_follow (source);
+  g_autoptr (GVariant) still = g_settings_get_user_value (s, "language");
+  g_assert_null (still);
+  gone (dir);
+}
+
+/* no Vibe (another schema has a "language"), and a Vibe whose schema has no such key: nothing changes, no warning
+ * (criticals are fatal here) */
+static void
+test_dictate_absent (void)
+{
+  char *dir = NULL;
+  g_autoptr (GSettingsSchemaSource) other = schemas_of ("vibeos.Other.gschema.xml",
+    "<schemalist><schema id='vibeos.Other' path='/vibeos/Other/'>"
+    "<key name='language' type='s'><default>''</default></key></schema></schemalist>", &dir);
+  if (!other)
+    return;
+  g_autoptr (GSettings) s = settings_of (other, "vibeos.Other");
+  g_settings_set_string (s, "language", "ru");
+  ns_languages_dictate_follow (other);
+  g_autofree char *kept = g_settings_get_string (s, "language");
+  g_assert_cmpstr (kept, ==, "ru");
+  gone (dir);
+
+  g_autoptr (GSettingsSchemaSource) older = schemas_of ("vibeos.Dictate.gschema.xml",
+    "<schemalist><schema id='vibeos.Dictate' path='/vibeos/DictateOlder/'>"
+    "<key name='talk-speed' type='d'><default>1.0</default></key></schema></schemalist>", &dir);
+  g_autoptr (GSettings) o = settings_of (older, "vibeos.Dictate");
+  g_settings_set_double (o, "talk-speed", 2.0);
+  ns_languages_dictate_follow (older);
+  g_assert_cmpfloat (g_settings_get_double (o, "talk-speed"), ==, 2.0);
+  gone (dir);
+}
+
 int
 main (int argc, char **argv)
 {
+  /* the GSettings of these tests in memory, never the user's */
+  g_setenv ("GSETTINGS_BACKEND", "memory", TRUE);
   /* the names' order as code points (C.UTF-8 collates so): the page sorts them as the user's language does */
   setlocale (LC_ALL, "C.UTF-8");
   g_test_init (&argc, &argv, NULL);
@@ -180,5 +293,7 @@ main (int argc, char **argv)
   g_test_add_func ("/languages/regions", test_regions);
   g_test_add_func ("/languages/regions-current", test_regions_current);
   g_test_add_func ("/languages/regions-named", test_regions_named);
+  g_test_add_func ("/languages/dictate-follow", test_dictate_follow);
+  g_test_add_func ("/languages/dictate-absent", test_dictate_absent);
   return g_test_run ();
 }

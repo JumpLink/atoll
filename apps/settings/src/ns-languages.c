@@ -29,6 +29,18 @@ ns_language_free (NsLanguage *language)
   g_free (language);
 }
 
+void
+ns_languages_dictate_follow (GSettingsSchemaSource *source)
+{
+  if (!source)
+    source = g_settings_schema_source_get_default ();
+  g_autoptr (GSettingsSchema) schema = source ? g_settings_schema_source_lookup (source, "vibeos.Dictate", TRUE) : NULL;
+  if (!schema || !g_settings_schema_has_key (schema, "language"))
+    return;
+  g_autoptr (GSettings) settings = g_settings_new_full (schema, NULL, NULL);
+  g_settings_reset (settings, "language");
+}
+
 /* @locale is a UTF-8 one of @language's, with no modifier: "de_AT.UTF-8" for "de", never "sr_RS.UTF-8@latin" */
 static gboolean
 of_language (const char *locale, const char *language)
