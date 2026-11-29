@@ -102,6 +102,12 @@ if gjs.found()
   test('charge-power', find_program('tests/charge-power.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# the AOD's panel on fake DSI trees (the panel's clock or the shell's time, in low power mode) and vibeos.Shell
+# AodShowing on a bus of the test's own (tests/aod-showing.sh); needs gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found()
+  test('aod-showing', find_program('tests/aod-showing.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the shell's components kept to the session mode, the keyring's dialog off under the lock (tests/componentsync.sh)
 if gjs.found()
   test('componentsync', find_program('tests/componentsync.sh'), args: [meson.current_source_dir()], timeout: 60)

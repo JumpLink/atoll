@@ -1,0 +1,86 @@
+#!/bin/sh
+# aod-showing.sh SOURCE_DIR: the AOD and its panel (aod.js) on fake /sys/bus/mipi-dsi trees: which panel gets the
+# panel's own clock and which the time drawn by the shell, and that time put into the panel's low power mode; and
+# vibeos.Shell AodShowing (service.js, from power.js's state), which the sleep daemon reads before each sleep, on a bus
+# of the test's own. GNOME Shell's modules are stand-ins, GLib, Gio and GObject are real; no device, no shell.
+set -eu
+src=$1
+here=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d)
+trap 'rm -rf "${t:?}"' EXIT
+mkdir -p "$t/p/keyboard" "$t/a" "$t/sys/bus/mipi-dsi/devices" "$t/sys/bus/i2c/devices"
+cp "$here/aod-showing.js" "$t/"
+
+# p/: power.js and service.js, with power-keys.sh's stand-ins and a few more of service.js's
+cp "$here/mock/shell.js" "$t/p/"
+sh "$here/mock/modules.sh" "$t/p"
+for f in power.js service.js keyrepeat.js; do
+	sed -E -e "s#'gi://(Clutter|Meta|Shell|St)'#'./gi-\1.js'#" \
+	    -e "s#'resource:///org/gnome/shell/(ui|misc)/([a-z]+\.js)'#'./\2'#" "$src/$f" > "$t/p/$f"
+done
+cat > "$t/p/main.js" <<'EOF'
+import {Main} from './shell.js';
+export const {layoutManager, wm} = Main;
+export const keyboard = {visible: false, connectObject() {}, disconnectObject() {}};
+export const brightnessManager = {globalScale: null};
+EOF
+# GNOME Shell's EventEmitter (misc/signals.js), as far as service.js uses one: connect, disconnect, emit
+cat > "$t/p/signals.js" <<'EOF'
+export class EventEmitter {
+    connect(name, fn) {
+        this._handlers ??= new Map();
+        this._lastId = (this._lastId ?? 0) + 1;
+        this._handlers.set(this._lastId, {name, fn});
+        return this._lastId;
+    }
+
+    disconnect(id) {
+        if (!this._handlers?.delete(id))
+            throw new Error(`no handler ${id}`);
+    }
+
+    emit(name, ...args) {
+        for (const h of [...(this._handlers?.values() ?? [])].filter(x => x.name === name))
+            h.fn(this, ...args);
+    }
+
+    get handlerCount() {
+        return this._handlers?.size ?? 0;
+    }
+}
+EOF
+printf "export const dismissKeyboard = () => {};\nexport const keyboardOverlays = () => false;\n" \
+	> "$t/p/keyboard/keyboard.js"
+printf "export class LaunchTransition {\n    cancelSplash() {}\n    destroy() {}\n}\n" > "$t/p/launch.js"
+printf "export class Navigation {\n    setKeyguard() {}\n    destroy() {}\n}\n" > "$t/p/navigation.js"
+printf "export const setExpectWindow = () => {};\n" > "$t/p/settings.js"
+
+# a/: aod.js, its panels under the test's own /sys
+sed -E -e "s#'gi://(Clutter|GnomeDesktop|St)'#'./gi-\1.js'#" \
+    -e "s#'resource:///org/gnome/shell/ui/main\.js'#'./main.js'#" \
+    -e "s#'/sys/bus/(mipi-dsi|i2c)/devices'#'$t/sys/bus/\1/devices'#" \
+    "$src/aod.js" > "$t/a/aod.js"
+grep -q "'$t/sys/bus/mipi-dsi/devices'" "$t/a/aod.js" && grep -q "'$t/sys/bus/i2c/devices'" "$t/a/aod.js" ||
+	{ echo "aod-showing.sh: aod.js's sysfs paths were not moved" >&2; exit 1; }
+printf "export default {ActorAlign: {}, Orientation: {}};\n" > "$t/a/gi-Clutter.js"
+printf "export default {WallClock: class {}};\n" > "$t/a/gi-GnomeDesktop.js"
+# aod.js's classes are GObject ones: their parents must be too
+cat > "$t/a/gi-St.js" <<'EOF'
+import GObject from 'gi://GObject';
+export default {BoxLayout: GObject.registerClass(class BoxLayout extends GObject.Object {})};
+EOF
+printf "export const messageTray = {getSources: () => []};\nexport const layoutManager = {};\n" \
+	> "$t/a/main.js"
+cat > "$t/a/icons.js" <<'EOF'
+import GObject from 'gi://GObject';
+export const Canvas = GObject.registerClass(class Canvas extends GObject.Object {});
+EOF
+printf "export const DATE_LONG = 0;\nexport const formatDate = () => '';\nexport const formatPercent = () => '';\n" \
+	> "$t/a/l10n.js"
+printf "export const chargingText = () => '';\n" > "$t/a/state.js"
+printf "export const notificationIcon = () => null;\n" > "$t/a/statusbar.js"
+printf "export const px = v => v;\nexport const screenPixels = () => {};\nexport const SCALE = 1;\n" > "$t/a/units.js"
+
+# nothing of the session's: no GVFS daemon on the test's bus, the runtime directory the test's own
+mkdir -m 700 "$t/run"
+GIO_USE_VFS=local XDG_RUNTIME_DIR="$t/run" AOD_TEST_SYS="$t/sys" dbus-run-session -- gjs -m "$t/aod-showing.js"
