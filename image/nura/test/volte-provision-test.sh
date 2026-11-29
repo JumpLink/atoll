@@ -5,7 +5,8 @@
 # to IPv6, its default profile to the APN of NetworkManager's mobile connection, and the modem goes online once
 # so the new config has taken effect before ModemManager sets up the data path; nothing is changed when all
 # is already so, for another network, when the modem lacks the config, or while 81voltd is masked or missing; the
-# config file wins over the table; a qmicli that does not end on SIGTERM is killed.
+# config file wins over the table; a qmicli that does not end on SIGTERM is killed; with no card in any slot it stops
+# at once instead of waiting for a home network.
 # Needs only sh and awk; touches only a temporary directory.
 set -u
 S=${1:-$(cd "$(dirname "$0")/.." && pwd)/files/qcom-volte-provision}
@@ -15,6 +16,11 @@ mkdir "$W/bin" "$W/nm"
 cat > "$W/bin/qmicli" <<'EOF'
 #!/bin/sh
 case "$3" in
+--uim-get-card-status)
+	# CARD: slot 1's card state, "none" for a modem that does not answer yet
+	[ "${CARD:-present}" = none ] && exit 1
+	printf "[qrtr://0] Successfully got card status\nSlot [1]:\n\tCard state: '%s'\nSlot [2]:\n\tCard state: 'absent'\n" \
+		"${CARD:-present}" ;;
 --uim-read-transparent=0x3F00,0x7FFF,0x6F07)
 	[ -n "$SIM_IMSI" ] || exit 1
 	# EF_IMSI: length 8, first digit with parity 9, then the rest two digits a byte, nibbles swapped
@@ -108,7 +114,8 @@ run() {
 	: > "$W/calls"; echo "$4" > "$W/active"; printf '%s\n' "$5" > "$W/profiles"
 	if [ -n "$6" ]; then printf '%s\n' "$6" > "$W/conf"; else rm -f "$W/conf"; fi
 	out=$(PATH="$W/bin:$PATH" SIM_IMSI="$2" HOME_NET="$3" MBNS="$W/mbns" ACTIVE="$W/active" CALLS="$W/calls" \
-		PROFILES="$W/profiles" VOLTE_CONF="$W/conf" NM_CONNECTIONS="$W/nm" VOLTE_WAIT=0 VOLTE_SLEEP=0 VOLTE_SETTLE=0 \
+		PROFILES="$W/profiles" VOLTE_CONF="$W/conf" NM_CONNECTIONS="$W/nm" VOLTE_WAIT=${WAIT:-0} VOLTE_SLEEP=0 \
+		VOLTE_SETTLE=0 \
 		sh "$S" | tail -1)
 	calls=$(cat "$W/calls")
 	if [ "$out" = "$7" ] && [ "$calls" = "$8" ]; then echo "  ok: $1"
@@ -154,6 +161,23 @@ t=$(($(date +%s) - t0))
 if [ $t -le 10 ]; then echo "  ok: a hanging qmicli is killed (${t}s)"
 else echo "  FAIL: a hanging qmicli held the script ${t}s"; FAILS=$((FAILS + 1)); fi
 unset HANG QMI_TIMEOUT
+WAIT=40; export WAIT
+for c in absent "error: no-atr-received (3)"; do
+	CARD=$c; export CARD
+	t0=$(date +%s)
+	run "slot 1 $c, slot 2 absent: nothing changed" "" "" $OV "$FRESH" "" "no SIM card, nothing changed" ""
+	t=$(($(date +%s) - t0))
+	if [ $t -le 5 ]; then echo "  ok: no card, no waiting (${t}s of 40)"
+	else echo "  FAIL: with no card the script waited ${t}s"; FAILS=$((FAILS + 1)); fi
+done
+unset WAIT
+CARD=none
+run "modem not answering the card status: waits for the home network as before" "" "" $OV "$FRESH" "" \
+	"no settings for this network, nothing changed" ""
+CARD=none
+run "modem not answering the card status, 1&1 on the SIM: provisioned" 262231234567890 "" $OV "$FRESH" "" \
+	done "$WANT_ALL"
+unset CARD
 VOLTD=masked
 run "81voltd masked: nothing changed" 262231234567890 "" $OV "$FRESH" "" \
 	"81voltd masked or not installed, nothing changed" ""

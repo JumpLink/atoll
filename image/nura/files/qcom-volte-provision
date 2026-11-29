@@ -39,10 +39,18 @@ home_nas() {
 	q --nas-get-home-network | awk -F"'" '/MCC:/ { c = $2 } /MNC:/ { n = $2 } END { if (c != "") print c n }'
 }
 
+# no card in any slot, once the modem answers: no home network will come, and ModemManager, ordered after this unit,
+# should not wait for one (qcom-uim-provision stops the same way)
+no_card() {
+	c=$(q --uim-get-card-status)
+	[ -n "$c" ] && ! printf '%s\n' "$c" | grep "Card state:" | grep -qv "'absent'\|'error: no-atr-received"
+}
+
 mbn=$(conf MBN); ims_pdp=$(conf IMS_PDP); attach=$(conf ATTACH_APN); attach_pdp=$(conf ATTACH_PDP)
 home=
 end=$(($(now) + ${VOLTE_WAIT:-40}))
 while :; do
+	no_card && { echo "no SIM card, nothing changed"; exit 0; }
 	home=$(home_sim)
 	[ -n "$home" ] || home=$(home_nas)
 	[ -n "$home" ] || [ "$(now)" -ge "$end" ] && break
