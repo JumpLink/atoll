@@ -462,3 +462,49 @@ msgstr "Volumen multimedia"
 #: volume.js
 msgid "Sound settings"
 msgstr "Ajustes de sonido"
+
+#: pairdialog.js
+msgid "Needs a screen lock"
+msgstr "Se necesita un bloqueo de pantalla"
+
+#: pairdialog.js
+msgid "Needs an administrator"
+msgstr "Se necesita un administrador"
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"Con Deslizar, el teléfono no puede saber que eres tú. Establece primero un "
+"PIN o un patrón."
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"Con Deslizar, la tablet no puede saber que eres tú. Establece primero un PIN"
+" o un patrón."
+
+#: pairdialog.js
+msgid "Set screen lock"
+msgstr "Configurar bloqueo de pantalla"
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the phone cannot ask for "
+"here."
+msgstr ""
+"Necesita la contraseña de otra cuenta, que el teléfono no puede pedir aquí."
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the tablet cannot ask for "
+"here."
+msgstr ""
+"Necesita la contraseña de otra cuenta, que la tablet no puede pedir aquí."
+
+#: pairdialog.js
+msgid "OK"
+msgstr "Aceptar"

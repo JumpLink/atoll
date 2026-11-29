@@ -3,7 +3,8 @@
 // actor in screen px of the 1080x2280 reference that takes the touches on its keys or grid, shows the messages, and
 // emits 'submit' with the secret: the PIN's digits, or the pattern's dots 1-9 in the order they were joined (what
 // vibeos-auth checks, as Phosh's pattern lock had it). keyguard.js checks it and calls back wrong(), lockout() or the
-// disappear animation.
+// disappear animation. The shell's admin prompts (authprompt.js) are the same bouncers, with the action's message in
+// up to three secondary lines ({messageLines: 3}) and Cancel below the keys (belowKeys()).
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -112,21 +113,50 @@ function centredText(parent, sizeSp, wght, cx, baseline) {
     };
 }
 
-// The primary and the two-line secondary message
+// a secondary message in at most @count lines of about @width characters, broken at spaces; what does not fit goes on
+// the last line
+export function wrapLines(text, count, width = 38) {
+    const lines = [];
+    let line = '';
+    for (const word of text.split(/\s+/).filter(w => w)) {
+        if (line && (line + ' ' + word).length > width && lines.length < count - 1) {
+            lines.push(line);
+            line = word;
+        } else {
+            line = line ? `${line} ${word}` : word;
+        }
+    }
+    if (line)
+        lines.push(line);
+    return lines;
+}
+
+// the place under the keys (the pattern's grid is above it too): an admin prompt's Cancel, centred there, in the
+// reference's px as the screen is turned now
+export function belowKeys() {
+    const o = bouncerOffsets();
+    return {x: 540 + o.dx, y: KEY_ROWS[3] + KEY / 2 + o.keys + 120};
+}
+
+// The primary and the secondary message: two lines (the lock screen's), or up to @lines
 class Messages {
-    constructor(parent) {
+    constructor(parent, lines = 2) {
         // A plain actor first, so a message coming or going never changes the parent's first visible child: St
         // restyles the child that gains or loses :first-child, and a restyle redraws every canvas under it
         parent.add_child(new Clutter.Actor());
+        this._lines = lines;
         this._primary = centredText(parent, 18, 600, 540, MESSAGE_BASELINE);
-        this._secondary = [0, 1].map(i => centredText(parent, 14, 600, 540, SECONDARY_BASELINE + i * SECONDARY_LINE));
+        this._secondary = [...Array(lines).keys()].map(i =>
+            centredText(parent, 14, 600, 540, SECONDARY_BASELINE + i * SECONDARY_LINE));
     }
 
     set(primary, secondary = '') {
         this._primary.set(primary);
         // two lines at most, broken at a space near the middle when it is long
         let lines = [secondary];
-        if (secondary.length > 34) {
+        if (this._lines > 2) {
+            lines = wrapLines(secondary, this._lines);
+        } else if (secondary.length > 34) {
             const mid = secondary.lastIndexOf(' ', Math.ceil(secondary.length / 2) + 4);
             if (mid > 0)
                 lines = [secondary.slice(0, mid), secondary.slice(mid + 1)];
@@ -467,7 +497,8 @@ class PinDot extends Canvas {
 export const PinView = GObject.registerClass({
     Signals: {'submit': {param_types: [GObject.TYPE_STRING]}},
 }, class PinView extends St.Widget {
-    constructor() {
+    // messageLines: the secondary message's lines
+    constructor({messageLines = 2} = {}) {
         super();
         this.kind = 'pin';
         this._offsets = bouncerOffsets();
@@ -476,7 +507,7 @@ export const PinView = GObject.registerClass({
         this._enabled = true;
         this._shapes = SHAPES.map(s => [Math.random(), s]).sort((a, b) => a[0] - b[0]).map(([, s]) => s);
 
-        this._messages = new Messages(this);
+        this._messages = new Messages(this, messageLines);
         // the entry field, clipped to its width
         this._field = new St.Widget({x: px(FIELD[0]), y: px(DOT_Y - DOT_CELL / 2), width: px(FIELD[1] - FIELD[0]),
             height: px(DOT_CELL), clip_to_allocation: true});
@@ -793,11 +824,12 @@ function barStyle(colour, alpha) {
 export const PatternView = GObject.registerClass({
     Signals: {'submit': {param_types: [GObject.TYPE_STRING]}},
 }, class PatternView extends St.Widget {
-    constructor() {
+    // messageLines: the secondary message's lines
+    constructor({messageLines = 2} = {}) {
         super();
         this.kind = 'pattern';
         this._offsets = bouncerOffsets();
-        this._messages = new Messages(this);
+        this._messages = new Messages(this, messageLines);
         this._enabled = true;
         this._wrong = false;
         this._pattern = [];         // cell indices 0-8

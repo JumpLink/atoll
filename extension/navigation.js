@@ -304,7 +304,7 @@ export class Navigation {
         this._keyguard = keyguard;
         let locked = keyguard.showing;
         this._keyguardId = keyguard.connect('changed', () => {
-            this.watchBack(keyguard.showing ? keyguard.actor : null);
+            this._watchLocks();
             // locked: the launcher closes its menus and its drawer as the screen goes off, so nothing of them is
             // waiting after the unlock
             if (keyguard.showing && !locked)
@@ -313,8 +313,29 @@ export class Navigation {
         });
     }
 
+    // the admin prompts (authprompt.js): a bouncer of their own, whose grab keeps touches from the stage as the lock
+    // screen's does; back dismisses one as Cancel does
+    setPrompts(prompts) {
+        if (this._prompts && this._promptsId)
+            this._prompts.disconnect(this._promptsId);
+        this._prompts = prompts;
+        this._promptsId = prompts?.connect('changed', () => this._watchLocks()) ?? 0;
+        this._watchLocks();
+    }
+
+    // back watches the lock screen's touches while it is up, else a prompt's
+    _watchLocks() {
+        if (this._keyguard?.showing)
+            this.watchBack(this._keyguard.actor);
+        else if (this._prompts?.showing)
+            this.watchBack(this._prompts.layer);
+        else if (this._watchingLock)
+            this.watchBack(null);
+        this._watchingLock = !!(this._keyguard?.showing || this._prompts?.showing);
+    }
+
     get bouncerShown() {
-        return !!this._keyguard?.bouncerShowing;
+        return !!this._keyguard?.bouncerShowing || (!this._keyguard?.showing && !!this._prompts?.showing);
     }
 
     get locked() {
@@ -322,7 +343,10 @@ export class Navigation {
     }
 
     keyguardBack() {
-        this._keyguard?.back();
+        if (!this._keyguard?.showing && this._prompts?.showing)
+            this._prompts.back();
+        else
+            this._keyguard?.back();
     }
 
     get recentsShown() {
@@ -1045,6 +1069,10 @@ export class Navigation {
         if (this._keyguardId)
             this._keyguard.disconnect(this._keyguardId);
         this._keyguard = null;
+        if (this._promptsId)
+            this._prompts.disconnect(this._promptsId);
+        this._promptsId = 0;
+        this._prompts = null;
         this._pause.destroy();
         this._back.destroy();
         this._sideways.destroy();

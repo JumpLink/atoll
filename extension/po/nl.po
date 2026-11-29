@@ -460,3 +460,51 @@ msgstr "Mediavolume"
 #: volume.js
 msgid "Sound settings"
 msgstr "Geluidsinstellingen"
+
+#: pairdialog.js
+msgid "Needs a screen lock"
+msgstr "Schermvergrendeling nodig"
+
+#: pairdialog.js
+msgid "Needs an administrator"
+msgstr "Beheerder nodig"
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"Met swipen kan de telefoon niet weten dat jij het bent. Stel eerst een "
+"pincode of patroon in."
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"Met swipen kan de tablet niet weten dat jij het bent. Stel eerst een pincode"
+" of patroon in."
+
+#: pairdialog.js
+msgid "Set screen lock"
+msgstr "Schermvergrendeling instellen"
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the phone cannot ask for "
+"here."
+msgstr ""
+"Hiervoor is het wachtwoord van een ander account nodig, waar de telefoon "
+"hier niet om kan vragen."
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the tablet cannot ask for "
+"here."
+msgstr ""
+"Hiervoor is het wachtwoord van een ander account nodig, waar de tablet hier "
+"niet om kan vragen."
+
+#: pairdialog.js
+msgid "OK"
+msgstr "OK"

@@ -147,6 +147,7 @@ export class Rotation {
         this._sensor = global.backend.get_orientation_manager();
         this._touchscreen = new Gio.Settings({schema_id: 'org.gnome.settings-daemon.peripherals.touchscreen'});
         this._keyguard = null;
+        this._prompts = null;
         this._home = null;
         this._tracker = Shell.WindowTracker.get_default();
         this._held = false;
@@ -183,12 +184,15 @@ export class Rotation {
         return monitors[0].height >= monitors[0].width;
     }
 
-    // Upright until this is called (the shell starts locked); then upright while the lock screen shows or no app is
-    // in front of the launcher
-    follow(keyguard, home) {
+    // Upright until this is called (the shell starts locked); then upright while the lock screen shows, or an admin
+    // prompt (@prompts, authprompt.js: the lock screen's bouncer, laid out upright as it is), or no app is in front of
+    // the launcher
+    follow(keyguard, home, prompts = null) {
         this._keyguard = keyguard;
         this._home = home;
+        this._prompts = prompts;
         keyguard.connectObject('changed', () => this._sync(), this);
+        prompts?.connectObject('changed', () => this._sync(), this);
         const queue = () => this._queueSync();
         global.display.connectObject('restacked', queue, 'notify::focus-window', queue, this);
         global.window_manager.connectObject('minimize', queue, 'unminimize', queue, 'map', queue,
@@ -205,7 +209,7 @@ export class Rotation {
     // portrait window for a second and a half, then the turn
     _appStateChanged(app) {
         if (app.state === Shell.AppState.STARTING) {
-            if (this._keyguard?.showing || app.get_app_info()?.get_string('X-Phone-Orientation') !== 'landscape')
+            if (this._bouncer || app.get_app_info()?.get_string('X-Phone-Orientation') !== 'landscape')
                 return;
             this._setStarting(app);
             this.holdSideways();
@@ -258,16 +262,21 @@ export class Rotation {
         });
     }
 
+    // the lock screen, or an admin prompt, is up: the panel as the lock screen has it
+    get _bouncer() {
+        return !!(this._keyguard?.showing || this._prompts?.showing);
+    }
+
     _sync() {
         if (!this._keyguard)
             return;
-        const front = this._keyguard.showing ? null : this._frontApp();
+        const front = this._bouncer ? null : this._frontApp();
         const wanted = front ? this._wantedOrientation(front) : null;
-        if (!front && this._starting && !this._keyguard.showing) {
+        if (!front && this._starting && !this._bouncer) {
             this.holdSideways();
             return;
         }
-        if (!front && this._forced && !this._keyguard.showing && this._settle())
+        if (!front && this._forced && !this._bouncer && this._settle())
             return;
         if (wanted === 'portrait')
             this.holdPortrait();
@@ -561,6 +570,8 @@ export class Rotation {
         this._sensor.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
         this._keyguard?.disconnectObject(this);
+        this._prompts?.disconnectObject(this);
+        this._prompts = null;
         global.display.disconnectObject(this);
         global.window_manager.disconnectObject(this);
         if (this._held)

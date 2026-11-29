@@ -1,4 +1,6 @@
 # the files with translatable strings
+authflow.js
+authprompt.js
 bouncer.js
 keyguard.js
 l10n.js

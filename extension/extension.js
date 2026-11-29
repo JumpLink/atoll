@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {AuthPrompts} from './authprompt.js';
 import {Bluetooth} from './bluetooth.js';
 import {ScreenshotChord} from './chord.js';
 import {CollectWhenStill} from './gc.js';
@@ -185,9 +186,19 @@ export default class VibeosExtension extends Extension {
         Main.layoutManager.addTopChrome(this._keyguard.actor);
         overWindows(this._keyguard.actor);
         this._service.setKeyguard(this._keyguard);
+        // polkit's prompts as the lock screen asks: the PIN pad or the pattern, nothing with Swipe (authprompt.js).
+        // Without it the shell's own agent stays.
+        try {
+            this._authPrompts = new AuthPrompts(this._secret, this._keyguard);
+            this._service.navigation.setPrompts(this._authPrompts);
+        } catch (e) {
+            logError(e, "vibeos: the lock screen's polkit agent");
+            this._authPrompts?.destroy();
+            this._authPrompts = null;
+        }
         // an app's window over the lock screen: the ringing alarm, a call coming in
         this._whenLocked = new WhenLocked(this._keyguard);
-        this._rotation.follow(this._keyguard, this._home);
+        this._rotation.follow(this._keyguard, this._home, this._authPrompts);
         // the shell's "Keep these display settings?" on the built-in panel, where a finger can answer it
         this._displayChange = new DisplayChangeOnPanel();
         // the volume keys show the volume dialog, over the shade and the lock screen too
@@ -244,7 +255,7 @@ export default class VibeosExtension extends Extension {
         const nav = this._service.navigation;
         this._modalWatch = new ModalWatch(() => this._power.interactive && !this._keyguard.showing &&
             !nav.recentsShown && !this._shade?.isOpen && !this._powerMenu?.showing && !this._pairing?.showing &&
-            !this._micPrompts?.showing && nav._atHome());
+            !this._micPrompts?.showing && !this._authPrompts?.showing && nav._atHome());
         // ... and over them all, the end of uiGroup
         this._endMark = new EndMark();
         // GNOME's on-screen keyboard's keys tick under the finger (paused while VibeOS's keyboard is in use)
@@ -364,6 +375,9 @@ export default class VibeosExtension extends Extension {
         this._chord = null;
         this._whenLocked?.destroy();
         this._whenLocked = null;
+        this._service?.navigation.setPrompts(null);
+        this._authPrompts?.destroy();
+        this._authPrompts = null;
         this._keyguard?.destroy();
         this._keyguard = null;
         this._secret?.destroy();

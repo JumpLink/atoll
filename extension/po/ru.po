@@ -463,3 +463,51 @@ msgstr "Громкость мультимедиа"
 #: volume.js
 msgid "Sound settings"
 msgstr "Настройки звука"
+
+#: pairdialog.js
+msgid "Needs a screen lock"
+msgstr "Нужна блокировка экрана"
+
+#: pairdialog.js
+msgid "Needs an administrator"
+msgstr "Нужен администратор"
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"При разблокировке проведением по экрану телефон не может узнать, что это вы."
+" Сначала задайте PIN-код или графический ключ."
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"При разблокировке проведением по экрану планшет не может узнать, что это вы."
+" Сначала задайте PIN-код или графический ключ."
+
+#: pairdialog.js
+msgid "Set screen lock"
+msgstr "Настроить блокировку"
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the phone cannot ask for "
+"here."
+msgstr ""
+"Нужен пароль другой учетной записи, который телефон не может здесь "
+"запросить."
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the tablet cannot ask for "
+"here."
+msgstr ""
+"Нужен пароль другой учетной записи, который планшет не может здесь "
+"запросить."
+
+#: pairdialog.js
+msgid "OK"
+msgstr "ОК"

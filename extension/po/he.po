@@ -514,3 +514,47 @@ msgstr "עוצמת קול של מדיה"
 #: volume.js
 msgid "Sound settings"
 msgstr "הגדרות צליל"
+
+#: pairdialog.js
+msgid "Needs a screen lock"
+msgstr "נדרשת נעילת מסך"
+
+#: pairdialog.js
+msgid "Needs an administrator"
+msgstr "נדרש מנהל מערכת"
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"עם החלקה, הטלפון לא יכול לדעת שזה את/ה. יש להגדיר קודם קוד אימות או קו פתיחת"
+" נעילה."
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"עם החלקה, הטאבלט לא יכול לדעת שזה את/ה. יש להגדיר קודם קוד אימות או קו פתיחת"
+" נעילה."
+
+#: pairdialog.js
+msgid "Set screen lock"
+msgstr "הגדרת נעילת מסך"
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the phone cannot ask for "
+"here."
+msgstr "נדרשת הסיסמה של חשבון אחר, והטלפון לא יכול לבקש אותה כאן."
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the tablet cannot ask for "
+"here."
+msgstr "נדרשת הסיסמה של חשבון אחר, והטאבלט לא יכול לבקש אותה כאן."
+
+#: pairdialog.js
+msgid "OK"
+msgstr "אישור"
