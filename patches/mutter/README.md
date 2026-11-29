@@ -1,6 +1,7 @@
 # mutter: 51.0-3+gp1 and the mobile shell's mutter-mobile 51.1.mobile.22
 
-Five patches to mutter 51, for a phone. They do nothing on a desktop.
+Six patches to mutter 51, for a phone. The first five do nothing on a desktop; 0006 fixes a desktop's window too
+(one maximized when it went fullscreen and the monitors changed before it came out).
 
 | Patch | What it does |
 | --- | --- |
@@ -9,8 +10,13 @@ Five patches to mutter 51, for a phone. They do nothing on a desktop.
 | `0003-monitor-allow-a-phone-s-logical-size.patch` | monitor: a phone's logical size is allowed (a 1080x2280 panel at scale 3) |
 | `0004-orientation-manager-export-the-tracking-inhibit.patch` | orientation manager: `meta_orientation_manager_inhibit_tracking()` and `_uninhibit_tracking()` exported (META_EXPORT) |
 | `0005-window-actor-wayland-sync-again-when-a-surface-changes-size.patch` | window actor (Wayland): a fullscreen window syncs again when its surface changes size |
+| `0006-window-a-maximized-window-leaving-fullscreen-fits-the-work-area-as-it-is-now.patch` | window: a maximized (or tiled) window leaving fullscreen is constrained, so it fits the work area as it is now, not as it was when it went fullscreen: the Video Player turned sideways (full screen) and upright again kept its landscape width on the portrait screen |
 
 `series` lists them in order. The build scripts take `0*.patch` from this folder in name order.
+
+0006 is in neither build below yet. The next `/opt/gnome-mobile` takes it as it is (it applies 159 lines further
+down). A Debian mutter build with it needs a version after +gp1: [`image/build-mutter.sh`](../../image/build-mutter.sh)
+still names its build 51.0-3+gp1, with 0001-0005 in its changelog line.
 
 ## Builds that carry them
 
