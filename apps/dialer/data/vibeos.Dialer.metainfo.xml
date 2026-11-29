@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Phone's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Dialer</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Phone</name>
+  <summary>Make and receive calls</summary>
+  <description>
+    <p>The LineageOS Dialer rebuilt in GTK 4: favorites, recents and contacts, the dialpad, the call log, blocked numbers, and the in-call and incoming-call screens. Calls go through ModemManager and callaudiod; contacts come from evolution-data-server. Calls ring with the app closed (vibeos-dialer-calls, a user service).</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Dialer.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,5 +1,6 @@
 usr/bin/vibeos-video
 usr/share/applications/vibeos.Video.desktop
+apps/video/data/vibeos.Video.metainfo.xml usr/share/metainfo
 usr/share/dbus-1/services/vibeos.Video.service
 usr/share/icons/hicolor/scalable/apps/vibeos.Video.svg
 usr/share/locale/*/LC_MESSAGES/vibeos-video.mo

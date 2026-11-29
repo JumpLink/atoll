@@ -473,8 +473,8 @@ Architecture: any
 Depends: ${shlibs:Depends},
          ${misc:Depends},
 Description: web browser for VibeOS
- VibeOS Browser has the phone UI of Chrome for Android (tabs grid, bottom
- toolbar, incognito) on WebKitGTK 6.
+ Browse the web with a tabs grid, a bottom toolbar and incognito tabs, on
+ WebKitGTK 6.
 
 Package: vibeos-settings
 Architecture: any

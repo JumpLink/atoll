@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Messaging's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Messaging</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Messaging</name>
+  <summary>Send and receive text messages</summary>
+  <description>
+    <p>The LineageOS Messaging app rebuilt in GTK 4 for SMS through ModemManager: conversations, the composer, forwarding, archiving and blocked contacts. Messages are taken off the modem and notified with the app closed (vibeos-messaging-sms, a user service).</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Messaging.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

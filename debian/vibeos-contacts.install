@@ -1,5 +1,6 @@
 usr/bin/vibeos-contacts
 usr/share/applications/vibeos.Contacts.desktop
+apps/contacts/data/vibeos.Contacts.metainfo.xml usr/share/metainfo
 usr/share/dbus-1/services/vibeos.Contacts.service
 usr/share/glib-2.0/schemas/vibeos.Contacts.gschema.xml
 usr/share/icons/hicolor/scalable/apps/vibeos.Contacts.svg

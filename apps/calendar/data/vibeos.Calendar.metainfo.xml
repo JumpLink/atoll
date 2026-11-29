@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Calendar's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Calendar</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Calendar</name>
+  <summary>Your events and reminders</summary>
+  <description>
+    <p>The LineageOS Etar calendar rebuilt in GTK 4 on evolution-data-server: day, month and agenda views, the event editor, and reminders that notify with the app closed (vibeos-calendar-reminders, a user service). With vibeos-wakeup (vibeos-daemons) a reminder wakes the phone from suspend.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Calendar.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

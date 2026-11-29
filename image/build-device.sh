@@ -567,6 +567,12 @@ s5e)
 	[ "$(sha256sum < "$TK/gts4lv-powerkey.20261124" | cut -c1-16)" = 5ef44a117b8b5dda ] ||
 		{ echo "$TK/gts4lv-powerkey.20261124: not the tablet's of 11-24 (5ef44a11)" >&2; exit 1; }
 	(cd "$ST/root" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
+	# the stage's "Android" app (restart into LineageOS) gets its AppStream entry, which the stage has none of: the
+	# store's developer line, age rating and description for it (s5e/de.gts4lv.BootAndroid.metainfo.xml)
+	[ -f "$P/usr/share/applications/de.gts4lv.BootAndroid.desktop" ] ||
+		{ echo "no de.gts4lv.BootAndroid.desktop in the S5e stage" >&2; exit 1; }
+	install -D -m 644 "$T/s5e/de.gts4lv.BootAndroid.metainfo.xml" "$P/usr/share/metainfo/de.gts4lv.BootAndroid.metainfo.xml"
+	log "/usr/share/metainfo/de.gts4lv.BootAndroid.metainfo.xml <- s5e/ (the Android app's AppStream entry)"
 	KVER=7.2.15-gts4lv-uc
 	rm -rf "$P/usr/lib/modules"; modules $KVER "${S5E_MODULES:?set S5E_MODULES}"
 	# touchboost.py's floors, in input-boost: the CPUs at 1.32 and 1.36 GHz, the Adreno 615 at 355 MHz while touched (its

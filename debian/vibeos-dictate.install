@@ -1,9 +1,11 @@
 usr/bin/vibeos-dictate
 usr/share/applications/vibeos.Dictate.desktop
+apps/dictate/data/vibeos.Dictate.metainfo.xml usr/share/metainfo
 usr/share/dbus-1/services/vibeos.Dictate.service
 usr/share/glib-2.0/schemas/vibeos.Dictate.gschema.xml
 usr/share/icons/hicolor/scalable/apps/vibeos.Dictate.svg
 usr/share/applications/vibeos.Agent.desktop
+apps/dictate/data/vibeos.Agent.metainfo.xml usr/share/metainfo
 usr/share/dbus-1/services/vibeos.Agent.service
 usr/share/icons/hicolor/scalable/apps/vibeos.Agent.svg
 usr/share/locale/*/LC_MESSAGES/vibeos-dictate.mo

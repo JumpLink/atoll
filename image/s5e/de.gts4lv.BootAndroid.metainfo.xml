@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Android's AppStream entry (the Tab S5e's "restart into LineageOS" app, from the device stage): what the store
+     (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>de.gts4lv.BootAndroid</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Android</name>
+  <summary>Restart into LineageOS</summary>
+  <description>
+    <p>Restarts the Galaxy Tab S5e into LineageOS, the Android it keeps beside VibeOS, after asking first. To come back, choose Restart, then Recovery, in Android.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">de.gts4lv.BootAndroid.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

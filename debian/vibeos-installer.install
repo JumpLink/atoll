@@ -1,5 +1,6 @@
 usr/bin/vibeos-installer
 usr/share/applications/vibeos.Installer.desktop
+apps/installer/data/vibeos.Installer.metainfo.xml usr/share/metainfo
 usr/share/dbus-1/interfaces/vibeos.Installer1.xml
 usr/share/dbus-1/services/vibeos.Installer.service
 usr/share/icons/hicolor/scalable/apps/vibeos.Installer.svg

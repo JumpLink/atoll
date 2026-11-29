@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Software's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Software</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Software</name>
+  <summary>Find, install and update apps and games</summary>
+  <description>
+    <p>Software is the VibeOS store's app, on the catalog at vibeos.top: featured apps, apps and games by category, search with suggestions, and an app's page with its screenshots, description, what is new, the permissions it declares, its ratings and reviews and its details. Mine lists the apps installed, the updates (with Update all) and, with a store account, the apps the account had on other devices.</p>
+    <p>A store account, confirmed by a code sent by email, rates and reviews apps, marks reviews helpful and reports them. Its token is kept in the login keyring.</p>
+    <p>Installing, updating and uninstalling go through App Installer, and polkit asks for the password: Software never sees it.</p>
+    <p>A user timer looks for updates without the window, after login and every six hours, and suggests each new version once in a notification that opens Mine. Software's update setting (Wi-Fi only, any network or never) applies.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Software.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- App Installer's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Installer</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>App Installer</name>
+  <summary>Install apps from package files, and uninstall them</summary>
+  <description>
+    <p>App Installer installs .deb package files, and installs and uninstalls packages from the software sources, for the user and for other apps (such as Software) over D-Bus. Before anything changes it shows the package: the app's name and icon, its version, sizes and description, whether it is new, an upgrade, a downgrade or a reinstall (both versions side by side), and the other packages it installs or removes. It refuses to uninstall VibeOS itself, the shell and the system's essential packages.</p>
+    <p>PackageKit does the installing and polkit asks for the password. It is the VibeOS session's default app for .deb files.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Installer.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>
