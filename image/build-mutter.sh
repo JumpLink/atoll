@@ -57,7 +57,7 @@ for p in "$PD"/0*.patch; do
 done
 MAINT=$(dpkg-parsechangelog -l "$T/../debian/changelog" -S Maintainer)
 { printf 'mutter (%s) unstable; urgency=medium\n\n' "$V"
-  printf '  * VibeOS: patches 0001-0005 (keep outputs on, phone logical size,\n    orientation inhibit export, blur buffers, resize resync)\n\n'
+  printf '  * VibeOS: patches 0001-0007 (keep outputs on, phone logical size,\n    orientation inhibit export, blur buffers, resize resync, a maximized\n    window leaving fullscreen fits the work area, no crash on a tag for a\n    toplevel without a window)\n\n'
   printf ' -- %s  %s\n\n' "$MAINT" "$CDATE"
   cat "$S/debian/changelog"; } > "$S/debian/changelog.new"
 mv "$S/debian/changelog.new" "$S/debian/changelog"
