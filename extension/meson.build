@@ -62,6 +62,13 @@ if gjs.found()
   test('home-attention', find_program('tests/home-attention.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# a window that maps by itself while recents is up becomes a card and recents stays (a call still takes the screen), and
+# an Android app's close is never a SIGKILL, on recents.js with GNOME Shell's stand-ins (tests/recents-arrivals.sh);
+# needs gjs. About 7 s (KILL_MS is waited out once)
+if gjs.found()
+  test('recents-arrivals', find_program('tests/recents-arrivals.sh'), args: [meson.current_source_dir()], timeout: 120)
+endif
+
 # the charging label's rule on fake power supply trees (tests/charge-power.sh); needs gjs
 if gjs.found()
   test('charge-power', find_program('tests/charge-power.sh'), args: [meson.current_source_dir()], timeout: 60)
