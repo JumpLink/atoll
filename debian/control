@@ -710,7 +710,7 @@ Description: VibeOS archive's signing key and apt source
  The source is a configuration file: a change to it (or its removal) is kept
  through upgrades. The archive's opt-in mutter component is not in it.
  .
- Also the apt pin that keeps VibeOS's build of WebKitGTK 6.0 (2.54.2-2+neoN,
+ Also the apt pin that keeps VibeOS's build of WebKitGTK 6.0 (2.54.3-1+neoN,
  from the archive) over Debian's own version, newer or not, in place of the
  hold images up to 0.1.6 put on it; an upgrade lifts that hold, so the
  archive's newer builds come with the next update.
