@@ -70,6 +70,10 @@ const IFACE = `<node>
     <!-- the screen's brightness as the quick settings' slider shows it and sets it, 0..1; -1 when the phone has no
          backlight the shell drives. For Agent, which sets it when asked ("brightness to 50 percent") -->
     <property name="Brightness" type="d" access="readwrite"/>
+    <!-- the always-on display shows: the screen is off with vibeos.Shell aod on (power.js). For the sleep daemon
+         (s10e-sleepd), which wakes a sleeping phone at every minute for the AOD's time. A panel with a low power mode
+         (the S10e's) is lit for black as well, so the panel cannot tell the AOD from black. Changes are announced -->
+    <property name="AodShowing" type="b" access="read"/>
     <!-- the apps open now, the ones recents shows a card for, the most recently used first: each app's id (its
          desktop file's, without ".desktop") and its name. For Agent, which answers "which apps are open?" -->
     <method name="RunningApps">
@@ -108,6 +112,9 @@ export class Service {
         this._volumeKeys = new Map();   // app id -> {sender, watch}: who took the volume keys
         this._confirming = false;       // an app's ConfirmOwner waits for the bouncer
         this._overlap = 0;
+        this._power = null;
+        this._powerId = 0;
+        this._aodShowing = false;       // as last announced
         this._sizedKeyboard = null;     // the keyboard whose height is watched
         this._sizedWindow = null;       // and the window in front, whose size and place are
         Main.keyboard.connectObject('visibility-changed', () => this._updateOverlap(), this);
@@ -257,7 +264,23 @@ export class Service {
 
     // power.js's Power: whether the screen is on, and waking it
     setPower(power) {
+        if (this._powerId)
+            this._power.disconnect(this._powerId);
         this._power = power;
+        this._powerId = power?.connect('state-changed', () => this._syncAod()) ?? 0;
+        this._syncAod();
+    }
+
+    get AodShowing() {
+        return this._power?.aodShowing ?? false;
+    }
+
+    _syncAod() {
+        const showing = this.AodShowing;
+        if (showing === this._aodShowing)
+            return;
+        this._aodShowing = showing;
+        this._impl.emit_property_changed('AodShowing', GLib.Variant.new_boolean(showing));
     }
 
     get OrientationTags() {
@@ -374,6 +397,9 @@ export class Service {
         this._nav.destroy();
         for (const appId of [...this._volumeKeys.keys()])
             this._giveVolumeKeysBack(appId);
+        if (this._powerId)
+            this._power.disconnect(this._powerId);
+        this._powerId = 0;
         Gio.bus_unown_name(this._nameId);
         this._impl.unexport();
     }

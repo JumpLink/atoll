@@ -2,9 +2,9 @@
 // the always-on display, and the session's org.gnome.ScreenSaver.
 //
 // Awake, the screen shows the shell. Asleep, the lock screen is up behind a black layer over everything, and the
-// panel is in its low power mode; with the AOD on (vibeos.Shell aod), that layer shows the AOD (aod.js) and the
-// panel ticks a clock of its own. The display is never turned off: the S10e's DSI link cannot be brought back up
-// once it went down, so mutter keeps the outputs on whatever gnome-settings-daemon asks of them
+// panel is in its low power mode; with the AOD on (vibeos.Shell aod), that layer shows the AOD (aod.js), the time
+// drawn by the shell or a panel's clock of its own. The display is never turned off: the S10e's DSI link cannot be
+// brought back up once it went down, so mutter keeps the outputs on whatever gnome-settings-daemon asks of them
 // (power-save-blocked, patches/mutter/0002) and "off" is a black frame at the panel's lowest brightness.
 //
 // org.gnome.ScreenSaver is active while asleep, as Phosh had it: s10e-sleepd suspends the phone then, and
@@ -181,6 +181,12 @@ export class Power extends Signals.EventEmitter {
 
     get interactive() {
         return this._state === State.AWAKE;
+    }
+
+    // the screen is off with the AOD on it, from the start of its fade-in to the start of the wake (vibeos.Shell
+    // AodShowing, service.js). A panel with a low power mode stays lit for black too, so only this tells them apart
+    get aodShowing() {
+        return this._state === State.DOZING;
     }
 
     // --- the keys
