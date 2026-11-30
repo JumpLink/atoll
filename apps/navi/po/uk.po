@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-navi\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 19:03+0100\n"
+"POT-Creation-Date: 2026-11-30 10:49+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -800,10 +800,6 @@ msgid "Best"
 msgstr "Найкращий"
 
 #: src/navi-window.c
-msgid "Navigating"
-msgstr "Навігація"
-
-#: src/navi-window.c
 msgid "Navi cannot reach a road there. Choose a place on a road in Europe."
 msgstr "Navi не може знайти дорогу туди. Виберіть місце на дорозі в Європі."
 
@@ -826,6 +822,10 @@ msgstr "Позначене місце"
 #: src/navi-window.c
 msgid "Place"
 msgstr "Місце"
+
+#: src/navi-window.c
+msgid "Navigating"
+msgstr "Навігація"
 
 #. TRANSLATORS: under a language in the list; %s is a speech recogniser (Vosk)
 #: ../dictate/src/dictate-download-dialog.c
@@ -872,24 +872,6 @@ msgstr "%s. %s установлено, але жоден із файлів не 
 #, c-format
 msgid "%s. Nothing of it was kept on the phone."
 msgstr "%s. На телефоні нічого не збережено."
-
-#. TRANSLATORS: said aloud while a language downloads; %s is its name for itself (Deutsch)
-#: ../dictate/src/dictate-download-dialog.c
-#, c-format
-msgid "Downloading %s: a quarter done."
-msgstr "Завантаження мови %s: готово чверть."
-
-#. TRANSLATORS: said aloud while a language downloads; %s is its name for itself (Deutsch)
-#: ../dictate/src/dictate-download-dialog.c
-#, c-format
-msgid "Downloading %s: half done."
-msgstr "Завантаження мови %s: готово половину."
-
-#. TRANSLATORS: said aloud while a language downloads; %s is its name for itself (Deutsch)
-#: ../dictate/src/dictate-download-dialog.c
-#, c-format
-msgid "Downloading %s: three quarters done."
-msgstr "Завантаження мови %s: готово три чверті."
 
 # android: SystemUI screen_record_video_preview_elapsed_time_a11y_template
 #. TRANSLATORS: the progress, two sizes: 12.3 MB of 90.4 MB
@@ -1002,6 +984,11 @@ msgstr ""
 #: ../dictate/src/dictate-download-dialog.c
 msgid "There is nothing to download for it."
 msgstr "Для неї нічого завантажувати."
+
+# android: Settings app_locale_preference_title (short)
+#: ../dictate/src/dictate-download-dialog.c
+msgid "Language"
+msgstr "Мова"
 
 #. TRANSLATORS: %s is what went wrong, from the network or the file system
 #: ../dictate/src/dictate-download.c
