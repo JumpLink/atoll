@@ -321,12 +321,21 @@ s10e)
 	[ "$(grep -o ' panic=10 softlockup_panic=1 ' "$P/boot/s10e/bootargs.env" | wc -l)" = 1 ] ||
 		{ echo "bootargs.env: not one softlockup_panic=1 after panic=10" >&2; exit 1; }
 	# UCM: S10e.conf with the Voice Call verb (VoiceCall.conf), which the card has only with the call's own PCMs
-	# (hw:,4 "Call Record" first: a kernel whose ABOX driver makes them); on 7.2.15-s10e-2 it has HiFi alone, as
-	# with the stage's S10e.conf. exynos-callaudio-pw (the stage's) and the Phone app's call recording use them.
+	# (hw:,4 "Call Record" first: a kernel whose ABOX driver makes them, linux-beyond0lte's "the call's own PCMs"
+	# commit on); kernel #58 of 7.2.15-s10e-2 has HiFi alone, as with the stage's S10e.conf. exynos-callaudio-pw (the
+	# stage's) and the Phone app's call recording use them.
 	[ "$(sha256sum < "$P/usr/share/alsa/ucm2/conf.d/S10e/S10e.conf" | cut -c1-16)" = bb5d0855c9c4c7ff ] ||
 		{ echo "the stage's S10e.conf is not bb5d0855 (its HiFi-only one): look at it before replacing it" >&2; exit 1; }
 	install -m 644 "$T/s10e/ucm/S10e.conf" "$T/s10e/ucm/VoiceCall.conf" "$P/usr/share/alsa/ucm2/conf.d/S10e/"
 	log "UCM S10e: S10e.conf and VoiceCall.conf <- s10e/ucm ($(sha256sum < "$T/s10e/ucm/S10e.conf" | cut -c1-16), $(sha256sum < "$T/s10e/ucm/VoiceCall.conf" | cut -c1-16))"
+	# WirePlumber: each of the card's PCMs in the one sample format it takes. The stage's rule gave every node of the
+	# card S32LE, which the call's own PCMs refuse (Call Record is S16_LE, Call Voice and Call Local S24_LE in 32):
+	# PipeWire then offers them no format, and nothing records the call or plays into it.
+	WR=$P/etc/wireplumber/wireplumber.conf.d/60-s10e-audio.conf
+	[ "$(sha256sum < "$WR" | cut -c1-16)" = ccd163c1d38a3ef9 ] ||
+		{ echo "the stage's 60-s10e-audio.conf is not ccd163c1 (S32LE for every node): look at it before replacing it" >&2; exit 1; }
+	install -m 644 "$T/s10e/60-s10e-audio.conf" "$WR"
+	log "WirePlumber S10e: 60-s10e-audio.conf <- s10e/60-s10e-audio.conf ($(sha256sum < "$T/s10e/60-s10e-audio.conf" | cut -c1-16))"
 	# Samsung's firmware from the vendor partition (audio DSP, Wi-Fi, Bluetooth, the video codec): what
 	# s10e-firstboot copies on a first boot, bundled here (11-21). Source: a root copy of our S10e (s10e-firstboot's
 	# copies from that phone's vendor partition, 2026-10-29).
