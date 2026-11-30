@@ -908,7 +908,7 @@ nabu)
 	# nt36523_ts in its initramfs, no bring-up masks on its command line)
 	BI=${NABU_BOOT:?set NABU_BOOT}
 	[ "$(sha256sum < "$BI" | cut -c1-16)" = cc210283410b6be0 ] || { echo "$BI: not the boot_b image b3" >&2; exit 1; }
-	cp "$BI" "$W/boot/boot_b.img"
+	install -m 644 "$BI" "$W/boot/boot_b.img"	# readable: the input is root's 0600 (test/device-audit.sh)
 	log "boot_b $(sha256sum < "$W/boot/boot_b.img" | cut -c1-16)"
 	DESC="Xiaomi Pad 5 (nabu): kernel 7.3.6-nabu modules (the kernel and initramfs are in boot_b; qcom-camss with the camera fix from vibeos-nabu-7.3.6 e0a119144716), the tablet's firmware, hexagonrpcd and the SLPI's sensors, UCM, speaker protection, video, clock and boot settings, the restart into LineageOS (slot a)"
 	;;
@@ -1092,6 +1092,9 @@ done
 (cd "$X" && tar --owner=0 --group=0 --numeric-owner --sort=name -cf "$W/payload.tar" .)
 rm -rf "$X"
 mkdir -p "$OUT"
+# every file of the device folder readable by anyone (no secret in it): an input copied from root's 0600 (the Mi Pad's
+# boot_b.img) left an image test/device-audit.sh, run as the build user, could not read ("no kernel found")
+chmod -R a+rX "$W/debs" "$W/payload.tar" "$W/boot"
 mv "$W/debs" "$W/payload.tar" "$W/boot" "$OUT/"
 cp "$L/firmware.txt" "$OUT/firmware-sources.txt"
 (cd "$OUT" && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum) > "$OUT/SHA256SUMS"
