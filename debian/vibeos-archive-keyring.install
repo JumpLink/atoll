@@ -2,3 +2,7 @@
 # that copied them from there by hand gets no configuration file question)
 archive/vibeos-archive-keyring.gpg usr/share/keyrings
 archive/vibeos.sources etc/apt/sources.list.d
+# the pin that keeps VibeOS's builds of Debian packages (WebKitGTK 6.0) over Debian's, and what lifts the holds images
+# up to 0.1.6 put on them (the postinst)
+archive/vibeos-builds.pref etc/apt/preferences.d
+archive/vibeos-unhold-builds usr/libexec/vibeos-archive-keyring
