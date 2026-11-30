@@ -10,6 +10,7 @@
 import importlib.util
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -80,8 +81,10 @@ def main():
         os.makedirs(sounds)
         shutil.copy(os.path.join(source, 'data', 'sounds', 'call-recording-en.opus'), sounds)
         scanner = os.path.join(tmp, 'stuck-scanner')
+        # (each one writes its pid, so that the test stops it at the end: GStreamer leaves it behind)
+        scanners = os.path.join(tmp, 'scanner.pids')
         with open(scanner, 'w') as f:
-            f.write('#!/bin/sh\nexec sleep 100000\n')
+            f.write('#!/bin/sh\necho $$ >> %s\nexec sleep 100000\n' % scanners)
         os.chmod(scanner, os.stat(scanner).st_mode | stat.S_IXUSR)
         system, system_address = base.start_bus(tmp, 'system')
         session, session_address = base.start_bus(tmp, 'session')
@@ -118,6 +121,16 @@ def main():
                 p.wait(3)
             except subprocess.TimeoutExpired:
                 p.kill()
+        try:
+            with open(os.path.join(tmp, 'scanner.pids')) as f:
+                pids = [int(line) for line in f if line.strip()]
+        except OSError:
+            pids = []
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
         shutil.rmtree(tmp, ignore_errors=True)
     print('%d failed' % len(base.failures) if base.failures else 'all passed')
     return 1 if base.failures else 0

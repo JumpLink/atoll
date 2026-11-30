@@ -12,6 +12,7 @@
 import datetime
 import os
 import shutil
+import signal
 import stat
 import socket
 import subprocess
@@ -168,8 +169,10 @@ def main():
     try:
         subprocess.run(['glib-compile-schemas', '--targetdir', tmp, os.path.join(source, 'data')], check=True)
         scanner = os.path.join(tmp, 'stuck-scanner')
+        # (each one writes its pid, so that the test stops it at the end: GStreamer leaves it behind)
+        scanners = os.path.join(tmp, 'scanner.pids')
         with open(scanner, 'w') as f:
-            f.write('#!/bin/sh\nexec sleep 100000\n')
+            f.write('#!/bin/sh\necho $$ >> %s\nexec sleep 100000\n' % scanners)
         os.chmod(scanner, os.stat(scanner).st_mode | stat.S_IXUSR)
         # the default alarm sound where the service looks for it, in its data directories
         for sub, name in (('sounds/vibeos/alarms', 'Hassium.ogg'), ('vibeos-clock/sounds', 'alarm_expire.ogg')):
@@ -209,6 +212,16 @@ def main():
                 p.wait(3)
             except subprocess.TimeoutExpired:
                 p.kill()
+        try:
+            with open(os.path.join(tmp, 'scanner.pids')) as f:
+                pids = [int(line) for line in f if line.strip()]
+        except OSError:
+            pids = []
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
         shutil.rmtree(tmp, ignore_errors=True)
     print('%d failed' % len(failures) if failures else 'all passed')
     return 1 if failures else 0
