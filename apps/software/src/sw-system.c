@@ -246,8 +246,8 @@ view_update (SystemView *v)
   const char *action = NULL;
 
   gtk_widget_set_visible (v->box, v->on_page || system_shown ());
-  /* TRANSLATORS: %s is VibeOS's version, 0.1.7 */
-  title = *shown ? g_strdup_printf (_("VibeOS %s"), shown) : g_strdup (_("VibeOS"));
+  /* the name and the version, as the store and About phone write them */
+  title = *shown ? g_strdup_printf ("VibeOS %s", shown) : g_strdup ("VibeOS");
   gtk_label_set_text (GTK_LABEL (v->version), title);
 
   size = entry ? sw_format_size (sw_json_int (entry, "download_size", 0)) : g_strdup ("");

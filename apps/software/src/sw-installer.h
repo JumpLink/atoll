@@ -106,7 +106,7 @@ const SwSystem *sw_installer_get_system   (SwInstaller *self);
 gboolean      sw_installer_system_busy   (SwInstaller *self);
 /* starts the System update, or follows the one running */
 void          sw_installer_system_update (SwInstaller *self);
-/* one line: "Waiting for your password", "Downloading 42%", "Installing 70%" */
+/* one line: "Waiting for your confirmation", "Downloading 42%", "Installing 70%" */
 char         *sw_system_describe         (const SwSystem *system);
 
 /* App Installer's GetState: "installed", "available" or "not-installed", and the versions */

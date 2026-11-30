@@ -487,17 +487,18 @@ sw_system_describe (const SwSystem *s)
   const char *status = s->status;
 
   if (s->phase == SW_SYSTEM_STARTING || !status || !strcmp (status, "starting"))
-    return g_strdup (_("Starting"));
+    return g_strdup (_("Starting…"));
   if (!strcmp (status, "waiting-for-auth"))
     return g_strdup (_("Waiting for your confirmation"));
   if (!strcmp (status, "checking"))
-    return g_strdup (_("Checking"));
+    return g_strdup (_("Checking…"));
   if (!strcmp (status, "downloading"))
     /* TRANSLATORS: %d is how far it has got, in percent */
-    return s->percent >= 0 ? g_strdup_printf (_("Downloading %d%%"), s->percent) : g_strdup (_("Downloading"));
+    return s->percent >= 0 ? g_strdup_printf (_("Downloading %d%%"), s->percent) : g_strdup (_("Downloading…"));
   if (!strcmp (status, "installing"))
-    return s->percent >= 0 ? g_strdup_printf (_("Installing %d%%"), s->percent) : g_strdup (_("Installing"));
-  return g_strdup (_("Working"));
+    return s->percent >= 0 ? g_strdup_printf (_("Installing %d%%"), s->percent) : g_strdup (_("Installing…"));
+  /* (no other status while it runs) */
+  return g_strdup (_("Starting…"));
 }
 
 static void

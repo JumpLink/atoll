@@ -184,6 +184,7 @@ inst_system_message (const InstSystemStatus *s)
                    : g_strdup (_("The system update is installed. Restart the phone to finish."));
     }
   if (!strcmp (reason, "battery"))
+    /* xgettext:no-c-format */
     return g_strdup (_("The battery is too low for a system update. Charge it to at least 30 % or connect the "
                        "charger, then try again."));
   if (!strcmp (reason, "space"))
