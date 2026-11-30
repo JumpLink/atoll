@@ -1,0 +1,12 @@
+[Unit]
+Description=Restart the ADSP if audio did not come up after boot (POCO X3 NFC)
+# It waits for the ADSP by itself (it runs ~5 s after boot) and does not hold up the boot: Type=exec. Until 0.1.7
+# it slept 40 s after multi-user.target.
+After=systemd-udev-trigger.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/sbin/neo-audio-heal
+
+[Install]
+WantedBy=multi-user.target
