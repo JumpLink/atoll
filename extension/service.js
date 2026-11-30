@@ -61,8 +61,9 @@ const IFACE = `<node>
          makes room itself (keyboard.js). Changes are announced as the keyboard starts to come up and to go down. -->
     <property name="KeyboardOverlap" type="u" access="read"/>
     <!-- true when the shell follows a window's toplevel tag "vibeos-orientation:landscape" or ":portrait" until the
-         phone is next turned (rotation.js). Android apps' composer tags an app's window only for a shell that says so,
-         asked once per start of Android, after Android has started (vibeos-android-boot-guard) -->
+         phone is next turned (rotation.js): with a mutter that has the tags and whose patch list, beside its library,
+         has 0007 (share/vibeos/mutter-patches). Android apps' composer tags an app's window only for a shell that says
+         so, asked once per start of Android, after Android has started (vibeos-android-boot-guard) -->
     <property name="OrientationTags" type="b" access="read"/>
     <!-- the screen's brightness as the quick settings' slider shows it and sets it, 0..1; -1 when the phone has no
          backlight the shell drives. For Agent, which sets it when asked ("brightness to 50 percent") -->

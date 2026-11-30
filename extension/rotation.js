@@ -20,7 +20,9 @@
 // once the panel has turned against it). The accelerometer is claimed for that only while the tagged window is in
 // front with the screen on and unlocked: never for a window behind, a locked or dark phone, or a tag that has ended.
 // The shell says it follows the tags (vibeos.Shell's OrientationTags, ORIENTATION_TAGS), and Android apps tag only a
-// shell that does. Mutter's orientation manager turns the panel with the accelerometer;
+// shell that does. It follows them only on a mutter that is safe from them: one whose list of VibeOS's patches, beside
+// the libmutter the shell runs on, has 0007 (MUTTER_PATCHES). Mutter's orientation manager turns the panel with the
+// accelerometer;
 // while the panel is to stay upright or sideways its tracking is held and the panel set with a temporary monitor
 // config, as mutter applies the sensor's own. The shell's UI is laid out for an upright panel too, so a shell started
 // sideways turns before it is built (whenUpright). Docked (another monitor on) nothing is turned.
@@ -47,7 +49,45 @@ const SEASCAPE = 1;             // 90: the phone turned right, its left side up
 const LANDSCAPE = 3;            // 270: turned left, its right side up (what an app asking for landscape gets)
 const FOLLOW = -1;              // not a transform: the panel follows the phone
 const TAG = 'vibeos-orientation:';      // a window's toplevel tag asking for an orientation: TAG + landscape|portrait
-const TAGS = typeof Meta.Window.prototype.get_tag === 'function';      // a mutter with xdg-toplevel-tag
+// A tag is safe only with VibeOS's mutter patch 0007: without it a tag set on a toplevel that has no window just then
+// (a modal dialog unmanaged with its parent) crashes mutter, and the session with it. Each mutter build lists the
+// patches it applied beside its library (image/mutter-patches-marker.sh: PREFIX/share/vibeos/mutter-patches, for
+// /opt/gnome-mobile and /usr), and the libmutter this shell runs on is the one its process has mapped. A mutter built
+// before the lists, a list without 0007, a library replaced on disk since it was loaded, anything unreadable: no tags.
+const TAG_PATCH = '0007-wayland-a-toplevel-tag-for-a-toplevel-without-a-window-is-ignored.patch';
+const MAPS = '/proc/self/maps';
+const MUTTER_PATCHES = 'share/vibeos/mutter-patches';
+
+// the running mutter's list has TAG_PATCH (the reason it has not, in the journal, once)
+function mutterHasTagPatch() {
+    let why;
+    try {
+        const decoder = new TextDecoder();
+        // "ADDRESS PERMS OFFSET DEV INODE PATH": the first libmutter-N.so* (not its clutter, cogl or mtk)
+        const lib = decoder.decode(GLib.file_get_contents(MAPS)[1]).split('\n')
+            .map(line => line.match(/^\S+\s+\S+\s+\S+\s+\S+\s+\d+\s+(\/.*)$/)?.[1])
+            .find(path => path && /\/libmutter-\d+\.so[^/]*$/.test(path));
+        if (!lib) {
+            why = 'no libmutter mapped';
+        } else if (lib.endsWith(' (deleted)')) {
+            why = `${lib}: replaced on disk since it was loaded`;
+        } else if (!lib.includes('/lib/')) {
+            why = `${lib}: not in a PREFIX/lib`;
+        } else {
+            const list = `${lib.slice(0, lib.lastIndexOf('/lib/'))}/${MUTTER_PATCHES}`;
+            if (decoder.decode(GLib.file_get_contents(list)[1]).split('\n').some(line => line.trim() === TAG_PATCH))
+                return true;
+            why = `${list} has not got 0007`;
+        }
+    } catch (e) {
+        why = e.message;        // no list (a mutter built before them), or no maps
+    }
+    console.log(`vibeos: rotation: Android apps' orientation tags off, mutter is not safe from them: ${why}`);
+    return false;
+}
+
+// a mutter with xdg-toplevel-tag and patch 0007
+const TAGS = typeof Meta.Window.prototype.get_tag === 'function' && mutterHasTagPatch();
 // what the shell says it does (vibeos.Shell's OrientationTags): Android apps' composer tags only if it is true
 export const ORIENTATION_TAGS = TAGS;
 // iio-sensor-proxy, read while a tag holds the panel: its accelerometer's readings, as the transforms they turn to

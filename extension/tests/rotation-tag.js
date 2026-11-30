@@ -17,6 +17,10 @@
 //   service  vibeos.Shell declares OrientationTags (b, read), the rule's ORIENTATION_TAGS: true with tags, false
 //            without
 //   old      a mutter without tags: no window is watched, a tag is not read, the desktop file decides
+//   list     a mutter with tags whose patch list, beside the libmutter the shell runs on, has not got 0007 (no list, a
+//            list of 0001-0006, another 0007) or whose library was replaced on disk since it was loaded: OrientationTags
+//            false and the tag code off, as without tags; with 0007 OrientationTags is true, and without get_tag a list
+//            with 0007 is not enough
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
@@ -201,6 +205,30 @@ check('old: the desktop file decides', last(o) === 'sideways', o.holds.join(',')
 check('old: no turn watched', o.watching() === 0 && o.watches.length === 0);
 o.destroy();
 
+// ---- the running mutter's patch list ---------------------------------------------------------------------------
+const tagsRule = await import('./rotation-tags.js');
+check('list: with 0007: OrientationTags true', tagsRule.ORIENTATION_TAGS === true);
+check('list: with 0007, but a mutter without get_tag: false', old.ORIENTATION_TAGS === false);
+for (const [file, what] of [['nolist', 'no list (beside libmutter; its clutter\'s prefix has one)'],
+    ['no0007', 'a list of 0001-0006'], ['other0007', 'another 0007'], ['replaced', 'libmutter replaced on disk']]) {
+    windows.length = 0;
+    const m = await import(`./rotation-${file}.js`);
+    const tube = open(new Win('YouTube', app()));
+    tube.tag = 'vibeos-orientation:landscape';
+    const r = rotation(m.Rotation);
+    check(`list: ${what}: OrientationTags false`, m.ORIENTATION_TAGS === false);
+    check(`list: ${what}: no window watched, the tag not read: the panel follows the phone`,
+        !tube.heard('notify::tag', r) && !display.heard('window-created', r) && last(r) === 'follow',
+        r.holds.join(','));
+    const game = open(new Win('a game', app('landscape')));
+    game.tag = 'vibeos-orientation:portrait';
+    display.emit('restacked');
+    settle();
+    check(`list: ${what}: the desktop file decides, no turn watched`, last(r) === 'sideways' && r.watching() === 0 &&
+        r.watches.length === 0, r.holds.join(','));
+    r.destroy();
+}
+
 // ---- the turn watch against a stand-in iio-sensor-proxy --------------------------------------------------------
 const SENSOR_XML = `<node><interface name="net.hadess.SensorProxy">
   <method name="ClaimAccelerometer"/><method name="ReleaseAccelerometer"/>
@@ -346,8 +374,8 @@ check('service: vibeos.Shell has OrientationTags, a boolean to read', property?.
     property.flags === Gio.DBusPropertyInfoFlags.READABLE, `${property?.signature}`);
 check('service: its value is the rule\'s ORIENTATION_TAGS', /get OrientationTags\(\) \{\s*return ORIENTATION_TAGS;/
     .test(source));
-check('service: ORIENTATION_TAGS true with tags, false without', (await import('./rotation-tags.js'))
-    .ORIENTATION_TAGS === true && old.ORIENTATION_TAGS === false);
+check('service: ORIENTATION_TAGS true with tags, false without', tagsRule.ORIENTATION_TAGS === true &&
+    old.ORIENTATION_TAGS === false);
 
 print(failures ? `FAILED ${failures}` : 'ALL PASSED');
 System.exit(failures ? 1 : 0);
