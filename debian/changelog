@@ -77,6 +77,10 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     app at its old size for a moment.
   * Tablet: the launcher stays full screen when the shade is pulled down
     at home; it could stay in part of the screen until the next turn.
+  * Tablet: the first turn after the launcher starts has the parallax
+    wallpaper's layers for the new way at once, as every later turn has;
+    the old ones stood in, larger, for about two seconds, then jumped to
+    the right size.
   * Software: an app page's screenshots are the full-size pictures where
     the screen has more pixels than the small ones, so they are sharp.
   * Every app has an AppStream entry, so the store shows "VibeOS Project"

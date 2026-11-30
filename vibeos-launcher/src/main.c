@@ -277,6 +277,8 @@ wallpaper_load (void)
   if (p) {
     parallax_set_wake (p, wake, NULL);
     parallax_resize (p, N.W, N.H, N.dp);
+    if (N.tablet)
+      parallax_keep_turned (p);
     parallax_run (p, !A.suspended);
   }
   wl_schedule (N.wl);
@@ -631,8 +633,11 @@ on_frame (gpointer data, gint64 time)
     gfx_resize (N.W, N.H);
     A.gfx_w = N.W;
     A.gfx_h = N.H;
-    if (A.par)
+    if (A.par) {
       parallax_resize (A.par, N.W, N.H, N.dp);
+      if (N.tablet)
+        parallax_keep_turned (A.par);
+    }
     tiles_relabel ();               /* the columns' widths changed */
     home_layout ();
     drawer_layout ();
