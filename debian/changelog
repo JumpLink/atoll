@@ -37,6 +37,11 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
   * The vibeos metapackage recommends fonts-vibeos-sansflex, so that an
     upgrade installs the shell's font; 0.1.6 installed it only in the
     system images.
+  * The vibeos metapackage also recommends the fonts the Font picker
+    offers beside the shell's own: fonts-adwaita-sans, fonts-dejavu-core,
+    fonts-urw-base35 and fonts-quicksand. An upgrade installs any that is
+    missing, so the picker offers the same choice on every phone and
+    tablet; before, it offered what other packages happened to bring.
   * The keyboard clicks without waiting, on phones and tablets: while the
     keyboard is up, with its clicks on and the screen on, the shell holds
     a stream of silence open to the output (pw-cat, at 256 frames), as the
