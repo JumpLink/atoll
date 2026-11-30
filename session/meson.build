@@ -28,6 +28,13 @@ install_data('vibeos-session-language', install_dir: libexecdir, install_mode: '
 # logind's record of the logged-in user brought up to date after an automatic login, for polkit (see the file)
 install_data('vibeos-logind-user-refresh', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 test('logind-user-refresh', find_program('tests/logind-user-refresh.sh'), args: [meson.current_source_dir()])
+# GDM starts once the sessions of the GDM before it have ended, so that a restart of GDM logs the user in again
+# instead of showing its login screen (see vibeos-wait-session-end)
+install_data('vibeos-wait-session-end', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
+configure_file(input: 'systemd-system/gdm.service.d/50-vibeos.conf', output: '50-vibeos.conf', command: local_paths,
+               capture: true, install_dir: systemd_system / 'gdm.service.d')
+test('wait-session-end', find_program('tests/wait-session-end.sh'),
+     args: [meson.current_source_dir(), meson.current_build_dir()])
 # GNOME's apps that a VibeOS app replaces, hidden from the app lists (see the file; run by the package's trigger)
 install_data('vibeos-hide-replaced-apps', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 # /usr/share/vibeos first in XDG_DATA_DIRS, where the copies are (see the file)

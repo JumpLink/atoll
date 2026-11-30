@@ -1,0 +1,78 @@
+#!/bin/sh
+# Run as GDM starts (systemd-system/gdm.service.d/50-vibeos.conf): waits until the GNOME sessions of the GDM before
+# it have ended in their users' own systemd, so that its automatic login does not land on GDM's login screen.
+#
+# A restart of GDM ends its sessions and starts again at once, while each old session is still ending in its user's
+# manager (systemd --user): GNOME Shell takes some 5 s to stop on the S20, then gnome-session-manager@, and last
+# gnome-session-restart-dbus.service stops the user's D-Bus. The automatic login meanwhile fails. gnome-session starts
+# gnome-session@SESSION.target in systemd's "fail" mode, which systemd refuses while the old manager's stop job is
+# queued ("Transaction for gnome-session@vibeos.target/start is destructive"); or the new session loses its D-Bus when
+# the old one's restart-dbus stops it. GDM then says "Session never registered, failing" and shows its login screen,
+# and it does not log in by itself again until it is restarted (S20, 11-30).
+#
+# For each user manager that runs (user@UID.service), it waits while graphical-session.target,
+# graphical-session-pre.target or gnome-session-restart-dbus.service is active or changing, or a job is queued for one
+# of GNOME's session units or the user's D-Bus. It asks each manager on its private socket as that user (setpriv, no
+# PAM session), so no D-Bus is started and no login made. At boot there is no user manager, and nothing to wait for.
+# It gives up after VIBEOS_SESSION_END_WAIT seconds (default 45, within gdm.service's start timeout): GDM is never
+# kept from starting. It says what it found ending and how long it waited, and nothing when there was nothing.
+#
+# VIBEOS_SESSION_END_WAIT, VIBEOS_SESSION_END_STEP (seconds between looks, default 0.5) and VIBEOS_RUNTIME_DIRS
+# (/run/user) are for its test.
+limit=${VIBEOS_SESSION_END_WAIT:-45}
+step=${VIBEOS_SESSION_END_STEP:-0.5}
+runtime=${VIBEOS_RUNTIME_DIRS:-/run/user}
+
+# systemctl --user ARGS... in user UID's manager, as that user
+user_systemctl() {
+	uid=$1
+	shift
+	gid=$(id -g "$uid" 2> /dev/null) || return 1
+	timeout 5 setpriv --reuid="$uid" --regid="$gid" --clear-groups \
+		env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin XDG_RUNTIME_DIR="$runtime/$uid" systemctl --user "$@"
+}
+
+# what is still ending in user UID's manager, " unit(state)" each; nothing when it is over
+ending() {
+	for unit in graphical-session.target graphical-session-pre.target gnome-session-restart-dbus.service; do
+		state=$(user_systemctl "$1" show -p ActiveState --value "$unit" 2> /dev/null)
+		case $state in
+		active | activating | deactivating | reloading | refreshing) printf ' %s(%s)' "$unit" "$state" ;;
+		esac
+	done
+	user_systemctl "$1" list-jobs --no-legend --plain 2> /dev/null | while read -r _ unit type _; do
+		case $unit in
+		graphical-session*.target | gnome-session* | org.gnome.Shell@* | dbus.service | dbus-broker.service | dbus.socket)
+			printf ' %s(%s)' "$unit" "$type" ;;
+		esac
+	done
+}
+
+# the users whose manager runs and answers on its private socket
+users() {
+	systemctl list-units --no-legend --plain --type=service 'user@*.service' 2> /dev/null | while read -r unit _; do
+		uid=${unit#user@}
+		uid=${uid%.service}
+		case $uid in '' | *[!0-9]*) continue ;; esac
+		[ -S "$runtime/$uid/systemd/private" ] && echo "$uid"
+	done
+}
+
+start=$(date +%s)
+first=
+while :; do
+	what=
+	for uid in $(users); do
+		w=$(ending "$uid")
+		[ -z "$w" ] || what="$what user $uid:$w;"
+	done
+	[ -n "$what" ] || break
+	[ -n "$first" ] || first=$what
+	if [ $(($(date +%s) - start)) -ge "$limit" ]; then
+		echo "the last sessions have not ended after $limit s, GDM starts anyway:${what%;}"
+		exit 0
+	fi
+	sleep "$step"
+done
+[ -z "$first" ] || echo "waited $(($(date +%s) - start)) s for the last sessions to end, which were at:${first%;}"
+exit 0
