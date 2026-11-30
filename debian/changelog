@@ -72,6 +72,10 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     with the in-call speaker and mute. Its kernel gives the Phone the
     call's own sound (Call Record), and the sound card takes its Voice
     Call profile for the length of a call.
+  * Galaxy S20 FE: a heavy load no longer switches the phone off. The
+    charger cut the battery off at a short peak of current; it now
+    leaves the battery connected, as Samsung's own software for this
+    phone does.
   * POCO X3 NFC: the boot shows the VibeOS logo, which the POCO showed
     only when shutting down or restarting. Plymouth starts there in the
     initrd on the phone's ESP, which had Debian's theme only: the device
