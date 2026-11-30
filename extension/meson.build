@@ -1,6 +1,6 @@
 # The vibeos GNOME Shell extension, installed system-wide (debian/: gnome-shell-extension-vibeos).
 # Its own project, like libvibeos and the apps. Everything in this directory is the extension except the generators in
-# tools/ (vd2js.py, l3icons.py: they read an Android source tree) and Python's caches.
+# tools/ (vd2js.py, l3icons.py: they read an Android source tree; fa2js.py, Font Awesome's SVGs) and Python's caches.
 project('gnome-shell-extension-vibeos', version: '0.1.0', meson_version: '>= 1.0')
 
 uuid = 'shell@vibeos'
