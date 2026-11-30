@@ -1,5 +1,11 @@
-/* When reminders are due (cal-alerts.c). */
+/* When reminders are due, and how they sound (cal-alerts.c). */
 #include "../src/cal-alerts.h"
+
+#include <glib/gstdio.h>
+#include <string.h>
+
+/* the test's data dir (XDG_DATA_DIRS): vibeos-sounds' notification sounds, made up */
+static char *data_dir;
 
 static CalEvent *
 event (const char *uid, gint64 start, gint64 end, const int *minutes, int n)
@@ -187,9 +193,116 @@ test_when (void)
   g_assert_cmpstr (e, ==, "Sunday, January 3, 2027");
 }
 
+/* the reminder sounds: vibeos-sounds' notification sounds as Settings lists them (the index's names, Android's order,
+ * the other kinds and what is not a sound left out); their labels; what a value has the shell play, a file that is not
+ * there the default */
+static void
+test_sounds (void)
+{
+  g_autoptr(GPtrArray) sounds = cal_alerts_sounds ();
+  g_autofree char *dir = g_build_filename (data_dir, "sounds", "vibeos", "notifications", NULL);
+  g_autofree char *argon = g_build_filename (dir, "Argon.ogg", NULL);
+  g_autofree char *tethys = g_build_filename (dir, "Tethys.ogg", NULL);
+  g_autofree char *own = g_build_filename (dir, "zz-own.oga", NULL);
+  g_autofree char *gone = g_build_filename (dir, "Gone.ogg", NULL);
+  const char *file = "unset";
+  char *label;
+
+  g_autoptr(GPtrArray) ours = g_ptr_array_new ();
+
+  /* the test's (the system's data dirs come after it: an installed vibeos-sounds adds its own) */
+  for (guint i = 0; i < sounds->len; i++)
+    {
+      CalSound *sound = sounds->pdata[i];
+
+      g_assert_null (strstr (sound->path, "/ringtones/"));
+      if (g_str_has_prefix (sound->path, data_dir))
+        g_ptr_array_add (ours, sound);
+    }
+  g_assert_cmpuint (ours->len, ==, 3);
+  g_assert_cmpstr (((CalSound *) ours->pdata[0])->name, ==, "Argon");
+  g_assert_cmpstr (((CalSound *) ours->pdata[0])->path, ==, argon);
+  g_assert_cmpstr (((CalSound *) ours->pdata[1])->name, ==, "tethys");
+  g_assert_cmpstr (((CalSound *) ours->pdata[1])->path, ==, tethys);
+  g_assert_cmpstr (((CalSound *) ours->pdata[2])->name, ==, "zz-own");
+  g_assert_cmpstr (((CalSound *) ours->pdata[2])->path, ==, own);
+
+  label = cal_alerts_sound_label ("default");
+  g_assert_cmpstr (label, ==, "Default notification sound");
+  g_free (label);
+  label = cal_alerts_sound_label ("");
+  g_assert_cmpstr (label, ==, "None");
+  g_free (label);
+  label = cal_alerts_sound_label (argon);
+  g_assert_cmpstr (label, ==, "Argon");
+  g_free (label);
+  /* one chosen before, a sound theme's: its file's name */
+  label = cal_alerts_sound_label ("/usr/share/sounds/freedesktop/stereo/bell.oga");
+  g_assert_cmpstr (label, ==, "bell");
+  g_free (label);
+
+  g_assert_cmpint (cal_alerts_sound_play ("", &file), ==, CAL_SOUND_NONE);
+  g_assert_null (file);
+  g_assert_cmpint (cal_alerts_sound_play (NULL, &file), ==, CAL_SOUND_NONE);
+  g_assert_cmpint (cal_alerts_sound_play ("default", &file), ==, CAL_SOUND_DEFAULT);
+  g_assert_null (file);
+  g_assert_cmpint (cal_alerts_sound_play (tethys, &file), ==, CAL_SOUND_FILE);
+  g_assert_cmpstr (file, ==, tethys);
+  /* gone with the package that had it, or not a path: the default, never silence */
+  g_assert_cmpint (cal_alerts_sound_play (gone, &file), ==, CAL_SOUND_DEFAULT);
+  g_assert_null (file);
+  g_assert_cmpint (cal_alerts_sound_play ("Tethys.ogg", &file), ==, CAL_SOUND_DEFAULT);
+  g_assert_null (file);
+}
+
+static void
+put (const char *rel, const char *text)
+{
+  g_autofree char *path = g_build_filename (data_dir, rel, NULL);
+  g_autofree char *parent = g_path_get_dirname (path);
+
+  g_assert_cmpint (g_mkdir_with_parents (parent, 0755), ==, 0);
+  g_assert_true (g_file_set_contents (path, text, -1, NULL));
+}
+
+static void
+remove_all (const char *path)
+{
+  g_autoptr(GDir) dir = g_dir_open (path, 0, NULL);
+  const char *name;
+
+  while (dir && (name = g_dir_read_name (dir)))
+    {
+      g_autofree char *child = g_build_filename (path, name, NULL);
+
+      remove_all (child);
+    }
+  g_remove (path);
+}
+
 int
 main (int argc, char **argv)
 {
+  int status;
+
+  /* before GLib reads the data dirs, which it does once */
+  data_dir = g_dir_make_tmp ("test-cal-alerts-XXXXXX", NULL);
+  g_assert_nonnull (data_dir);
+  put ("sounds/vibeos/index", "[notifications]\nArgon.ogg=Argon\nTethys.ogg=tethys\n");
+  put ("sounds/vibeos/notifications/Tethys.ogg", "not really a sound");
+  put ("sounds/vibeos/notifications/Argon.ogg", "not really a sound");
+  put ("sounds/vibeos/notifications/zz-own.oga", "not really a sound");
+  put ("sounds/vibeos/notifications/README", "not a sound");
+  put ("sounds/vibeos/ringtones/Orion.ogg", "a ringtone, not a notification sound");
+  {
+    /* first, before the system's (their settings schemas are the other tests') */
+    const char *system = g_getenv ("XDG_DATA_DIRS");
+    g_autofree char *dirs = g_strconcat (data_dir, ":", system && *system ? system : "/usr/local/share:/usr/share",
+                                         NULL);
+
+    g_setenv ("XDG_DATA_DIRS", dirs, TRUE);
+  }
+
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/alerts/due-and-next", test_due_and_next);
   g_test_add_func ("/alerts/methods-and-keys", test_methods_and_keys);
@@ -197,5 +310,9 @@ main (int argc, char **argv)
   g_test_add_func ("/alerts/links", test_links);
   g_test_add_func ("/alerts/actions", test_actions);
   g_test_add_func ("/alerts/when", test_when);
-  return g_test_run ();
+  g_test_add_func ("/alerts/sounds", test_sounds);
+  status = g_test_run ();
+  remove_all (data_dir);
+  g_free (data_dir);
+  return status;
 }

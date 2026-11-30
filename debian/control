@@ -377,6 +377,7 @@ Depends: evolution-data-server,
          ${shlibs:Depends},
          ${misc:Depends},
 Recommends: vibeos-daemons,
+            vibeos-sounds,
 Description: Calendar for VibeOS
  The LineageOS Etar calendar rebuilt in GTK 4 on evolution-data-server: day,
  month and agenda views, the event editor, and reminders that notify with the

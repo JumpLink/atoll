@@ -1,6 +1,7 @@
 /* When reminders are due (cal-alerts.h). */
 #include "cal-alerts.h"
 #include "cal-format.h"
+#include "vibeos-sounds.h"
 
 #include <glib/gi18n.h>
 #include <locale.h>
@@ -449,69 +450,25 @@ cal_sound_free (CalSound *sound)
   g_free (sound);
 }
 
-/* "message-new-instant.oga" -> "Message new instant" */
-static char *
-sound_name (const char *file)
-{
-  const char *dot = strrchr (file, '.');
-  char *name = g_strndup (file, dot ? (gsize) (dot - file) : strlen (file));
-
-  g_strdelimit (name, "-_", ' ');
-  if (*name)
-    name[0] = g_ascii_toupper (name[0]);
-  return name;
-}
-
-static int
-compare_sounds (gconstpointer a, gconstpointer b)
-{
-  return g_utf8_collate ((*(CalSound * const *) a)->name, (*(CalSound * const *) b)->name);
-}
-
 GPtrArray *
 cal_alerts_sounds (void)
 {
   GPtrArray *sounds = g_ptr_array_new_with_free_func ((GDestroyNotify) cal_sound_free);
-  g_autoptr(GHashTable) seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-  const char *const *dirs = g_get_system_data_dirs ();
-  g_autoptr(GPtrArray) all = g_ptr_array_new ();
+  g_autoptr(GPtrArray) all = vibeos_sounds_list (VIBEOS_SOUND_NOTIFICATION);
 
-  g_ptr_array_add (all, (gpointer) g_get_user_data_dir ());
-  for (int i = 0; dirs[i]; i++)
-    g_ptr_array_add (all, (gpointer) dirs[i]);
   for (guint i = 0; i < all->len; i++)
     {
-      g_autofree char *base = g_build_filename (all->pdata[i], "sounds", NULL);
-      g_autoptr(GDir) themes = g_dir_open (base, 0, NULL);
-      const char *theme;
+      VibeosSound *s = all->pdata[i];
+      char *path = g_filename_from_uri (s->uri, NULL, NULL);
+      CalSound *sound;
 
-      while (themes && (theme = g_dir_read_name (themes)))
-        {
-          g_autofree char *stereo = g_build_filename (base, theme, "stereo", NULL);
-          g_autoptr(GDir) files = g_dir_open (stereo, 0, NULL);
-          const char *file;
-
-          while (files && (file = g_dir_read_name (files)))
-            {
-              CalSound *sound;
-
-              if (!g_str_has_suffix (file, ".oga") && !g_str_has_suffix (file, ".ogg")
-                  && !g_str_has_suffix (file, ".wav"))
-                continue;
-              sound = g_new0 (CalSound, 1);
-              sound->name = sound_name (file);
-              if (g_hash_table_contains (seen, sound->name))
-                {
-                  cal_sound_free (sound);
-                  continue;
-                }
-              sound->path = g_build_filename (stereo, file, NULL);
-              g_hash_table_add (seen, g_strdup (sound->name));
-              g_ptr_array_add (sounds, sound);
-            }
-        }
+      if (!path)
+        continue;
+      sound = g_new0 (CalSound, 1);
+      sound->name = g_strdup (s->title);
+      sound->path = path;
+      g_ptr_array_add (sounds, sound);
     }
-  g_ptr_array_sort (sounds, compare_sounds);
   return sounds;
 }
 
@@ -522,9 +479,22 @@ cal_alerts_sound_label (const char *value)
     return g_strdup (C_("no sound", "None"));
   if (g_str_equal (value, "default"))
     return g_strdup (_("Default notification sound"));
-  {
-    g_autofree char *base = g_path_get_basename (value);
+  return vibeos_sounds_title (value);
+}
 
-    return sound_name (base);
-  }
+CalSoundPlay
+cal_alerts_sound_play (const char *value, const char **file)
+{
+  *file = NULL;
+  if (!value || !*value)
+    return CAL_SOUND_NONE;
+  if (g_str_equal (value, "default"))
+    return CAL_SOUND_DEFAULT;
+  if (!g_path_is_absolute (value) || !g_file_test (value, G_FILE_TEST_IS_REGULAR))
+    {
+      g_message ("reminders: %s is not there: the default notification sound instead", value);
+      return CAL_SOUND_DEFAULT;
+    }
+  *file = value;
+  return CAL_SOUND_FILE;
 }

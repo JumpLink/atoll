@@ -25,10 +25,16 @@ icu = [dependency('icu-i18n'), dependency('icu-uc')]
 locale_inc = include_directories('../../libvibeos')
 locale_src = files('../../libvibeos/vibeos-locale.c')
 
+# the reminder sounds: the phone's notification sounds (vibeos-sounds, sounds/lib in the source)
+sounds_inc = include_directories('../../sounds/lib')
+sounds = static_library('sounds', '../../sounds/lib/vibeos-sounds.c', include_directories: sounds_inc,
+                        dependencies: gio)
+
 # the events and their rules (cal-model), their text (cal-format) and evolution-data-server (cal-store): shared by
 # the app, the reminder service and the tests
 core = static_library('calcore', 'src/cal-model.c', 'src/cal-format.c', 'src/cal-store.c', 'src/cal-alerts.c',
-                      c_args: gettext_args, include_directories: locale_inc, dependencies: [gio, ecal, m, icu])
+                      c_args: gettext_args, include_directories: [locale_inc, sounds_inc], link_with: sounds,
+                      dependencies: [gio, ecal, m, icu])
 
 # the app
 resources = gnome.compile_resources('calendar-resources', 'src/calendar.gresource.xml', source_dir: ['src', 'data'])
