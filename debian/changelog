@@ -53,6 +53,9 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     field, nothing selected) no longer clicks: the app's own sound for
     "nowhere to go" is the one sound. A field that does not tell the
     keyboard its text clicks as before.
+  * Phone: the call's screen comes up again after dialling, from the
+    call's notification and for an incoming call. Since 0.1.6 it did
+    not open: a dialled call went out with only the Phone app behind it.
   * Galaxy S10e: calls can be recorded. Its kernel gives the Phone the
     call's own sound (Call Record, and Call Voice for the announcement),
     so Record and Record every call work there. A recording whose
