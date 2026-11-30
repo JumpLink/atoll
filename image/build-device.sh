@@ -435,6 +435,17 @@ poco)
 	# WirePlumber picks one while an app plays a call (communication-profile.lua, opted in for this card only)
 	! grep -q 'SectionDevice."Earpiece"' "$P/usr/share/alsa/ucm2/Xiaomi/surya/HiFi.conf" || { echo "HiFi.conf: the stage has an Earpiece already" >&2; exit 1; }
 	cat "$T/poco/ucm-hifi-earpiece.conf" >> "$P/usr/share/alsa/ucm2/Xiaomi/surya/HiFi.conf"
+	# Call recording: the Voice Call verb gets "Capture Voice" (hw:0,8, both sides of the call) and "Play Voice"
+	# (hw:0,9, into the call's uplink), and the card's fixed boot sequence their routes, in a kernel with the q6voice
+	# in-call record and music ports (23surya); with the 0.1.6 kernel both files read as before
+	# (test/ucm-record-poco-test.sh). The Phone app records the call with them
+	U=$P/usr/share/alsa/ucm2
+	[ "$(sha256sum < "$U/Xiaomi/surya/VoiceCall.conf" | cut -c1-16)" = 44658f28200b5fc1 ] &&
+		[ "$(sha256sum < "$U/conf.d/sm8250/POCO X3.conf" | cut -c1-16)" = 0102098267c9f2b4 ] ||
+		{ echo "the stage's VoiceCall.conf or POCO X3.conf is not 0.1.6's: look at them before adding call recording" >&2; exit 1; }
+	cat "$T/poco/ucm-voicecall-record.conf" >> "$U/Xiaomi/surya/VoiceCall.conf"
+	cat "$T/poco/ucm-card-record.conf" >> "$U/conf.d/sm8250/POCO X3.conf"
+	log "UCM POCO: call recording in VoiceCall.conf and POCO X3.conf ($(sha256sum < "$U/Xiaomi/surya/VoiceCall.conf" | cut -c1-16), $(sha256sum < "$U/conf.d/sm8250/POCO X3.conf" | cut -c1-16))"
 	install -D -m 644 "$T/poco/communication-profile.lua" "$P/usr/share/wireplumber/scripts/vibeos/communication-profile.lua"
 	install -D -m 644 "$T/poco/61-vibeos-communication-profile.conf" "$P/usr/share/wireplumber/wireplumber.conf.d/61-vibeos-communication-profile.conf"
 	POSTINST_SH='# the sensor registry: a copy the ADSP may write, seeded once from the shipped one, never replaced
