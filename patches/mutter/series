@@ -3,3 +3,5 @@
 0003-monitor-allow-a-phone-s-logical-size.patch
 0004-orientation-manager-export-the-tracking-inhibit.patch
 0005-window-actor-wayland-sync-again-when-a-surface-changes-size.patch
+0006-window-a-maximized-window-leaving-fullscreen-fits-the-work-area-as-it-is-now.patch
+0007-wayland-a-toplevel-tag-for-a-toplevel-without-a-window-is-ignored.patch
