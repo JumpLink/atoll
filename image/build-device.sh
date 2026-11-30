@@ -437,6 +437,9 @@ poco)
 	cat "$T/poco/ucm-hifi-earpiece.conf" >> "$P/usr/share/alsa/ucm2/Xiaomi/surya/HiFi.conf"
 	install -D -m 644 "$T/poco/communication-profile.lua" "$P/usr/share/wireplumber/scripts/vibeos/communication-profile.lua"
 	install -D -m 644 "$T/poco/61-vibeos-communication-profile.conf" "$P/usr/share/wireplumber/wireplumber.conf.d/61-vibeos-communication-profile.conf"
+	# qrtr_smd before the remote processors start, or the ADSP's QRTR HELLO can be lost at boot: no sound until
+	# neo-audio-heal restarts it (U40, 2026-11-30; the file says how)
+	install -D -m 644 "$T/poco/vibeos-qrtr-smd.conf" "$P/usr/lib/modprobe.d/vibeos-qrtr-smd.conf"
 	POSTINST_SH='# the sensor registry: a copy the ADSP may write, seeded once from the shipped one, never replaced
 	S=/var/lib/hexagonrpc/surya/persist
 	if getent passwd fastrpc > /dev/null; then
