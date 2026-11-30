@@ -62,6 +62,11 @@ if gjs.found()
   test('home-attention', find_program('tests/home-attention.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# a window's own orientation, its toplevel tag over its app's desktop file (tests/rotation-tag.sh); needs gjs
+if gjs.found()
+  test('rotation-tag', find_program('tests/rotation-tag.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the charging label's rule on fake power supply trees (tests/charge-power.sh); needs gjs
 if gjs.found()
   test('charge-power', find_program('tests/charge-power.sh'), args: [meson.current_source_dir()], timeout: 60)
