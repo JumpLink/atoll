@@ -46,6 +46,7 @@ struct _DictateEngine
   GObject parent;
   DictateState state;
   char *language;
+  char *role;                   /* the capture's media.role, NULL for none */
 
   /* the worker's: the model loaded last, kept from then on */
   DictateModel *loaded;
@@ -577,8 +578,13 @@ start_capture (DictateEngine *self)
   /* for tests (tests/talk-bench.c): a sound file instead of the microphone, played in real time */
   const char *test = g_getenv ("DICTATE_TEST_INPUT");
   g_autofree char *quoted = test ? g_strescape (test, NULL) : NULL;
+  /* with a role (the assistant's), WirePlumber puts the capture on a car's or a headset's microphone while one is
+   * connected (call-routing.lua); with none (typing), it stays on the phone's */
+  g_autofree char *props = self->role ? g_strdup_printf (" stream-properties=\"props,media.role=%s\"", self->role)
+                                      : g_strdup ("");
   g_autofree char *source = test ? g_strdup_printf ("filesrc location=\"%s\" ! decodebin", quoted)
-                                 : g_strdup (pulse ? "pulsesrc client-name=Dictate" : "autoaudiosrc");
+                                 : pulse ? g_strdup_printf ("pulsesrc client-name=Dictate%s", props)
+                                         : g_strdup ("autoaudiosrc");
   g_autofree char *description = g_strdup_printf (
     "%s ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,rate=%d,channels=1,layout=interleaved "
     "! appsink name=sink sync=%s", source, DICTATE_RATE, test ? "true" : "false");
@@ -633,6 +639,13 @@ const char *
 dictate_engine_get_language (DictateEngine *self)
 {
   return self->language;
+}
+
+void
+dictate_engine_set_role (DictateEngine *self, const char *role)
+{
+  g_free (self->role);
+  self->role = g_strdup (role);
 }
 
 void
@@ -739,6 +752,7 @@ dictate_engine_finalize (GObject *object)
   dictate_vad_free (self->vad);
   g_clear_pointer (&self->turn_audio, g_bytes_unref);
   g_free (self->language);
+  g_free (self->role);
   g_array_unref (self->queued);
   g_mutex_clear (&self->lock);
   g_cond_clear (&self->wake);
