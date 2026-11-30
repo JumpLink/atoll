@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-terminal\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-26 01:54+0100\n"
+"POT-Creation-Date: 2026-11-30 00:21+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -27,29 +27,6 @@ msgstr "שורת פקודה שמותאמת למגע"
 msgid "Terminal;Shell;Command;Prompt;Console;"
 msgstr ""
 "מסוף;טרמינל;מעטפת;פקודה;שורת פקודה;Terminal;Shell;Command;Prompt;Console;"
-
-# android: SystemUI keyboard_key_esc (short)
-#: src/term-keys.c
-msgctxt "extra key"
-msgid "Esc"
-msgstr "Esc"
-
-# android: SystemUI keyboard_key_tab (short)
-#: src/term-keys.c
-msgctxt "extra key"
-msgid "Tab"
-msgstr "Tab"
-
-#: src/term-keys.c
-msgctxt "extra key"
-msgid "Ctrl"
-msgstr "Ctrl"
-
-# android: Framework keyboardview_keycode_alt (short)
-#: src/term-keys.c
-msgctxt "extra key"
-msgid "Alt"
-msgstr "Alt"
 
 # android: Framework copy (several translations, short)
 #: src/term-view.c

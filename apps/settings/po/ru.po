@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:32+0100\n"
+"POT-Creation-Date: 2026-11-30 10:33+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Russian\n"
@@ -3869,6 +3869,14 @@ msgstr "Подсказывать слова"
 #: src/ns-shell.c
 msgid "Use previous word in making suggestions"
 msgstr "Предлагать подсказки на основе предыдущего слова"
+
+#: src/ns-shell.c
+msgid "Terminal keys"
+msgstr "Клавиши терминала"
+
+#: src/ns-shell.c
+msgid "Esc, Tab, Ctrl, Alt and the arrows above the keyboard in a terminal"
+msgstr "Esc, Tab, Ctrl, Alt и стрелки над клавиатурой в терминале"
 
 #: src/ns-shell.c
 msgid "Typing on the touchscreen opens the on-screen keyboard either way."

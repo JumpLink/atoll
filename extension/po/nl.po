@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:30+0100\n"
+"POT-Creation-Date: 2026-11-30 10:33+0100\n"
 "PO-Revision-Date: 2026-11-24 19:46+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Dutch\n"
@@ -69,6 +69,26 @@ msgid "Try again in %d second."
 msgid_plural "Try again in %d seconds."
 msgstr[0] "Probeer het over %d seconde opnieuw."
 msgstr[1] "Probeer het over %d seconden opnieuw."
+
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Esc"
+msgstr "Esc"
+
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Tab"
+msgstr "Tab"
+
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Ctrl"
+msgstr "Ctrl"
+
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Alt"
+msgstr "Alt"
 
 #. the mobile network, then (the owner's addition) the Wi-Fi network, joined with " | " as two SIMs' names
 #. are

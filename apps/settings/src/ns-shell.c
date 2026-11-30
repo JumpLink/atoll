@@ -12,6 +12,7 @@
  * the shell swaps them as the key changes. On a touchscreen either opens by itself (keyboard.js: touch mode and the
  * last device a touchscreen); screen-keyboard-enabled keeps it on with a hardware keyboard or a mouse in use too.
  * Its layouts, like a hardware keyboard's, are org.gnome.desktop.input-sources, named from the XKB rules file. */
+#include "ns-caps.h"
 #include "ns-pages.h"
 #include "ns-pattern.h"
 #include "ns-ui.h"
@@ -415,6 +416,24 @@ layouts_rows (NsPage *page, GtkWidget *c)
   layouts_fill (page);
 }
 
+/* The terminal keys (vibeos.Shell keyboard-extra-keys): 'auto' is on on a tablet and off on a phone (the shell's
+ * own test, sw600dp, which ns_is_tablet makes too), and the switch shows that until it is touched; then it is 'on'
+ * or 'off' for good. */
+static gboolean
+extra_keys_get (GValue *value, GVariant *variant, gpointer data)
+{
+  const char *v = g_variant_get_string (variant, NULL);
+
+  g_value_set_boolean (value, !g_strcmp0 (v, "on") || (!g_strcmp0 (v, "auto") && ns_is_tablet ()));
+  return TRUE;
+}
+
+static GVariant *
+extra_keys_set (const GValue *value, const GVariantType *type, gpointer data)
+{
+  return g_variant_new_string (g_value_get_boolean (value) ? "on" : "off");
+}
+
 /* Not on this page, and why: Phosh's keyboards (Stevia or Squeekboard), their word suggestions and sizes, and how
  * long a press on the home bar opens one (Phosh's osk-unfold-delay). The shell's keyboards replaced them all. The
  * VibeOS keyboard's text correction is LatinIME's: its three switches, worded as LatinIME words them. */
@@ -438,6 +457,13 @@ ns_page_keyboard (GtkWidget *row, gpointer data)
                    "keyboard-suggestions");
     ns_row_switch (g, _("Next-word suggestions"), _("Use previous word in making suggestions"), shell,
                    "keyboard-next-word");
+  }
+  if (ns_has_key (shell, "keyboard-extra-keys")) {
+    GtkWidget *g = ns_group (c, NULL);
+    GtkWidget *r = ns_row_switch (g, _("Terminal keys"), _("Esc, Tab, Ctrl, Alt and the arrows above the keyboard in "
+                                                           "a terminal"), NULL, NULL);
+    g_settings_bind_with_mapping (shell, "keyboard-extra-keys", ns_row_get_switch (r), "active",
+                                  G_SETTINGS_BIND_DEFAULT, extra_keys_get, extra_keys_set, NULL, NULL);
   }
   GSettings *a11y = ns_page_settings (page, "org.gnome.desktop.a11y.applications");
   if (ns_has_key (a11y, "screen-keyboard-enabled")) {

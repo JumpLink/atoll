@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:30+0100\n"
+"POT-Creation-Date: 2026-11-30 10:33+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -80,6 +80,29 @@ msgid_plural "Try again in %d seconds."
 msgstr[0] "Повторіть спробу через %d секунду."
 msgstr[1] "Повторіть спробу через %d секунди."
 msgstr[2] "Повторіть спробу через %d секунд."
+
+# android: SystemUI keyboard_key_esc (short)
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Esc"
+msgstr "Esc"
+
+# android: SystemUI keyboard_key_tab (short)
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Tab"
+msgstr "Tab"
+
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Ctrl"
+msgstr "Ctrl"
+
+# android: Framework keyboardview_keycode_alt (short)
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Alt"
+msgstr "Alt"
 
 # android: Framework emergency_calls_only
 #. the mobile network, then (the owner's addition) the Wi-Fi network, joined with " | " as two SIMs' names

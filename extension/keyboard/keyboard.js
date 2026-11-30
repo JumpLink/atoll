@@ -5,7 +5,7 @@
 // where there is none), moving the focused window clear of the keys, the swipe down that closes it, the shell's
 // open and close. It replaces the looks: the shell's key actors, suggestions bar, emoji panel and bottom line go,
 // and the keys are drawn as the AOSP keyboard draws them (renderer.js), at its sizes (geometry.js), in its colours
-// (palette.js).
+// (palette.js). In a terminal's field it can have Termux's row of extra keys in its suggestion strip's place.
 //
 // KeyboardSwap puts it in place of the shell's, and back, as vibeos.Shell keyboard says ('vibeos' or 'gnome').
 import Clutter from 'gi://Clutter';
@@ -23,14 +23,17 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as InputSources from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 
 import {click} from '../haptics.js';
+import {pgettext} from '../l10n.js';
 import {sounds} from '../sounds.js';
 import {gestureTookTouches} from '../oskfocus.js';
 import {openSettings} from '../settings.js';
 import {inHomeStrip} from '../task.js';
-import {SCALE, dp} from '../units.js';
-import {formFactor, keyAt, measure, moreKeyAt, placeKeys, placeMoreKeys, stripSlots} from './geometry.js';
+import {SCALE, TABLET, dp} from '../units.js';
+import {extraKeyAt, extraKeys, formFactor, keyAt, measure, moreKeyAt, placeKeys, placeMoreKeys, stripSlots}
+    from './geometry.js';
 import {KeyboardPalette} from './palette.js';
-import {KeysCanvas, labelWidth, MoreKeysPanel, NavCanvas, PressedKey, StripCanvas} from './renderer.js';
+import {ExtraKeysCanvas, KeysCanvas, labelWidth, MoreKeysPanel, NavCanvas, PressedKey, StripCanvas}
+    from './renderer.js';
 import {atSentenceStart, autocorrection, Learnt, Lexicon, neighboursOf, placeInStrip, suggest, wordsBefore} from './suggest.js';
 
 // shown, the keyboard slides up decelerating; hidden, it slides down accelerating
@@ -57,6 +60,37 @@ const PREVIEW_SHOW_SCALE = 0.98;
 const PREVIEW_LINGER_MS = 70;
 const PREVIEW_DISMISS_MS = 53;
 const PREVIEW_DISMISS_SCALE = 0.94;
+
+// The extra keys: Termux's row of the keys a phone's keyboard lacks, as the Terminal had it on its own window until
+// 11-30, in the same order. It stands in the suggestion strip's place, so the keyboard keeps its height, and it is
+// part of the keyboard: it comes up, goes down and turns with the keys, in the same frame. Only a terminal's field
+// has it (input purpose TERMINAL: VTE's, as GNOME's own keyboard has its terminal row there, nowhere else), and only
+// with vibeos.Shell keyboard-extra-keys on: 'auto' (the default) is on on a tablet and off on a phone (units.js,
+// sw600dp), 'on' and 'off' are Settings > Keyboard's.
+//   Esc, Tab and the arrows are sent as keys as the finger lands (the arrows repeat when held, as delete does);
+//   Ctrl and Alt are sticky: a tap puts one on for the next key, of the row or of the keyboard, and it goes off after
+//   that key; held, it locks on until a tap puts it off; a tap on one that is on puts it off. Either is pressed with
+//   the key, as a hardware keyboard's would be (the terminal makes Ctrl+C its ^C, Alt+x its ESC x, Ctrl+→
+//   ESC [ 1 ; 5 C). Both go off when the keyboard closes or another field's keyboard has no row.
+const EXTRA_KEYS_KEY = 'keyboard-extra-keys';
+const EXTRA_KEYS = [
+    {keyval: Clutter.KEY_Escape},
+    {keyval: Clutter.KEY_Tab},
+    {mod: Clutter.KEY_Control_L},
+    {mod: Clutter.KEY_Alt_L},
+    {keyval: Clutter.KEY_Left, label: '\u2190', repeat: true},
+    {keyval: Clutter.KEY_Up, label: '\u2191', repeat: true},
+    {keyval: Clutter.KEY_Down, label: '\u2193', repeat: true},
+    {keyval: Clutter.KEY_Right, label: '\u2192', repeat: true},
+];
+// Esc, Tab, Ctrl and Alt in the session's language (the Terminal's own translations: Strg in German, Échap in French)
+function extraKeyLabels() {
+    const words = [pgettext('extra key', 'Esc'), pgettext('extra key', 'Tab'), pgettext('extra key', 'Ctrl'),
+        pgettext('extra key', 'Alt')];
+    return EXTRA_KEYS.map((k, i) => k.label ?? words[i]);
+}
+// a modifier held this long locks on
+const EXTRA_LOCK_MS = 500;
 
 // an input source's XKB layout -> the keyboard's language
 const LOCALES = {us: 'en_US', gb: 'en_GB', de: 'de', fr: 'fr', it: 'it', es: 'es', pl: 'pl', ru: 'ru', ua: 'uk', il: 'iw'};
@@ -295,7 +329,10 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
     _setupKeyboard() {
         this._kb = {locale: 'en_US', purpose: Clutter.InputContentPurpose.NORMAL, page: 'alphabet', view: null,
             touches: new Map(), passOn: new Set(), more: null, preview: null, lastShift: 0, manualShift: false, capitals: null,
-            hiding: false, unredirect: false};
+            hiding: false, unredirect: false,
+            // the extra keys' row: shown or not, the key under the finger {id, i, timer, locked: its hold locked it},
+            // and the modifiers' indices on for the next key and locked on
+            extra: false, extraHeld: null, extraOn: new Set(), extraLocked: new Set()};
         this._layers = {default: 'alphabet', shift: 'alphabet-shifted'};
         super._setupKeyboard();
 
@@ -318,6 +355,8 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         this._kbKeys.add_child(this._kbKeysCanvas);
         this._kbKeys.add_child(this._kbPressed);
         this._kbNav = new NavCanvas({reactive: true});
+        this._kbExtra = new ExtraKeysCanvas({reactive: true});
+        this._kbExtra.hide();
         // a long press's panel stands above the keyboard's top edge: it is in the stage's top layer, and takes no
         // input (the finger that opened it is still the keys' touch, which chooses in it)
         this._kbMore = new MoreKeysPanel({reactive: false});
@@ -334,6 +373,7 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         this._kbPreview.hide();
         Main.layoutManager.uiGroup.add_child(this._kbPreview);
         this.add_child(this._kbStrip);
+        this.add_child(this._kbExtra);
         this.add_child(this._kbKeys);
         this.add_child(this._kbNav);
 
@@ -375,6 +415,11 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
                 this._kbStripTap(event);
             return Clutter.EVENT_STOP;
         });
+        for (const signal of ['touch-event', 'button-press-event', 'button-release-event'])
+            this._kbExtra.connect(signal, (_actor, event) => this._onExtraEvent(event));
+        // Settings > Keyboard's extra keys, turned on or off: the row comes or goes at once
+        shellSettings ??= vibeosSettings();
+        shellSettings?.connectObject(`changed::${EXTRA_KEYS_KEY}`, () => this._kbRebuild(), this);
 
         this._kbPalette = new KeyboardPalette(() => this._kbRebuild());
         // turned, a camera hole's band takes a side of the work area, and the keys stay clear of it
@@ -406,6 +451,8 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
 
     _onDestroy() {
         this._kbGone = true;
+        this._kbExtraReset();
+        shellSettings?.disconnectObject(this);
         this._kbSlideEnd(true);
         if (this._kbSuggestId)
             GLib.source_remove(this._kbSuggestId);
@@ -635,19 +682,19 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         this._kbSuggestSoon();
     }
 
-    // the strip, the keys and the navigation bar one under the other at their exact heights: a box layout rounds
-    // them to whole logical pixels, which on the tablet's half pixels moved the navigation bar by a screen pixel
+    // the strip (or the extra keys in its place), the keys and the navigation bar one under the other at their exact
+    // heights: a box layout rounds them to whole logical pixels, which on the tablet's half pixels moved the
+    // navigation bar by a screen pixel
     vfunc_allocate(box) {
         this.set_allocation(box);
         const view = this._kb?.view;
         const width = box.get_width();
         let y = 0;
-        for (const [actor, h] of [[this._kbStrip, view?.m.strip], [this._kbKeys, view?.m.height],
-            [this._kbNav, view?.m.navBar]]) {
-            if (!actor)
-                continue;
+        for (const [actors, h] of [[[this._kbStrip, this._kbExtra], view?.m.strip], [[this._kbKeys], view?.m.height],
+            [[this._kbNav], view?.m.navBar]]) {
             const height = view ? h / view.scale : 0;
-            actor.allocate(new Clutter.ActorBox({x1: 0, y1: y, x2: width, y2: y + height}));
+            for (const actor of actors)
+                actor?.allocate(new Clutter.ActorBox({x1: 0, y1: y, x2: width, y2: y + height}));
             y += height;
         }
     }
@@ -681,6 +728,7 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         if (this._focusPopovers.size > 0)
             this._animatePopovers(false);
         this._kbReleaseAll();
+        this._kbExtraReset();
         this._keyboardVisible = false;
         this._kbSlideAway();
         this.emit('visibility-changed');
@@ -814,7 +862,17 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         this._kbKeysCanvas.set_size(monitor.width, Math.ceil(m.height / scale));
         this._kbNav.set_height(m.navBar / scale);
         this._kbNav.visible = m.navBar > 0;
-        for (const canvas of [this._kbStrip, this._kbKeysCanvas, this._kbNav])
+        // the extra keys or the strip, in the same place: the keyboard is as high either way
+        const extra = this._kbExtraWanted();
+        if (extra !== this._kb.extra || !extra)
+            this._kbExtraReset();
+        this._kb.extra = extra;
+        view.extraKeys = extra ? extraKeys(m, EXTRA_KEYS.length) : null;
+        this._kbExtra.set_height(m.strip / scale);
+        this._kbExtra.setKeys(extra ? extraKeyLabels() : null, view.extraKeys);
+        this._kbExtra.visible = extra;
+        this._kbStrip.visible = !extra;
+        for (const canvas of [this._kbStrip, this._kbExtra, this._kbKeysCanvas, this._kbNav])
             canvas.setView(view);
         this._kbCarryTouches();
         this.queue_relayout();
@@ -1204,6 +1262,209 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         return passOn;
     }
 
+    // ---- the extra keys ----
+
+    // the row, for the field the keyboard is for now: a terminal's, with the setting on (EXTRA_KEYS_KEY)
+    _kbExtraWanted() {
+        return this._kb.purpose === Clutter.InputContentPurpose.TERMINAL && extraKeysOn();
+    }
+
+    // the modifiers on for the next key or locked on, as keyvals to press with it
+    _kbExtraMods() {
+        const kb = this._kb;
+        if (!kb?.extra)
+            return [];
+        return EXTRA_KEYS.filter((k, i) => k.mod && (kb.extraOn.has(i) || kb.extraLocked.has(i))).map(k => k.mod);
+    }
+
+    // a key went with the modifiers that were on for it: off now, the locked ones kept
+    _kbExtraUsed() {
+        if (this._kb.extraOn.size === 0)
+            return;
+        this._kb.extraOn.clear();
+        this._kbExtraShow();
+    }
+
+    _kbExtraShow() {
+        const kb = this._kb;
+        this._kbExtra?.setState({pressed: kb.extraHeld?.i ?? -1, on: new Set(kb.extraOn), locked: new Set(kb.extraLocked)});
+    }
+
+    // the key under the finger let go, and every modifier off (the keyboard closed, or the row gone)
+    _kbExtraReset() {
+        const kb = this._kb;
+        if (!kb)
+            return;
+        if (kb.extraHeld?.timer)
+            GLib.source_remove(kb.extraHeld.timer);
+        kb.extraHeld = null;
+        kb.extraOn.clear();
+        kb.extraLocked.clear();
+        this._kbExtraShow();
+    }
+
+    // @keyval pressed and let go with the modifiers on, as a hardware keyboard's key with them held
+    _kbExtraSend(keyval, mods = this._kbExtraMods()) {
+        const controller = this._keyboardController;
+        for (const mod of mods)
+            controller.keyvalPress(mod);
+        controller.keyvalPress(keyval);
+        controller.keyvalRelease(keyval);
+        for (const mod of [...mods].reverse())
+            controller.keyvalRelease(mod);
+    }
+
+    _kbExtraTimer(held, ms, callback) {
+        if (held.timer)
+            GLib.source_remove(held.timer);
+        held.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            held.timer = 0;
+            callback();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // A finger (or the mouse's first button) on the row. The key is pressed as the finger lands and held until it
+    // lifts: Esc, Tab and the arrows sent at once (the arrows again while held), a modifier on or off as it lifts,
+    // locked by a hold. One key at a time; a second finger on the row lets the first one's key go.
+    _onExtraEvent(event) {
+        const T = Clutter.EventType;
+        const type = event.type();
+        const view = this._kb?.view;
+        if (!view?.extraKeys)
+            return Clutter.EVENT_STOP;
+        if (type === T.BUTTON_PRESS || type === T.BUTTON_RELEASE) {
+            if (event.get_button() !== Clutter.BUTTON_PRIMARY)
+                return Clutter.EVENT_PROPAGATE;
+        }
+        const id = type === T.BUTTON_PRESS || type === T.BUTTON_RELEASE ? 'pointer' : touchId(event);
+        if (type === T.TOUCH_BEGIN || type === T.BUTTON_PRESS) {
+            const [sx, sy] = event.get_coords();
+            const [ok, ax] = this._kbExtra.transform_stage_point(sx, sy);
+            const i = ok ? extraKeyAt(view.extraKeys, ax * view.scale - view.m.insetLeft) : -1;
+            if (i >= 0)
+                this._kbExtraPress(id, i, event.get_time());
+        } else if (type === T.TOUCH_END || type === T.BUTTON_RELEASE) {
+            if (this._kb.extraHeld?.id === id)
+                this._kbExtraRelease(true, event.get_time());
+        } else if (type === T.TOUCH_CANCEL) {
+            if (this._kb.extraHeld?.id === id)
+                this._kbExtraRelease(false);
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    // @time: the press's event time (ms), for how long the finger stays down
+    _kbExtraPress(id, i, time = null) {
+        const kb = this._kb;
+        if (kb.extraHeld)
+            this._kbExtraRelease(false);
+        const key = EXTRA_KEYS[i];
+        // was: the modifier on or locked before this press
+        const held = {id, i, timer: 0, locked: false, time, was: kb.extraOn.has(i) || kb.extraLocked.has(i)};
+        kb.extraHeld = held;
+        sounds().keyTap();
+        click();
+        if (key.mod) {
+            this._kbExtraTimer(held, EXTRA_LOCK_MS, () => {
+                held.locked = true;
+                kb.extraLocked.add(i);
+                kb.extraOn.delete(i);
+                this._kbExtraShow();
+            });
+        } else {
+            // the modifiers this press took, for its repeats too
+            const mods = this._kbExtraMods();
+            this._kbExtraSend(key.keyval, mods);
+            this._kbExtraUsed();
+            if (key.repeat) {
+                const repeat = count => {
+                    if (count % 2 === 1)
+                        click();
+                    sounds().keyTap();
+                    this._kbExtraSend(key.keyval, mods);
+                    this._kbExtraTimer(held, REPEAT_MS, () => repeat(count + 1));
+                };
+                this._kbExtraTimer(held, REPEAT_START_MS, () => repeat(1));
+            }
+        }
+        this._kbExtraShow();
+    }
+
+    // The finger lifted (@tapped, at the event time @time), or its touch cancelled. A modifier held EXTRA_LOCK_MS is
+    // locked on; tapped, it goes on, or off where it was on. How long it was held is the events' own times where they
+    // are known: a shell too busy to run the lock's timer in time does not make a tap a hold, or a hold a tap.
+    _kbExtraRelease(tapped, time = null) {
+        const kb = this._kb;
+        const held = kb.extraHeld;
+        if (!held)
+            return;
+        if (held.timer)
+            GLib.source_remove(held.timer);
+        kb.extraHeld = null;
+        const i = held.i;
+        if (EXTRA_KEYS[i].mod && tapped) {
+            const hold = time !== null && held.time !== null ? time - held.time >= EXTRA_LOCK_MS : held.locked;
+            if (hold) {
+                kb.extraLocked.add(i);
+                kb.extraOn.delete(i);
+            } else if (held.was) {
+                kb.extraOn.delete(i);
+                kb.extraLocked.delete(i);
+            } else {
+                kb.extraOn.add(i);
+                kb.extraLocked.delete(i);
+            }
+        }
+        this._kbExtraShow();
+    }
+
+    // A key of the keyboard with Ctrl or Alt of the row on: pressed as a key with them, not typed as text (the
+    // terminal makes Ctrl+C its ^C). False for keys that are not text (shift, the page keys): those leave the
+    // modifiers on for the next one.
+    _kbExtraModified(key) {
+        const mods = this._kbExtraMods();
+        if (mods.length === 0)
+            return false;
+        let keyval = null, text = null;
+        switch (key.c) {
+        case 'enter':
+        case 'shift_enter':
+            keyval = Clutter.KEY_Return;
+            break;
+        case 'tab':
+            keyval = Clutter.KEY_Tab;
+            break;
+        case 'delete':
+            keyval = Clutter.KEY_BackSpace;
+            break;
+        case 'space':
+            text = ' ';
+            break;
+        case undefined:
+        case null:
+        case '':
+            text = key.t ?? key.l ?? null;
+            // Ctrl with a capital is Ctrl+Shift, the Terminal's copy and paste: ^C is the same for c and C
+            if (text && mods.includes(Clutter.KEY_Control_L))
+                text = text.toLowerCase();
+            break;
+        default:
+            return false;
+        }
+        if (keyval === null && !text)
+            return false;
+        if (keyval !== null)
+            this._kbExtraSend(keyval, mods);
+        else
+            this._keyboardController.commit(text, new Set(mods)).catch(logError);
+        this._kbExtraUsed();
+        this._kb.manualShift = false;
+        if (this._kb.page === 'alphabet-shifted')
+            this._kbSetPage('alphabet');
+        return true;
+    }
+
     // ---- the suggestion strip ----
 
     // Fields that get suggestions: not passwords or PINs, numbers, addresses (web or mail) or a terminal's prompt, as
@@ -1427,6 +1688,8 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
     }
 
     _kbActivate(key) {
+        if (this._kbExtraModified(key))
+            return;
         switch (key.c) {
         case 'shift':
             this._kbShift();
@@ -1509,6 +1772,15 @@ function vibeosSettings() {
 
 // vibeos.Shell, for the keys below and keyboard-fit-apps (keyboardFits)
 let shellSettings = null;
+
+// Settings > Keyboard's extra keys (EXTRA_KEYS_KEY): on, off, or 'auto', on a tablet only; 'auto' where the schema has
+// no such key yet
+export function extraKeysOn() {
+    shellSettings ??= vibeosSettings();
+    const value = shellSettings?.settings_schema.has_key(EXTRA_KEYS_KEY) ? shellSettings.get_string(EXTRA_KEYS_KEY)
+        : 'auto';
+    return value === 'on' || (value === 'auto' && TABLET);
+}
 
 // Settings > Keyboard > Text correction: the strip's words, auto-correction and the next word's suggestions (on where
 // the schema has no such key yet)
