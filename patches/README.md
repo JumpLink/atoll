@@ -22,6 +22,8 @@ was checked against the build that made the shipped binaries; each README says h
 | [libcamera](libcamera/0.7.2-1+gts4lv1/) | 0.7.2-1+gts4lv1 | Debian libcamera 0.7.2-1 | Galaxy Tab S5e image | LGPL-2.1-or-later |
 | [libcamera](libcamera/0.7.2-1+surya21+fajita12/) | 0.7.2-1+surya21+fajita12 | Debian libcamera 0.7.2-1 | not in an image yet (OnePlus 6T) | LGPL-2.1-or-later |
 | [webkit2gtk](webkit2gtk/2.54.2-2+neo1/) | 2.54.2-2+neo1 | Debian webkit2gtk 2.54.2-2 | system image | BSD-2-Clause (the files changed) |
+| [webkit2gtk](webkit2gtk/2.54.2-2+neo4/) | 2.54.2-2+neo4 | Debian webkit2gtk 2.54.2-2 | phones by hand before 0.1.7, no image; superseded by +neo6 | BSD-2-Clause (the files changed) |
+| [webkit2gtk](webkit2gtk/2.54.2-2+neo6/) | 2.54.2-2+neo6 | Debian webkit2gtk 2.54.2-2 | apt archive, system image, 0.1.7 and later | BSD-2-Clause (the files changed) |
 | [iio-sensor-proxy](iio-sensor-proxy/3.9-1+gts4lv3/) | 3.9-1+gts4lv3 | Debian iio-sensor-proxy 3.9-1 | Galaxy Tab S5e image, 0.1.4.3 | GPL-3 |
 | [iio-sensor-proxy](iio-sensor-proxy/3.9-1+vibeos1/) | 3.9-1+vibeos1 | Debian iio-sensor-proxy 3.9-1 | Galaxy Tab S5e image, 0.1.5 and later; POCO X3 NFC and Xiaomi Pad 5 images, 0.1.6 | GPL-3 |
 | [hexagonrpc](hexagonrpc/0.5.0-24-g40e5041/) | 0.5.0-24-g40e5041 | hexagonrpc 598b591 + upstream pull request #27 | POCO X3 NFC, Galaxy Tab S5e and Xiaomi Pad 5 device packages | GPL-3.0-or-later |
