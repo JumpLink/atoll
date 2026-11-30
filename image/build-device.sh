@@ -462,6 +462,15 @@ poco)
 	done
 	install -m 755 "$T/poco/neo-audio-heal" "$P/usr/local/sbin/neo-audio-heal"
 	install -m 644 "$T/poco/neo-audio-heal.service" "$P/etc/systemd/system/neo-audio-heal.service"
+	# a modem stop that hangs in the kernel (rmtfs -s, ~1 shutdown in 42) holds the shutdown for ~30 s at most, and
+	# / still goes read-only before the reset: the file says how (U46)
+	install -D -m 644 "$T/poco/rmtfs-stop-bound.conf" "$P/usr/lib/systemd/system/rmtfs.service.d/60-stop-bound.conf"
+	# the shutdown's two bounds (U46): reboot.target's job gives up after 60 s, not 30 min, and the hardware watchdog
+	# gets 30 s once systemd-shutdown runs, not the stage's 2 min (60-watchdog.conf; 65 sorts after it and wins)
+	install -D -m 644 "$T/poco/reboot-job-timeout.conf" "$P/usr/lib/systemd/system/reboot.target.d/60-job-timeout.conf"
+	install -D -m 644 "$T/poco/65-shutdown-bound.conf" "$P/usr/lib/systemd/system.conf.d/65-shutdown-bound.conf"
+	[ "$(ls "$P/etc/systemd/system.conf.d" "$P/usr/lib/systemd/system.conf.d" 2> /dev/null | grep '\.conf$' | LC_ALL=C sort | tail -n 1)" = 65-shutdown-bound.conf ] ||
+		{ echo "a system.conf.d file sorts after 65-shutdown-bound.conf" >&2; exit 1; }
 	POSTINST_SH='# the sensor registry: a copy the ADSP may write, seeded once from the shipped one, never replaced
 	S=/var/lib/hexagonrpc/surya/persist
 	if getent passwd fastrpc > /dev/null; then

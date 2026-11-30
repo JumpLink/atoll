@@ -342,13 +342,17 @@ def mask_units(P, units):
 
 def watchdog_dropins(P):
     """the two systemd settings of a phone whose reboot can hang in the modem's shutdown path (table column
-    watchdog): the hardware watchdog resets it, and rmtfs's stop no longer waits the default 90 s"""
+    watchdog): the hardware watchdog resets it, rmtfs's stop no longer waits the default 90 s, and the final
+    kill does not wait for an rmtfs stuck in that path, so / is read-only before the reset"""
     for rel, body in (
         ('etc/systemd/system.conf.d/90-fajita-watchdog.conf',
          '# qcom_wdt accepts at most 31 s. A reboot that hangs in the modem/rmtfs shutdown path is reset by the\n'
          '# hardware watchdog instead of hanging forever.\n[Manager]\nRuntimeWatchdogSec=30s\nRebootWatchdogSec=30s\n'),
         ('etc/systemd/system/rmtfs.service.d/90-fajita-stop.conf',
-         '# rmtfs blocks its stop for the default 90 s when the modem is gone.\n[Service]\nTimeoutStopSec=15s\n')):
+         '# rmtfs blocks its stop for the default 90 s when the modem is gone. If the modem\'s stop hangs in the kernel,\n'
+         '# rmtfs cannot exit: SurviveFinalKillSignal keeps systemd-shutdown\'s final kill from waiting for it (without\n'
+         '# petting the watchdog), so / is remounted read-only before the reset. rmtfs -P keeps nothing on / open.\n'
+         '[Unit]\nSurviveFinalKillSignal=yes\n\n[Service]\nTimeoutStopSec=15s\n')):
         os.makedirs(os.path.dirname(os.path.join(P, rel)), exist_ok=True)
         with open(os.path.join(P, rel), 'w') as f:
             f.write(body)
