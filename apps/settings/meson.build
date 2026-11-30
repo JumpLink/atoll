@@ -98,9 +98,13 @@ fonts_conf.set('CACHE', meson.current_build_dir() / 'test-fonts-cache')
 test('fonts', executable('test-fonts', 'tests/test-fonts.c', link_with: fonts, dependencies: [gio, fontconfig]),
      env: ['FONTCONFIG_FILE=' + configure_file(input: 'tests/fonts.conf.in', output: 'test-fonts.conf',
                                                configuration: fonts_conf).full_path()])
+# and a new language resetting Vibe's own pick of one, against Vibe's schema where the source tree has it
+dictate_schema = meson.current_source_dir() / '..' / 'dictate' / 'data' / 'vibeos.Dictate.gschema.xml'
 test('languages', executable('test-languages', 'tests/test-languages.c', link_with: languages,
                              dependencies: [gio, dependency('vibeos-1')],
-                             c_args: '-DTEST_LINGUAS="@0@"'.format(meson.current_source_dir() / 'po' / 'LINGUAS')))
+                             c_args: ['-DTEST_LINGUAS="@0@"'.format(meson.current_source_dir() / 'po' / 'LINGUAS'),
+                                      '-DTEST_DICTATE_SCHEMA="@0@"'.format(fs.exists(dictate_schema) ? dictate_schema
+                                                                                                    : '')]))
 # what holding the power key does, against the shell's schema where the source tree has it: the choices, the default
 shell_schema = meson.current_source_dir() / '..' / '..' / 'vibeos-launcher' / 'data' / 'vibeos.Shell.gschema.xml'
 test('power-hold', executable('test-power-hold', 'tests/test-power-hold.c', link_with: power_hold, dependencies: gio,

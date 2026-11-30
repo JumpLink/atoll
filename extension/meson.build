@@ -98,6 +98,13 @@ if gjs.found()
   test('auth-flow', find_program('tests/auth-flow.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# the shell in a new language from Settings: its language variables and locale, its polkit agent registered again with
+# the new LANG, never while a prompt is up or the session is locked (tests/language-follow.sh); needs gjs. About 15 s:
+# the retries are timeout_add_seconds, which GLib may put off by up to a second
+if gjs.found()
+  test('language-follow', find_program('tests/language-follow.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the lock screen's picture of the wallpaper at rest: made by the launcher once and taken from the cache, a launcher
 # that never ends ended after a timeout, and the first picture never held up by it (the boot splash's wait), against a
 # stand-in launcher (tests/rest-picture.sh); needs gjs. About 5 s, and nearer 50 s under emulation, where its

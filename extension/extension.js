@@ -25,6 +25,7 @@ import {KeyHaptics} from './keyhaptics.js';
 import {AppSwitchKey} from './keys.js';
 import {Keyguard} from './keyguard.js';
 import {KeyLaunch} from './keylaunch.js';
+import {LanguageFollow} from './language.js';
 import {MicrophonePrompts} from './micprompt.js';
 import {NoWindowMipmaps} from './mipmaps.js';
 import {NotifySound} from './notifysound.js';
@@ -83,6 +84,13 @@ export default class VibeosExtension extends Extension {
         this._keepThroughLock();
         // the keyring's dialog and the other components off while locked, as the mode has it (componentsync.js)
         this._componentSync = new ComponentSync(Main.componentManager, Main.sessionMode);
+        // a new language from Settings: the shell's password prompt in it from the next one on (language.js)
+        try {
+            this._languageFollow = new LanguageFollow(Main.componentManager, Main.sessionMode);
+        } catch (e) {
+            logError(e, 'vibeos: the shell in a new language');
+            this._languageFollow = null;
+        }
 
         // Android apps' keyboard requests open GNOME's on-screen keyboard, docked as on the phone; without it the rest
         // still comes up
@@ -347,6 +355,8 @@ export default class VibeosExtension extends Extension {
         this._keptThroughLock = false;
         this._componentSync?.destroy();
         this._componentSync = null;
+        this._languageFollow?.destroy();
+        this._languageFollow = null;
         this._androidKeyboard?.destroy();
         this._androidKeyboard = null;
         this._touchFocusKeyboard?.destroy();

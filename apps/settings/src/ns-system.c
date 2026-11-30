@@ -235,10 +235,14 @@ user_dirs_locale (const char *loc)
 }
 
 /* The session in @loc at once (Android's way): the programs started from now on, the launcher (it follows the
- * change), and Settings, started over in it. Apps that are open keep theirs until they start again. */
+ * change), and Settings, started over in it. Apps that are open keep theirs until they start again. Vibe's own pick
+ * of a language goes first: one picked in Russian kept Vibe listening and speaking Russian on a phone set to English,
+ * across restarts (owner, 11-29). Its window follows the reset at once (apps/vibe/src/vibe-window.c), and Dictate's
+ * too (dictate-window.c). */
 static void
 switch_language (const char *loc)
 {
+  ns_languages_dictate_follow (NULL);
   user_dirs_locale (loc);
   g_autoptr (GSettings) s = ns_settings ("org.gnome.system.locale");
   g_autofree char *region = s ? g_settings_get_string (s, "region") : NULL;

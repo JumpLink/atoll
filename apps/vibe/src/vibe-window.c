@@ -49,6 +49,11 @@ typedef struct {
   char *notice_shown;           /* the notice as last shown, for the log */
   VibeosSnackbar *snackbar;
   GSettings *settings;
+  /* a new language from Settings while the window is open (vibeos.Locale.Changed): the session's languages as it set
+   * them, which this process's environment keeps the old ones of until it starts again; NULL until then */
+  GDBusConnection *locale_bus;
+  guint locale_sub;
+  char **session_languages;
   DictateEngine *engine;
   guint inhibit;                /* the phone kept awake and its screen on while listening */
   char *speaking;               /* the language of the turn going on, for its casing */
@@ -213,15 +218,82 @@ language_changed (Window *self, const char *code)
 }
 
 /* the language to listen in, as the models installed now allow: the chosen one, or the default when its model has
- * gone */
+ * gone or none is chosen: the session's (the one Settings set last, while the window is open) */
 static void
 choose_language (Window *self)
 {
   g_autofree char *chosen = g_settings_get_string (self->settings, "language");
   g_autoptr (DictateModel) model = *chosen ? dictate_model_find (chosen) : NULL;
-  g_autofree char *code = model ? g_strdup (chosen) : dictate_language_default ();
+  g_autofree char *code = model ? g_strdup (chosen)
+                                : dictate_language_default_in ((const char *const *) self->session_languages);
 
   language_changed (self, code);
+}
+
+/* The language picked changed: here, or in Settings, which resets it with a new language (ns-system.c,
+ * switch_language) so that the open window takes the session's at once, listening, voice and replies together */
+static void
+on_language_key (GSettings *settings, const char *key, Window *self)
+{
+  choose_language (self);
+}
+
+/* the languages gettext takes from @env (vibeos.Locale.Changed's NAME=VALUE; an empty VALUE is unset), first first:
+ * LANGUAGE's, then the messages' locale (LC_ALL, else LC_MESSAGES, else LANG); NULL without a LANG, which no session
+ * lacks */
+static char **
+session_languages_of (const char *const *env)
+{
+  const char *language = NULL, *all = NULL, *messages = NULL, *lang = NULL;
+
+  for (guint i = 0; env && env[i]; i++)
+    {
+      const char *eq = strchr (env[i], '=');
+      g_autofree char *name = eq && eq[1] ? g_strndup (env[i], eq - env[i]) : NULL;
+
+      if (!name)
+        continue;
+      if (!strcmp (name, "LANGUAGE"))
+        language = eq + 1;
+      else if (!strcmp (name, "LC_ALL"))
+        all = eq + 1;
+      else if (!strcmp (name, "LC_MESSAGES"))
+        messages = eq + 1;
+      else if (!strcmp (name, "LANG"))
+        lang = eq + 1;
+    }
+  if (!lang)
+    return NULL;
+
+  g_autoptr (GStrvBuilder) b = g_strv_builder_new ();
+  g_auto (GStrv) listed = g_strsplit (language ? language : "", ":", -1);
+
+  for (guint i = 0; listed[i]; i++)
+    if (*listed[i])
+      g_strv_builder_add (b, listed[i]);
+  g_strv_builder_add (b, all ? all : messages ? messages : lang);
+  return g_strv_builder_end (b);
+}
+
+/* Settings set a new language (vibeos-locale.h): the window listens and speaks in it at once, unless a language is
+ * picked in Vibe itself (which Settings resets with the change). Vibe itself starts over in it once its window is
+ * gone (vibe-main.c), as Dictate does when it next opens. */
+static void
+on_session_language (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
+                     const char *signal, GVariant *params, gpointer data)
+{
+  Window *self = data;
+  g_autofree const char **env = NULL;
+  char **languages;
+
+  if (!g_variant_is_of_type (params, G_VARIANT_TYPE ("(as)")))
+    return;
+  g_variant_get (params, "(^a&s)", &env);
+  if (!(languages = session_languages_of (env)))
+    return;
+  g_strfreev (self->session_languages);
+  self->session_languages = languages;
+  choose_language (self);
 }
 
 /* the language chosen, with its model (and Agent's voice) on the phone: already there, or downloaded just now */
@@ -2812,6 +2884,10 @@ window_free (gpointer data)
   g_clear_pointer (&self->history, g_ptr_array_unref);
   g_signal_handlers_disconnect_by_data (self->settings, self);
   g_clear_object (&self->settings);
+  if (self->locale_sub)
+    g_dbus_connection_signal_unsubscribe (self->locale_bus, self->locale_sub);
+  g_clear_object (&self->locale_bus);
+  g_strfreev (self->session_languages);
   g_free (self->speaking);
   g_free (self->notice_shown);
   g_free (self);
@@ -2882,6 +2958,15 @@ vibe_window_new (GtkApplication *app)
   }
 
   g_signal_connect (self->env, "changed", G_CALLBACK (on_env_changed), self);
+  /* the language, picked here or in Settings, followed while the window is open */
+  g_signal_connect (self->settings, "changed::language", G_CALLBACK (on_language_key), self);
+  if (g_application_get_dbus_connection (G_APPLICATION (app)))
+    {
+      self->locale_bus = g_object_ref (g_application_get_dbus_connection (G_APPLICATION (app)));
+      self->locale_sub = g_dbus_connection_signal_subscribe (self->locale_bus, NULL, "vibeos.Locale", "Changed",
+                                                             "/vibeos/Locale", NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+                                                             on_session_language, self, NULL);
+    }
   g_signal_connect (self->engine, "text", G_CALLBACK (on_text), self);
   g_signal_connect (self->engine, "state-changed", G_CALLBACK (on_state_changed), self);
   g_signal_connect (self->engine, "error", G_CALLBACK (on_error), self);
