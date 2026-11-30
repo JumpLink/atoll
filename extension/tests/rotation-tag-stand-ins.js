@@ -1,4 +1,5 @@
 // mutter's and GNOME Shell's, as rotation.js's window rule uses them (rotation-tag.sh)
+import GObject from 'gi://GObject';
 
 // connectObject as GNOME Shell's signal tracking has it: (signal, handler)... owner; disconnectObject(owner)
 export class Emitter {
@@ -25,6 +26,19 @@ export class Emitter {
         return this.handlers.some(h => h.signal === signal && h.owner === owner);
     }
 }
+
+// mutter's orientation manager: a GObject with its two signals, as the rule holds mutter's own handlers of them
+// (GObject.signal_handlers_block_matched / unblock_matched), and the Emitter's connectObject for the rule's own
+export const Sensor = GObject.registerClass({
+    Signals: {'orientation-changed': {}, 'sensor-active': {}},
+}, class Sensor extends GObject.Object {
+    constructor(params = {}) {
+        super(params);
+        this.handlers = [];
+    }
+});
+for (const method of ['connectObject', 'disconnectObject', 'heard'])
+    Sensor.prototype[method] = Emitter.prototype[method];
 
 // a window, with a toplevel tag that a client sets (xdg_toplevel_tag_manager_v1.set_toplevel_tag)
 export class Win extends Emitter {

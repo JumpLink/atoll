@@ -56,6 +56,8 @@ done
 printf "import {Shell as m} from './rotation-tag-stand-ins.js';\nexport default m;\n" > "$t/gi-Shell.js"
 printf "import {Main} from './rotation-tag-stand-ins.js';\nexport const {layoutManager} = Main;\n" > "$t/main.js"
 printf "export const TABLET = false;\n" > "$t/units.js"
+# a turn's picture (turn.js) is the stage's, and the test turns no panel: the turn itself, nothing over it
+printf "export const coveredTurn = apply => apply();\nexport function dropCover() {}\n" > "$t/turn.js"
 # the tracking inhibit is looked up as the rule is made, which the test does not do (a desk may lack the typelib)
 printf "export default {Repository: {dup_default: () => null}};\n" > "$t/gi-GIRepository.js"
 # the system bus is the test's own (iio-sensor-proxy there is the test's), and so are the runtime directory and home
