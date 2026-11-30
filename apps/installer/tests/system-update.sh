@@ -16,8 +16,8 @@ HELPER=$(realpath "$1"); UNHOLD=$(realpath "$2")
 for p in apt-get apt-ftparchive dpkg-deb dpkg-query; do
 	command -v "$p" > /dev/null || { echo "SKIP: no $p"; exit 77; }
 done
-t=$(mktemp -d "${TMPDIR:-/tmp}/system-update-test.XXXXXX")
-[ -n "${KEEP:-}" ] || trap 'rm -rf "$t"' EXIT
+t=$(mktemp -d "${TMPDIR:-/tmp}/system-update-test.XXXXXX") || exit 1
+[ -n "${KEEP:-}" ] || trap 'rm -rf "${t:?}"' EXIT
 fail=0
 ok() { echo "ok: $*"; }
 no() { echo "FAIL: $*"; fail=1; }
@@ -74,7 +74,7 @@ deb vibeos-device-x 0.1.6 "$V/pool/main"
 deb webkit 2.0+neo1 "$V/pool/main"
 # VibeOS system: 0.1.7
 mksystem() {	# NAVI (yes/no) EXTRA-APP-CONTROL HELDLIB-DEP
-	rm -rf "$V/pool/system"
+	rm -rf "${V:?}/pool/system"
 	deb libv 1:0.1.7 "$V/pool/system"
 	deb vibeos-app 1:0.1.7 "$V/pool/system" "Depends: libv (= 1:0.1.7), libdeb (>= 1.1)${3:+, $3}" ${2:+"$2"}
 	[ "$1" = no ] || deb vibeos-navi 1:0.1.7 "$V/pool/system" "Depends: libv (= 1:0.1.7)"

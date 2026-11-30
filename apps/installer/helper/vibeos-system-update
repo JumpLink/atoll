@@ -76,7 +76,7 @@ state() { S_STATE=$1; S_PERCENT=${2:-$S_PERCENT}; S_PHASE=${3:-$S_PHASE}; S_DETA
 stop() {
 	S_STATE=$1 S_REASON=$2 S_NAMES=$(printf '%s' "${3:-}" | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//') S_DETAIL=
 	# dpkg's work cut short stays marked for the next boot (recover); anything else left nothing half done
-	[ "$2" = dpkg ] || [ -z "$MARKED" ] || rm -f "$LIB/running"
+	[ "$2" = dpkg ] || [ -z "$MARKED" ] || rm -f "${LIB:?}/running"
 	status_write
 	say "$1 ($2): ${3:-}"
 	cleanup_tmp
@@ -84,7 +84,7 @@ stop() {
 }
 
 TMPD= MARKED=
-cleanup_tmp() { [ -z "$TMPD" ] || rm -rf "$TMPD"; TMPD=; }
+cleanup_tmp() { [ -z "$TMPD" ] || rm -rf "${TMPD:?}"; TMPD=; }
 
 # ---- what the VibeOS archive has -----------------------------------------------------------------------------------
 native_arch() {
@@ -136,7 +136,7 @@ archive_versions() {
 	cat_index "Component: $COMPONENT" | newest "$arch" > "$1.sys"
 	cat_index | awk -v k="$KEYRING" '/^Package:/ { f = ($2 == k) } f' | newest "$arch" > "$1.key"
 	LC_ALL=C sort -u -k1,1 "$1.key" "$1.sys" > "$1"
-	rm -f "$1.sys" "$1.key"
+	rm -f "${1:?}.sys" "${1:?}.key"
 }
 
 # installed STATUS NAME VERSION ("ii" installed, "hi" held) of every installed package
@@ -174,7 +174,7 @@ plan() {
 		echo "rc $?" >> "$out"
 		check_sim "$out" "$out.sim" "$names"
 	fi
-	rm -f "$out.arch" "$out.inst"
+	rm -f "${out:?}.arch" "${out:?}.inst"
 }
 
 # the names a stanza field lists, one a line, without versions or architectures
@@ -221,7 +221,7 @@ check_sim() {
 			"$sim.lines" || miss="$miss ${nv%%=*}"
 	done
 	[ -z "$miss" ] || echo "refuse missing$miss" >> "$out"
-	rm -f "$sim.lines" "$sim.remv"
+	rm -f "${sim:?}.lines" "${sim:?}.remv"
 }
 
 # the plan's first refusal: REASON NAMES, or nothing
@@ -353,7 +353,7 @@ apt_run() {
 		status_write
 	  done; }; } 4>&1
 	rc=$(cat "$rcf" 2> /dev/null || echo 1)
-	rm -f "$rcf"
+	rm -f "${rcf:?}"
 	S_PERCENT=$high
 	return "$rc"
 }
@@ -436,7 +436,7 @@ run() {
 	auto=$(awk '$1 == "set" { print $2 }' "$TMPD/plan" | grep -xF -f "$LIB/auto-before" || true)
 	# shellcheck disable=SC2086
 	[ -z "$auto" ] || apt-mark auto $auto > /dev/null || true
-	rm -f "$LIB/running" "$LIB/auto-before"
+	rm -f "${LIB:?}/running" "${LIB:?}/auto-before"
 	S_RESTART=yes
 	state done 100 ""
 	cp "$RUN/status" "$LIB/last" 2> /dev/null || true
