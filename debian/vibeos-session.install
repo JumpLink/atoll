@@ -18,7 +18,7 @@ usr/lib/systemd/user/obex.service.d
 usr/lib/systemd/user/xdg-user-dirs.service.d
 usr/lib/systemd/user/user-dirs-update-gtk.service.d
 usr/libexec/vibeos-default-face
-usr/share/pixmaps/faces/trapu.png
+usr/share/pixmaps/faces/vibeos.png
 usr/share/wayland-sessions/vibeos.desktop
 usr/share/glib-2.0/schemas/90_vibeos.gschema.override
 etc/xdg/gnome-mimeapps.list

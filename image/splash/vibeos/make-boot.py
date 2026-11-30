@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
-"""make-boot.py SVG OUT: each device's boot pictures, from the Trapu logo (trapu-logo.svg, as trapu.com has it).
+"""make-boot.py SVG OUT: each device's boot pictures, from the VibeOS logo (vibeos-logo.svg).
 
   OUT/DEV/boot.png   the Plymouth picture, the panel's size as Plymouth sees it: the logo on black
-  OUT/DEV/logo.png   the logo alone, for a panel of another size (trapu.script centres it)
+  OUT/DEV/logo.png   the logo alone, for a panel of another size (vibeos.script centres it)
   OUT/DEV/logo.jpg   S10e and S20: the same picture as boot.png for up_param, which the bootloader shows at
                      power-on (baseline JPEG, 4:4:4, quality 100, as Samsung's own logo.jpg), so the picture does not move or
                      change when Plymouth takes over

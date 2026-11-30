@@ -1,24 +1,33 @@
 #!/bin/sh
-# The user's picture while they have chosen none: the Trapu logo. AccountsService gives ~/.face as the picture
+# The user's picture while they have chosen none: the VibeOS logo. AccountsService gives ~/.face as the picture
 # (IconFile) of a user who has not chosen one; a picture chosen in Settings is AccountsService's own copy in
 # /var/lib/AccountsService/icons, and ~/.face is then not looked at. useradd put Debian's default there, the Debian
-# swirl (desktop-base's /etc/skel/.face). That copy, or no ~/.face at all, becomes a link to the Trapu picture; any
-# other ~/.face is the user's own and stays as it is. Run as the user at the start of each VibeOS session
-# (vibeos-default-face.service), before the shell and the apps read it.
+# swirl (desktop-base's /etc/skel/.face). That copy, no ~/.face at all, a copy of the VibeOS picture, and a link to a
+# picture the faces folder no longer has (the one 0.1.5 and 0.1.6 linked had another name there) become a link to the
+# VibeOS picture; any other ~/.face is the user's own and stays as it is, a link to a picture elsewhere too, there or
+# not (a memory card's). Run as the user at the start of each VibeOS session (vibeos-default-face.service), before the
+# shell and the apps read it.
 # (VIBEOS_FACE and VIBEOS_SKEL_FACE are for tests/default-face.sh)
 set -u
-TRAPU=${VIBEOS_FACE:-/usr/share/pixmaps/faces/trapu.png}
+FACE=${VIBEOS_FACE:-/usr/share/pixmaps/faces/vibeos.png}
 SKEL=${VIBEOS_SKEL_FACE:-/etc/skel/.face}
 # desktop-base's /etc/skel/.face (13.0.4 to 14.0.0~pre3: the Debian swirl on red), the copy useradd made
 DEBIAN=eb20ea99085c371ed0f0260545fede93dd56c29ddebfa76b068210e5b4694ab3
+# the picture 0.1.5 and 0.1.6 had (the same as the VibeOS picture now; a copy of it is the default, not a choice)
+EARLIER=558564b8e81152486de8ec1893f26cd42799f0f2079b3f53e0ecb9eed3925c2c
 f=${HOME:?}/.face
-[ -s "$TRAPU" ] || exit 0
+[ -s "$FACE" ] || exit 0
 if [ -L "$f" ]; then
-	exit 0					# a link: to the Trapu picture already, or the user's
+	# a link: to the VibeOS picture already, or the user's; one into the faces folder to a picture no longer there
+	# was the earlier default
+	[ ! -e "$f" ] && [ "$(dirname -- "$(readlink -- "$f")")" = "$(dirname -- "$FACE")" ] || exit 0
 elif [ -e "$f" ]; then
-	# a copy of the skeleton's (Debian's, or a later desktop-base's) is replaced; any other file is the user's
+	# a copy of the skeleton's (Debian's, or a later desktop-base's) or of the default is replaced; any other file
+	# is the user's
 	[ -f "$f" ] || exit 0
-	[ "$(sha256sum < "$f" | cut -c1-64)" = $DEBIAN ] || { [ -f "$SKEL" ] && cmp -s "$f" "$SKEL"; } || exit 0
+	s=$(sha256sum < "$f" | cut -c1-64)
+	[ "$s" = $DEBIAN ] || [ "$s" = $EARLIER ] || cmp -s "$f" "$FACE" || { [ -f "$SKEL" ] && cmp -s "$f" "$SKEL"; } ||
+		exit 0
 fi
-ln -s "$TRAPU" "$f.trapu-$$" && mv -f -T "$f.trapu-$$" "$f" || rm -f "$f.trapu-$$"
+ln -s "$FACE" "$f.vibeos-$$" && mv -f -T "$f.vibeos-$$" "$f" || rm -f "$f.vibeos-$$"
 exit 0

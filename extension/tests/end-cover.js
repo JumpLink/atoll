@@ -7,7 +7,7 @@ import GLib from 'gi://GLib';
 import System from 'system';
 
 import {Main, state} from './stand-ins.js';
-import {EndCover, GIVE_UP_MS, placePicture, SHOWN_MS} from './endcover.js';
+import {chosenThemeDir, EndCover, GIVE_UP_MS, placePicture, SHOWN_MS, THEME_DIR} from './endcover.js';
 
 const dir = ARGV[0];
 let failed = 0;
@@ -23,7 +23,7 @@ function same(a, b, what) {
     check(ok, ok ? what : `${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`);
 }
 
-// ---- the pictures' places: trapu.script's rule, in logical pixels
+// ---- the pictures' places: vibeos.script's rule, in logical pixels
 
 const S10E_BOOT = {width: 1080, height: 2280}, POCO_BOOT = {width: 1080, height: 2400};
 const PHONE_LOGO = {width: 181, height: 194};
@@ -55,6 +55,27 @@ check(Math.abs(fractional.x * 1.25 - Math.round(fractional.x * 1.25)) < 1e-9 &&
     Math.abs(fractional.y * 1.25 - Math.round(fractional.y * 1.25)) < 1e-9,
 'at a fractional scale the logo starts on a screen pixel');
 
+// ---- the theme: the one plymouthd.conf names, as plymouthd finds it
+
+const confs = GLib.build_filenamev([dir, 'confs']);
+GLib.mkdir_with_parents(confs, 0o755);
+const conf = (name, text) => {
+    const path = GLib.build_filenamev([confs, name]);
+    GLib.file_set_contents(path, text);
+    return path;
+};
+const themes = '/themes';
+same(THEME_DIR, '/usr/share/plymouth/themes/vibeos', 'the default: the vibeos theme');
+same(chosenThemeDir([conf('vibeos.conf', '[Daemon]\nTheme=vibeos\nDeviceScale=1\n')], themes), '/themes/vibeos',
+    'plymouthd.conf names vibeos: its folder');
+same(chosenThemeDir([conf('earlier.conf', '[Daemon]\nTheme=earlier\nDeviceScale=1\n')], themes), '/themes/earlier',
+    'an earlier release\'s device package, its theme named otherwise: that folder, until the package is upgraded');
+same(chosenThemeDir([conf('none.conf', '[Daemon]\nDeviceScale=1\n'), conf('defaults', '[Daemon]\nTheme=spinner\n')],
+    themes), '/themes/spinner', 'no Theme= in plymouthd.conf: the system\'s defaults');
+same(chosenThemeDir([GLib.build_filenamev([confs, 'missing.conf']), conf('spaced', '[Daemon]\n Theme = bgrt \n')],
+    themes), '/themes/bgrt', 'no plymouthd.conf: the defaults, with spaces around the name');
+same(chosenThemeDir([GLib.build_filenamev([confs, 'missing.conf'])], themes), THEME_DIR, 'no conf at all: THEME_DIR');
+
 // ---- a power off
 
 function picture(path, width, height) {
@@ -63,7 +84,7 @@ function picture(path, width, height) {
     pixbuf.savev(path, 'png', [], []);
 }
 
-const theme = GLib.build_filenamev([dir, 'trapu']);
+const theme = GLib.build_filenamev([dir, 'vibeos']);
 GLib.mkdir_with_parents(theme, 0o755);
 picture(GLib.build_filenamev([theme, 'boot.png']), 1080, 2280);
 picture(GLib.build_filenamev([theme, 'logo.png']), 181, 194);

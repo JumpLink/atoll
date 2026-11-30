@@ -4,10 +4,11 @@
 // shell drew last (the menu going, the home screen under it) for the seconds the shutdown takes, and after the shell
 // had gone.
 //
-// The picture is Plymouth's trapu theme's (image/splash/trapu, the same on every device) and placed by its own rule
-// (trapu.script): boot.png over a monitor whose panel is its size, pixel for pixel (the logo where the bootloader and
-// the boot splash have it), else logo.png in the monitor's middle at its own pixels, never stretched. Without the
-// theme, black alone. Plymouth's shutdown splash, when it takes the panel over after the shell, draws the same.
+// The picture is Plymouth's theme's, the one plymouthd.conf chooses (the vibeos theme, image/splash/vibeos, the same on
+// every device), and placed by its own rule (vibeos.script): boot.png over a monitor whose panel is its size, pixel for
+// pixel (the logo where the bootloader and the boot splash have it), else logo.png in the monitor's middle at its own
+// pixels, never stretched. Without the theme's pictures, black alone. Plymouth's shutdown splash, when it takes the
+// panel over after the shell, draws the same.
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
@@ -20,7 +21,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Color, cogl} from './palette.js';
 import {overWindows} from './scanout.js';
 
-export const THEME_DIR = '/usr/share/plymouth/themes/trapu';
+export const THEME_DIR = '/usr/share/plymouth/themes/vibeos';
+// where plymouthd looks for its theme's name: its own configuration, then the system's defaults
+export const PLYMOUTH_CONFS = ['/etc/plymouth/plymouthd.conf', '/usr/share/plymouth/plymouthd.defaults'];
 // the cover on screen this long (a few frames) before the system is asked: what the panel shows is what it keeps
 export const SHOWN_MS = 100;
 // still here this long after the system was asked: the power off did not come (refused, or stuck), and the cover goes
@@ -46,6 +49,25 @@ export function placePicture(monitor, scale, boot, logo) {
     };
 }
 
+// The folder of the theme Plymouth shows, as plymouthd finds it: the first of @confs that names one (Theme=), in
+// @themes. Asked at each power off, not once: the device package of an earlier release named the same theme otherwise,
+// and the shell can be upgraded before it, or a theme be chosen (plymouth-set-default-theme) while it runs.
+// THEME_DIR when none names one.
+export function chosenThemeDir(confs = PLYMOUTH_CONFS, themes = '/usr/share/plymouth/themes') {
+    for (const conf of confs) {
+        let text;
+        try {
+            text = new TextDecoder().decode(GLib.file_get_contents(conf)[1]);
+        } catch {
+            continue;
+        }
+        const name = text.match(/^\s*Theme\s*=\s*(\S+)\s*$/m)?.[1];
+        if (name)
+            return GLib.build_filenamev([themes, name]);
+    }
+    return THEME_DIR;
+}
+
 // a picture of the theme as content to draw, and its size in screen pixels; null when it is not there (or unreadable)
 function loadPicture(path) {
     try {
@@ -61,7 +83,8 @@ function loadPicture(path) {
 }
 
 export class EndCover {
-    constructor({themeDir = THEME_DIR} = {}) {
+    // @themeDir: the theme's folder; by default the one plymouthd.conf chooses at the power off
+    constructor({themeDir = null} = {}) {
         this._themeDir = themeDir;
         this.actor = null;
         this._grab = null;
@@ -134,10 +157,13 @@ export class EndCover {
         this.actor.destroy_all_children();
         this.actor.set_position(0, 0);
         this.actor.set_size(global.stage.width, global.stage.height);
-        this._pictures ??= {
-            boot: loadPicture(GLib.build_filenamev([this._themeDir, 'boot.png'])),
-            logo: loadPicture(GLib.build_filenamev([this._themeDir, 'logo.png'])),
-        };
+        if (!this._pictures) {
+            const dir = this._themeDir ?? chosenThemeDir();
+            this._pictures = {
+                boot: loadPicture(GLib.build_filenamev([dir, 'boot.png'])),
+                logo: loadPicture(GLib.build_filenamev([dir, 'logo.png'])),
+            };
+        }
         for (const monitor of Main.layoutManager.monitors) {
             const at = placePicture(monitor, monitor.geometry_scale, this._pictures.boot, this._pictures.logo);
             if (!at)
