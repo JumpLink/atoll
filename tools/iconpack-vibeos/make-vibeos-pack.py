@@ -35,7 +35,7 @@ WHITE = "#FFFFFF"
 
 # drawable: (glyph, background, glyph colour[, lens]). The background is a colour, (top, bottom) for a vertical
 # gradient, or (top-left, bottom-right, "diagonal"). A lens, (colour, cx, cy, r) in the glyph's own units, is a disc
-# drawn under the glyph: it fills a round hole in it (the camera's lens) a colour of its own. The colours are those of the H2O pack's icon for the same app (named in the
+# drawn over the glyph: the camera's lens, larger than the round hole the glyph has for it. The colours are those of the H2O pack's icon for the same app (named in the
 # comment), measured; "no H2O" marks the two apps H2O has no icon for.
 ICONS = {
     "phone":      ("fa/phone",          "#51D392",                           WHITE),      # phone
@@ -43,7 +43,7 @@ ICONS = {
     "contacts":   ("person",            "#008BFF",                           WHITE),      # contacts
     "browser":    ("public",            ("#41BFFA", "#1895F7", "diagonal"),  WHITE),      # browser
     "camera":     ("fa/camera",         "#B71C1C",                           WHITE,       # our own: dark red,
-                   ("#000000", 256, 288, 97)),                                                # a black lens
+                   ("#000000", 256, 288, 144)),                                               # a black lens, 1.5 x the hole
     "calendar":   ("calendar_month",    WHITE,                               "#1E88E5"),  # calendar
     "clock":      ("schedule",          WHITE,                               "#454444"),  # clock
     "compass":    ("explore",           "#243048",                           WHITE),      # h2o_compass
@@ -160,7 +160,7 @@ def _rect(x, y, w, h):
 
 def glyph(name, colour, lens=None):
     """the glyph in its colour, its 48-unit box EM of the tile and centred on it (a Font Awesome or own glyph's box
-    FA_EM of that), over its lens if it has one"""
+    FA_EM of that), under its lens if it has one"""
     size = PX * TILE * EM
     if name.startswith("fa/") or name.startswith("own/"):
         folder, base = name.split("/", 1)
@@ -174,6 +174,7 @@ def glyph(name, colour, lens=None):
     s = cairo.ImageSurface(cairo.FORMAT_ARGB32, PX, PX)
     cr = cairo.Context(s)
     off = (PX - size) / 2
+    h.render_document(cr, _rect(off, off, size, size))
     if lens:
         # the view box is fitted into the box, centred, as render_document () does
         lc, cx, cy, r = lens
@@ -183,7 +184,6 @@ def glyph(name, colour, lens=None):
         cr.arc(x0 + cx * unit, y0 + cy * unit, r * unit, 0, 2 * math.pi)
         cr.set_source_rgb(*rgb(lc))
         cr.fill()
-    h.render_document(cr, _rect(off, off, size, size))
     return to_pil(s)
 
 

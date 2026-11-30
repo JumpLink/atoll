@@ -18,7 +18,8 @@ apps, so their colours are our own: android (#3DDC84, Android's green), dictate 
 H2O counterpart's: white on Software's teal (#4FD1A5 to #0F7A6B, the app's icon's gradient).
 The video icon's circle is dark blue (#0D47A1) rather than its H2O counterpart's red, and the console's tile is Compass's
 dark grey (#243048) rather than its counterpart's black. The camera's colours are our own: a white camera on a dark red
-tile (#B71C1C), its lens black. The lens is a hole in the glyph; the script draws a black disc under it (ICONS' lens).
+tile (#B71C1C), its lens black. The lens is a hole in the glyph; the script draws a black disc over it, 1.5 times the
+hole's radius (ICONS' lens).
 
 Five glyphs are Font Awesome Free 7.0.0's, solid style, unchanged: "phone" (the phone icon), "comment" (messaging),
 "camera", "box-open" (App Installer) and "bag-shopping" (the store: Software), in fontawesome/ beside the script (Fonticons, Inc., CC BY 4.0 for the icons; fontawesome/LICENSE.txt; from
