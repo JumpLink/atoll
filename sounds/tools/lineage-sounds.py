@@ -1,15 +1,17 @@
 #!/usr/bin/python3 -I
 # lineage-sounds.py: vibeos-sounds' files, taken from LineageOS and checked.
 #
-#   lineage-sounds.py import DL SOUNDS   copy LineageOS's ringtones, notification and alarm sounds from DL (checkouts of
-#                                        LineageOS/android_frameworks_base as DL/frameworks_base and
-#                                        LineageOS/android_vendor_lineage as DL/vendor_lineage, at the commits README
-#                                        names) into SOUNDS/{ringtones,notifications,alarms}, then write SOUNDS/index
-#                                        and SOUNDS/SHA256SUMS
+#   lineage-sounds.py import DL SOUNDS   copy LineageOS's ringtones, notification and alarm sounds and its lock
+#                                        screen's two sounds from DL (checkouts of LineageOS/android_frameworks_base
+#                                        as DL/frameworks_base and LineageOS/android_vendor_lineage as
+#                                        DL/vendor_lineage, at the commits README names) into
+#                                        SOUNDS/{ringtones,notifications,alarms,ui}, then write SOUNDS/index and
+#                                        SOUNDS/SHA256SUMS
 #   lineage-sounds.py index SOUNDS       write SOUNDS/index and SOUNDS/SHA256SUMS from the files there
 #   lineage-sounds.py check SOUNDS       the files, the index and SHA256SUMS agree, every file is an Ogg Vorbis file
 #                                        whose name in the index is its TITLE tag (else its file name without the
-#                                        extension), and the defaults are there (the meson test)
+#                                        extension), the defaults are there, and ui/ holds the lock screen's two sounds
+#                                        and nothing else (the meson test)
 #
 # Which files: what a LineageOS phone build installs into product/media/audio/{alarms,notifications,ringtones}, from
 # the makefiles vendor/lineage/config/common_mobile.mk pulls in (frameworks/base/data/sounds/AudioPackage14.mk,
@@ -18,6 +20,11 @@
 #   - the Plasma Mobile set (vendor/lineage/audio): under several Creative Commons licences, each with its own author;
 #   - what is not Ogg (Sheep.mp3);
 #   - UI effects copied in among the notifications (ChargingStarted, WirelessChargingStarted).
+# Of the UI effects (product/media/audio/ui), the lock screen's two alone: Lock.ogg and Unlock.ogg, which
+# AudioPackage14.mk's EFFECT_FILES installs from frameworks/base/data/sounds/effects/ogg, and which SystemUI's
+# KeyguardViewMediator plays as the device locks and unlocks (Settings.Global lock_sound and unlock_sound, whose
+# defaults are SettingsProvider's def_lock_sound /product/media/audio/ui/Lock.ogg and def_unlock_sound). They are in
+# SHA256SUMS, not in the index: no picker offers them.
 # The files are read as data: nothing in DL is run.
 import hashlib
 import os
@@ -27,6 +34,9 @@ import struct
 import sys
 
 KINDS = ('ringtones', 'notifications', 'alarms')
+# the UI effects taken (product/media/audio/ui), under the names LineageOS installs them as: the lock screen's
+UI = 'ui'
+UI_SOUNDS = ('Lock.ogg', 'Unlock.ogg')
 # LineageOS's defaults: ro.config.ringtone (config/telephony.mk), ro.config.notification_sound and
 # ro.config.alarm_alert (config/common_mobile.mk)
 DEFAULTS = {'ringtones': 'Orion.ogg', 'notifications': 'Argon.ogg', 'alarms': 'Hassium.ogg'}
@@ -120,6 +130,10 @@ def package14(fb):
         for fn in lists[key]:
             out.append(('frameworks/base/data/sounds/%s/material/ogg/%s.ogg' % (kind, fn),
                         'product/media/audio/%s/%s.ogg' % (kind, fn)))
+    # the UI effects, which it copies after the rest, from effects/ogg and effects/material/ogg
+    for key, folder in (('EFFECT_FILES', 'effects/ogg'), ('MATERIAL_EFFECT_FILES', 'effects/material/ogg')):
+        for fn in lists[key]:
+            out.append(('frameworks/base/data/sounds/%s/%s.ogg' % (folder, fn), 'product/media/audio/ui/%s.ogg' % fn))
     return out
 
 
@@ -134,13 +148,16 @@ def lineage_sounds(dl):
     seen, out = set(), []
     for src, dst in order:
         parts = dst.split('/')
-        if len(parts) != 5 or parts[3] not in KINDS:
+        if len(parts) != 5 or parts[3] not in KINDS + (UI,):
             continue
         kind, name = parts[3], parts[4]
         if (kind, name) in seen:
             continue
         seen.add((kind, name))
-        if src.startswith('vendor/lineage/audio/') or not name.endswith('.ogg') or '/effects/' in src:
+        if kind == UI:
+            if name not in UI_SOUNDS:
+                continue
+        elif src.startswith('vendor/lineage/audio/') or not name.endswith('.ogg') or '/effects/' in src:
             continue
         prefix = next(p for p in roots if src.startswith(p))
         out.append((kind, name, os.path.join(roots[prefix], src[len(prefix):])))
@@ -149,9 +166,9 @@ def lineage_sounds(dl):
 
 # ---- the index and the sums -----------------------------------------------------------------------------------------
 
-def files_of(sounds):
+def files_of(sounds, kinds=KINDS):
     out = []
-    for kind in KINDS:
+    for kind in kinds:
         d = os.path.join(sounds, kind)
         for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
             out.append((kind, name))
@@ -180,6 +197,10 @@ def write_index(sounds):
                 sums.append('%s  %s/%s' % (hashlib.sha256(f.read()).hexdigest(), kind, name))
         rows.sort(key=lambda r: sort_key(r[0]))
         lines += ['', '[%s]' % kind] + ['%s=%s' % (name, title) for title, name in rows]
+    # the UI effects: in the sums, not in the index
+    for kind, name in files_of(sounds, (UI,)):
+        with open(os.path.join(sounds, kind, name), 'rb') as f:
+            sums.append('%s  %s/%s' % (hashlib.sha256(f.read()).hexdigest(), kind, name))
     with open(os.path.join(sounds, 'index'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
     with open(os.path.join(sounds, 'SHA256SUMS'), 'w', encoding='utf-8') as f:
@@ -233,6 +254,19 @@ def check(sounds):
             except (OSError, ValueError, StopIteration, struct.error) as e:
                 bad.append('%s (%s)' % (name, e))
         ok('%s: Ogg Vorbis files, each named by its TITLE tag or its file name' % kind, not bad, bad)
+    ui = [n for _, n in files_of(sounds, (UI,))]
+    ok('ui: the lock screen\'s two sounds, and nothing else', sorted(ui) == sorted(UI_SOUNDS), ui)
+    ok('ui: in no picker (not in the index)', UI not in index, sorted(index))
+    bad = []
+    for name in ui:
+        try:
+            channels, rate, _ = vorbis_info(os.path.join(sounds, UI, name))
+            if not (name.endswith('.ogg') and channels in (1, 2) and rate >= 8000):
+                bad.append(name)
+        except (OSError, ValueError, StopIteration, struct.error) as e:
+            bad.append('%s (%s)' % (name, e))
+    ok('ui: Ogg Vorbis files', not bad, bad)
+    files = files + files_of(sounds, (UI,))
     sums = {}
     with open(os.path.join(sounds, 'SHA256SUMS'), encoding='utf-8') as f:
         for line in f:

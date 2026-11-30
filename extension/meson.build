@@ -47,9 +47,17 @@ if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
   test('notify-sound', find_program('tests/notify-sound.sh'), args: [meson.current_source_dir()], timeout: 120)
 endif
 
-# the click and the volume sound really played, through a PipeWire of the test's own with two null sinks, each recorded
-# (tests/sounds-pipewire.sh); needs PipeWire, WirePlumber, pipewire-pulse, libcanberra-pulse and GSound, and is skipped
-# without them. Alone: what it records and how long a play takes are what it checks
+# a tablet's lock and unlock sounds (locksound.js) and units.js's deviceIsTablet(): none for the lock the session starts
+# in or for waking to the lock screen, one per lock and per unlock, none on a phone (a docked one too), the switch and
+# the silence rules, on a stand-in keyguard (tests/lock-sound.sh); needs gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
+  test('lock-sound', find_program('tests/lock-sound.sh'), args: [meson.current_source_dir()], timeout: 120)
+endif
+
+# the click, the volume sound and a tablet's lock sound (6 dB down) really played, through a PipeWire of the test's own
+# with two null sinks, each recorded (tests/sounds-pipewire.sh); needs PipeWire, WirePlumber, pipewire-pulse,
+# libcanberra-pulse and GSound, and is skipped without them. Alone: what it records and how long a play takes are what
+# it checks
 if gjs.found() and dbus_run_session.found()
   test('sounds-pipewire', find_program('tests/sounds-pipewire.sh'), args: [meson.current_source_dir()], timeout: 180,
     is_parallel: false)

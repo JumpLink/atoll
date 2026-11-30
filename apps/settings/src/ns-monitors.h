@@ -59,6 +59,10 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC (NsMonitors, ns_monitors_free)
 
 NsMonitor  *ns_monitors_find (NsMonitors *m, const char *connector);
 NsMonitor  *ns_monitors_builtin (NsMonitors *m);
+/* whether the display on `connector` ("DSI-1", "eDP-1", "HDMI-A-1") is the device's own panel, by mutter's rule for
+ * is-builtin (meta_output_info_is_builtin: an eDP, LVDS, DSI or DPI connector), for where only the connector's name is
+ * known (a GdkMonitor's) */
+gboolean    ns_connector_is_builtin (const char *connector);
 /* the main display's monitor (the primary logical monitor's first), NULL when none is on */
 NsMonitor  *ns_monitors_primary (NsMonitors *m);
 /* one logical monitor holding more than one display */

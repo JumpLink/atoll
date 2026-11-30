@@ -24,6 +24,16 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     Vibrate, Mute or Do Not Disturb, or out loud during a call. A sound
     that is gone plays the default, and a call never rings silent unless
     None is picked.
+  * Tablets sound as LineageOS's do as they lock and as they are
+    unlocked: its Lock.ogg when the screen locks (the power key, the
+    screen timeout, the cover, a lock action) and its Unlock.ogg when a
+    PIN, a pattern or a swipe opens the lock screen, 6 dB under the other
+    system sounds, as Android plays them. Nothing sounds for the lock a
+    tablet starts in or when the screen only wakes to the lock screen, nor
+    in Vibrate, Mute or Do Not Disturb, during a call or with the sound
+    muted. Settings › Sound and vibration › System sounds › Screen locking
+    sound turns them off; phones have neither the sounds nor the switch,
+    docked to a screen too. The two files are in vibeos-sounds.
   * The vibeos metapackage recommends fonts-vibeos-sansflex, so that an
     upgrade installs the shell's font; 0.1.6 installed it only in the
     system images.

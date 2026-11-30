@@ -283,17 +283,20 @@ export class Player {
         }
     }
 
-    // start @attrs; @done(error) when it has played. Does not wait for the sound.
-    play(attrs, done) {
+    // start @attrs; @done(error) when it has played, or was stopped by @cancellable (a Gio.Cancellable, optional). Does
+    // not wait for the sound.
+    play(attrs, done, cancellable = null) {
         if (!this._GSound)
             return false;
         try {
-            this._open().play_full(attrs, null, (context, res) => {
+            this._open().play_full(attrs, cancellable, (context, res) => {
                 try {
                     context.play_full_finish(res);
                     done?.(null);
                 } catch (e) {
-                    this._context = null;
+                    // stopped on purpose: the context is as good as it was
+                    if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        this._context = null;
                     done?.(e);
                 }
             });
@@ -350,6 +353,20 @@ export class Sounds {
 
     get motor() {
         return this._motor;
+    }
+
+    // for the lock screen's sounds (locksound.js): the player, whether a call is on, and the streams a sound would play
+    // on (the default sink, and the event stream when there is one), as the click's silence goes by them
+    get player() {
+        return this._player;
+    }
+
+    get inCall() {
+        return this._calls.busy;
+    }
+
+    streams() {
+        return this._streams(this._mixer?.get_default_sink?.() ?? null);
     }
 
     isEnabled(key) {
