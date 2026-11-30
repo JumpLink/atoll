@@ -773,7 +773,9 @@ Description: ringtones, notification sounds and alarm sounds of LineageOS for Vi
  as LineageOS names them, with LineageOS's defaults, Orion, Argon and
  Hassium. VibeOS Settings picks the phone ringtone, the default
  notification sound and the default alarm sound from them, and the Phone,
- Messages, the Clock and the shell play them.
+ Messages, the Clock and the shell play them. Also LineageOS's lock and
+ unlock sounds, which the shell plays on a tablet as it locks and as it is
+ unlocked.
 
 Package: vibeos-video
 Architecture: any

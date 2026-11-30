@@ -8,7 +8,8 @@ Comment:
  icons, images and data tables are converted from those Apache-2.0 sources.
  .
  vibeos-sounds ships LineageOS's ringtones, notification sounds and alarm
- sounds (sounds/, Apache-2.0: the stanzas below, sounds/README). The Clock's
+ sounds, and its lock screen's lock and unlock sounds (sounds/, Apache-2.0:
+ the stanzas below, sounds/README). The Clock's
  and Messaging's own sounds are not shipped: vibeos-clock's and
  vibeos-messaging's are links into the freedesktop sound theme.
 
@@ -28,6 +29,7 @@ Comment:
 Files: sounds/ringtones/*
        sounds/notifications/*
        sounds/alarms/*
+       sounds/ui/*
 Copyright: The Android Open Source Project
 License: Apache-2.0
 Comment:
@@ -39,6 +41,9 @@ Comment:
  Android-Apache-2.0). Which files, and under which names, is LineageOS's
  (LineageOS/android_vendor_lineage, config/aosp_audio.mk, at commit
  8afe6fddc5caa13222b5e992a57a84f321d203c1); sounds/README has the list.
+ sounds/ui/Lock.ogg and Unlock.ogg are data/sounds/effects/ogg/Lock.ogg and
+ Unlock.ogg, which data/sounds/AudioPackage14.mk installs as
+ product/media/audio/ui/Lock.ogg and Unlock.ogg, the lock screen's sounds.
  .
  frameworks/base's NOTICE: "Android Code. Copyright 2005-2008 The Android Open
  Source Project. This product includes software developed as part of The
