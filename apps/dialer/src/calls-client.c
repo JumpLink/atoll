@@ -227,8 +227,10 @@ on_proxy (GObject *source, GAsyncResult *result, gpointer data)
   g_signal_connect (self->proxy, "g-properties-changed", G_CALLBACK (on_properties), self);
   g_signal_connect (self->proxy, "g-signal", G_CALLBACK (on_signal), self);
   g_signal_connect (self->proxy, "notify::g-name-owner", G_CALLBACK (on_owner), self);
-  g_signal_emit (self, signals[READY], 0);
+  /* the calls read before "ready": the in-call screen goes by them then, and finding none, it does not come up
+   * (0.1.6: neither after the dial button nor from the ongoing call's notification) */
   refresh (self);
+  g_signal_emit (self, signals[READY], 0);
   g_signal_emit (self, signals[CALL_LOG_CHANGED], 0);
 }
 

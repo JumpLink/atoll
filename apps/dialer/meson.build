@@ -79,6 +79,11 @@ foreach name : ['call-log', 'phone-number', 'blocked-numbers']
        env: test_env)
 endforeach
 
+# the in-call screen's start: by the client's "ready", the calls the service has are known (a bus of the test's own)
+test('calls-client', executable('test-calls-client', 'tests/test-calls-client.c', 'src/calls-client.c',
+                                link_with: common, dependencies: [gio, ebook, dependency('sqlite3')]),
+     env: test_env)
+
 # the settings' defaults, from the schema compiled into the build directory
 test_schemas = custom_target('test-schemas', input: 'data/vibeos.Dialer.gschema.xml', output: 'gschemas.compiled',
                              build_by_default: true,
