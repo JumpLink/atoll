@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 # vibeos-clock-alarms with a GStreamer whose start never finishes (the plugin scanner, which opens every device, sleeps
 # for good: a camera driver that never answers does that): the service keeps answering, and an alarm that rings still
-# asks the shell for the ringing screen at once. A mock shell on a bus of its own takes that call.
+# asks the shell for the ringing screen at once. A mock shell on a bus of its own takes that call, and a mock
+# notification server the notifications: the ringing alarm's asks for no sound, so nothing plays over the klaxon.
 #
 # usage: test-service-gst-hang.py BUILD_DIR SOURCE_DIR [healthy | stuck-sound]
 #
@@ -83,6 +84,23 @@ def on_shell_call(bus, sender, path, iface, method, parameters, invocation):
     invocation.return_value(GLib.Variant('(b)', (True,)))
 
 
+NOTIFICATIONS = '''<node><interface name='org.freedesktop.Notifications'><method name='Notify'>
+<arg type='s' direction='in'/><arg type='u' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='in'/>
+<arg type='s' direction='in'/><arg type='as' direction='in'/><arg type='a{sv}' direction='in'/>
+<arg type='i' direction='in'/><arg type='u' direction='out'/></method>
+<method name='CloseNotification'><arg type='u' direction='in'/></method></interface></node>'''
+notified = []                    # each Notify: its title, urgency and the sound it asks for (the shell plays that)
+
+
+def on_notify_call(bus, sender, path, iface, method, parameters, invocation):
+    if method != 'Notify':
+        return invocation.return_value(None)
+    _app, replaces, _icon, title, _body, _actions, hints, _timeout = parameters.unpack()
+    notified.append({'title': title, 'urgency': hints.get('urgency', 1),
+                     'sound': {k: hints[k] for k in ('sound-file', 'sound-name') if k in hints}})
+    invocation.return_value(GLib.Variant('(u)', (replaces or len(notified),)))
+
+
 def call(bus, method, args=None, signature=None):
     return bus.call_sync(NAME, PATH, IFACE, method, GLib.Variant(signature, args) if signature else None, None,
                          Gio.DBusCallFlags.NONE, 5000, None)
@@ -95,6 +113,9 @@ def run(session_address, started, log, healthy, stuck_sound):
     node = Gio.DBusNodeInfo.new_for_xml(SHELL)
     bus.register_object('/vibeos/Shell', node.interfaces[0], on_shell_call, None, None)
     Gio.bus_own_name_on_connection(bus, 'vibeos.Shell', Gio.BusNameOwnerFlags.NONE, None, None)
+    node = Gio.DBusNodeInfo.new_for_xml(NOTIFICATIONS)
+    bus.register_object('/org/freedesktop/Notifications', node.interfaces[0], on_notify_call, None, None)
+    Gio.bus_own_name_on_connection(bus, 'org.freedesktop.Notifications', Gio.BusNameOwnerFlags.NONE, None, None)
 
     wait('the service answers', lambda: call(bus, 'GetAlarms'), 120)
     print('info the service answered %.1f s after its start' % (time.time() - started), flush=True)
@@ -129,6 +150,9 @@ def run(session_address, started, log, healthy, stuck_sound):
     else:
         check('the ring gave up the sound after its wait', 'not up after' in text and 'gstreamer: up' not in text,
               text[-600:])
+    # one sound for the alarm: the klaxon, the Clock's own; its notification asks the shell for none
+    check('the ringing alarm\'s notification is up (critical)', any(n['urgency'] == 2 for n in notified), notified)
+    check('none of the Clock\'s notifications asks for a sound', not any(n['sound'] for n in notified), notified)
     if ringing:
         call(bus, 'Dismiss', (ringing['instance'],), '(u)')
     pump(0.5)
