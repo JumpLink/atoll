@@ -68,6 +68,10 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
   * A new language from Settings reaches Vibe at once, an open Vibe
     listening and speaking in it, and the shell's password prompt is in
     the new language from the next one on.
+  * VibeOS's WebKitGTK comes from the VibeOS archive as an update: an apt
+    pin keeps it over Debian's in place of the hold images up to 0.1.6
+    put on it. A phone upgraded from 0.1.6 gets 2.54.2-2+neo6 with the
+    update after this one.
 
  -- pulpoff <pashkovsky@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
 
