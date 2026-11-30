@@ -20,6 +20,7 @@
 #include "dictate-enroll.h"
 #include "dictate-engine.h"
 #include "dictate-env.h"
+#include "dictate-handsfree.h"
 #include "dictate-history.h"
 #include "dictate-models.h"
 #include "dictate-onboarding.h"
@@ -55,6 +56,7 @@ typedef struct {
   guint locale_sub;
   char **session_languages;
   DictateEngine *engine;
+  DictateHandsFree *hands_free; /* the car's or the headset's hands-free profile held through a conversation */
   guint inhibit;                /* the phone kept awake and its screen on while listening */
   char *speaking;               /* the language of the turn going on, for its casing */
   gboolean close_when_idle;     /* closed while listening: it closes once the last words are in */
@@ -319,6 +321,9 @@ static void
 set_inhibit (Window *self, gboolean on)
 {
   GtkApplication *app = gtk_window_get_application (GTK_WINDOW (self->window));
+
+  /* the conversation on or over, for a car's or a headset's hands-free profile (dictate-handsfree.h) */
+  dictate_hands_free_set_busy (self->hands_free, on);
 
   if (on && !self->inhibit && app)
     self->inhibit = gtk_application_inhibit (app, GTK_WINDOW (self->window),
@@ -2869,6 +2874,7 @@ window_free (gpointer data)
   g_signal_handlers_disconnect_by_data (self->engine, self);
   dictate_engine_stop (self->engine);
   g_clear_object (&self->engine);
+  g_clear_pointer (&self->hands_free, dictate_hands_free_free);
   g_signal_handlers_disconnect_by_data (self->talk, self);
   g_clear_object (&self->talk);
   if (self->confirming)
@@ -2919,6 +2925,9 @@ vibe_window_new (GtkApplication *app)
   self->window = vibeos_window_new (app);
   self->env = dictate_env_start ();
   self->engine = dictate_engine_new ();
+  /* the assistant's microphone: a car's or a headset's while one is connected (dictate-handsfree.h) */
+  dictate_engine_set_role (self->engine, "Assistant");
+  self->hands_free = dictate_hands_free_new ();
   self->talk = dictate_talk_new ();
   self->heard = g_string_new (NULL);
   self->ex_reply = g_string_new (NULL);

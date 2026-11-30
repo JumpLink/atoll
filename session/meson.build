@@ -65,12 +65,20 @@ install_data('systemd-user/obex.service.d/50-vibeos.conf', install_dir: systemd_
 test('bluetooth-dropins', find_program('tests/bluetooth-dropins.sh'), args: [meson.current_source_dir()],
      timeout: 120)  # 13-21 s in an emulated (qemu) arm64 build, more on a loaded host
 # a car's hands-free kit gets the phone's calls from ModemManager (PipeWire's HFP gateway), and an app's call
-# (call-routing.lua); a Bluetooth microphone is never the default one
+# (call-routing.lua); a Bluetooth microphone is never the default one; a web page plays at its own volume
 install_data('wireplumber/60-vibeos-bluetooth.conf', 'wireplumber/60-vibeos-no-v4l2.conf',
-             'wireplumber/61-vibeos-call-routing.conf', install_dir: datadir / 'wireplumber' / 'wireplumber.conf.d')
-install_data('wireplumber/scripts/vibeos/call-routing.lua', install_dir: datadir / 'wireplumber' / 'scripts' / 'vibeos')
+             'wireplumber/60-vibeos-web-volume.conf', 'wireplumber/61-vibeos-call-routing.conf',
+             install_dir: datadir / 'wireplumber' / 'wireplumber.conf.d')
+install_data('wireplumber/scripts/vibeos/call-routing.lua', 'wireplumber/scripts/vibeos/ducking.lua',
+             install_dir: datadir / 'wireplumber' / 'scripts' / 'vibeos')
 test('call-routing', find_program('tests/call-routing.sh'), args: [meson.current_source_dir()],
      timeout: 300)  # 72-81 s in an emulated (qemu) arm64 build, over 120 s on a loaded host
+# the car's sound as on Android, with pipewire-pulse and GStreamer apps (the assistant, the directions, the browser,
+# a call) for a car with both profiles, one with hands-free only, a headset and none. Under qemu-user (the package
+# build on a PC) it would take a quarter of an hour, and is skipped unless CAR_AUDIO_EMULATED=1 (tests/car-audio.sh)
+test('car-audio', find_program('tests/car-audio.sh'),
+     args: [meson.current_source_dir(), meson.current_source_dir() / '..' / 'sandbox'], timeout: 1800,
+     is_parallel: false)
 
 # VibeOS as a session a display manager offers (gdm/): GNOME's own session with the shell in the vibeos
 # mode, whose only difference is the extension, always on

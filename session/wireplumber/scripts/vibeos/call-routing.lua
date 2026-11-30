@@ -3,8 +3,8 @@
 -- An app is in a call when it plays a stream with media.role "Communication" (PulseAudio's "phone" arrives as that)
 -- AND records at the same time, as for the POCO's earpiece (communication-profile.lua, which stays the POCO's own
 -- until its image ships this file). The role alone is not a call: the dialer rings and plays its keypad tones with
--- it. Recording alone is not either: Vibe and Dictate listen while they speak, and a recording stays on the phone's
--- microphone. A client the rules of vibeos.call-routing.rules give vibeos.call.record-and-play is in a call when it
+-- it. Recording alone is not either: Dictate listens while the user types, and a recording stays on the phone's
+-- microphone (the assistant's, Vibe's, is below). A client the rules of vibeos.call-routing.rules give vibeos.call.record-and-play is in a call when it
 -- plays and records at once, with no role: Waydroid's audio service, through which every Android app plays and
 -- records with one stream each way and never says which is a call.
 --
@@ -24,12 +24,31 @@
 --
 -- One journal line (notice, which WirePlumber logs by default) each time a call goes to a hands-free device or
 -- comes back, with no names and no addresses.
+--
+-- The assistant, Vibe, on the car or the headset as Android's assistant is: its streams say media.role "Assistant",
+-- both ways (Dictate's typing says none and stays on the phone's microphone). While a hands-free device is connected
+-- and no call is on, Vibe's capture is linked to the device's loopback source, so the device goes to its hands-free
+-- profile as for a call (autoswitch) and Vibe hears through the car's microphone, and its playback to the device's
+-- sink, so its answer is in the car's speakers. Through a conversation Vibe keeps a capture of its own open, which
+-- says vibeos.voice.hold: it holds the hands-free link from the first word to the last answer (between two turns no
+-- other capture does, and autoswitch would give the device its media profile back), and it is linked to the
+-- hands-free device only: with none, or in a call, it fails at once (as a stream WirePlumber finds no target for),
+-- never on the phone's microphone and never left waiting. When Vibe is done the device has its media profile back
+-- (autoswitch, a few seconds after the last capture). A call wins: while one is on (an app's, or the modem's, whose
+-- bridge records with the Communication role), Vibe is kept on the phone's own microphone and speaker. One journal
+-- line when Vibe goes to the hands-free device and when it comes back.
+--
+-- Directions, Navi's (media.role "Navigation"), go to the hands-free device's sink while it is connected and no call
+-- is on: its media sink when it has its media profile (A2DP), its hands-free sink when that is all it has (a car with
+-- HFP only), whatever the default sink is meanwhile. Other sounds are made quieter under them (ducking.lua).
 
 cutils = require ("common-utils")
 lutils = require ("linking-utils")
 log = Log.open_topic ("s-vibeos-calls")
 
 local ROLES = { communication = true, phone = true }
+local VOICE_ROLE = "assistant"          -- Vibe's, both ways
+local DIRECTIONS_ROLE = "navigation"    -- Navi's spoken directions
 local rules = Conf.get_section_as_json ("vibeos.call-routing.rules", Json.Array {})
 
 -- the object managers are the script's globals: a local one that no function kept uses is collected once the script
@@ -60,6 +79,14 @@ calls_loopbacks_om = ObjectManager {
 local connected = {}         -- device.id of each loopback source, the last one connected last
 local routes = {}            -- app -> "car" or "phone": the apps in a call
 local on_car = false         -- a call is on a hands-free device (for the journal)
+local call_on = false        -- a call is on, anywhere: an app's, or the modem's bridge recording
+local voice_car = false      -- the assistant is on a hands-free device (for the journal)
+local last_car = nil         -- the hands-free device the routes were last made for
+
+local function role_of (props)
+  local role = props ["media.role"]
+  return role and role:lower () or nil
+end
 
 -- the app a client is, the same for the clients of one app (one plays over PulseAudio, one records over PipeWire):
 -- its sandbox's app id, else its process id
@@ -96,6 +123,7 @@ end
 -- the apps in a call now: app -> "car" (the default for a call) or "phone" (the app keeps it on the phone)
 local function calls ()
   local plays, plays_role, records, keep, by_role = {}, {}, {}, {}, {}
+  local talking, voice = false, false
   for node in calls_streams_om:iterate () do
     local props = node.properties
     local class = props ["media.class"] or ""
@@ -113,6 +141,14 @@ local function calls ()
       elseif app and class:find ("^Stream/Input/Audio") then
         records [app] = true
       end
+      local role = role_of (props)
+      -- a call's capture on its own (the modem's bridge holds the car's microphone so) is a call too
+      if role and ROLES [role] and class:find ("^Stream/Input/Audio") then
+        talking = true
+      end
+      if role == VOICE_ROLE then
+        voice = true
+      end
       if app and props ["vibeos.call.route"] == "phone" then
         keep [app] = true
       end
@@ -124,7 +160,7 @@ local function calls ()
       now [app] = keep [app] and "phone" or "car"
     end
   end
-  return now
+  return now, talking or next (now) ~= nil, voice
 end
 
 local function same (a, b)
@@ -142,25 +178,35 @@ local function car ()
 end
 
 local function reroute ()
-  local now = calls ()
+  local now, talking, voice = calls ()
   for app, route in pairs (now) do
     log:debug (string.format ("in a call: %s, %s", app, route))
   end
-  log:debug (string.format ("hands-free devices connected: %d", #connected))
+  log:debug (string.format ("hands-free devices connected: %d, a call on: %s, the assistant: %s", #connected,
+                            tostring (talking), tostring (voice)))
   local car_now = false
   if car () then
     for _, route in pairs (now) do
       car_now = car_now or route == "car"
     end
   end
-  if same (now, routes) and car_now == on_car then
+  local voice_now = voice and not talking and car () ~= nil
+  if same (now, routes) and car_now == on_car and talking == call_on and voice_now == voice_car and
+      car () == last_car then
     return
   end
   routes = now
+  call_on = talking
+  last_car = car ()
   if car_now ~= on_car then
     on_car = car_now
     log:notice (car_now and "vibeos: call audio: a call on the hands-free device" or
                 "vibeos: call audio: no call on the hands-free device any more")
+  end
+  if voice_now ~= voice_car then
+    voice_car = voice_now
+    log:notice (voice_now and "vibeos: assistant audio: the assistant on the hands-free device" or
+                "vibeos: assistant audio: the assistant off the hands-free device")
   end
   local source = Plugin.find ("standard-event-source")
   if source then
@@ -204,11 +250,35 @@ calls_loopbacks_om:connect ("object-removed", function (_, node)
   settle ()
 end)
 
+-- where a stream goes, and why: "car" (the hands-free device), "phone" (the phone's own, never Bluetooth) or nil (as
+-- WirePlumber links it); "call", "voice" (the assistant's) or "directions"
 local function route_of (si)
   local node = si:get_associated_proxy ("node")
-  local client = node and client_of (node)
+  if not node then
+    return nil
+  end
+  local client = client_of (node)
   local app = client and client_app (client)
-  return app and routes [app]
+  if app and routes [app] then
+    return routes [app], "call"
+  end
+  local props = node.properties
+  local role = role_of (props)
+  if role == VOICE_ROLE then
+    if call_on then
+      return "phone", "voice"
+    end
+    return car () and "car" or nil, "voice"
+  end
+  if role == DIRECTIONS_ROLE and (props ["media.class"] or ""):find ("^Stream/Output/Audio") then
+    return (car () and not call_on) and "car" or nil, "directions"
+  end
+  return nil
+end
+
+-- the assistant's capture that only holds the hands-free link through a conversation: linked to the device, or failed
+local function holds (si_props)
+  return cutils.parseBool (si_props ["vibeos.voice.hold"])
 end
 
 local function bluetooth (props)
@@ -262,8 +332,15 @@ local function pick (event, target, why)
   end
 end
 
--- a call's streams on the hands-free device: before filters and roles (the car cancels its own echo), after a
--- target the app or the user chose for the stream (find-defined-target)
+local WHY = {
+  call = "a call, on the hands-free device",
+  voice = "the assistant, on the hands-free device",
+  directions = "directions, on the Bluetooth device",
+}
+
+-- a call's streams, the assistant's and the directions on the hands-free device: before filters and roles (the car
+-- cancels its own echo), after a target the app or the user chose for the stream (find-defined-target); the
+-- assistant's hold, never linked anywhere else, fails while there is no hands-free device for it
 SimpleEventHook {
   name = "linking/vibeos-call-car-target",
   after = "linking/find-defined-target",
@@ -276,10 +353,20 @@ SimpleEventHook {
   },
   execute = function (event)
     local _, om, si, si_props, _, target = lutils:unwrap_select_target_event (event)
-    if target or route_of (si) ~= "car" then
+    local route, kind = route_of (si)
+    if kind == "voice" and holds (si_props) and route ~= "car" then
+      log:info (si, "... the assistant's hold: no hands-free device for it now, failed")
+      local node = si:get_associated_proxy ("node")
+      if node then
+        lutils.sendClientError (event, node, -2, "no hands-free device")
+      end
+      event:stop_processing ()
       return
     end
-    pick (event, car_target (om, si_props), "a call, on the hands-free device")
+    if target or route ~= "car" then
+      return
+    end
+    pick (event, car_target (om, si_props), WHY [kind])
   end
 }:register ()
 
@@ -298,11 +385,13 @@ SimpleEventHook {
   },
   execute = function (event)
     local _, om, si, si_props, _, target = lutils:unwrap_select_target_event (event)
-    if route_of (si) ~= "phone" or (target and not bluetooth (target.properties)) then
+    local route, kind = route_of (si)
+    if route ~= "phone" or (target and not bluetooth (target.properties)) then
       return
     end
     event:set_data ("target", nil)
-    pick (event, phone_target (om, si_props), "a call kept on the phone")
+    pick (event, phone_target (om, si_props), kind == "voice" and "the assistant kept on the phone in a call" or
+                                                 "a call kept on the phone")
   end
 }:register ()
 
