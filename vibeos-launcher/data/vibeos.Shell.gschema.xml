@@ -156,6 +156,16 @@
       <summary>Next-word suggestions</summary>
       <description>Between words the strip suggests the next one, from the words typed before and the language's commonest pairs (LatinIME's "Use previous word in making suggestions").</description>
     </key>
+    <key name="keyboard-extra-keys" type="s">
+      <choices>
+        <choice value="auto"/>
+        <choice value="on"/>
+        <choice value="off"/>
+      </choices>
+      <default>'auto'</default>
+      <summary>Extra keys in a terminal</summary>
+      <description>The VibeOS keyboard's row of Esc, Tab, Ctrl, Alt and the arrows, in its suggestion strip's place while a terminal's field has the focus. auto: on a tablet (a smallest width of 600 dp or more), off on a phone. on, off: as Settings > Keyboard sets it.</description>
+    </key>
     <key name="keyboard-fit-apps" type="as">
       <default>[]</default>
       <summary>Apps the keyboard is fitted above</summary>

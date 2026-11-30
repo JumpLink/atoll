@@ -353,6 +353,29 @@ export function stripSlots(m) {
     return slots;
 }
 
+// The extra keys' row, in the strip's place: @n keys side by side across the keyboard's width, each drawn this far
+// inside its share of it (Termux's row, as the Terminal had it: 2 dp across and 4 dp down, less on a strip lower than
+// 44 dp). Each {x, y, w, h: the key as drawn, hitX, hitW: the share a touch lands on}, in the strip's screen pixels
+// from the keyboard's left edge, insets excluded.
+const EXTRA_KEY_MARGIN_DP = {x: 2, y: 4};
+const EXTRA_KEY_MIN_HEIGHT_DP = 28;
+export function extraKeys(m, n) {
+    const mx = Math.round(EXTRA_KEY_MARGIN_DP.x * m.density);
+    const my = Math.max(0, Math.min(Math.round(EXTRA_KEY_MARGIN_DP.y * m.density),
+        trunc((m.strip - EXTRA_KEY_MIN_HEIGHT_DP * m.density) / 2)));
+    const keys = [];
+    for (let i = 0; i < n; i++) {
+        const left = Math.round(i * m.width / n), right = Math.round((i + 1) * m.width / n);
+        keys.push({x: left + mx, y: my, w: right - left - 2 * mx, h: m.strip - 2 * my, hitX: left, hitW: right - left});
+    }
+    return keys;
+}
+
+// The extra key a touch at @x of the strip (screen pixels, insets excluded) lands on: its index, or -1
+export function extraKeyAt(keys, x) {
+    return keys.findIndex(k => x >= k.hitX && x < k.hitX + k.hitW);
+}
+
 // The tablet's navigation bar: where its hide chevron and input switcher centre, in the bar's screen pixels
 export function navBarParts(m) {
     const d = m.density;

@@ -1,5 +1,6 @@
 # the files with translatable strings
 bouncer.js
+keyboard/keyboard.js
 keyguard.js
 l10n.js
 launch.js
