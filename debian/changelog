@@ -179,6 +179,25 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     restart by minutes.
   * A session restart comes back to your home screen, not the login
     screen.
+  * Software: System update. VibeOS itself updates from Software, as
+    Android's System update does, with no Terminal: Mine shows it first,
+    with the new version, its download size and its changelog, Update,
+    then how far it has got, and Restart now once it is installed. The
+    phone can be used while it installs, and the update goes on when
+    Software is closed. Update all starts it first, and an app whose new
+    version needs it waits for it. Settings › System › System updates
+    opens it. Before the update, the phone asks for its PIN or pattern,
+    and it needs 30 % of battery or a charger.
+  * App Installer: the System update is its own job (SystemUpdate), run
+    by a root helper in a system unit of its own, so it outlives the apps
+    whose files it replaces. It reads the VibeOS archive's new system
+    component, takes the archive's new key first, and installs exactly
+    the versions that component lists. A refusal says why in one
+    sentence (battery, space, network, a package it would remove, one
+    kept at its version), and a phone that lost power halfway finishes
+    what it can at the next start. An app's install or update that would
+    pull a package of the System update is refused with "Needs the
+    system update first".
 
  -- pulpoff <pashkovsky@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
 
