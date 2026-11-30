@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 17:24+0100\n"
+"POT-Creation-Date: 2026-11-30 20:21+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -253,7 +253,7 @@ msgid "zoom contrast screen reader animations font size bold text display size"
 msgstr "הגדלה זום ניגודיות קורא מסך אנימציות גודל הגופן טקסט מודגש גודל התצוגה"
 
 # android: Settings wifi_settings
-#: src/main.c src/ns-net.c src/ns-pages.c
+#: src/main.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
 msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
@@ -734,7 +734,7 @@ msgid "Signing in…"
 msgstr "מתבצעת כניסה…"
 
 # android: Settings wifi_add_app_single_network_saving_summary
-#: src/ns-accounts.c
+#: src/ns-accounts.c src/ns-net.c
 msgid "Saving…"
 msgstr "מתבצעת שמירה…"
 
@@ -1122,7 +1122,7 @@ msgstr "יש הרשאה"
 
 # android: Settings autofill_logging_level_entries[0] (several translations, short)
 #: src/ns-apps.c src/ns-bt.c src/ns-buttons.c src/ns-displays.c src/ns-net.c
-#: src/ns-pages.c
+#: src/ns-pages.c src/ns-ssh.c
 msgid "Off"
 msgstr "כבוי"
 
@@ -1502,7 +1502,7 @@ msgid "No Bluetooth adapter"
 msgstr "אין מתאם Bluetooth"
 
 # android: Settings private_space_hide_on_summary (several translations, short)
-#: src/ns-bt.c src/ns-net.c src/ns-pages.c
+#: src/ns-bt.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
 msgid "On"
 msgstr "מצב פעיל"
 
@@ -1895,6 +1895,18 @@ msgstr "הסרה"
 msgid "Could not disconnect"
 msgstr "לא ניתן היה להתנתק"
 
+#: src/ns-net.c
+msgid "IP address"
+msgstr "כתובת ה-IP"
+
+#: src/ns-net.c
+msgid "Router"
+msgstr "נתב"
+
+#: src/ns-net.c
+msgid "IPv6 address"
+msgstr "כתובת ה-IPv6"
+
 # android: Settings wifi_signal (several translations, short)
 #: src/ns-net.c
 msgid "Signal strength"
@@ -1915,18 +1927,6 @@ msgstr "תדר"
 #: src/ns-net.c
 msgid "Security"
 msgstr "אבטחה"
-
-#: src/ns-net.c
-msgid "IP address"
-msgstr "כתובת ה-IP"
-
-#: src/ns-net.c
-msgid "Router"
-msgstr "נתב"
-
-#: src/ns-net.c
-msgid "IPv6 address"
-msgstr "כתובת ה-IPv6"
 
 #: src/ns-net.c
 msgid "MAC address"
@@ -2312,6 +2312,122 @@ msgstr "WireGuard (.conf)"
 #: src/ns-net.c
 msgid "Wired and USB"
 msgstr "רשת קווית ו-USB"
+
+#: src/ns-net.c
+msgid "Shared to other devices"
+msgstr "משותפת למכשירים אחרים"
+
+#: src/ns-net.c
+msgid "Link-local only"
+msgstr "קישור מקומי בלבד"
+
+# android: Settings wifi_ip_settings[0]
+#. TRANSLATORS: how a network gives its IPv4 address: by DHCP (the network's server) or as typed in (Static)
+#: src/ns-net.c
+msgid "DHCP"
+msgstr "DHCP"
+
+# android: Settings wifi_ip_settings[1] (several translations, short)
+#: src/ns-net.c
+msgid "Static"
+msgstr "סטטית"
+
+# android: Settings wifi_ip_settings
+#: src/ns-net.c
+msgid "IP settings"
+msgstr "‏הגדרות IP"
+
+# android: Settings ethernet_network_prefix_length
+#: src/ns-net.c
+msgid "Network prefix length"
+msgstr "אורך הקידומת של הרשת"
+
+# android: Settings ethernet_gateway
+#: src/ns-net.c
+msgid "Gateway"
+msgstr "שער"
+
+# android: Settings wifi_details_dns
+#. TRANSLATORS: the DNS servers of a static address, one or more, typed with commas between them
+#: src/ns-net.c
+msgid "DNS"
+msgstr "DNS"
+
+# android: Settings wifi_ip_settings_invalid_ip_address
+#: src/ns-net.c
+msgid "Type a valid IP address."
+msgstr "‏יש להקליד כתובת IP חוקית."
+
+#: src/ns-net.c
+msgid "Type a network prefix length between 1 and 32."
+msgstr "יש להקליד אורך קידומת רשת בין 1 ל-32."
+
+#: src/ns-net.c
+msgid "Type a network prefix length between 1 and 128."
+msgstr "יש להקליד אורך קידומת רשת בין 1 ל-128."
+
+#: src/ns-net.c
+msgid "That is the network's own address or its broadcast address, not a device's."
+msgstr "זו הכתובת של הרשת עצמה או כתובת השידור שלה, לא כתובת של מכשיר."
+
+# android: Settings wifi_ip_settings_invalid_gateway
+#: src/ns-net.c
+msgid "Type a valid gateway address."
+msgstr "יש להקליד כתובת שער חוקית."
+
+#: src/ns-net.c
+msgid "The gateway must be in the same network as the IP address."
+msgstr "השער חייב להיות באותה רשת כמו כתובת ה-IP."
+
+#: src/ns-net.c
+msgid "Type a valid DNS address. Put commas between two or more."
+msgstr "יש להקליד כתובת DNS חוקית. בין כמה כתובות יש להפריד בפסיקים."
+
+#. TRANSLATORS: a wired network's state: its adapter (a USB-C hub's) or USB cable is not there
+#: src/ns-net.c
+msgid "Not plugged in"
+msgstr "לא מחובר"
+
+#. TRANSLATORS: a wired network's state: the adapter is there, its network cable is not
+#: src/ns-net.c
+msgid "No cable"
+msgstr "אין כבל"
+
+# android: Settings wifi_status[8] (several translations, short)
+#: src/ns-net.c
+msgid "Disconnected"
+msgstr "מנותק"
+
+# android: Settings tx_link_speed (several translations)
+#. TRANSLATORS: a link speed in megabits per second
+#: src/ns-net.c
+#, c-format
+msgid "%d Mbps"
+msgstr "%d Mbps"
+
+# android: Settings wifi_speed
+#: src/ns-net.c
+msgid "Link speed"
+msgstr "מהירות קישור"
+
+# android: Settings data_usage_tab_ethernet (several translations, short)
+#: src/ns-net.c
+msgid "Ethernet"
+msgstr "Ethernet"
+
+# android: Settings save (several translations, short)
+#: src/ns-net.c src/ns-system.c src/ns-ui.c
+msgid "Save"
+msgstr "שמירה"
+
+#: src/ns-net.c
+msgid "The proxy is the same on every network."
+msgstr "שרת ה-Proxy זהה בכל הרשתות."
+
+# android: Settings advanced_security_title (several translations, short)
+#: src/ns-net.c
+msgid "Advanced"
+msgstr "אפשרויות מתקדמות"
 
 #: src/ns-net.c
 msgid "Did not work"
@@ -3930,6 +4046,56 @@ msgstr "עוצמה מעל 100%"
 msgid "Can distort the sound"
 msgstr "עלול לעוות את הצליל"
 
+#: src/ns-ssh.c
+msgid "Turn on SSH"
+msgstr "הפעלת SSH"
+
+#: src/ns-ssh.c
+msgid "Turning on SSH lets anyone who knows your password log in to this device over the network"
+msgstr "הפעלת SSH מאפשרת לכל מי שיודע את הסיסמה שלך להתחבר למכשיר הזה דרך הרשת"
+
+#: src/ns-ssh.c
+msgid "Turn off SSH"
+msgstr "כיבוי SSH"
+
+#: src/ns-ssh.c
+msgid "Turning off SSH requires authentication"
+msgstr "כיבוי SSH מחייב אימות"
+
+# android: Settings usb_pref
+#. TRANSLATORS: where an SSH login comes in: this device's USB port, connected to a computer
+#: src/ns-ssh.c
+msgid "USB"
+msgstr "USB"
+
+#. TRANSLATORS: where an SSH login comes in: an Ethernet adapter (a USB-C hub's)
+#: src/ns-ssh.c
+msgid "LAN"
+msgstr "LAN"
+
+# android: SystemUI quick_settings_bluetooth_secondary_label_transient (several translations, short)
+#: src/ns-ssh.c
+msgid "Turning on…"
+msgstr "ההפעלה מתבצעת…"
+
+#: src/ns-ssh.c
+msgid "Turning off…"
+msgstr "הכיבוי מתבצע…"
+
+#. TRANSLATORS: SSH is on, and the device is on no network a login could come from
+#: src/ns-ssh.c
+msgid "On · Not connected"
+msgstr "מצב פעיל · לא מחובר"
+
+#. no pkexec: nothing changed
+#: src/ns-ssh.c
+msgid "Could not turn it on"
+msgstr "לא ניתן היה להפעיל"
+
+#: src/ns-ssh.c
+msgid "Could not turn it off"
+msgstr "לא ניתן היה לכבות"
+
 # android: Settings app_locale_preference_title
 #: src/ns-system.c
 msgid "Language"
@@ -4002,11 +4168,6 @@ msgstr "13:00 במקום 1:00 PM"
 #: src/ns-system.c
 msgid "Your name"
 msgstr "השם שלך"
-
-# android: Settings save (several translations, short)
-#: src/ns-system.c src/ns-ui.c
-msgid "Save"
-msgstr "שמירה"
 
 # android: Settings apn_not_set_for_mvno (several translations, short)
 #: src/ns-system.c src/ns-ui.c

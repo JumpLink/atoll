@@ -1,6 +1,6 @@
 # The vibeos GNOME Shell extension, installed system-wide (debian/: gnome-shell-extension-vibeos).
 # Its own project, like libvibeos and the apps. Everything in this directory is the extension except the generators in
-# tools/ (vd2js.py, l3icons.py: they read an Android source tree) and Python's caches.
+# tools/ (vd2js.py, l3icons.py: they read an Android source tree; fa2js.py, Font Awesome's SVGs) and Python's caches.
 project('gnome-shell-extension-vibeos', version: '0.1.0', meson_version: '>= 1.0')
 
 uuid = 'shell@vibeos'
@@ -106,6 +106,14 @@ endif
 # AodShowing on a bus of the test's own (tests/aod-showing.sh); needs gjs and a D-Bus daemon
 if gjs.found() and dbus_run_session.found()
   test('aod-showing', find_program('tests/aod-showing.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
+# the LAN and the VPN: state.js's ethernet and vpn on a stand-in NetworkManager client; the status bar's icons drawn
+# on the S10e's, the S20 FE's and a tablet's bars, nothing past the punch hole or into the notification icons, the rest
+# a dot; the Ethernet tile only with an adapter, after Mobile data (tests/lan-status.sh); needs gjs with PangoCairo,
+# GdkPixbuf and cairo, else skipped
+if gjs.found()
+  test('lan-status', find_program('tests/lan-status.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
 # the shell's components kept to the session mode, the keyring's dialog off under the lock (tests/componentsync.sh)

@@ -11,6 +11,7 @@
 #include "ns-net.h"
 #include "ns-pages.h"
 #include "ns-ui.h"
+#include "ns-wired.h"
 
 #include <NetworkManager.h>
 
@@ -493,6 +494,30 @@ autoconnect_set (GtkWidget *sw, GParamSpec *ps, NMRemoteConnection *conn)
   nm_remote_connection_commit_changes_async (conn, TRUE, NULL, NULL, NULL);
 }
 
+/* what a device has now: its IPv4 address and router, and its IPv6 address */
+static void
+ip_rows (GtkWidget *g, NMDevice *dev)
+{
+  NMIPConfig *ip4 = dev ? nm_device_get_ip4_config (dev) : NULL;
+  GPtrArray *addrs = ip4 ? nm_ip_config_get_addresses (ip4) : NULL;
+  if (addrs && addrs->len)
+    ns_row_info (g, _("IP address"), nm_ip_address_get_address (addrs->pdata[0]));
+  if (ip4 && nm_ip_config_get_gateway (ip4))
+    ns_row_info (g, _("Router"), nm_ip_config_get_gateway (ip4));
+  /* a network may hand out IPv6 only, or its DHCP may fail while IPv6 works: without this row the page showed
+   * no address at all */
+  NMIPConfig *ip6 = dev ? nm_device_get_ip6_config (dev) : NULL;
+  GPtrArray *addrs6 = ip6 ? nm_ip_config_get_addresses (ip6) : NULL;
+  if (addrs6 && addrs6->len) {
+    g_autofree const char **text = g_new0 (const char *, addrs6->len + 1);
+    for (guint i = 0; i < addrs6->len; i++)
+      text[i] = nm_ip_address_get_address (addrs6->pdata[i]);
+    const char *v6 = ns_ip_pick_v6 (text);
+    if (v6)
+      ns_row_info (g, _("IPv6 address"), v6);
+  }
+}
+
 static void
 net_page (const char *title, NMRemoteConnection *conn, NMDevice *dev, NMAccessPoint *ap)
 {
@@ -514,24 +539,7 @@ net_page (const char *title, NMRemoteConnection *conn, NMDevice *dev, NMAccessPo
       ns_row_info (g, _("Frequency"), fr);
       ns_row_info (g, _("Security"), security_name (ap));
     }
-    NMIPConfig *ip4 = dev ? nm_device_get_ip4_config (dev) : NULL;
-    GPtrArray *addrs = ip4 ? nm_ip_config_get_addresses (ip4) : NULL;
-    if (addrs && addrs->len)
-      ns_row_info (g, _("IP address"), nm_ip_address_get_address (addrs->pdata[0]));
-    if (ip4 && nm_ip_config_get_gateway (ip4))
-      ns_row_info (g, _("Router"), nm_ip_config_get_gateway (ip4));
-    /* a network may hand out IPv6 only, or its DHCP may fail while IPv6 works: without this row the page showed
-     * no address at all */
-    NMIPConfig *ip6 = dev ? nm_device_get_ip6_config (dev) : NULL;
-    GPtrArray *addrs6 = ip6 ? nm_ip_config_get_addresses (ip6) : NULL;
-    if (addrs6 && addrs6->len) {
-      g_autofree const char **text = g_new0 (const char *, addrs6->len + 1);
-      for (guint i = 0; i < addrs6->len; i++)
-        text[i] = nm_ip_address_get_address (addrs6->pdata[i]);
-      const char *v6 = ns_ip_pick_v6 (text);
-      if (v6)
-        ns_row_info (g, _("IPv6 address"), v6);
-    }
+    ip_rows (g, dev);
     if (dev && nm_device_get_hw_address (dev))
       ns_row_info (g, _("MAC address"), nm_device_get_hw_address (dev));
   }
@@ -1497,6 +1505,8 @@ typedef struct {
   GtkWidget *vpn, *other, *novpn;
 } Network;
 
+static void wired_tapped (GtkWidget *row, gpointer conn);
+
 static NMActiveConnection *
 active_for (NMConnection *conn)
 {
@@ -1538,11 +1548,17 @@ network_fill (NsPage *page)
       continue;
     NMActiveConnection *ac = active_for (conn);
     NMActiveConnectionState st = ac ? nm_active_connection_get_state (ac) : NM_ACTIVE_CONNECTION_STATE_UNKNOWN;
-    GtkWidget *r = ns_row_toggle (vpn ? n->vpn : n->other, vpn ? "network-vpn-symbolic" : "network-wired-symbolic",
-                                  nm_connection_get_id (conn),
-                                  st == NM_ACTIVE_CONNECTION_STATE_ACTIVATED ? _("Connected")
-                                  : st == NM_ACTIVE_CONNECTION_STATE_ACTIVATING ? _("Connecting…")
-                                  : vpn ? _("VPN") : _("Wired"));
+    const char *say = st == NM_ACTIVE_CONNECTION_STATE_ACTIVATED ? _("Connected")
+                    : st == NM_ACTIVE_CONNECTION_STATE_ACTIVATING ? _("Connecting…") : vpn ? _("VPN") : _("Wired");
+    GtkWidget *r;
+    if (vpn) {
+      r = ns_row_toggle (n->vpn, "network-vpn-symbolic", nm_connection_get_id (conn), say);
+    } else {
+      /* a tap opens its details (its addresses, IPv4 and IPv6); the switch connects and disconnects on its own */
+      r = ns_row (n->other, "network-wired-symbolic", nm_connection_get_id (conn), say);
+      ns_row_add_switch (r, TRUE);
+      ns_row_on_activate (r, wired_tapped, conn);
+    }
     GtkWidget *sw = ns_row_get_switch (r);
     ns_switch_quiet (sw, ac != NULL);
     g_object_set_data_full (G_OBJECT (r), "ns-conn", g_object_ref (conn), g_object_unref);
@@ -1684,6 +1700,375 @@ ns_page_network (GtkWidget *row, gpointer data)
   proxy_rows (page, c);
   with_client (page, network_connect);
   ns_push (page);
+}
+
+/* ---- a wired network's details: an Ethernet adapter's profile (a USB-C hub's), or the USB port's ----
+ *
+ * Its state, link speed and addresses now; IPv4 by DHCP or static and IPv6 automatic, manual or off, written to the
+ * profile only by Save, all at once and only when every field is right (ns_wired_apply), then the profile is
+ * activated again where it was in use so that the change applies; the proxy (the system's, the same on every
+ * network); the adapter's MAC address under Advanced. The profile is bound to its adapter on the first Save
+ * (ns-wired.h says why by its MAC address). Addresses are shown, never logged. */
+
+/* the methods the pickers offer, by position: NetworkManager's names. A profile's own other method (the USB port's
+ * "shared", say) is one more choice after them, kept unless another one is picked. */
+static const char *const v4_methods[] = { "auto", "manual" };
+static const char *const v6_methods[] = { "auto", "manual", "disabled" };
+enum { FIELD_ADDRESS, FIELD_PREFIX, FIELD_GATEWAY, FIELD_DNS, FIELDS };
+
+typedef struct {
+  NMRemoteConnection *conn;          /* NULL: none yet, Save makes one for dev */
+  NMDevice           *dev;           /* NULL: its adapter is not there */
+  NsWired            *w;
+  char               *other4, *other6;
+  char               *added;         /* the UUID of the profile Save added, until NetworkManager lists it */
+  GtkWidget          *info, *advanced, *v4[FIELDS], *v6[FIELDS], *save;
+} Wired;
+
+/* a static field: which one of `w` the row's text goes to */
+typedef struct {
+  Wired  *wd;
+  char  **slot;
+} Field;
+
+static void
+wired_free (Wired *wd)
+{
+  g_clear_object (&wd->conn);
+  g_clear_object (&wd->dev);
+  ns_wired_free (wd->w);
+  g_free (wd->other4);
+  g_free (wd->other6);
+  g_free (wd->added);
+  g_free (wd);
+}
+
+static const char *
+method_label (const char *method)
+{
+  if (!g_strcmp0 (method, "shared"))
+    return _("Shared to other devices");
+  if (!g_strcmp0 (method, "link-local"))
+    return _("Link-local only");
+  if (!g_strcmp0 (method, "disabled"))
+    return _("Off");
+  /* NetworkManager's own names for the rest: "dhcp" (DHCPv6 only), "ignore" (left to the kernel) */
+  return method;
+}
+
+/* the static rows of a family show while it is set to static (manual) */
+static void
+wired_rows (Wired *wd)
+{
+  gboolean s4 = !g_strcmp0 (wd->w->method4, "manual"), s6 = !g_strcmp0 (wd->w->method6, "manual");
+  for (guint i = 0; i < FIELDS; i++) {
+    gtk_widget_set_visible (wd->v4[i], s4);
+    gtk_widget_set_visible (wd->v6[i], s6);
+  }
+}
+
+/* something was changed: Save can save it */
+static void
+wired_changed (Wired *wd)
+{
+  gtk_widget_set_sensitive (wd->save, TRUE);
+  ns_row_set_subtitle (wd->save, NULL);
+}
+
+static void
+v4_picked (GtkWidget *row, guint i, gpointer data)
+{
+  Wired *wd = data;
+  g_free (wd->w->method4);
+  wd->w->method4 = g_strdup (i < G_N_ELEMENTS (v4_methods) ? v4_methods[i] : wd->other4);
+  wired_rows (wd);
+  wired_changed (wd);
+}
+
+static void
+v6_picked (GtkWidget *row, guint i, gpointer data)
+{
+  Wired *wd = data;
+  g_free (wd->w->method6);
+  wd->w->method6 = g_strdup (i < G_N_ELEMENTS (v6_methods) ? v6_methods[i] : wd->other6);
+  wired_rows (wd);
+  wired_changed (wd);
+}
+
+static void
+field_changed (const char *text, gpointer data)
+{
+  Field *f = data;
+  g_free (*f->slot);
+  *f->slot = g_strdup (text);
+  wired_changed (f->wd);
+}
+
+static GtkWidget *
+field_row (GtkWidget *g, Wired *wd, const char *title, char **slot)
+{
+  Field *f = g_new0 (Field, 1);
+  f->wd = wd;
+  f->slot = slot;
+  GtkWidget *r = ns_row_value (g, title, *slot, FALSE, field_changed, f);
+  g_object_set_data_full (G_OBJECT (r), "ns-field", f, g_free);
+  return r;
+}
+
+/* a family's card: its picker, then its static rows */
+static void
+family_card (GtkWidget *c, Wired *wd, gboolean v6)
+{
+  NsWired *w = wd->w;
+  const char *method = v6 ? w->method6 : w->method4;
+  const char *const *methods = v6 ? v6_methods : v4_methods;
+  guint n = v6 ? G_N_ELEMENTS (v6_methods) : G_N_ELEMENTS (v4_methods), selected = n;
+  for (guint i = 0; i < n; i++)
+    if (!g_strcmp0 (method, methods[i]))
+      selected = i;
+  if (selected == n) {
+    if (v6)
+      wd->other6 = g_strdup (method);
+    else
+      wd->other4 = g_strdup (method);
+  }
+  /* TRANSLATORS: how a network gives its IPv4 address: by DHCP (the network's server) or as typed in (Static) */
+  const char *labels4[] = { _("DHCP"), _("Static"), wd->other4 ? method_label (wd->other4) : NULL, NULL };
+  const char *labels6[] = { _("Automatic"), _("Manual"), _("Off"), wd->other6 ? method_label (wd->other6) : NULL,
+                            NULL };
+  GtkWidget *g = ns_group (c, v6 ? "IPv6" : "IPv4");
+  ns_row_pick_names (g, _("IP settings"), v6 ? labels6 : labels4, selected, v6 ? v6_picked : v4_picked, wd);
+  GtkWidget **rows = v6 ? wd->v6 : wd->v4;
+  rows[FIELD_ADDRESS] = field_row (g, wd, _("IP address"), v6 ? &w->address6 : &w->address4);
+  rows[FIELD_PREFIX] = field_row (g, wd, _("Network prefix length"), v6 ? &w->prefix6 : &w->prefix4);
+  rows[FIELD_GATEWAY] = field_row (g, wd, _("Gateway"), v6 ? &w->gateway6 : &w->gateway4);
+  /* TRANSLATORS: the DNS servers of a static address, one or more, typed with commas between them */
+  rows[FIELD_DNS] = field_row (g, wd, _("DNS"), v6 ? &w->dns6 : &w->dns4);
+}
+
+static const char *
+problem_text (NsIpProblem problem, GSocketFamily family)
+{
+  switch (problem) {
+  case NS_IP_BAD_ADDRESS:
+    return _("Type a valid IP address.");
+  case NS_IP_BAD_PREFIX:
+    return family == G_SOCKET_FAMILY_IPV4 ? _("Type a network prefix length between 1 and 32.")
+                                          : _("Type a network prefix length between 1 and 128.");
+  case NS_IP_NETWORK_ADDRESS:
+    return _("That is the network's own address or its broadcast address, not a device's.");
+  case NS_IP_BAD_GATEWAY:
+    return _("Type a valid gateway address.");
+  case NS_IP_GATEWAY_OUTSIDE:
+    return _("The gateway must be in the same network as the IP address.");
+  case NS_IP_BAD_DNS:
+    return _("Type a valid DNS address. Put commas between two or more.");
+  case NS_IP_OK:
+  default:
+    return NULL;
+  }
+}
+
+static void
+wired_saved (GObject *src, GAsyncResult *res, gpointer page)
+{
+  Wired *wd = g_object_get_data (page, "wired");
+  g_autoptr (GError) err = NULL;
+  if (ns_wired_save_finish (res, &err)) {
+    ns_row_set_subtitle (wd->save, _("Saved"));
+  } else {
+    row_error (wd->save, _("Could not save it"), err);
+    gtk_widget_set_sensitive (wd->save, TRUE);
+  }
+  ns_later (page);
+  g_object_unref (page);
+}
+
+static void
+wired_save (GtkWidget *row, gpointer page)
+{
+  Wired *wd = g_object_get_data (page, "wired");
+  NsIpProblem problem = NS_IP_OK;
+  GSocketFamily family = G_SOCKET_FAMILY_IPV4;
+  g_autoptr (GError) err = NULL;
+  g_autoptr (NMConnection) made = NULL;
+  gboolean ok = wd->conn ? ns_wired_apply (wd->w, NM_CONNECTION (wd->conn), wd->dev, &problem, &family, &err)
+                         : (made = ns_wired_new_profile (wd->w, wd->dev, &problem, &family, &err)) != NULL;
+  if (!ok) {
+    if (problem != NS_IP_OK) {
+      g_autofree char *t = g_strdup_printf ("%s: %s", family == G_SOCKET_FAMILY_IPV4 ? "IPv4" : "IPv6",
+                                            problem_text (problem, family));
+      ns_row_set_subtitle (wd->save, t);
+    } else {
+      row_error (wd->save, _("Could not save it"), err);
+    }
+    return;
+  }
+  gtk_widget_set_sensitive (wd->save, FALSE);
+  ns_row_set_subtitle (wd->save, _("Saving…"));
+  if (made) {
+    g_free (wd->added);
+    wd->added = g_strdup (nm_connection_get_uuid (made));
+    ns_wired_add_async (client, made, wd->dev, NULL, wired_saved, g_object_ref (page));
+  }
+  else
+    ns_wired_save_async (client, wd->conn, wd->dev, NULL, wired_saved, g_object_ref (page));
+}
+
+static gboolean
+device_present (NMDevice *dev)
+{
+  const GPtrArray *devs = nm_client_get_devices (client);
+  for (guint i = 0; dev && i < devs->len; i++)
+    if (devs->pdata[i] == (gpointer) dev)
+      return TRUE;
+  return FALSE;
+}
+
+static const char *
+wired_status (Wired *wd)
+{
+  NMActiveConnection *ac = ns_wired_active (NM_CONNECTION (wd->conn), wd->dev);
+  if (ac)
+    return nm_active_connection_get_state (ac) == NM_ACTIVE_CONNECTION_STATE_ACTIVATED ? _("Connected")
+                                                                                       : _("Connecting…");
+  if (!wd->dev)
+    /* TRANSLATORS: a wired network's state: its adapter (a USB-C hub's) or USB cable is not there */
+    return _("Not plugged in");
+  if (nm_device_get_state (wd->dev) <= NM_DEVICE_STATE_UNAVAILABLE)
+    /* TRANSLATORS: a wired network's state: the adapter is there, its network cable is not */
+    return _("No cable");
+  return _("Disconnected");
+}
+
+/* the state and what the adapter has now; follows the adapter's coming and going */
+static void
+wired_fill (NsPage *page)
+{
+  Wired *wd = g_object_get_data (G_OBJECT (page), "wired");
+  /* its profile deleted elsewhere (nmcli): nothing left to show */
+  if (wd->conn && !nm_client_get_connection_by_uuid (client, nm_connection_get_uuid (NM_CONNECTION (wd->conn)))) {
+    ns_pop (GTK_WIDGET (page));
+    return;
+  }
+  /* the profile Save added, once NetworkManager lists it */
+  NMRemoteConnection *added = wd->added ? nm_client_get_connection_by_uuid (client, wd->added) : NULL;
+  if (!wd->conn && added) {
+    wd->conn = g_object_ref (added);
+    g_clear_pointer (&wd->added, g_free);
+  }
+  NMDevice *dev = wd->conn ? ns_wired_device (client, NM_CONNECTION (wd->conn))
+                : device_present (wd->dev) ? wd->dev : ns_wired_adapter (client);
+  if (dev != wd->dev) {
+    if (wd->dev)
+      g_signal_handlers_disconnect_by_data (wd->dev, page);
+    g_set_object (&wd->dev, dev);
+    if (dev) {
+      const char *const signals[] = { "state-changed", "notify::active-connection", "notify::ip4-config",
+                                      "notify::ip6-config", "notify::speed" };
+      for (guint i = 0; i < G_N_ELEMENTS (signals); i++)
+        if (i < 4 || NM_IS_DEVICE_ETHERNET (dev))
+          g_signal_connect_object (dev, signals[i], G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
+    }
+  }
+  ns_group_clear (wd->info);
+  ns_row_info (wd->info, _("Status"), wired_status (wd));
+  gboolean in_use = ns_wired_active (NM_CONNECTION (wd->conn), wd->dev) != NULL;
+  guint32 speed = in_use && NM_IS_DEVICE_ETHERNET (wd->dev) ? nm_device_ethernet_get_speed (NM_DEVICE_ETHERNET (wd->dev))
+                                                            : 0;
+  if (speed) {
+    /* TRANSLATORS: a link speed in megabits per second */
+    g_autofree char *t = g_strdup_printf (_("%d Mbps"), (int) speed);
+    ns_row_info (wd->info, _("Link speed"), t);
+  }
+  if (in_use)
+    ip_rows (wd->info, wd->dev);
+
+  /* the adapter's own address; without the adapter, the one the profile is bound to */
+  ns_group_clear (wd->advanced);
+  const char *mac = NULL;
+  if (wd->dev && NM_IS_DEVICE_ETHERNET (wd->dev))
+    mac = nm_device_ethernet_get_permanent_hw_address (NM_DEVICE_ETHERNET (wd->dev));
+  if ((!mac || !*mac) && wd->dev)
+    mac = nm_device_get_hw_address (wd->dev);
+  NMSettingWired *sw = wd->conn ? nm_connection_get_setting_wired (NM_CONNECTION (wd->conn)) : NULL;
+  if ((!mac || !*mac) && sw)
+    mac = nm_setting_wired_get_mac_address (sw);
+  if (mac && *mac)
+    ns_row_info (wd->advanced, _("MAC address"), mac);
+  ns_group_set_visible (wd->advanced, mac && *mac);
+}
+
+static void
+wired_page (NMRemoteConnection *conn, NMDevice *dev)
+{
+  GtkWidget *c;
+  NsPage *page = ns_page_new (conn ? nm_connection_get_id (NM_CONNECTION (conn)) : _("Ethernet"), &c);
+  net_note (c);
+  Wired *wd = g_new0 (Wired, 1);
+  wd->conn = conn ? g_object_ref (conn) : NULL;
+  /* a page without a profile is its adapter's; one with a profile finds the adapter it is for itself */
+  wd->dev = !conn && dev ? g_object_ref (dev) : NULL;
+  wd->w = ns_wired_read (NM_CONNECTION (conn), conn ? ns_wired_device (client, NM_CONNECTION (conn)) : dev);
+  g_object_set_data_full (G_OBJECT (page), "wired", wd, (GDestroyNotify) wired_free);
+  ns_later_init (page, wired_fill);
+
+  wd->info = ns_group (c, NULL);
+  family_card (c, wd, FALSE);
+  family_card (c, wd, TRUE);
+  GtkWidget *g = ns_group (c, NULL);
+  wd->save = ns_row_button (g, _("Save"), FALSE, wired_save, page);
+  gtk_widget_set_sensitive (wd->save, FALSE);
+  proxy_rows (page, c);
+  ns_note (c, _("The proxy is the same on every network."));
+  wd->advanced = ns_group (c, _("Advanced"));
+  wired_rows (wd);
+
+  g_signal_connect_object (client, "notify::active-connections", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
+  g_signal_connect_object (client, "device-added", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
+  g_signal_connect_object (client, "device-removed", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
+  g_signal_connect_object (client, "connection-added", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
+  g_signal_connect_object (client, "connection-removed", G_CALLBACK (ns_later), page, G_CONNECT_SWAPPED);
+  wired_fill (page);
+  ns_push (page);
+}
+
+static void
+wired_tapped (GtkWidget *row, gpointer conn)
+{
+  if (client)
+    wired_page (conn, NULL);
+}
+
+/* Network and VPN, then the details of the Ethernet adapter that is there, once NetworkManager has answered (if the
+ * page is still on top then); none there: Network and VPN */
+static void
+ethernet_open (NsPage *network)
+{
+  if (ns_top_page () != network)
+    return;
+  NMDevice *dev = ns_wired_adapter (client);
+  if (dev)
+    wired_page (ns_wired_profile (client, dev), dev);
+}
+
+void
+ns_page_ethernet (GtkWidget *row, gpointer data)
+{
+  ns_page_network (row, data);
+  with_client (ns_top_page (), ethernet_open);
+}
+
+void
+ns_net_with_client (NsPage *page, NsFill fill)
+{
+  with_client (page, fill);
+}
+
+NMClient *
+ns_net_client (void)
+{
+  return client;
 }
 
 /* ---- Printers ---- */

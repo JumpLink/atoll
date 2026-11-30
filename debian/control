@@ -499,6 +499,8 @@ Description: web browser for VibeOS
 Package: vibeos-settings
 Architecture: any
 Conflicts: gnome-control-center
+# sshd_config.d/50-vibeos.conf: PerSourcePenalties came with OpenSSH 9.8, and an older sshd would refuse to start
+Breaks: openssh-server (<< 1:9.8p1)
 Replaces: gnome-control-center
 Provides: gnome-control-center (= 1:99),
 Depends: python3,
@@ -518,13 +520,13 @@ Recommends: accountsservice,
             sound-theme-freedesktop,
             vibeos-sounds,
 Description: settings app for VibeOS
- VibeOS Settings is the settings app of VibeOS: connections (Wi-Fi,
- Bluetooth, mobile network, hotspot), sounds, notifications, display, battery,
- wallpaper and parallax sets, the home screen's icon pack and shapes, the lock
- screen (PIN, pattern, password), location, accounts, apps, language, date and
- time, accessibility, the device's details and the permissions of the apps
- installed from Software, on phones and tablets alike. VibeOS opens it
- wherever GNOME opens a Settings panel.
+ VibeOS Settings is the settings app of VibeOS: connections (Wi-Fi, Bluetooth,
+ mobile network, hotspot, wired networks, SSH), sounds, notifications,
+ display, battery, wallpaper and parallax sets, the home screen's icon pack
+ and shapes, the lock screen (PIN, pattern, password), location, accounts,
+ apps, language, date and time, accessibility, the device's details and the
+ permissions of the apps installed from Software, on phones and tablets alike.
+ VibeOS opens it wherever GNOME opens a Settings panel.
 
 Package: vibeos-weather
 Architecture: any

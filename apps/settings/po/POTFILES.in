@@ -21,5 +21,6 @@ src/ns-power-hold.c
 src/ns-privacy.c
 src/ns-shell.c
 src/ns-sound.c
+src/ns-ssh.c
 src/ns-system.c
 src/ns-ui.c

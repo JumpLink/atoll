@@ -550,6 +550,8 @@ static const struct {
   { "mobile", ns_page_mobile, ns_page_connections },
   { "network", ns_page_connections }, { "connections", ns_page_connections },
   { "vpn", ns_page_network, ns_page_connections }, { "wired", ns_page_network, ns_page_connections },
+  /* the quick settings' LAN tile, held: the details of the Ethernet adapter that is there, over Network and VPN */
+  { "ethernet", ns_page_ethernet, ns_page_connections, TRUE },
   { "bluetooth", ns_page_bluetooth, ns_page_connected_devices },
   { "connection-preferences", ns_page_connection_preferences, ns_page_connected_devices },
   { "sharing", ns_page_sharing, ns_page_connected_devices },

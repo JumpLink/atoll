@@ -26,6 +26,8 @@ void ns_page_wifi (GtkWidget *row, gpointer data);
 void ns_page_mobile (GtkWidget *row, gpointer data);
 void ns_page_hotspot (GtkWidget *row, gpointer data);
 void ns_page_network (GtkWidget *row, gpointer data);
+/* Network and VPN, and over it the details of the Ethernet adapter that is there (none: Network and VPN alone) */
+void ns_page_ethernet (GtkWidget *row, gpointer data);
 void ns_page_printers (GtkWidget *row, gpointer data);
 
 /* ns-bt.c: BlueZ */

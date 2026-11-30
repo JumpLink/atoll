@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 17:24+0100\n"
+"POT-Creation-Date: 2026-11-30 20:21+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Spanish\n"
@@ -259,7 +259,7 @@ msgid "zoom contrast screen reader animations font size bold text display size"
 msgstr "zoom contraste lector pantalla animaciones fuente tamaño negrita texto"
 
 # android: Settings wifi_settings (several translations, short)
-#: src/main.c src/ns-net.c src/ns-pages.c
+#: src/main.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
 msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
@@ -750,7 +750,7 @@ msgid "Signing in…"
 msgstr "Iniciando sesión…"
 
 # android: Settings wifi_add_app_single_network_saving_summary
-#: src/ns-accounts.c
+#: src/ns-accounts.c src/ns-net.c
 msgid "Saving…"
 msgstr "Guardando…"
 
@@ -1151,7 +1151,7 @@ msgstr "Permitido"
 
 # android: Settings autofill_logging_level_entries[0] (several translations, short)
 #: src/ns-apps.c src/ns-bt.c src/ns-buttons.c src/ns-displays.c src/ns-net.c
-#: src/ns-pages.c
+#: src/ns-pages.c src/ns-ssh.c
 msgid "Off"
 msgstr "Desactivado"
 
@@ -1536,7 +1536,7 @@ msgid "No Bluetooth adapter"
 msgstr "No hay adaptador Bluetooth"
 
 # android: Settings private_space_hide_on_summary (several translations, short)
-#: src/ns-bt.c src/ns-net.c src/ns-pages.c
+#: src/ns-bt.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
 msgid "On"
 msgstr "Activado"
 
@@ -1950,6 +1950,19 @@ msgstr "Olvidar"
 msgid "Could not disconnect"
 msgstr "No se ha podido desconectar"
 
+# android: Settings wifi_ip_address
+#: src/ns-net.c
+msgid "IP address"
+msgstr "Dirección IP"
+
+#: src/ns-net.c
+msgid "Router"
+msgstr "Router"
+
+#: src/ns-net.c
+msgid "IPv6 address"
+msgstr "Dirección IPv6"
+
 # android: Settings wifi_signal
 #: src/ns-net.c
 msgid "Signal strength"
@@ -1970,19 +1983,6 @@ msgstr "Frecuencia"
 #: src/ns-net.c
 msgid "Security"
 msgstr "Seguridad"
-
-# android: Settings wifi_ip_address
-#: src/ns-net.c
-msgid "IP address"
-msgstr "Dirección IP"
-
-#: src/ns-net.c
-msgid "Router"
-msgstr "Router"
-
-#: src/ns-net.c
-msgid "IPv6 address"
-msgstr "Dirección IPv6"
 
 # android: Settings ethernet_mac_address_title
 #: src/ns-net.c
@@ -2374,6 +2374,122 @@ msgstr "WireGuard (.conf)"
 #: src/ns-net.c
 msgid "Wired and USB"
 msgstr "Por cable y USB"
+
+#: src/ns-net.c
+msgid "Shared to other devices"
+msgstr "Compartida con otros dispositivos"
+
+#: src/ns-net.c
+msgid "Link-local only"
+msgstr "Solo enlace local"
+
+# android: Settings wifi_ip_settings[0]
+#. TRANSLATORS: how a network gives its IPv4 address: by DHCP (the network's server) or as typed in (Static)
+#: src/ns-net.c
+msgid "DHCP"
+msgstr "DHCP"
+
+# android: Settings wifi_ip_settings[1] (several translations, short)
+#: src/ns-net.c
+msgid "Static"
+msgstr "IP estática"
+
+# android: Settings wifi_ip_settings
+#: src/ns-net.c
+msgid "IP settings"
+msgstr "Ajustes de IP"
+
+# android: Settings ethernet_network_prefix_length
+#: src/ns-net.c
+msgid "Network prefix length"
+msgstr "Longitud del prefijo de red"
+
+# android: Settings ethernet_gateway
+#: src/ns-net.c
+msgid "Gateway"
+msgstr "Pasarela"
+
+# android: Settings wifi_details_dns
+#. TRANSLATORS: the DNS servers of a static address, one or more, typed with commas between them
+#: src/ns-net.c
+msgid "DNS"
+msgstr "DNS"
+
+# android: Settings wifi_ip_settings_invalid_ip_address
+#: src/ns-net.c
+msgid "Type a valid IP address."
+msgstr "Introduce una dirección IP válida."
+
+#: src/ns-net.c
+msgid "Type a network prefix length between 1 and 32."
+msgstr "Introduce una longitud de prefijo de red entre 1 y 32."
+
+#: src/ns-net.c
+msgid "Type a network prefix length between 1 and 128."
+msgstr "Introduce una longitud de prefijo de red entre 1 y 128."
+
+#: src/ns-net.c
+msgid "That is the network's own address or its broadcast address, not a device's."
+msgstr "Es la dirección de la propia red o su dirección de difusión, no la de un dispositivo."
+
+# android: Settings wifi_ip_settings_invalid_gateway
+#: src/ns-net.c
+msgid "Type a valid gateway address."
+msgstr "Introduce una dirección de puerta de enlace válida."
+
+#: src/ns-net.c
+msgid "The gateway must be in the same network as the IP address."
+msgstr "La puerta de enlace debe estar en la misma red que la dirección IP."
+
+#: src/ns-net.c
+msgid "Type a valid DNS address. Put commas between two or more."
+msgstr "Introduce una dirección DNS válida. Separa varias con comas."
+
+#. TRANSLATORS: a wired network's state: its adapter (a USB-C hub's) or USB cable is not there
+#: src/ns-net.c
+msgid "Not plugged in"
+msgstr "No enchufado"
+
+#. TRANSLATORS: a wired network's state: the adapter is there, its network cable is not
+#: src/ns-net.c
+msgid "No cable"
+msgstr "Sin cable"
+
+# android: Settings wifi_status[8] (several translations, short)
+#: src/ns-net.c
+msgid "Disconnected"
+msgstr "Desconectado"
+
+# android: Settings tx_link_speed
+#. TRANSLATORS: a link speed in megabits per second
+#: src/ns-net.c
+#, c-format
+msgid "%d Mbps"
+msgstr "%d Mb/s"
+
+# android: Settings wifi_speed
+#: src/ns-net.c
+msgid "Link speed"
+msgstr "Velocidad de enlace"
+
+# android: Settings internet_source_ethernet
+#: src/ns-net.c
+msgid "Ethernet"
+msgstr "Ethernet"
+
+# android: Settings save
+#: src/ns-net.c src/ns-system.c src/ns-ui.c
+msgid "Save"
+msgstr "Guardar"
+
+#: src/ns-net.c
+msgid "The proxy is the same on every network."
+msgstr "El proxy es el mismo en todas las redes."
+
+# android: Settings accessibility_shortcut_edit_dialog_title_advance (several translations, short)
+#: src/ns-net.c
+msgid "Advanced"
+msgstr "Ajustes avanzados"
 
 #: src/ns-net.c
 msgid "Did not work"
@@ -4010,6 +4126,56 @@ msgstr "Más alto que el 100 %"
 msgid "Can distort the sound"
 msgstr "Puede distorsionar el sonido"
 
+#: src/ns-ssh.c
+msgid "Turn on SSH"
+msgstr "Activar SSH"
+
+#: src/ns-ssh.c
+msgid "Turning on SSH lets anyone who knows your password log in to this device over the network"
+msgstr "Con SSH activado, cualquiera que conozca tu contraseña puede iniciar sesión en este dispositivo a través de la red"
+
+#: src/ns-ssh.c
+msgid "Turn off SSH"
+msgstr "Desactivar SSH"
+
+#: src/ns-ssh.c
+msgid "Turning off SSH requires authentication"
+msgstr "Para desactivar SSH se necesita autenticación"
+
+# android: Settings usb_pref
+#. TRANSLATORS: where an SSH login comes in: this device's USB port, connected to a computer
+#: src/ns-ssh.c
+msgid "USB"
+msgstr "USB"
+
+#. TRANSLATORS: where an SSH login comes in: an Ethernet adapter (a USB-C hub's)
+#: src/ns-ssh.c
+msgid "LAN"
+msgstr "LAN"
+
+# android: Settings choose_sim_activating
+#: src/ns-ssh.c
+msgid "Turning on…"
+msgstr "Activando…"
+
+#: src/ns-ssh.c
+msgid "Turning off…"
+msgstr "Desactivando…"
+
+#. TRANSLATORS: SSH is on, and the device is on no network a login could come from
+#: src/ns-ssh.c
+msgid "On · Not connected"
+msgstr "Activado · Sin conexión"
+
+#. no pkexec: nothing changed
+#: src/ns-ssh.c
+msgid "Could not turn it on"
+msgstr "No se ha podido activar"
+
+#: src/ns-ssh.c
+msgid "Could not turn it off"
+msgstr "No se ha podido desactivar"
+
 # android: Settings app_locale_preference_title
 #: src/ns-system.c
 msgid "Language"
@@ -4086,11 +4252,6 @@ msgstr "13:00 en lugar de 1:00 p. m."
 #: src/ns-system.c
 msgid "Your name"
 msgstr "Tu nombre"
-
-# android: Settings save
-#: src/ns-system.c src/ns-ui.c
-msgid "Save"
-msgstr "Guardar"
 
 # android: Settings screen_timeout_summary_not_set (several translations, short)
 #: src/ns-system.c src/ns-ui.c

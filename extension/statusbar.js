@@ -44,7 +44,10 @@ const PAD_START = 25;
 const OPEN_END = 85;
 const TABLET_END = 74;                  // a tablet's: the battery's charging bolt ends this far from the edge
 export const SYSTEM_SPAN = 543;         // the microphone and camera off icons, Bluetooth, the data type, signal,
-                                        // Wi-Fi and the widest battery (228) end to end, and room
+                                        // Wi-Fi and the widest battery (228) end to end, and room. With the LAN and
+                                        // the VPN shield the widest is 519 (a LAN that is not the default network
+                                        // beside Wi-Fi, Bluetooth, both off icons and a VPN; tests/lan-status.sh);
+                                        // what does not fit is a dot
 const ICONS_TAIL = 2;                   // the battery's antialiased edge past its end
 const ICON_GAP = 19;                    // between signal, Wi-Fi and battery
 const ICON_H = 36;                      // signal and Wi-Fi
@@ -55,6 +58,12 @@ const SIGNAL_STEP = 6;
 const WIFI_W = ICON_H * 16.21 / 12;     // ic_wifi_N viewport 16.21 x 12
 const PRIVACY_W = 42;                   // ic_mic_off, ic_device_camera_off: 24 x 24 icons, the size Android draws them
 const BLUETOOTH_W = 42;                 // stat_sys_data_bluetooth_connected: a 17 dp system icon, drawn as those are
+// Font Awesome Free's network-wired (640 x 512) for a connected LAN and its shield (512 x 512) for a connected VPN, the
+// owner's choices where Android has its own: solid glyphs, so a little shorter than the Wi-Fi fan and the bars to weigh
+// as much, and the shield narrower than Android's VPN key
+const LAN_H = 30;
+const LAN_W = LAN_H * 640 / 512;
+const SHIELD_W = 32;
 // the network type left of the signal (5G, LTE, H+…): a technical label, the same in every language, its capitals as
 // tall as the signal's third bar; DATA_TYPE_GAP from the signal, the widest ("LTE") in DATA_TYPE_SPAN's 72 px
 const DATA_TYPE_FONT = 'Google Sans Flex, VibeOS Roboto 37px @wght=600,wdth=100,ROND=100,opsz=17';
@@ -162,16 +171,25 @@ export function paintSignal(cr, x, bottom, level, color, alpha = 1) {
 
 // The network type, right-aligned at @right and its capitals centred on @centerY. Returns the width drawn.
 let dataTypeFont = null, dataTypeFontName = null;
-export function paintDataType(cr, text, right, centerY, color, alpha = 1) {
+let measureContext = null;
+// @cr null: for its size only (where the icons end before they are drawn)
+function dataTypeLayout(cr, text) {
     // in the font of now (palette.js fonts)
     const name = fontName(DATA_TYPE_FONT);
     if (name !== dataTypeFontName) {
         dataTypeFont = Pango.FontDescription.from_string(name);
         dataTypeFontName = name;
     }
-    const layout = PangoCairo.create_layout(cr);
+    if (!cr)
+        measureContext ??= PangoCairo.FontMap.get_default().create_context();
+    const layout = cr ? PangoCairo.create_layout(cr) : Pango.Layout.new(measureContext);
     layout.set_font_description(dataTypeFont);
     layout.set_text(text, -1);
+    return layout;
+}
+
+export function paintDataType(cr, text, right, centerY, color, alpha = 1) {
+    const layout = dataTypeLayout(cr, text);
     const [ink] = layout.get_pixel_extents();
     cr.moveTo(Math.round(right - ink.x - ink.width), Math.round(centerY - ink.y - ink.height / 2));
     setSource(cr, color, alpha);
@@ -305,52 +323,94 @@ export function notificationIcon(source, size, {glyph = 'white', grey = false} =
     });
 }
 
-// The right-hand system icons: Bluetooth, the data type and the mobile signal, Wi-Fi, battery, right-aligned at @end
-// (screen px) and centred on @centerY; the shade header draws the same cluster
-export function paintSystemIcons(cr, state, end, centerY) {
-    const {wifi, mobile, battery, powerSave, micOff, cameraOff, bluetooth} = state;
+// Wi-Fi's icon while it is connected; not while a LAN is the phone's network on a phone with a modem, as Android
+// (WifiViewModel: Wi-Fi that is not the default network shows no icon where there is mobile data). A tablet without
+// a modem shows both.
+function wifiShown({wifi, mobile, ethernet}) {
+    return wifi.connected && !(ethernet?.default && mobile.present);
+}
+
+// The right-hand system icons, right-aligned at @end (screen px) and centred on @centerY; the shade header draws the
+// same cluster. From the end: battery, Wi-Fi, the mobile signal and its data type, the LAN, Bluetooth, the camera
+// and microphone off icons, the VPN shield: Android's order (config_statusBarIcons: vpn, bluetooth…, ethernet, wifi,
+// mobile, battery) where it has the icon, the LAN left of both the networks Android puts it before. None starts
+// before @start (a punch hole in the bar's middle, the S20 FE's): those that would are one dot, as Android's
+// StatusIconContainer draws them, the battery and the networks the last to go. Returns where they start.
+export function paintSystemIcons(cr, state, end, centerY, start = -Infinity) {
+    const {shown, dot, left} = fitSystemIcons(state, end, start, cr, centerY);
     let x = end;
-    if (battery.present) {
-        x -= BATTERY_WIDTH(battery);
-        paintBattery(cr, x, centerY - BATTERY_H / 2, battery, !!powerSave);
-        x -= ICON_GAP;
+    for (const [w, paint] of shown) {
+        paint(x - w);
+        x -= w + ICON_GAP;
     }
-    if (wifi.connected) {
-        x -= WIFI_W;
-        paintWifi(cr, x, centerY - ICON_H / 2, wifi.level, Color.white);
-        x -= ICON_GAP;
+    if (dot) {
+        cr.arc(left + DOT_RADIUS, centerY, DOT_RADIUS, 0, 2 * Math.PI);
+        setSource(cr, Color.white);
+        cr.fill();
     }
+    return left;
+}
+
+// The icons paintSystemIcons draws ([width, paint(x)], from the end), whether the dot is drawn, and where they start;
+// @cr null: the sizes only
+export function fitSystemIcons(state, end, start = -Infinity, cr = null, centerY = 0) {
+    const {wifi, mobile, battery, powerSave, micOff, cameraOff, bluetooth, ethernet, vpn} = state;
+    const icons = [];
+    if (battery.present)
+        icons.push([BATTERY_WIDTH(battery), x => paintBattery(cr, x, centerY - BATTERY_H / 2, battery, !!powerSave)]);
+    if (wifiShown(state))
+        icons.push([WIFI_W, x => paintWifi(cr, x, centerY - ICON_H / 2, wifi.level, Color.white)]);
     if (mobile.present) {
-        x -= SIGNAL_W;
-        paintSignal(cr, x, centerY + ICON_H / 2, mobile.level, Color.white);
         // while mobile data is connected, its network type, as Android draws it
-        if (mobile.dataType)
-            x -= DATA_TYPE_GAP + paintDataType(cr, mobile.dataType, x - DATA_TYPE_GAP, centerY, Color.white);
-        x -= ICON_GAP;
+        let typeW = 0;
+        if (mobile.dataType) {
+            const [ink] = dataTypeLayout(cr, mobile.dataType).get_pixel_extents();
+            typeW = DATA_TYPE_GAP + ink.width;
+        }
+        icons.push([typeW + SIGNAL_W, x => {
+            paintSignal(cr, x + typeW, centerY + ICON_H / 2, mobile.level, Color.white);
+            if (mobile.dataType)
+                paintDataType(cr, mobile.dataType, x + typeW - DATA_TYPE_GAP, centerY, Color.white);
+        }]);
     }
+    // a USB Ethernet adapter's connection that is up (Android shows its own Ethernet icon only while it is the
+    // default network; one with no gateway, a cable to a PC, is shown here too: the owner's "LAN icon when the
+    // adapter is in")
+    if (ethernet?.connected)
+        icons.push([LAN_W, x => paintIcon(cr, 'fa_network_wired', x, centerY - LAN_W / 2, LAN_W, Color.white)]);
     // a device connected over Bluetooth (a car, headphones), as Android 12 on shows it: left of the mobile network,
     // or of Wi-Fi without one; nothing for Bluetooth that is only on
     if (bluetooth?.connected) {
-        x -= BLUETOOTH_W;
-        paintIcon(cr, 'stat_sys_data_bluetooth_connected', x, centerY - BLUETOOTH_W / 2, BLUETOOTH_W, Color.white);
-        x -= ICON_GAP;
+        icons.push([BLUETOOTH_W, x => paintIcon(cr, 'stat_sys_data_bluetooth_connected', x,
+            centerY - BLUETOOTH_W / 2, BLUETOOTH_W, Color.white)]);
     }
     // Settings' Camera and Microphone switches off: no app gets them (privacy.js)
     for (const [off, icon] of [[cameraOff, 'ic_device_camera_off'], [micOff, 'ic_mic_off']]) {
-        if (!off)
-            continue;
-        x -= PRIVACY_W;
-        paintIcon(cr, icon, x, centerY - PRIVACY_W / 2, PRIVACY_W, Color.white);
-        x -= ICON_GAP;
+        if (off)
+            icons.push([PRIVACY_W, x => paintIcon(cr, icon, x, centerY - PRIVACY_W / 2, PRIVACY_W, Color.white)]);
     }
+    // a VPN that is connected, not one only set up or still connecting, as Android
+    if (vpn?.connected)
+        icons.push([SHIELD_W, x => paintIcon(cr, 'fa_shield', x, centerY - SHIELD_W / 2, SHIELD_W, Color.white)]);
+
+    // all of them, or as many as fit beside the dot
+    const width = list => list.reduce((sum, [w]) => sum + w + ICON_GAP, -ICON_GAP);
+    if (width(icons) <= end - start)
+        return {shown: icons, dot: false, left: end - Math.max(width(icons), 0)};
+    let n = 0, used = 2 * DOT_RADIUS;
+    while (n < icons.length && used + icons[n][0] + ICON_GAP <= end - start)
+        used += icons[n++][0] + ICON_GAP;
+    return {shown: icons.slice(0, n), dot: true, left: end - used};
 }
 
 // What paintSystemIcons draws. The state changes far more often than that (an access point's strength within a bar,
 // UPower's energy rate), and a repaint is a texture across the whole bar converted on the CPU on its way to the GPU:
 // 15 ms of the shell's frame, wherever it lands in an animation
-function systemIconsKey({wifi, mobile, battery, powerSave, micOff, cameraOff, bluetooth}) {
-    return [battery.present, battery.level, battery.plugged, !!powerSave, wifi.connected, wifi.level, mobile.present,
-        mobile.level, mobile.dataType, !!micOff, !!cameraOff, !!bluetooth?.connected].join();
+function systemIconsKey(state) {
+    const {wifi, mobile, battery, powerSave, micOff, cameraOff, bluetooth, ethernet, vpn} = state;
+    return [battery.present, battery.level, battery.plugged, !!powerSave, wifiShown(state), wifi.level, mobile.present,
+        mobile.level, mobile.dataType, !!micOff, !!cameraOff, !!bluetooth?.connected, !!ethernet?.connected,
+        !!vpn?.connected].join();
 }
 
 export const SystemIcons = GObject.registerClass(
@@ -362,6 +422,7 @@ class SystemIcons extends Canvas {
         this._state = state;
         this._span = span;
         this._left = 0;
+        this._start = -Infinity;
         this._centerY = centerY;
         this._drawn = null;
         this.setEnd(end);
@@ -387,6 +448,19 @@ class SystemIcons extends Canvas {
         this.queue_repaint();
     }
 
+    // where the icons may start at the most, screen px of the area: past a punch hole in the bar's middle; -Infinity
+    // where nothing is in their way. The rest are a dot (paintSystemIcons).
+    get start() {
+        return this._start;
+    }
+
+    setStart(start) {
+        if (start === this._start)
+            return;
+        this._start = start;
+        this.queue_repaint();
+    }
+
     // where the icons end, screen px of the area; without a span the canvas runs from 0 to there
     setEnd(end) {
         this._end = end;
@@ -400,10 +474,20 @@ class SystemIcons extends Canvas {
         this.queue_repaint();
     }
 
+    // and never past the canvas: an icon would be cut in two
+    _fitStart() {
+        return Math.max(this._start, this._span ? this._left : -Infinity);
+    }
+
+    // where the icons start, the dot's start when some are left out: the notification icons stop short of it
+    get left() {
+        return fitSystemIcons(this._state, this._end, this._fitStart()).left;
+    }
+
     draw(cr) {
         screenPixels(cr);
         cr.translate(-this._left, 0);
-        paintSystemIcons(cr, this._state, this._end, this._centerY);
+        paintSystemIcons(cr, this._state, this._end, this._centerY, this._fitStart());
         this._drawn = systemIconsKey(this._state);
     }
 });
@@ -429,6 +513,7 @@ export const StatusBar = GObject.registerClass({
         this._cutout = cutout;
         this._clockInkX = CLOCK_INK_X;
         this._notificationsEnd = Infinity;  // where the notification icons stop: before a hole in the bar's middle
+        this._systemKey = null;             // the system icons' (systemIconsKey), for the notifications' room
         this._notificationCount = 0;        // sources with a non-silent notification
         this._raise = 0;                // how much higher than upright the content sits (turned: LAND_RAISE)
 
@@ -458,6 +543,14 @@ export const StatusBar = GObject.registerClass({
 
         this._system = new SystemIcons(state, {span: SYSTEM_SPAN});
         this.add_child(this._system);
+        // the notification icons get the room the system icons leave (Android's), less as a LAN or a VPN comes up
+        state.connectObject('changed', () => {
+            const key = systemIconsKey(state);
+            if (key === this._systemKey)
+                return;
+            this._systemKey = key;
+            this._layoutNotifications();
+        }, this);
 
         // turned with the panel: across its whole width, the clock after the hole when it is at the bar's start
         cutout.connectObject('changed', () => this._relayout(), this);
@@ -526,6 +619,7 @@ export const StatusBar = GObject.registerClass({
         this._clockInkX = place === 'start' ? hole[0] + hole[2] + PAD_START : CLOCK_INK_X;
         this._notificationsEnd = place === 'middle' ? hole[0] - CUTOUT_GAP : Infinity;
         this._system.setEnd(systemEnd(hole, W, height));
+        this._system.setStart(place === 'middle' ? hole[0] + hole[2] + CUTOUT_GAP : -Infinity);
         this._system.setCenterY(CENTER_Y - this._raise);
         this._syncClock();
     }
@@ -539,6 +633,7 @@ export const StatusBar = GObject.registerClass({
             clockInkX: this._clockInkX,
             clockInkTop: CLOCK_INK_TOP - this._raise,
             systemEnd: this._system.end,
+            systemStart: this._system.start,
             centerY: this._system.centerY,
         };
     }
@@ -628,8 +723,10 @@ export const StatusBar = GObject.registerClass({
         const x0 = this._clockInkRight + NOTIF_GAP;
         const total = this._notificationCount;
         const right = n => n < total ? x0 + n * NOTIF_PITCH + DOT_RADIUS * 2 : x0 + (n - 1) * NOTIF_PITCH + NOTIF_ICON;
+        // before a hole in the bar's middle, and clear of the system icons
+        const end = Math.min(this._notificationsEnd, (this._system?.left ?? Infinity) - NOTIF_GAP);
         let shown = Math.min(total, NOTIF_MAX);
-        while (shown > 0 && right(shown) > this._notificationsEnd)
+        while (shown > 0 && right(shown) > end)
             shown--;
         const centerY = CENTER_Y - this._raise;
         let i = 0;
@@ -640,7 +737,7 @@ export const StatusBar = GObject.registerClass({
                     px(centerY - NOTIF_GLYPH / 2));
                 i++;
             } else {
-                child.visible = shown < total && right(shown) <= this._notificationsEnd;
+                child.visible = shown < total && right(shown) <= end;
                 child.set_position(px(x0 + shown * NOTIF_PITCH), px(centerY - DOT_RADIUS));
             }
         }

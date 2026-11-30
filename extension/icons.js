@@ -3,11 +3,14 @@
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
+import {FA_ICONS} from './faicondata.js';
 import {ICONS} from './icondata.js';
 import {setSource} from './palette.js';
 
+// Android's, and the few Font Awesome Free glyphs VibeOS draws where Android has none it wants (fa_*: the LAN and the
+// VPN shield, the owner's choice)
 export function hasIcon(name) {
-    return name in ICONS;
+    return name in ICONS || name in FA_ICONS;
 }
 
 // GJS's cairo has no matrices: the group transform m = [xx, yx, xy, yy, x0, y0] is applied to the points here
@@ -48,7 +51,7 @@ const JOINS = {miter: 0, round: 1, bevel: 2};
 
 // Paint icon @name into the box (x, y, size, size) of @cr's user space, fit and centred, in @color at @alpha
 export function paintIcon(cr, name, x, y, size, color, alpha = 1) {
-    paintIconData(cr, ICONS[name], x, y, size, color, alpha);
+    paintIconData(cr, ICONS[name] ?? FA_ICONS[name], x, y, size, color, alpha);
 }
 
 // The same for an icon of another icon-data module (the keyboard has its own)

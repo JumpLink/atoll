@@ -6,6 +6,7 @@
 #include "ns-fonts.h"
 #include "ns-pages.h"
 #include "ns-parallax.h"
+#include "ns-ssh.h"
 #include "ns-ui.h"
 
 #include <fcntl.h>
@@ -142,6 +143,8 @@ ns_page_connections (GtkWidget *row, gpointer data)
   ns_caps_bind_visible (r, NS_CAP_MODEM);
   g = ns_group (c, NULL);
   page_row (g, "network-vpn-symbolic", _("Network and VPN"), _("VPN, wired, proxy"), ns_page_network);
+  /* logins over the network (OpenSSH's server): on or off, and what to type on each link */
+  ns_ssh_row (page, g);
   ns_push (page);
 }
 
