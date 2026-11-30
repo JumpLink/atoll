@@ -356,9 +356,11 @@ cal_notifications_page_new (GtkWidget *window)
   GtkWidget *sound, *vibrate = NULL;
   CalListPref *pref;
   g_autoptr(GPtrArray) sounds = cal_alerts_sounds ();
+  g_autofree char *chosen = g_settings_get_string (settings, "reminder-sound");
 
   gtk_box_append (GTK_BOX (list), cal_pref_switch (settings, "notifications", _("Show notifications")));
-  /* the sound: the default one, none, or one of the phone's notification sounds */
+  /* the sound: the phone's default notification sound on top, none, then the phone's notification sounds, as
+   * Settings lists them (vibeos-sounds); a file chosen before that is not one of them (a sound theme's) last */
   pref = cal_list_pref_new (settings, "reminder-sound", _("Sound"), TRUE);
   cal_list_pref_add (pref, cal_alerts_sound_label ("default"), g_strdup ("default"));
   cal_list_pref_add (pref, cal_alerts_sound_label (""), g_strdup (""));
@@ -367,7 +369,11 @@ cal_notifications_page_new (GtkWidget *window)
       CalSound *s = sounds->pdata[i];
 
       cal_list_pref_add (pref, g_strdup (s->name), g_strdup (s->path));
+      if (chosen && g_str_equal (chosen, s->path))
+        g_clear_pointer (&chosen, g_free);
     }
+  if (chosen && *chosen && !g_str_equal (chosen, "default"))
+    cal_list_pref_add (pref, cal_alerts_sound_label (chosen), g_strdup (chosen));
   sound = cal_list_pref_widget (pref);
   gtk_box_append (GTK_BOX (list), sound);
   g_settings_bind (settings, "notifications", sound, "sensitive", G_SETTINGS_BIND_GET);

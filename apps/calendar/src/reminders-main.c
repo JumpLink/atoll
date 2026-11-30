@@ -202,19 +202,27 @@ replaces_for (Service *self, const char *occurrence)
   return 0;
 }
 
-/* the channel's sound: "default" the sound theme's message-new-instant, "" none, else that file; the shell plays the
- * hint */
+/* the channel's sound: "default" the theme name message-new-instant, which the shell plays as the phone's default
+ * notification sound (extension/notifysound.js), "" none, else that file (cal_alerts_sound_play: a file that is not
+ * there the default); the shell plays the hint */
 static void
 add_sound (Service *self, GVariantBuilder *hints)
 {
   g_autofree char *sound = g_settings_get_string (self->settings, "reminder-sound");
+  const char *file;
 
-  if (!*sound)
-    g_variant_builder_add (hints, "{sv}", "suppress-sound", g_variant_new_boolean (TRUE));
-  else if (g_str_equal (sound, "default"))
-    g_variant_builder_add (hints, "{sv}", "sound-name", g_variant_new_string ("message-new-instant"));
-  else
-    g_variant_builder_add (hints, "{sv}", "sound-file", g_variant_new_string (sound));
+  switch (cal_alerts_sound_play (sound, &file))
+    {
+    case CAL_SOUND_NONE:
+      g_variant_builder_add (hints, "{sv}", "suppress-sound", g_variant_new_boolean (TRUE));
+      break;
+    case CAL_SOUND_DEFAULT:
+      g_variant_builder_add (hints, "{sv}", "sound-name", g_variant_new_string ("message-new-instant"));
+      break;
+    case CAL_SOUND_FILE:
+      g_variant_builder_add (hints, "{sv}", "sound-file", g_variant_new_string (file));
+      break;
+    }
 }
 
 /* the channel's vibration: {0, 250, 250, 250} ms through feedbackd, which its silent profile stops; quiet still

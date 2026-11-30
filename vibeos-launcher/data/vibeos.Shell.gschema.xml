@@ -180,5 +180,10 @@
       <summary>Volume change sound</summary>
       <description>The sound theme's audio-volume-change, played through the output whose volume is changing at each step of the volume keys and of the volume panel's slider, at most ten times a second. The default is the device's, not this key's: until the user sets it, it is on where there is no vibration motor (a tablet) and off where there is one (a phone). Whether a value was set is the key's user value (g_settings_get_user_value is NULL while it was not). Silent in feedbackd's Vibrate and Mute modes, during a call, and while the output is muted or at zero.</description>
     </key>
+    <key name="notification-sound" type="s">
+      <default>''</default>
+      <summary>Default notification sound</summary>
+      <description>A sound file's URI; 'none' for no sound; empty or 'default' for the default, Argon (LineageOS's, from vibeos-sounds). Messages notifies with it (the notification's sound-file), and the shell plays it for every notification that asks for a sound theme's sound; a notification that names a file of its own plays that file. A file that is not there plays the default. Silent in feedbackd's Vibrate and Mute modes, in Do Not Disturb and during a call.</description>
+    </key>
 </schema>
 </schemalist>

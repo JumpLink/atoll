@@ -4,6 +4,7 @@
 #include "clock-bar.h"
 #include "clock-format.h"
 #include "clock-popup-menu.h"
+#include "vibeos-sounds.h"
 
 #include <glib/gi18n.h>
 #include <vibeos.h>
@@ -71,42 +72,16 @@ start_preview (RingtonePicker *self)
 
 /* --- the sounds */
 
-/* the media store's order: by title, ignoring case */
-static int
-compare_titles (gconstpointer a, gconstpointer b)
-{
-  g_autofree char *name_a = clock_sound_name (a), *name_b = clock_sound_name (b);
-  g_autofree char *key_a = g_utf8_casefold (name_a, -1), *key_b = g_utf8_casefold (name_b, -1);
-
-  return g_utf8_collate (key_a, key_b);
-}
-
-/* every alarm sound of the system: the files in sounds/android/alarms of the data dirs, by title */
+/* every alarm sound of the system (vibeos-sounds: sounds/vibeos/alarms of the data dirs), as URIs, in the media
+ * store's order: by title, ignoring case */
 static GPtrArray *
 system_sounds (void)
 {
+  g_autoptr(GPtrArray) sounds = vibeos_sounds_list (VIBEOS_SOUND_ALARM);
   GPtrArray *uris = g_ptr_array_new_with_free_func (g_free);
-  g_autoptr(GHashTable) seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-  const char *const *dirs = g_get_system_data_dirs ();
 
-  for (guint i = 0; dirs[i]; i++)
-    {
-      g_autofree char *path = g_build_filename (dirs[i], "sounds", "android", "alarms", NULL);
-      g_autoptr(GDir) dir = g_dir_open (path, 0, NULL);
-      const char *name;
-
-      while (dir && (name = g_dir_read_name (dir)))
-        {
-          g_autofree char *file = g_build_filename (path, name, NULL);
-
-          if (!g_hash_table_contains (seen, name) && g_file_test (file, G_FILE_TEST_IS_REGULAR))
-            {
-              g_hash_table_add (seen, g_strdup (name));
-              g_ptr_array_add (uris, g_filename_to_uri (file, NULL, NULL));
-            }
-        }
-    }
-  g_ptr_array_sort_values (uris, compare_titles);
+  for (guint i = 0; i < sounds->len; i++)
+    g_ptr_array_add (uris, g_strdup (((VibeosSound *) sounds->pdata[i])->uri));
   return uris;
 }
 

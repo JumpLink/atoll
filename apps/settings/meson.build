@@ -68,13 +68,19 @@ preview = static_library('preview', 'src/ns-preview.c', dependencies: gio)
 # a change of the screen lock in two steps, the login keyring only once the root side said yes: the app's and the tests'
 lockstep = static_library('lockstep', 'src/ns-lockstep.c', dependencies: gio)
 
+# the sounds to pick from, their names and the defaults (vibeos-sounds, sounds/lib in the source): Sound's pickers
+sounds_inc = include_directories('../../sounds/lib')
+sounds = static_library('sounds', '../../sounds/lib/vibeos-sounds.c', include_directories: sounds_inc,
+                        dependencies: gio)
+
 executable('vibeos-settings',
   'src/main.c', 'src/ns-ui.c', 'src/ns-pages.c', 'src/ns-parallax.c', 'src/ns-net.c', 'src/ns-bt.c',
   'src/ns-sound.c', 'src/ns-apps.c', 'src/ns-shell.c', 'src/ns-pattern.c', 'src/ns-privacy.c', 'src/ns-system.c',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
   'src/ns-perms.c', 'src/ns-buttons.c',
   resources,
-  link_with: [monitors, motor, mobile_modes, ip, fonts, languages, power_hold, preview, lockstep],
+  link_with: [monitors, motor, mobile_modes, ip, fonts, languages, power_hold, preview, lockstep, sounds],
+  include_directories: sounds_inc,
   dependencies: deps,
   install: true)
 test('monitors', executable('test-monitors', 'tests/test-monitors.c', link_with: monitors, dependencies: gio,

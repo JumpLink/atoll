@@ -9,7 +9,8 @@
 # On the session bus: callaudiod's CallAudio, a notification server, and the shell's LaunchFullScreen.
 #
 # vibeos.Test.Phone on the session bus drives it: a call comes in, the other side answers or hangs up; and it
-# tells what the service did (the method calls it got, the notifications it holds).
+# tells what the service did (the method calls it got, the notifications it holds, the sounds they asked for and
+# whether its Calls property had a call up then, as the shell would have read it).
 import json
 import sys
 
@@ -86,6 +87,7 @@ SESSION_XML = '''<node>
 <method name="Dismiss"><arg type="u" direction="in"/></method>
 <method name="Report"><arg type="s" direction="out"/></method>
 <method name="Clear"/>
+<method name="RestartNotifications"/>
 </interface></node>'''
 
 
@@ -110,6 +112,8 @@ class Phone:
         self.log = []                   # [method, args...] as the service called them
         self.notifications = {}         # id -> {title, body, actions, hints}
         self.next_notification = 0
+        self.sounded = []               # each Notify that asks for a sound: {title, body, sound, live}
+        self.live = False               # the service's Calls property has a call up (the shell's CallWatch's rule)
         self.in_use = False             # the shell declines the full screen (the phone is in use, unlocked)
         self.hold = False
         self.dtmf = False               # SendDtmf refused, as a modem that cannot (the service then learns it)
@@ -124,6 +128,9 @@ class Phone:
                                self.manager_call, None, None)
         for iface in self.modem_ifaces.values():
             self.modem_ids.append(system.register_object(MODEM_PATH, iface, self.modem_call, self.modem_get, None))
+        # the service's Calls, as the shell reads them (extension/sounds.js CallWatch: connecting to on hold is a call)
+        session.signal_subscribe(None, 'org.freedesktop.DBus.Properties', 'PropertiesChanged', '/vibeos/Dialer/Calls',
+                                 None, Gio.DBusSignalFlags.NONE, self.calls_changed)
         for iface in Gio.DBusNodeInfo.new_for_xml(SESSION_XML).interfaces:
             session.register_object('/org/mobian_project/CallAudio' if 'CallAudio' in iface.name else
                                     '/org/freedesktop/Notifications' if 'Notifications' in iface.name else
@@ -237,6 +244,11 @@ class Phone:
         return False
 
     # --- the session's services and the test's controls
+    def calls_changed(self, conn, sender, path, iface, signal, params):
+        changed = params.unpack()[1]
+        if 'Calls' in changed:
+            self.live = any(c.get('state', 7) <= 5 for c in changed['Calls'])
+
     def session_call(self, conn, sender, path, iface, method, params, inv):
         args = params.unpack()
         if iface == 'vibeos.Test.Phone':
@@ -249,7 +261,11 @@ class Phone:
             self.notifications[nid] = {'title': title, 'body': body, 'actions': actions[::2],
                                        'urgency': hints.get('urgency', 1),
                                        'no-peek': hints.get('x-vibeos-no-peek', False),
-                                       'chronometer': hints.get('x-vibeos-chronometer', 0)}
+                                       'chronometer': hints.get('x-vibeos-chronometer', 0),
+                                       'sound': {k: hints[k] for k in ('sound-file', 'sound-name') if k in hints}}
+            if self.notifications[nid]['sound']:
+                self.sounded.append({'title': title, 'body': body, 'sound': self.notifications[nid]['sound'],
+                                     'live': self.live})
             return inv.return_value(GLib.Variant('(u)', (nid,)))
         if method == 'CloseNotification':
             if self.notifications.pop(args[0], None) is not None:
@@ -310,10 +326,18 @@ class Phone:
                                      'NotificationClosed', GLib.Variant('(uu)', (args[0], 2)))
         elif method == 'Report':
             return inv.return_value(GLib.Variant('(s)', (json.dumps({
-                'log': self.log, 'notifications': self.notifications,
+                'log': self.log, 'notifications': self.notifications, 'sounded': self.sounded,
                 'calls': {p: [c.state, c.direction, c.number] for p, c in self.calls.items()}}),)))
         elif method == 'Clear':
             self.log = []
+            self.sounded = []
+        elif method == 'RestartNotifications':
+            # the shell restarted: the name goes and comes back, and the service shows its notifications again
+            for name, call in (('org.freedesktop.Notifications', 'ReleaseName'),
+                               ('org.freedesktop.Notifications', 'RequestName')):
+                args = GLib.Variant('(su)', (name, 4)) if call == 'RequestName' else GLib.Variant('(s)', (name,))
+                self.session.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', call,
+                                       args, None, Gio.DBusCallFlags.NONE, -1, None)
         inv.return_value(None)
 
 

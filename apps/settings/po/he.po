@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:30+0100\n"
+"POT-Creation-Date: 2026-11-30 10:32+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -3881,6 +3881,11 @@ msgstr "דפוסי צלילים"
 #: src/ns-sound.c
 msgid "Phone ringtone"
 msgstr "הרינגטון של הטלפון"
+
+# android: Settings notification_ringtone_title
+#: src/ns-sound.c
+msgid "Default notification sound"
+msgstr "צליל ברירת המחדל להתראה"
 
 # android: Settings alarm_ringtone_title (several translations)
 #: src/ns-sound.c

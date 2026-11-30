@@ -32,5 +32,5 @@ gboolean     alarm_klaxon_any_ringing (void);
 /* @kind's default sound as a URI (Hassium, "Timer Expired"), or NULL if it is not installed */
 char        *alarm_klaxon_default_sound (AlarmKlaxonKind kind);
 
-/* the file of a sound found in the data dirs ("sounds/android/alarms/Hassium.ogg"), as a URI, or NULL */
+/* the file of a sound found in the data dirs ("vibeos-clock/sounds/timer_expire.ogg"), as a URI, or NULL */
 char        *alarm_klaxon_find_sound (const char *relative_path);

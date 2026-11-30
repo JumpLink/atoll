@@ -688,7 +688,7 @@ log_call (Calls *self, Call *call)
       g_autofree char *who = call_title (self, call);
 
       call_notifications_show_missed (self->notifications, id, who,
-                                      call->presentation == PRESENTATION_ALLOWED ? call->number : NULL);
+                                      call->presentation == PRESENTATION_ALLOWED ? call->number : NULL, TRUE);
     }
   self->callbacks.log_changed (self->data);
 }
@@ -701,12 +701,14 @@ end_call (Calls *self, Call *call)
   call->state = CALL_STATE_DISCONNECTED;
   call->end = end_cause (call);
   g_message ("calls: call %u ended (%d)", call->id, call->end);
-  log_call (self, call);
   /* ModemManager keeps a call that ended until someone deletes it */
   if (call->path && modem_is_available (self->modem))
     modem_delete_call (self->modem, call->path);
   call->remove_id = g_timeout_add (end_delay (call->end), remove_call, call);
+  /* the ring stops and the Calls property says the call is over before the log takes it in and a missed call's
+   * notification is posted: the shell, which reads Calls, sounds that notification only with no call up */
   sync_calls (self);
+  log_call (self, call);
 }
 
 /* --- a call from a blocked number */
@@ -1719,7 +1721,7 @@ show_new_missed (Calls *self)
         continue;
       who = call_title (self, &stand_in);
       call_notifications_show_missed (self->notifications, entry->id, who,
-                                      entry->presentation == PRESENTATION_ALLOWED ? entry->number : NULL);
+                                      entry->presentation == PRESENTATION_ALLOWED ? entry->number : NULL, FALSE);
     }
 }
 

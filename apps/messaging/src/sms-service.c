@@ -15,6 +15,7 @@
 #include "notifier.h"
 #include "phone.h"
 #include "phone-number.h"
+#include "vibeos-sounds.h"
 
 #include <glib/gi18n.h>
 #include <glib-unix.h>
@@ -105,6 +106,7 @@ typedef struct {
   GHashTable *reports;          /* reference -> Report: the delivery reports waited for (256 at most: a TP-MR is a
                                  * byte) */
   GSettings *settings;          /* the app's (vibeos.Messaging), for "delivery-reports"; NULL without its schema */
+  GSettings *shell;             /* vibeos.Shell, for the "notification-sound"; NULL without it (the default sound) */
 
   gint64 visible;               /* SetVisible's */
   char *visible_sender;
@@ -171,6 +173,44 @@ static char *
 first_chars (const char *text, glong chars)
 {
   return g_utf8_strlen (text, -1) > chars ? g_utf8_substring (text, 0, chars) : g_strdup (text);
+}
+
+/* --- the notification sound: the phone's default notification sound (vibeos.Shell's notification-sound, read at each
+ * notification), as the notification's own file, which the shell plays (unless the phone is on Vibrate, Mute or Do
+ * Not Disturb, or in a call); a sound that is not there, the default, Argon (vibeos-sounds); None, no sound */
+
+#define SHELL_SCHEMA "vibeos.Shell"
+#define SOUND_KEY "notification-sound"
+#define SOUND_NONE "none"
+
+static GSettings *
+shell_settings (void)
+{
+  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
+  g_autoptr(GSettingsSchema) schema = source ? g_settings_schema_source_lookup (source, SHELL_SCHEMA, TRUE) : NULL;
+
+  if (!schema || !g_settings_schema_has_key (schema, SOUND_KEY))
+    {
+      g_message ("no %s schema with \"%s\": the default notification sound", SHELL_SCHEMA, SOUND_KEY);
+      return NULL;
+    }
+  return g_settings_new_full (schema, NULL, NULL);
+}
+
+/* a notification's hints when it alerts: its sound, as a file (the sound-file hint is a path); NULL for none */
+static GVariant *
+alert_hints (Service *self)
+{
+  g_autofree char *setting = self->shell ? g_settings_get_string (self->shell, SOUND_KEY) : g_strdup ("");
+  g_autofree char *uri = vibeos_sounds_resolve (VIBEOS_SOUND_NOTIFICATION, setting, SOUND_NONE);
+  g_autofree char *path = uri ? g_filename_from_uri (uri, NULL, NULL) : NULL;
+  GVariantBuilder hints;
+
+  if (!path)
+    return NULL;
+  g_variant_builder_init (&hints, G_VARIANT_TYPE_VARDICT);
+  g_variant_builder_add (&hints, "{sv}", "sound-file", g_variant_new_string (path));
+  return g_variant_builder_end (&hints);
 }
 
 /* --- the notifications */
@@ -254,7 +294,7 @@ update_notification (Service *self, gboolean alert)
     }
   self->notification = notifier_notify (self->notifier, self->notification, title, body->str, actions,
                                         NOTIFIER_URGENCY_NORMAL,
-                                        alert ? NULL : notifier_header_hints (0, NULL, TRUE));
+                                        alert ? alert_hints (self) : notifier_header_hints (0, NULL, TRUE));
 }
 
 /* the messages given up: "Message not sent", the conversation it was in; for more, how many in how many */
@@ -310,7 +350,7 @@ update_failures (Service *self, gboolean alert)
     }
   self->failure_notification = notifier_notify (self->notifier, self->failure_notification, title, body, actions,
                                                 NOTIFIER_URGENCY_NORMAL,
-                                                alert ? NULL : notifier_header_hints (0, NULL, TRUE));
+                                                alert ? alert_hints (self) : notifier_header_hints (0, NULL, TRUE));
 }
 
 /* the failures of @conversation (0: all) were looked at */
@@ -1138,6 +1178,7 @@ main (int argc, char **argv)
   service.retries = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free, retry_free);
   service.reports = g_hash_table_new_full (g_direct_hash, g_direct_equal, NULL, report_free);
   service.settings = app_settings ();
+  service.shell = shell_settings ();
   g_queue_init (&service.outbox);
 
   node = g_dbus_node_info_new_for_xml (introspection, NULL);
@@ -1174,6 +1215,7 @@ main (int argc, char **argv)
   g_hash_table_unref (service.retries);
   g_hash_table_unref (service.reports);
   g_clear_object (&service.settings);
+  g_clear_object (&service.shell);
   g_hash_table_unref (service.failed);
   notifier_free (service.notifier);
   g_signal_handlers_disconnect_by_data (service.contacts, &service);

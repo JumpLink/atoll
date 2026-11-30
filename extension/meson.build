@@ -41,6 +41,12 @@ if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
   test('sounds', find_program('tests/sounds.sh'), args: [meson.current_source_dir()], timeout: 120)
 endif
 
+# the notifications' sounds (notifysound.js): what plays (the chosen sound, the default, an app's own file, None) and
+# when it is silent, on a stand-in message tray (tests/notify-sound.sh); needs gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
+  test('notify-sound', find_program('tests/notify-sound.sh'), args: [meson.current_source_dir()], timeout: 120)
+endif
+
 # the click and the volume sound really played, through a PipeWire of the test's own with two null sinks, each recorded
 # (tests/sounds-pipewire.sh); needs PipeWire, WirePlumber, pipewire-pulse, libcanberra-pulse and GSound, and is skipped
 # without them. Alone: what it records and how long a play takes are what it checks

@@ -548,10 +548,10 @@ export class HeadsUp {
         return until !== undefined && until > now();
     }
 
-    // what showing a banner does to the notification (MessageTray._updateShowingNotification)
+    // what showing a banner does to the notification (MessageTray._updateShowingNotification), but its sound: that
+    // played as it was posted, peeking or not (notifysound.js)
     _alert(notification) {
         notification.acknowledged = true;
-        notification.playSound();
     }
 
     _showNext(cycling) {

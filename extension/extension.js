@@ -1,6 +1,7 @@
 // VibeOS: turns GNOME Shell (mobile) into the phone the VibeOS launcher is the home screen of.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -26,6 +27,7 @@ import {Keyguard} from './keyguard.js';
 import {KeyLaunch} from './keylaunch.js';
 import {MicrophonePrompts} from './micprompt.js';
 import {NoWindowMipmaps} from './mipmaps.js';
+import {NotifySound} from './notifysound.js';
 import {ModalWatch} from './modalwatch.js';
 import {AndroidKeyboard} from './osk.js';
 import {TouchFocusKeyboard} from './oskfocus.js';
@@ -186,6 +188,11 @@ export default class VibeosExtension extends Extension {
         this._headsUp = new HeadsUp(this._shade);
         Main.layoutManager.addTopChrome(this._headsUp.layer);
         overWindows(this._headsUp.layer);
+        // ... and their sounds, as each is posted, peeking or not (notifysound.js)
+        this._notifySound = new NotifySound({
+            tray: Main.messageTray,
+            focusApp: () => Shell.WindowTracker.get_default().focus_app,
+        });
         // the lock screen, over them all (the heads-ups hold back while it is up)
         // the owner's secret: whether there is one (Swipe is root's state), how it is asked for, the wrong attempts
         // counted, one for the lock screen and the admin prompts (secret.js)
@@ -392,6 +399,8 @@ export default class VibeosExtension extends Extension {
         this._keyguard = null;
         this._secret?.destroy();
         this._secret = null;
+        this._notifySound?.destroy();
+        this._notifySound = null;
         this._headsUp?.destroy();
         this._headsUp = null;
         this._shade?.destroy();

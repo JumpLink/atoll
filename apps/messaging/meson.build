@@ -25,9 +25,14 @@ phone = static_library('phone', '../dialer/src/phone-number.c', '../dialer/src/c
                        dependencies: [gio, ebook, sqlite],
                        c_args: ['-DNOTIFIER_APP_ID="vibeos.Messaging"', '-DNOTIFIER_APP_NAME="Messaging"'])
 
+# the notification sound (vibeos-sounds, sounds/lib in the source)
+sounds_inc = include_directories('../../sounds/lib')
+sounds = static_library('sounds', '../../sounds/lib/vibeos-sounds.c', include_directories: sounds_inc,
+                        dependencies: gio)
+
 # the service: the messages with the app closed, taking them off the modem, sending, the notifications
-executable('vibeos-messaging-sms', 'src/sms-service.c', 'src/sms-modem.c', link_with: [store, phone],
-           include_directories: dialer, dependencies: [gio, ebook], install: true)
+executable('vibeos-messaging-sms', 'src/sms-service.c', 'src/sms-modem.c', link_with: [store, phone, sounds],
+           include_directories: [dialer, sounds_inc], dependencies: [gio, ebook], install: true)
 
 # the app: the conversation list, a conversation, the contact picker
 gnome = import('gnome')
