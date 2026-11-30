@@ -441,6 +441,16 @@ poco)
 	# packet wakes the phone, owner 2026-11-27). Without it mac80211 deauthenticated at every suspend and the link
 	# came back ~4 s after each wake (C1, 2026-11-30)
 	install -D -m 644 "$T/poco/61-surya-wowlan.conf" "$P/usr/lib/NetworkManager/conf.d/61-surya-wowlan.conf"
+	# qrtr_smd before the remote processors start, or the ADSP's QRTR HELLO can be lost at boot: no sound until
+	# neo-audio-heal restarts it (U40, 2026-11-30; the file says how)
+	install -D -m 644 "$T/poco/vibeos-qrtr-smd.conf" "$P/usr/lib/modprobe.d/vibeos-qrtr-smd.conf"
+	# neo-audio-heal checks ~5 s after the ADSP is up, not 40 s after multi-user.target (sound at ~13 s instead of
+	# ~76 s on a boot that lost the ADSP's QRTR link); same restart conditions (U40)
+	for f in usr/local/sbin/neo-audio-heal etc/systemd/system/neo-audio-heal.service; do
+		[ -f "$P/$f" ] || { echo "the POCO stage has no /$f" >&2; exit 1; }
+	done
+	install -m 755 "$T/poco/neo-audio-heal" "$P/usr/local/sbin/neo-audio-heal"
+	install -m 644 "$T/poco/neo-audio-heal.service" "$P/etc/systemd/system/neo-audio-heal.service"
 	POSTINST_SH='# the sensor registry: a copy the ADSP may write, seeded once from the shipped one, never replaced
 	S=/var/lib/hexagonrpc/surya/persist
 	if getent passwd fastrpc > /dev/null; then

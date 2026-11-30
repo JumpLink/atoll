@@ -1,0 +1,35 @@
+#!/bin/sh
+# neo-audio-heal (POCO X3 NFC): the ADSP came up without its QRTR link or its audio protection domain, so the APR
+# bus stays empty, the LPASS codecs defer forever and the session gets "Dummy Output". Seen after a hard reset
+# (2026-10-08) and at 1 boot in 4 (2026-11-30: the ADSP's QRTR HELLO lost, see /usr/lib/modprobe.d/
+# vibeos-qrtr-smd.conf). A remoteproc restart of the ADSP alone (modem and CDSP untouched) brings it back.
+# Checked ~5 s after the ADSP is up (its APR services come 0.2-0.4 s after "adsp is now up"); until 0.1.7 it waited
+# 40 s after multi-user.target, and the sound came at ~76 s. Never restarts an ADSP whose card is up or whose APR
+# services are there: a restart under a live card leaves the codec busy (-16) and no card until a reboot.
+R=${HEAL_RPROC:-/sys/class/remoteproc/remoteproc0}
+A=${HEAL_APRBUS:-/sys/bus/aprbus/devices}
+C=${HEAL_CARDS:-/proc/asound/cards}
+card() { grep -q '^ *[0-9]' "$C" 2>/dev/null; }
+apr() { [ -n "$(ls "$A" 2>/dev/null)" ]; }
+# waitfor N COND...: up to N half-seconds for COND
+waitfor() { n=$1; shift; while ! "$@"; do [ "$n" -gt 0 ] || return 1; n=$((n - 1)); sleep 0.5; done; }
+running() { [ "$(cat "$R/state" 2>/dev/null)" = running ]; }
+cardorapr() { card || apr; }
+[ "$(cat "$R/name" 2>/dev/null)" = adsp ] || { echo "remoteproc0 is not the adsp"; exit 0; }
+waitfor 240 running || { echo "the ADSP is not running after 2 min"; exit 0; }
+waitfor 10 cardorapr
+for i in 1 2; do
+	card && { echo "sound card present"; exit 0; }
+	if apr; then
+		# services up, the card still probing
+		waitfor 40 card && { echo "sound card present"; exit 0; }
+		echo "APR services up but no sound card after 20 s: not restarting the ADSP"
+		exit 0
+	fi
+	echo "no sound card and an empty APR bus: restarting the ADSP (try $i)"
+	systemctl stop hexagonrpcd-adsp-rootpd.service hexagonrpcd-adsp-sensorspd.service
+	echo stop > "$R/state"; sleep 2; echo start > "$R/state"
+	systemctl --no-block start hexagonrpcd-adsp-rootpd.service hexagonrpcd-adsp-sensorspd.service
+	waitfor 30 cardorapr
+done
+card && echo "sound card present" || echo "still no sound card"
