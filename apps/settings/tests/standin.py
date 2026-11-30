@@ -1,0 +1,514 @@
+#!/usr/bin/python3 -I
+# standin.py ADDRESS SERVICE...: stand-ins for the system services Settings' network tests talk to, on the D-Bus at
+# ADDRESS (a test's own bus, never the system's): SERVICE is
+#   nm                 NetworkManager (org.freedesktop.NetworkManager): the object manager libnm reads, the settings
+#                      and their connections (GetSettings, Update2, AddConnection*, Delete), devices with their IPv4
+#                      and IPv6 settings, and activation (ActivateConnection, AddAndActivateConnection*,
+#                      DeactivateConnection), each with the signals NetworkManager sends
+# The test reads what was asked of them at /org/vibeos/Test (org.vibeos.Test: Calls, ClearCalls, SetDevice).
+#
+# The network: documentation addresses (RFC 5737, RFC 3849) and made-up MAC addresses (02:00:00:..., locally
+# administered) only, as every test of this repository uses:
+#   wlan0            Wi-Fi, connected ("Home", 198.51.100.20/24, 2001:db8:1::20/64)
+#   enx020000000001  an Ethernet adapter (r8152, 1000 Mbps), connected with "Wired connection 1" (DHCP: 192.0.2.10/24,
+#                    router 192.0.2.1, DNS 192.0.2.53; IPv6 automatic: 2001:db8::10/64, its profile's own DNS
+#                    2001:db8::53), bound to it by its name, as NetworkManager makes them
+#   enx020000000002  a second adapter, a cable in but disconnected; "Office" (static, bound to nothing, used before)
+#                    fits it
+#   enx020000000003  a third adapter without a cable
+#   usb0             the USB port to a computer (g_ether), "USB" (shared, 203.0.113.1/24, IPv6 link-local only)
+import socket
+import struct
+import sys
+
+from gi.repository import Gio, GLib
+
+V = GLib.Variant
+NM = 'org.freedesktop.NetworkManager'
+NMP = '/org/freedesktop/NetworkManager'
+PROPS = 'org.freedesktop.DBus.Properties'
+OM = 'org.freedesktop.DBus.ObjectManager'
+TEST = 'org.vibeos.Test'
+
+# interface: (properties {name: type}, methods {name: ([in types], [out types])}, signals {name: [types]})
+IFACES = {
+    OM: ({}, {'GetManagedObjects': ([], ['a{oa{sa{sv}}}'])},
+         {'InterfacesAdded': ['o', 'a{sa{sv}}'], 'InterfacesRemoved': ['o', 'as']}),
+    NM: ({'Devices': 'ao', 'AllDevices': 'ao', 'Checkpoints': 'ao', 'NetworkingEnabled': 'b', 'WirelessEnabled': 'b',
+          'WirelessHardwareEnabled': 'b', 'WwanEnabled': 'b', 'WwanHardwareEnabled': 'b', 'ActiveConnections': 'ao',
+          'PrimaryConnection': 'o', 'PrimaryConnectionType': 's', 'Metered': 'u', 'ActivatingConnection': 'o',
+          'Startup': 'b', 'Version': 's', 'Capabilities': 'au', 'State': 'u', 'Connectivity': 'u',
+          'ConnectivityCheckAvailable': 'b', 'ConnectivityCheckEnabled': 'b', 'ConnectivityCheckUri': 's',
+          'GlobalDnsConfiguration': 'a{sv}', 'RadioFlags': 'u'},
+         {'ActivateConnection': (['o', 'o', 'o'], ['o']),
+          'AddAndActivateConnection': (['a{sa{sv}}', 'o', 'o'], ['o', 'o']),
+          'AddAndActivateConnection2': (['a{sa{sv}}', 'o', 'o', 'a{sv}'], ['o', 'o', 'a{sv}']),
+          'DeactivateConnection': (['o'], []), 'GetPermissions': ([], ['a{ss}']), 'GetDevices': ([], ['ao']),
+          'GetAllDevices': ([], ['ao']), 'state': ([], ['u'])},
+         {'StateChanged': ['u'], 'DeviceAdded': ['o'], 'DeviceRemoved': ['o'], 'CheckPermissions': []}),
+    NM + '.Settings': ({'Connections': 'ao', 'Hostname': 's', 'CanModify': 'b'},
+                       {'ListConnections': ([], ['ao']), 'AddConnection': (['a{sa{sv}}'], ['o']),
+                        'AddConnectionUnsaved': (['a{sa{sv}}'], ['o']),
+                        'AddConnection2': (['a{sa{sv}}', 'u', 'a{sv}'], ['o', 'a{sv}']),
+                        'GetConnectionByUuid': (['s'], ['o'])},
+                       {'NewConnection': ['o'], 'ConnectionRemoved': ['o']}),
+    NM + '.Settings.Connection': ({'Unsaved': 'b', 'Flags': 'u', 'Filename': 's'},
+                                  {'GetSettings': ([], ['a{sa{sv}}']), 'Update': (['a{sa{sv}}'], []),
+                                   'UpdateUnsaved': (['a{sa{sv}}'], []),
+                                   'Update2': (['a{sa{sv}}', 'u', 'a{sv}'], ['a{sv}']), 'Delete': ([], []),
+                                   'GetSecrets': (['s'], ['a{sa{sv}}']), 'Save': ([], [])},
+                                  {'Updated': [], 'Removed': []}),
+    NM + '.Device': ({'Udi': 's', 'Path': 's', 'Interface': 's', 'IpInterface': 's', 'Driver': 's',
+                      'DriverVersion': 's', 'FirmwareVersion': 's', 'Capabilities': 'u', 'State': 'u',
+                      'StateReason': '(uu)', 'ActiveConnection': 'o', 'Ip4Config': 'o', 'Dhcp4Config': 'o',
+                      'Ip6Config': 'o', 'Dhcp6Config': 'o', 'Managed': 'b', 'Autoconnect': 'b',
+                      'FirmwareMissing': 'b', 'NmPluginMissing': 'b', 'DeviceType': 'u', 'AvailableConnections': 'ao',
+                      'PhysicalPortId': 's', 'Mtu': 'u', 'Metered': 'u', 'Real': 'b', 'Ip4Connectivity': 'u',
+                      'Ip6Connectivity': 'u', 'InterfaceFlags': 'u', 'HwAddress': 's', 'Ports': 'ao'},
+                     {'Disconnect': ([], [])}, {'StateChanged': ['u', 'u', 'u']}),
+    NM + '.Device.Wired': ({'HwAddress': 's', 'PermHwAddress': 's', 'Speed': 'u', 'S390Subchannels': 'as',
+                            'Carrier': 'b'}, {}, {}),
+    NM + '.Device.Wireless': ({'HwAddress': 's', 'PermHwAddress': 's', 'Mode': 'u', 'Bitrate': 'u',
+                               'AccessPoints': 'ao', 'ActiveAccessPoint': 'o', 'WirelessCapabilities': 'u',
+                               'LastScan': 'x'}, {'GetAccessPoints': ([], ['ao']), 'GetAllAccessPoints': ([], ['ao']),
+                                                  'RequestScan': (['a{sv}'], [])}, {}),
+    NM + '.IP4Config': ({'Addresses': 'aau', 'AddressData': 'aa{sv}', 'Gateway': 's', 'Routes': 'aau',
+                         'RouteData': 'aa{sv}', 'NameserverData': 'aa{sv}', 'Nameservers': 'au', 'Domains': 'as',
+                         'Searches': 'as', 'DnsOptions': 'as', 'DnsPriority': 'i', 'WinsServerData': 'as',
+                         'WinsServers': 'au'}, {}, {}),
+    NM + '.IP6Config': ({'Addresses': 'a(ayuay)', 'AddressData': 'aa{sv}', 'Gateway': 's', 'Routes': 'a(ayuayu)',
+                         'RouteData': 'aa{sv}', 'Nameservers': 'aay', 'Domains': 'as', 'Searches': 'as',
+                         'DnsOptions': 'as', 'DnsPriority': 'i'}, {}, {}),
+    NM + '.Connection.Active': ({'Connection': 'o', 'SpecificObject': 'o', 'Id': 's', 'Uuid': 's', 'Type': 's',
+                                 'Devices': 'ao', 'State': 'u', 'StateFlags': 'u', 'Default': 'b', 'Ip4Config': 'o',
+                                 'Dhcp4Config': 'o', 'Default6': 'b', 'Ip6Config': 'o', 'Dhcp6Config': 'o',
+                                 'Vpn': 'b', 'Controller': 'o', 'Master': 'o'}, {}, {'StateChanged': ['u', 'u']}),
+    TEST: ({}, {'Calls': ([], ['as']), 'ClearCalls': ([], []), 'SetDevice': (['s', 'u', 'b'], [])}, {}),
+}
+
+
+def xml():
+    out = ['<node>']
+    for name, (props, methods, signals) in IFACES.items():
+        out.append(f'<interface name="{name}">')
+        for m, (ins, outs) in methods.items():
+            out.append(f'<method name="{m}">' + ''.join(f'<arg type="{t}" direction="in"/>' for t in ins) +
+                       ''.join(f'<arg type="{t}" direction="out"/>' for t in outs) + '</method>')
+        for p, t in props.items():
+            out.append(f'<property name="{p}" type="{t}" access="read"/>')
+        for s, ts in signals.items():
+            out.append(f'<signal name="{s}">' + ''.join(f'<arg type="{t}"/>' for t in ts) + '</signal>')
+        out.append('</interface>')
+    out.append('</node>')
+    return Gio.DBusNodeInfo.new_for_xml(''.join(out))
+
+
+NODE = xml()
+bus = None
+objects = {}     # path -> {interface: {property: Variant}}
+regs = {}        # path -> [registration ids]
+calls = []       # what the test reads back: "Method argument..."
+counter = {}
+
+
+def new_path(kind):
+    counter[kind] = counter.get(kind, 0) + 1
+    return f'{kind}/{counter[kind]}'
+
+
+def typed(iface, values):
+    types = IFACES[iface][0]
+    return {k: v if isinstance(v, GLib.Variant) else V(types[k], v) for k, v in values.items()}
+
+
+def emit(path, iface, name, sig, args):
+    bus.emit_signal(None, path, iface, name, V(sig, args) if sig else None)
+
+
+def add(path, ifaces, announce=True):
+    objects[path] = {i: typed(i, p) for i, p in ifaces.items()}
+    regs[path] = [bus.register_object(path, NODE.lookup_interface(i), on_call, on_get, None) for i in ifaces]
+    if announce:
+        emit('/org/freedesktop', OM, 'InterfacesAdded', '(oa{sa{sv}})', (path, objects[path]))
+
+
+def remove(path):
+    for r in regs.pop(path, []):
+        bus.unregister_object(r)
+    ifaces = list(objects.pop(path, {}))
+    emit('/org/freedesktop', OM, 'InterfacesRemoved', '(oas)', (path, ifaces))
+
+
+def get(path, iface, name):
+    return objects[path][iface][name].unpack()
+
+
+def put(path, iface, **values):
+    v = typed(iface, values)
+    objects[path][iface].update(v)
+    emit(path, PROPS, 'PropertiesChanged', '(sa{sv}as)', (iface, v, []))
+
+
+def on_get(conn, sender, path, iface, name):
+    return objects[path][iface][name]
+
+
+def on_call(conn, sender, path, iface, method, params, inv):
+    handler = HANDLERS.get((iface, method))
+    if not handler:
+        inv.return_dbus_error('org.freedesktop.DBus.Error.UnknownMethod', f'{iface}.{method}: not in the stand-in')
+        return
+    try:
+        handler(path, params.unpack() if params else (), inv, params)
+    except Failure as f:
+        inv.return_dbus_error(f.args[0], f.args[1])
+
+
+class Failure(Exception):
+    pass
+
+
+def reply(inv, sig=None, *values):
+    inv.return_value(V(sig, values) if sig else None)
+
+
+# ---- NetworkManager ----
+
+def v4(text):
+    return struct.unpack('=I', socket.inet_aton(text))[0]
+
+
+def v6(text):
+    return list(socket.inet_pton(socket.AF_INET6, text))
+
+
+def setting_dict(conn_id, uuid, ifname=None, ipv4=None, ipv6=None, timestamp=0):
+    c = {'id': V('s', conn_id), 'uuid': V('s', uuid), 'type': V('s', '802-3-ethernet'), 'timestamp': V('t', timestamp)}
+    if ifname:
+        c['interface-name'] = V('s', ifname)
+    return {'connection': c, '802-3-ethernet': {}, 'ipv4': ipv4 or {'method': V('s', 'auto')},
+            'ipv6': ipv6 or {'method': V('s', 'auto')}}
+
+
+def address_data(addr, prefix):
+    return V('aa{sv}', [{'address': V('s', addr), 'prefix': V('u', prefix)}])
+
+
+settings = {}    # connection path -> Variant a{sa{sv}}
+leases = {}      # device path -> (v4 (address, prefix, gateway, [dns]), v6 (...)) what DHCP and RA would give
+
+
+def conn_props(conn):
+    s = settings[conn].unpack()['connection']
+    return s['id'], s['uuid'], s['type']
+
+
+def add_connection(value, announce=True):
+    path = f'{NMP}/Settings/{len(settings) + 1}'
+    settings[path] = value
+    add(path, {NM + '.Settings.Connection': {'Unsaved': False, 'Flags': 0, 'Filename': ''}}, announce)
+    if announce:
+        put(f'{NMP}/Settings', NM + '.Settings', Connections=list(settings))
+        emit(f'{NMP}/Settings', NM + '.Settings', 'NewConnection', '(o)', (path,))
+    return path
+
+
+def ip_config(kind, addrs, gateway, dns):
+    path = f'{NMP}/{new_path(kind)}'
+    if kind == 'IP4Config':
+        add(path, {NM + '.IP4Config': {
+            'Addresses': [], 'AddressData': [{'address': V('s', a), 'prefix': V('u', p)} for a, p in addrs],
+            'Gateway': gateway or '', 'Routes': [], 'RouteData': [],
+            'NameserverData': [{'address': V('s', d)} for d in dns], 'Nameservers': [v4(d) for d in dns],
+            'Domains': [], 'Searches': [], 'DnsOptions': [], 'DnsPriority': 0, 'WinsServerData': [],
+            'WinsServers': []}})
+    else:
+        add(path, {NM + '.IP6Config': {
+            'Addresses': [], 'AddressData': [{'address': V('s', a), 'prefix': V('u', p)} for a, p in addrs],
+            'Gateway': gateway or '', 'Routes': [], 'RouteData': [], 'Nameservers': [v6(d) for d in dns],
+            'Domains': [], 'Searches': [], 'DnsOptions': [], 'DnsPriority': 0}})
+    return path
+
+
+def family_config(dev, s, six):
+    """the IP settings `dev` gets from the profile's settings `s` (one family's): DHCP's or RA's lease for automatic"""
+    method = s.get('method', 'auto')
+    kind = 'IP6Config' if six else 'IP4Config'
+    local = [('fe80::2:ff:fe00:1', 64)] if six else []
+    if method == 'manual':
+        addrs = [(a['address'], a['prefix']) for a in s.get('address-data', [])]
+        dns = list(s.get('dns-data', []))
+        if not dns and s.get('dns'):
+            dns = [socket.inet_ntop(socket.AF_INET6, bytes(d)) if six else socket.inet_ntoa(struct.pack('=I', d))
+                   for d in s['dns']]
+        return ip_config(kind, addrs + local, s.get('gateway'), dns)
+    if method in ('auto', 'dhcp'):
+        addr, prefix, gateway, dns = leases[dev][1 if six else 0]
+        return ip_config(kind, [(addr, prefix)] + local, gateway, dns)
+    if method == 'shared':
+        addrs = [(a['address'], a['prefix']) for a in s.get('address-data', [])] or [('10.42.0.1', 24)]
+        return ip_config(kind, addrs, None, [])
+    if method == 'link-local':
+        return ip_config(kind, [('fe80::2:ff:fe00:a0', 64)] if six else [('169.254.7.7', 16)], None, [])
+    return '/'
+
+
+def set_device_state(dev, state):
+    old = get(dev, NM + '.Device', 'State')
+    put(dev, NM + '.Device', State=state, StateReason=(state, 0))
+    emit(dev, NM + '.Device', 'StateChanged', '(uuu)', (state, old, 0))
+
+
+def deactivate(ac):
+    if ac not in objects:
+        return
+    for dev in get(ac, NM + '.Connection.Active', 'Devices'):
+        for key in ('Ip4Config', 'Ip6Config'):
+            cfg = get(dev, NM + '.Device', key)
+            put(dev, NM + '.Device', **{key: '/'})
+            if cfg != '/':
+                remove(cfg)
+        put(dev, NM + '.Device', ActiveConnection='/')
+        set_device_state(dev, 30 if get(dev, NM + '.Device.Wired', 'Carrier') else 20)
+    put(ac, NM + '.Connection.Active', State=4)
+    emit(ac, NM + '.Connection.Active', 'StateChanged', '(uu)', (4, 0))
+    put(NMP, NM, ActiveConnections=[a for a in get(NMP, NM, 'ActiveConnections') if a != ac])
+    remove(ac)
+
+
+def activate(conn, dev):
+    old = get(dev, NM + '.Device', 'ActiveConnection')
+    if old != '/':
+        deactivate(old)
+    s = settings[conn].unpack()
+    ac = f'{NMP}/{new_path("ActiveConnection")}'
+    conn_id, uuid, ctype = conn_props(conn)
+    ip4 = family_config(dev, s.get('ipv4', {}), False)
+    ip6 = family_config(dev, s.get('ipv6', {}), True)
+    add(ac, {NM + '.Connection.Active': {
+        'Connection': conn, 'SpecificObject': '/', 'Id': conn_id, 'Uuid': uuid, 'Type': ctype, 'Devices': [dev],
+        'State': 2, 'StateFlags': 0, 'Default': False, 'Ip4Config': ip4, 'Dhcp4Config': '/', 'Default6': False,
+        'Ip6Config': ip6, 'Dhcp6Config': '/', 'Vpn': False, 'Controller': '/', 'Master': '/'}})
+    put(NMP, NM, ActiveConnections=get(NMP, NM, 'ActiveConnections') + [ac])
+    put(dev, NM + '.Device', ActiveConnection=ac, Ip4Config=ip4, Ip6Config=ip6)
+    set_device_state(dev, 100)
+    return ac
+
+
+def device(name, kind, driver, mac, perm, state, carrier=True, speed=0):
+    path = f'{NMP}/{new_path("Devices")}'
+    ifaces = {NM + '.Device': {
+        'Udi': f'/sys/devices/virtual/net/{name}', 'Path': '', 'Interface': name, 'IpInterface': name,
+        'Driver': driver, 'DriverVersion': '', 'FirmwareVersion': '', 'Capabilities': 3, 'State': state,
+        'StateReason': (state, 0), 'ActiveConnection': '/', 'Ip4Config': '/', 'Dhcp4Config': '/', 'Ip6Config': '/',
+        'Dhcp6Config': '/', 'Managed': True, 'Autoconnect': True, 'FirmwareMissing': False, 'NmPluginMissing': False,
+        'DeviceType': 2 if kind == 'wifi' else 1, 'AvailableConnections': [], 'PhysicalPortId': '', 'Mtu': 1500,
+        'Metered': 0, 'Real': True, 'Ip4Connectivity': 4, 'Ip6Connectivity': 4, 'InterfaceFlags': 0x10003,
+        'HwAddress': mac, 'Ports': []}}
+    if kind == 'wifi':
+        ifaces[NM + '.Device.Wireless'] = {'HwAddress': mac, 'PermHwAddress': perm, 'Mode': 2, 'Bitrate': 300000,
+                                           'AccessPoints': [], 'ActiveAccessPoint': '/', 'WirelessCapabilities': 0,
+                                           'LastScan': -1}
+    else:
+        ifaces[NM + '.Device.Wired'] = {'HwAddress': mac, 'PermHwAddress': perm, 'Speed': speed,
+                                        'S390Subchannels': [], 'Carrier': carrier}
+    add(path, ifaces, announce=False)
+    return path
+
+
+def start_nm():
+    add(NMP + '/Settings', {NM + '.Settings': {'Connections': [], 'Hostname': 'vibeos', 'CanModify': True}},
+        announce=False)
+    add(NMP, {NM: {
+        'Devices': [], 'AllDevices': [], 'Checkpoints': [], 'NetworkingEnabled': True, 'WirelessEnabled': True,
+        'WirelessHardwareEnabled': True, 'WwanEnabled': False, 'WwanHardwareEnabled': False, 'ActiveConnections': [],
+        'PrimaryConnection': '/', 'PrimaryConnectionType': '', 'Metered': 0, 'ActivatingConnection': '/',
+        'Startup': False, 'Version': '1.58.1', 'Capabilities': [], 'State': 70, 'Connectivity': 4,
+        'ConnectivityCheckAvailable': False, 'ConnectivityCheckEnabled': False, 'ConnectivityCheckUri': '',
+        'GlobalDnsConfiguration': {}, 'RadioFlags': 0}}, announce=False)
+    wlan = device('wlan0', 'wifi', 'brcmfmac', '02:00:00:00:00:10', '02:00:00:00:00:10', 30)
+    enx1 = device('enx020000000001', 'wired', 'r8152', '02:00:00:00:00:01', '02:00:00:00:00:01', 30, speed=1000)
+    enx2 = device('enx020000000002', 'wired', 'ax88179_178a', '02:00:00:00:00:02', '02:00:00:00:00:02', 30,
+                  speed=100)
+    enx3 = device('enx020000000003', 'wired', 'cdc_ncm', '02:00:00:00:00:03', '02:00:00:00:00:03', 20,
+                  carrier=False)
+    usb = device('usb0', 'wired', 'g_ether', '02:00:00:00:00:a0', '', 30)
+    devs = [wlan, enx1, enx2, enx3, usb]
+    put(NMP, NM, Devices=devs, AllDevices=devs)
+    leases[wlan] = (('198.51.100.20', 24, '198.51.100.1', ['198.51.100.53']), ('2001:db8:1::20', 64, 'fe80::1', []))
+    leases[enx1] = (('192.0.2.10', 24, '192.0.2.1', ['192.0.2.53']), ('2001:db8::10', 64, 'fe80::1', []))
+    leases[enx2] = (('192.0.2.11', 24, '192.0.2.1', ['192.0.2.53']), ('2001:db8::11', 64, 'fe80::1', []))
+    leases[enx3] = leases[enx2]
+    home = add_connection(V('a{sa{sv}}', {
+        'connection': {'id': V('s', 'Home'), 'uuid': V('s', '00000000-0000-4000-8000-000000000010'),
+                       'type': V('s', '802-11-wireless')},
+        '802-11-wireless': {'ssid': V('ay', b'Home'), 'mode': V('s', 'infrastructure')},
+        'ipv4': {'method': V('s', 'auto')}, 'ipv6': {'method': V('s', 'auto')}}), announce=False)
+    wired1 = add_connection(V('a{sa{sv}}', setting_dict(
+        'Wired connection 1', '00000000-0000-4000-8000-000000000001', ifname='enx020000000001',
+        ipv6={'method': V('s', 'auto'), 'dns': V('aay', [v6('2001:db8::53')])}, timestamp=1700000300)),
+        announce=False)
+    add_connection(V('a{sa{sv}}', setting_dict(
+        'Office', '00000000-0000-4000-8000-000000000002',
+        ipv4={'method': V('s', 'manual'), 'address-data': address_data('192.0.2.30', 24),
+              'gateway': V('s', '192.0.2.1'), 'dns': V('au', [v4('192.0.2.53')])},
+        timestamp=1700000200)), announce=False)
+    usb_conn = add_connection(V('a{sa{sv}}', setting_dict(
+        'USB', '00000000-0000-4000-8000-0000000000a0', ifname='usb0',
+        ipv4={'method': V('s', 'shared'), 'address-data': address_data('203.0.113.1', 24)},
+        ipv6={'method': V('s', 'link-local')})), announce=False)
+    put(NMP + '/Settings', NM + '.Settings', Connections=list(settings))
+    activate(home, wlan)
+    activate(wired1, enx1)
+    activate(usb_conn, usb)
+
+
+def ok_settings(value):
+    s = value.unpack()
+    c = s.get('connection', {})
+    if not c.get('id') or not c.get('uuid') or not c.get('type'):
+        raise Failure(NM + '.Settings.Connection.InvalidProperty', 'connection: id, uuid and type are required')
+    for fam in ('ipv4', 'ipv6'):
+        if s.get(fam, {}).get('method') == 'manual' and not s[fam].get('address-data') and not s[fam].get('addresses'):
+            raise Failure(NM + '.Settings.Connection.InvalidProperty', f'{fam}.addresses: manual needs one')
+
+
+def by_uuid(uuid):
+    for path in settings:
+        if conn_props(path)[1] == uuid:
+            return path
+    return None
+
+
+def h_update(path, args, inv, params):
+    ok_settings(params.get_child_value(0))
+    settings[path] = params.get_child_value(0)
+    calls.append(f'Update2 {conn_props(path)[0]}')
+    emit(path, NM + '.Settings.Connection', 'Updated', None, None)
+    reply(inv, '(a{sv})', {})
+
+
+def h_add(path, args, inv, params, method='AddConnection'):
+    value = params.get_child_value(0)
+    ok_settings(value)
+    if by_uuid(value.unpack()['connection']['uuid']):
+        raise Failure(NM + '.Settings.Error.UuidExists', 'a connection with this UUID exists')
+    conn = add_connection(value)
+    calls.append(f'{method} {conn_props(conn)[0]}')
+    return conn
+
+
+def iface_of(dev):
+    return get(dev, NM + '.Device', 'Interface')
+
+
+def h_activate(path, args, inv, params):
+    conn, dev = args[0], args[1]
+    if conn not in settings or dev not in objects:
+        raise Failure(NM + '.Manager.UnknownConnection', 'no such connection or device')
+    calls.append(f'ActivateConnection {conn_props(conn)[0]} {iface_of(dev)}')
+    reply(inv, '(o)', activate(conn, dev))
+
+
+def h_add_activate(path, args, inv, params):
+    conn = h_add(path, args, inv, params, 'AddAndActivateConnection')
+    dev = args[1]
+    calls.append(f'ActivateConnection {conn_props(conn)[0]} {iface_of(dev)}')
+    ac = activate(conn, dev)
+    if len(args) == 4:
+        reply(inv, '(ooa{sv})', conn, ac, {})
+    else:
+        reply(inv, '(oo)', conn, ac)
+
+
+def h_delete(path, args, inv, params):
+    calls.append(f'Delete {conn_props(path)[0]}')
+    for ac in get(NMP, NM, 'ActiveConnections'):
+        if get(ac, NM + '.Connection.Active', 'Connection') == path:
+            deactivate(ac)
+    del settings[path]
+    put(NMP + '/Settings', NM + '.Settings', Connections=list(settings))
+    emit(path, NM + '.Settings.Connection', 'Removed', None, None)
+    emit(NMP + '/Settings', NM + '.Settings', 'ConnectionRemoved', '(o)', (path,))
+    remove(path)
+    reply(inv)
+
+
+def h_deactivate(path, args, inv, params):
+    calls.append('DeactivateConnection')
+    deactivate(args[0])
+    reply(inv)
+
+
+def h_managed(path, args, inv, params):
+    reply(inv, '(a{oa{sa{sv}}})', {p: i for p, i in objects.items() if p.startswith(NMP)})
+
+
+def h_set_device(path, args, inv, params):
+    """SetDevice(name, state, carrier): a cable pulled (20, false), plugged (30, true)"""
+    name, state, carrier = args
+    for dev in get(NMP, NM, 'Devices'):
+        if iface_of(dev) == name:
+            ac = get(dev, NM + '.Device', 'ActiveConnection')
+            if ac != '/' and state < 100:
+                deactivate(ac)
+            if NM + '.Device.Wired' in objects[dev]:
+                put(dev, NM + '.Device.Wired', Carrier=carrier)
+            set_device_state(dev, state)
+    reply(inv)
+
+
+HANDLERS = {
+    (OM, 'GetManagedObjects'): h_managed,
+    (NM, 'ActivateConnection'): h_activate,
+    (NM, 'AddAndActivateConnection'): h_add_activate,
+    (NM, 'AddAndActivateConnection2'): h_add_activate,
+    (NM, 'DeactivateConnection'): h_deactivate,
+    (NM, 'GetPermissions'): lambda p, a, inv, x: reply(inv, '(a{ss})', {}),
+    (NM, 'GetDevices'): lambda p, a, inv, x: reply(inv, '(ao)', get(NMP, NM, 'Devices')),
+    (NM, 'GetAllDevices'): lambda p, a, inv, x: reply(inv, '(ao)', get(NMP, NM, 'AllDevices')),
+    (NM, 'state'): lambda p, a, inv, x: reply(inv, '(u)', 70),
+    (NM + '.Settings', 'ListConnections'): lambda p, a, inv, x: reply(inv, '(ao)', list(settings)),
+    (NM + '.Settings', 'AddConnection'): lambda p, a, inv, x: reply(inv, '(o)', h_add(p, a, inv, x)),
+    (NM + '.Settings', 'AddConnectionUnsaved'): lambda p, a, inv, x: reply(inv, '(o)', h_add(p, a, inv, x)),
+    (NM + '.Settings', 'AddConnection2'): lambda p, a, inv, x: reply(inv, '(oa{sv})', h_add(p, a, inv, x), {}),
+    (NM + '.Settings', 'GetConnectionByUuid'): lambda p, a, inv, x: reply(inv, '(o)', by_uuid(a[0]) or '/'),
+    (NM + '.Settings.Connection', 'GetSettings'): lambda p, a, inv, x: inv.return_value(V.new_tuple(settings[p])),
+    (NM + '.Settings.Connection', 'Update'): h_update,
+    (NM + '.Settings.Connection', 'UpdateUnsaved'): h_update,
+    (NM + '.Settings.Connection', 'Update2'): h_update,
+    (NM + '.Settings.Connection', 'Delete'): h_delete,
+    (NM + '.Settings.Connection', 'GetSecrets'): lambda p, a, inv, x: reply(inv, '(a{sa{sv}})', {}),
+    (TEST, 'Calls'): lambda p, a, inv, x: reply(inv, '(as)', calls),
+    (TEST, 'ClearCalls'): lambda p, a, inv, x: (calls.clear(), reply(inv)),
+    (TEST, 'SetDevice'): h_set_device,
+}
+
+
+def main():
+    global bus
+    if len(sys.argv) < 3:
+        sys.exit('usage: standin.py ADDRESS nm...')
+    bus = Gio.DBusConnection.new_for_address_sync(
+        sys.argv[1], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+        None, None)
+    add('/org/vibeos/Test', {TEST: {}}, announce=False)
+    names = []
+    for service in sys.argv[2:]:
+        kind, _, options = service.partition(':')
+        if kind == 'nm':
+            add('/org/freedesktop', {OM: {}}, announce=False)
+            start_nm()
+            names.append(NM)
+        else:
+            sys.exit(f'standin.py: no stand-in for {kind}')
+    # the names last: whoever waits for one finds everything there
+    for name in names:
+        bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'RequestName',
+                      V('(su)', (name, 4)), None, Gio.DBusCallFlags.NONE, -1, None)
+    bus.connect('closed', lambda *a: loop.quit())
+    loop = GLib.MainLoop()
+    loop.run()
+
+
+main()

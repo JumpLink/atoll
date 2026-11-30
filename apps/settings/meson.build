@@ -41,8 +41,11 @@ resources = gnome.compile_resources('ns-resources', 'src/vibeos-settings.gresour
 gio = dependency('gio-2.0')
 monitors = static_library('monitors', 'src/ns-monitors.c', dependencies: [gio, cc.find_library('m', required: false)])
 mobile_modes = static_library('mobile-modes', 'src/ns-mobile-modes.c', dependencies: gio)
-# which IPv6 address a network's page shows: the app's and the tests'
+# which IPv6 address a network's page shows, and a static address's checks: the app's and the tests'
 ip = static_library('ip', 'src/ns-ip.c', dependencies: gio)
+# a wired network's profile as its details page reads and saves it (libnm): the app's and the tests'
+libnm = dependency('libnm')
+wired = static_library('wired', 'src/ns-wired.c', link_with: ip, dependencies: [gio, libnm])
 
 # the languages the Language page offers: English and those of po/LINGUAS, the list the translations are made and
 # checked by (update-po.py, check-po.py), read here so that there is no second copy of it; a change to it
@@ -79,7 +82,7 @@ executable('vibeos-settings',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
   'src/ns-perms.c', 'src/ns-buttons.c',
   resources,
-  link_with: [monitors, motor, mobile_modes, ip, fonts, languages, power_hold, preview, lockstep, sounds],
+  link_with: [monitors, motor, mobile_modes, ip, wired, fonts, languages, power_hold, preview, lockstep, sounds],
   include_directories: sounds_inc,
   dependencies: deps,
   install: true)
@@ -90,6 +93,13 @@ test('preview', executable('test-preview', 'tests/test-preview.c', link_with: pr
 test('mobile-modes', executable('test-mobile-modes', 'tests/test-mobile-modes.c', link_with: mobile_modes,
                                 dependencies: gio))
 test('ip', executable('test-ip', 'tests/test-ip.c', link_with: ip, dependencies: gio))
+# a wired network's profile read, saved and activated again through libnm, against a stand-in NetworkManager on a
+# D-Bus of the test's own (skipped without dbus-daemon or python3-gi)
+standin = files('tests/standin.py')
+test('wired', find_program('sh'),
+     args: [files('tests/wired.sh'), executable('test-wired', 'tests/test-wired.c', link_with: wired,
+                                                dependencies: [gio, libnm]), standin],
+     timeout: 600)
 fonts_conf = configuration_data()
 fonts_conf.set('ROBOTO', meson.current_source_dir() / '..' / '..' / 'libvibeos' / 'fonts')
 fonts_conf.set('MONO', meson.current_source_dir() / '..' / 'camera' / 'data' / 'fonts')
