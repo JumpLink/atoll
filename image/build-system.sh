@@ -10,7 +10,9 @@
 #     (G780F/kit/rootfs/build-rootfs.sh): its S10e device layer comes out in step 2 (STAGE needed)
 # Inputs (environment, defaults below): SYSTEM_VERSION the release (default 0.1.4), VDEBS its .debs (1:SYSTEM_VERSION);
 # MUTTER, SPEECH (mutter 51.0-3+gp1 and the speech models, carried since 0.1.1: build-mutter.sh,
-# tools/vibeos-dictate-speech/build-debs.sh); ART (the
+# tools/vibeos-dictate-speech/build-debs.sh); WEBKIT (0.1.7 and later: VibeOS's WebKitGTK 6.0 build, 2.54.2-2+neoN,
+# patches/webkit2gtk: libwebkitgtk-6.0-4 and libjavascriptcoregtk-6.0-1 over the base's, not held: the pin of
+# vibeos-archive-keyring keeps them, and the archive's next build comes as an update); ART (the
 # third-party icon packs and parallax sets: ROM only, never in the repo or a release; optional); STAGE (the S10e
 # device stage, whose every file is the device layer to remove: the r7 base only); MOBILE (GNOME Shell mobile with
 # libshell patch 0005, as on the S10e and the Poco since 11-17: build-mobile.sh); KIT (the Poco kit: home layout,
@@ -54,6 +56,8 @@ MUTTER=${MUTTER:?set MUTTER: the directory with mutter 51.0-3+gp1}
 SPEECH=${SPEECH:?set SPEECH: the directory with the vibeos-dictate-* .debs}
 ART=${ART:-}	# the third-party icon packs and parallax sets (not in this repository): left out when unset
 EXTRA_DEBS=${EXTRA_DEBS:-}	# Debian .debs Debian dropped (above): left out when unset
+case $SV in 0.1.[0-6]) WEBKIT=${WEBKIT:-} ;; *) WEBKIT=${WEBKIT:?set WEBKIT: the directory with WebKitGTK 6.0 +neoN} ;; esac
+WK="libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1"
 STAGE=${STAGE:-}	# the S10e device stage: needed only for the r7 base
 MOBILE=${MOBILE:?set MOBILE: the GNOME Shell mobile tar (opt/gnome-mobile)}
 KIT=${KIT:-$T/kit}
@@ -82,6 +86,17 @@ for f in "$VDEBS"/*_1:${SV}_*.deb "$VDEBS"/*_${SV}_*.deb; do
 done
 for p in gir1.2-mutter-51 libmutter-51-0 mutter-common mutter-common-bin; do
 	cp "$MUTTER"/${p}_51.0-3+gp1_*.deb "$P/"
+done
+# WebKitGTK 6.0 when WEBKIT is set: exactly one .deb of each of WK there, both at one +neoN version (WKV)
+WKV=
+[ -z "$WEBKIT" ] || for p in $WK; do
+	set -- "$WEBKIT"/${p}_*_arm64.deb
+	[ -f "$1" ] && [ $# = 1 ] || { echo "$WEBKIT: not exactly one $p .deb" >&2; exit 1; }
+	v=$(dpkg-deb -f "$1" Version)
+	echo "$v" | grep -Eq '\+neo[0-9]+$' || { echo "$1: $v is not a VibeOS build (+neoN)" >&2; exit 1; }
+	[ -z "$WKV" ] || [ "$v" = "$WKV" ] || { echo "$WEBKIT: $p $v, not $WKV" >&2; exit 1; }
+	WKV=$v
+	cp "$1" "$P/"
 done
 # the speech packages: every vibeos-dictate-* .deb in SPEECH, whatever its revision, but only one of each
 # package (two versions of one package there is an error, not a choice)
@@ -123,6 +138,7 @@ for f in "$P"/*.deb; do
 	p=$(dpkg-deb -f "$f" Package); v=$(dpkg-deb -f "$f" Version)
 	case $p=$v in
 	*=1:$SV|gir1.2-mutter-51=51.0-3+gp1|libmutter-51-0=51.0-3+gp1|mutter-common=51.0-3+gp1|mutter-common-bin=51.0-3+gp1) ;;
+	libwebkitgtk-6.0-4=$WKV|libjavascriptcoregtk-6.0-1=$WKV) [ -n "$WKV" ] || { echo "refusing $f: no WEBKIT" >&2; exit 1; } ;;
 	vibeos-dictate-*=*|vibeos-iconpack-h2o=*|vibeos-iconpack-oneui=*|vibeos-parallax-sets=*) ;;
 	*) case " $EXTRA_OK " in *" $p=$v "*) ;; *) echo "refusing $f: $p $v is not one of the build's packages" >&2; exit 1 ;; esac ;;
 	esac
@@ -288,6 +304,11 @@ case $SV in
 esac
 EH=$(for p in $EDS_HOLD; do [ "$($CH dpkg-query -W -f '${db:Status-Abbrev}' "$p" 2>/dev/null)" = "ii " ] && echo "$p"; done | tr '\n' ' ')
 [ -z "$EH" ] || { $CH apt-mark hold $EH > /dev/null; add "held: $EH(Debian's EDS, which VibeOS $SV is built against)"; }
+# the base holds its WebKitGTK build (the r7 base: +neo1); WEBKIT's replaces it, so the hold goes first
+if [ -n "$WKV" ]; then
+	WH=$(for p in $WK; do [ "$($CH dpkg-query -W -f '${db:Status-Abbrev}' "$p" 2>/dev/null)" = "hi " ] && echo "$p"; done | tr '\n' ' ')
+	[ -z "$WH" ] || { $CH apt-mark unhold $WH > /dev/null; log "WebKitGTK: the base's hold lifted ($WH)"; }
+fi
 $CH apt-get -s -q --no-install-recommends install $LOCAL $NEW showtime- > "$L/apt-plan.txt" 2>&1 || { tail -30 "$L/apt-plan.txt" >&2; exit 1; }
 # removals: exactly Showtime (the brief: out) and GNOME Settings (vibeos-settings Conflicts/Replaces/Provides it),
 # and with it the gnome-core metapackage (it Depends on gnome-control-center >= 1:51; what it pulled in is marked
@@ -322,6 +343,15 @@ AR=$($CH apt-get -s -q autoremove 2>/dev/null | sed -n 's/^Remv \([^ :]*\).*/\1/
 add "VibeOS $SV: $(echo $OURS | wc -w) packages (debs.sha256), plus $NEW from Debian; gnome-control-center, showtime (and the gnome-core metapackage) removed, gnome-control-center-data kept"
 HOLD=$(echo "$OURS" | grep mutter | tr '\n' ' ')
 $CH apt-mark hold $HOLD > /dev/null; add "held: $HOLD(VibeOS's mutter build)"
+# WebKitGTK: WEBKIT's version, installed and not held, and the pin that keeps it there
+if [ -n "$WKV" ]; then
+	for p in $WK; do
+		s=$($CH dpkg-query -W -f '${db:Status-Abbrev}|${Version}' "$p" 2>/dev/null || true)
+		[ "$s" = "ii |$WKV" ] || { echo "WebKitGTK: $p is \"$s\", not installed at $WKV without a hold" >&2; exit 1; }
+	done
+	[ -s "$M/etc/apt/preferences.d/vibeos-builds.pref" ] || { echo "WebKitGTK: no /etc/apt/preferences.d/vibeos-builds.pref" >&2; exit 1; }
+	add "WebKitGTK 6.0 $WKV ($WK), not held: vibeos-archive-keyring's pin (vibeos-builds.pref) keeps it"
+fi
 # GNOME's own apps out (the ROM's list, as the S10e/POCO/S20): exactly the installed part of it, or nothing
 RL=$(for p in $(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$KIT/ourapps-remove"); do
 	[ "$($CH dpkg-query -W -f '${db:Status-Abbrev}' "$p" 2>/dev/null)" = "ii " ] && echo "$p"; done | LC_ALL=C sort -u)
