@@ -837,6 +837,30 @@ s20)
 	[ "$(sha256sum < "${S20_SHUB:?set S20_SHUB}" | cut -c1-16)" = 3b2a01e5dffdeabd ] || { echo "$S20_SHUB is not HUBB23030400 (3b2a01e5)" >&2; exit 1; }
 	install -D -m 644 "$S20_SHUB" "$P/usr/lib/firmware/brcm/bcm4775b1-shub-r8s.patch"
 	echo "usr/lib/firmware/brcm/bcm4775b1-shub-r8s.patch 3b2a01e5dffdeabd github.com/LineageOS/android_kernel_samsung_universal9830 97369af7bbd66581d3e993fea083f3eed02d3c20 drivers/sensorhub/brcm/bbdpl/r_os/bbd_patch_file_r8.h" >> "$L/firmware.txt"
+	# A call's audio (owner 11-30: calls on every phone, and recorded). The ABOX firmware carries the call between the
+	# modem, the mics and the amps: calliope (both cores, SRAM and DRAM: the kernel boots it for a call) and the speech
+	# enhancement it loads when there (rxse, txse1, txse2), from the stock vendor image's /firmware as LineageOS bundles
+	# its vendor files. S20_VENDOR_IMG: that image, the vendor partition of the phone's stock super (the same on every
+	# S20 FE of that firmware: no per-unit data in it)
+	VI=${S20_VENDOR_IMG:-$G/stock-super/vendor.img}
+	rm -rf "${W:?}/abox-fw"; mkdir -p "$W/abox-fw"
+	for f in calliope_sram.bin:fe0e100dfbb95015 calliope_dram.bin:b505c14b6d252681 calliope_sram_2.bin:5b60d9bccd02c40a \
+		calliope_dram_2.bin:e3122d57e0b79bf1 rxse.bin:226688bc8016bc2e txse1.bin:5b9fbc7afb30abef txse2.bin:a5a95223e7d3bd5b; do
+		n=${f%%:*}
+		debugfs -R "dump /firmware/$n $W/abox-fw/$n" "$VI" 2> /dev/null
+		[ -s "$W/abox-fw/$n" ] && [ "$(sha256sum < "$W/abox-fw/$n" | cut -c1-16)" = "${f#*:}" ] ||
+			{ echo "$VI: no /firmware/$n, or not the stock one (${f#*:})" >&2; exit 1; }
+		install -D -m 644 "$W/abox-fw/$n" "$P/usr/lib/firmware/$n"
+		echo "usr/lib/firmware/$n ${f#*:} the stock vendor image's /firmware/$n" >> "$L/firmware.txt"
+	done
+	rm -rf "${W:?}/abox-fw"
+	# cpd (s5123-cp) runs exynos-callaudio as a call's audio starts and once the last call is gone; exynos-callaudiod
+	# is the session's org.mobian_project.CallAudio in place of callaudiod (the speaker, the mics' mute, the volume
+	# keys in a call). cpd runs nothing when exynos-callaudio is not there, as in 0.1.6
+	install -D -m 755 "$T/s20/exynos-callaudio" "$P/usr/local/sbin/exynos-callaudio"
+	install -D -m 755 "$T/s20/exynos-callaudiod" "$P/usr/local/bin/exynos-callaudiod"
+	install -D -m 644 "$T/s20/org.mobian_project.CallAudio.service" \
+		"$P/usr/local/share/dbus-1/services/org.mobian_project.CallAudio.service"
 	# Bluetooth's files (the stock vendor image's htbtfw20.tlv, htnv20.bin) wait until Bluetooth works (owner)
 	S10E_STAGE=${S10E_STAGE:?set S10E_STAGE} S20_DIR=$G S20_SLEEP=${S20_SLEEP:?set S20_SLEEP} sh "$T/s20-files.sh" "$P"
 	enable r8s-usb-net.service r8s-boot-ok.service r8s-sleepd.service s5123-modem.service r8s-efs-import.service
@@ -859,7 +883,7 @@ s20)
 	cp "$T/splash/vibeos/s20/logo.jpg" "$G/boot-logo/svb_orange.jpg" "$G/boot-logo/booting_warning.jpg" "$W/boot/boot-logo/"
 	[ "$(cd "$W/boot/boot-logo" && cat svb_orange.jpg booting_warning.jpg | sha256sum | cut -c1-16)" = bfda3d08a8e0c914 ] ||
 		{ echo "$G/boot-logo: not the S20's warnings of 11-17" >&2; exit 1; }
-	DESC="Galaxy S20 FE (r8s, G780F): the modules of kernel $KVER (in BOOT with U-Boot), Wi-Fi and sensor-hub firmware, the modem stack with the phone's own NV and Wi-Fi MAC read from its EFS, sleep, the quiet boot, the r8s settings (USB network, watchdog, sensors, UCM, panel cutout, GPU)"
+	DESC="Galaxy S20 FE (r8s, G780F): the modules of kernel $KVER (in BOOT with U-Boot), Wi-Fi and sensor-hub firmware, the modem stack with the phone's own NV and Wi-Fi MAC read from its EFS, call audio (the ABOX firmware), sleep, the quiet boot, the r8s settings (USB network, watchdog, sensors, UCM, panel cutout, GPU)"
 	;;
 nabu)
 	# The Xiaomi Pad 5 (nabu, SM8150) with VibeOS in slot b: boot_b holds the boot image (header v0: kernel

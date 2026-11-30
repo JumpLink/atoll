@@ -1,0 +1,150 @@
+#!/bin/bash
+# exynos-callaudio start [handset|speaker] | stop | status
+#
+# The AP half of a voice call on the Galaxy S20 FE (r8s). cpd runs it right
+# after it switched the modem's voice PCM on (IPC SND 09:09 EXEC 01), and again
+# with "stop" once the last call has gone. cpd does not wait for it: a start and
+# a stop run one after the other, never at once (the lock below).
+#
+# The call runs inside ABOX. The calliope firmware takes the modem's voice out
+# of the PCIe voice area, mixes it into RDMA8 (earpiece left, loudspeaker right)
+# and sends the mics (WDMA4) back to the modem. The AP only keeps one playback
+# and one capture stream open on the card's own PCMs (the speaker's, hw:0,0, and
+# the mics', hw:0,1), so that the amps, UAIF2 and the mic path stay powered,
+# whatever the session's default output is (a Bluetooth headset's, say). The
+# firmware owns both DMAs meanwhile and their data is ignored.
+#
+# Handset mode mutes the loudspeaker amp for the call and restores it after.
+# Without a mode, "Call Speaker Switch" picks it: exynos-callaudiod (the
+# session's CallAudio service) sets that when the dialer turns the speaker on,
+# possibly before the call's audio starts. That service also swaps the amps,
+# mutes the mics and selects both of them while the call runs.
+
+set -u
+FW=/sys/kernel/debug/exynos990-abox/firmware
+RUN=/run/exynos-callaudio
+CP=/sys/bus/pci/devices/0001:01:00.0
+SPKVOL="SPK Digital PCM Volume"
+
+log() { logger -t exynos-callaudio -- "$*"; }
+
+mkdir -p $RUN
+exec 9>$RUN/lock
+flock 9
+
+# the user whose PipeWire owns the card
+session_uid() {
+	local s
+	for s in /run/user/*/pipewire-0; do
+		[ -S "$s" ] && { stat -c %u "$s"; return; }
+	done
+}
+
+# a command as that user, in its session
+asuser() {
+	local uid=$1; shift
+	setpriv --reuid="$uid" --regid="$(id -g "$uid")" --init-groups \
+		env XDG_RUNTIME_DIR=/run/user/$uid "$@" 9>&-
+}
+
+# the serial of card 0's PipeWire node on PCM device $2 (Audio/Sink or Audio/Source: $3)
+node() {
+	asuser "$1" pw-dump 2>/dev/null | python3 -I -c '
+import json, sys
+dev, cls = sys.argv[1], sys.argv[2]
+for o in json.load(sys.stdin):
+    p = ((o.get("info") or {}).get("props") or {})
+    if (o.get("type") == "PipeWire:Interface:Node" and p.get("media.class") == cls
+            and str(p.get("api.alsa.pcm.card")) == "0" and str(p.get("api.alsa.path", "")).endswith("," + dev)):
+        print(p.get("object.serial", o.get("id")))
+        break
+' "$2" "$3" 2>/dev/null
+}
+
+# pw-cat as that user, on the node $2 (the default one when empty). Only ever run in the background ("pwcat ... &"):
+# it execs, so $! is pw-cat itself, and the lock's descriptor is not left with it
+pwcat() {
+	local uid=$1 target=$2; shift 2
+	exec setpriv --reuid="$uid" --regid="$(id -g "$uid")" --init-groups \
+		env XDG_RUNTIME_DIR=/run/user/$uid pw-cat --raw --format s16 --rate 48000 --channels 2 \
+		${target:+--target "$target"} "$@" 9>&-
+}
+
+pcm_running() {
+	grep -q RUNNING /proc/asound/card0/pcm0p/sub0/status 2>/dev/null &&
+		grep -q RUNNING /proc/asound/card0/pcm1c/sub0/status 2>/dev/null
+}
+
+kill_pid() {
+	local f=$RUN/$1.pid pid
+	[ -f "$f" ] || return 0
+	pid=$(cat "$f")
+	# only a pw-cat we started
+	[ "$(cat /proc/$pid/comm 2>/dev/null)" = pw-cat ] && kill "$pid"
+	rm -f "$f"
+}
+
+start() {
+	local mode=${1:-} uid bar i v sink source
+	if [ -z "$mode" ]; then
+		amixer -c0 cget name='Call Speaker Switch' 2>/dev/null | grep -q '^  : values=on' &&
+			mode=speaker || mode=handset
+	fi
+	[ -e $FW ] || { log "no ABOX firmware control"; exit 1; }
+	uid=$(session_uid)
+	[ -n "$uid" ] || { log "no PipeWire session"; exit 1; }
+
+	if [ ! -f $RUN/play.pid ]; then
+		sink=$(node "$uid" 0 Audio/Sink)
+		source=$(node "$uid" 1 Audio/Source)
+		[ -n "$sink" ] && [ -n "$source" ] ||
+			log "no PipeWire node on hw:0,0 or hw:0,1: the keep-alive streams go to the defaults"
+		pwcat "$uid" "$sink" --playback - </dev/zero >/dev/null 2>&1 &
+		echo $! > $RUN/play.pid
+		pwcat "$uid" "$source" --record - </dev/null >/dev/null 2>&1 &
+		echo $! > $RUN/rec.pid
+	fi
+	for i in $(seq 30); do
+		pcm_running && break
+		sleep 0.1
+	done
+	pcm_running || log "keep-alive streams not running yet"
+
+	if [ "$mode" = handset ] && [ ! -f $RUN/spkvol ]; then
+		v=$(amixer -c0 cget name="$SPKVOL" | sed -n 's/^  : values=//p')
+		# already 0 (CallAudio got there first): it restores the level itself
+		[ -n "$v" ] && [ "$v" -gt 0 ] && echo "$v" > $RUN/spkvol
+		amixer -q -c0 cset name="$SPKVOL" 0
+	fi
+
+	grep -q '^running' $FW || echo boot > $FW || { log "firmware boot failed"; stop; exit 1; }
+	bar=$(cut -d' ' -f1 $CP/resource 2>/dev/null | head -1)
+	if [ -n "$bar" ] && [ "$((bar))" -ne 0 ]; then
+		printf 'doorbell %#x\n' $((bar + 0x70000)) > $FW || log "doorbell refused"
+	else
+		log "no modem BAR0: the firmware cannot ring the modem"
+	fi
+	echo "call $mode" > $FW || { log "call route refused"; stop; exit 1; }
+	log "call audio on ($mode)"
+}
+
+stop() {
+	if [ -e $FW ] && grep -q '^running' $FW; then
+		echo hangup > $FW
+		echo stop > $FW || log "firmware stop failed"
+	fi
+	kill_pid play
+	kill_pid rec
+	if [ -f $RUN/spkvol ]; then
+		[ -n "$(cat $RUN/spkvol)" ] && amixer -q -c0 cset name="$SPKVOL" "$(cat $RUN/spkvol)"
+		rm -f $RUN/spkvol
+	fi
+	log "call audio off"
+}
+
+case "${1:-}" in
+start)	start "${2:-}" ;;
+stop)	stop ;;
+status)	[ -e $FW ] && head -1 $FW; ls $RUN 2>/dev/null ;;
+*)	echo "usage: $0 start [handset|speaker] | stop | status" >&2; exit 2 ;;
+esac
