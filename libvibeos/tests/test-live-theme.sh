@@ -3,7 +3,9 @@
 # draws), with the settings in memory (the environment meson gives it), on a session bus of its own and with GTK's
 # accessibility off: g_test makes GTK's warnings fatal, and GTK warns, so the test aborted, without a session bus
 # ("Unable to acquire session bus") and, with the desktop's, on its accessibility bus. Nothing of the machine's own
-# session is used. Skipped (77) without weston or dbus-run-session.
+# session is used, and GIO stays local (GIO_USE_VFS): on that bus it started gvfs, whose FUSE mount in the temporary
+# folder outlived the run and was still there when the folder was removed. Skipped (77) without weston or
+# dbus-run-session.
 set -u
 TEST=$1
 command -v weston > /dev/null || { echo "test-live-theme: skipped: no weston"; exit 77; }
@@ -27,5 +29,5 @@ if [ ! -S "$T/run/live-theme" ]; then
 	exit 1
 fi
 env -u DBUS_SESSION_BUS_ADDRESS -u AT_SPI_BUS_ADDRESS -u DISPLAY XDG_RUNTIME_DIR="$T/run" HOME="$T/home" \
-	WAYLAND_DISPLAY=live-theme GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1 \
+	WAYLAND_DISPLAY=live-theme GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1 GIO_USE_VFS=local \
 	dbus-run-session -- "$TEST"
