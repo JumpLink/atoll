@@ -54,6 +54,12 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     announcement does not reach the other side within 10 seconds, as on a
     call through a car or a headset, is not kept, and the in-call screen
     says why.
+  * Galaxy S20 FE: a call has sound both ways on a phone installed from
+    its zip. Its device package brings the call firmware, from the S20
+    FE's stock vendor files as LineageOS bundles them, and the call audio
+    with the in-call speaker and mute. Its kernel gives the Phone the
+    call's own sound (Call Record), and the sound card takes its Voice
+    Call profile for the length of a call.
   * POCO X3 NFC: the boot shows the VibeOS logo, which the POCO showed
     only when shutting down or restarting. Plymouth starts there in the
     initrd on the phone's ESP, which had Debian's theme only: the device
