@@ -1,7 +1,8 @@
 #!/bin/sh
 # sshd-conf.sh CONF: data/vibeos-sshd.conf as this machine's sshd reads it (sshd -T: the settings it would run with),
 # through a configuration of the test's own that includes it the way Debian's sshd_config does: root logs in by key
-# only, 3 tries per connection, and the per-source penalties on. Skipped (77) without sshd or ssh-keygen.
+# only, others by key or password, OpenSSH's own number of tries per connection (6), and the per-source penalties
+# on. Skipped (77) without sshd or ssh-keygen.
 set -u
 CONF=$1
 SSHD=/usr/sbin/sshd
@@ -20,16 +21,17 @@ trap 'rm -rf "$T"' EXIT
 ssh-keygen -q -t ed25519 -N "" -f "$T/host" || exit 1
 mkdir "$T/d"
 cp "$CONF" "$T/d/50-vibeos.conf"
-# what Debian's sshd_config has, with a later line that would allow more: the drop-in is read first, and wins
-printf 'Include %s/d/*.conf\nHostKey %s/host\nPidFile %s/pid\nPermitRootLogin yes\nMaxAuthTries 6\n' "$T" "$T" "$T" \
-	> "$T/sshd_config"
+# what Debian's sshd_config has (no PasswordAuthentication, no MaxAuthTries), with a later line that would allow
+# more: the drop-in is read first, and wins
+printf 'Include %s/d/*.conf\nHostKey %s/host\nPidFile %s/pid\nPermitRootLogin yes\n' "$T" "$T" "$T" > "$T/sshd_config"
 OUT=$($SSHD -T -f "$T/sshd_config" -C user=root,host=test,addr=192.0.2.9 2> "$T/err") ||
 	{ echo "sshd-conf: sshd refused it:"; cat "$T/err"; exit 1; }
 FAILED=
-for want in "permitrootlogin without-password" "maxauthtries 3"; do
+for want in "permitrootlogin without-password" "pubkeyauthentication yes" "passwordauthentication yes" \
+	"maxauthtries 6"; do
 	echo "$OUT" | grep -q -x -i "$want" || { echo "sshd-conf: no \"$want\" in sshd -T"; FAILED=1; }
 done
 # on: its penalties listed (each version lists its own), not "no"
 echo "$OUT" | grep -q -i '^persourcepenalties .*authfail:' || { echo "sshd-conf: the per-source penalties are off"; FAILED=1; }
-[ -z "$FAILED" ] || { echo "$OUT" | grep -i -E 'permitroot|maxauth|persource'; exit 1; }
+[ -z "$FAILED" ] || { echo "$OUT" | grep -i -E 'permitroot|pubkeyauth|passwordauth|maxauth|persource'; exit 1; }
 echo "sshd-conf: ok ($($SSHD -V 2>&1 | head -n 1))"
