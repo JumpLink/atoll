@@ -5,9 +5,13 @@ vibeos (1:0.1.5) unstable; urgency=medium
     Argon and Hassium. Settings › Sound and vibration › Sound patterns
     picks the phone ringtone, the default notification sound and the
     default alarm sound, each from a list that plays the sound tapped,
-    with None. Messages notifies with the notification sound, and the
-    shell plays it for the other apps' notifications that ask for one, on
-    the lock screen and with the shade open too. Nothing sounds in
+    with None. Messages notifies with the notification sound, Calendar's
+    reminders pick from the same list, and the shell plays it for the
+    other apps' notifications that ask for a notification's sound, on the
+    lock screen and with the shade open too; a call's, an alarm's and the
+    system's sounds stay the sound theme's, and a call or an alarm sounds
+    once, with the Phone's ring or the Clock's klaxon. A missed call
+    sounds the notification sound once, after the ring. Nothing sounds in
     Vibrate, Mute or Do Not Disturb, or out loud during a call. A sound
     that is gone plays the default, and a call never rings silent unless
     None is picked.

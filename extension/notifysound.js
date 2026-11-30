@@ -3,14 +3,23 @@
 // the heads-up shows it (headsup.js no longer plays it).
 //
 // What plays: a notification that names a file of its own (the sound-file hint) plays that file, as it is; one that
-// asks for a sound theme's sound (sound-name, as freedesktop's message-new-instant) plays the phone's default
-// notification sound, vibeos.Shell's notification-sound (Settings > Sound > Default notification sound): a file, else
-// the default, Argon (vibeos-sounds), else the sound theme's sound it asked for. None (notification-sound 'none') plays
-// nothing for those. A notification that asks for no sound plays none. Messages reads the key itself and sends its
-// choice as its own file (apps/messaging/src/sms-service.c), so None is silent there too.
+// asks for a sound theme's notification sound (sound-name, as freedesktop's message-new-instant: NOTIFICATION_NAMES)
+// plays the phone's default notification sound, vibeos.Shell's notification-sound (Settings > Sound > Default
+// notification sound): a file, else the default, Argon (vibeos-sounds), else the sound theme's sound it asked for.
+// None (notification-sound 'none') plays nothing for those. Any other theme name, a call's (phone-incoming-call,
+// phone-outgoing-calling), an alarm's (alarm-clock-elapsed) or a system event's (complete-download, suspend-error),
+// plays the theme's own sound, as GNOME plays it, None or not. A notification that asks for no sound plays none.
+//
+// What VibeOS's apps send: Messages its choice of the key as its own file (apps/messaging/src/sms-service.c), so None
+// is silent there too; Calendar message-new-instant for its default, else its own file (reminders-main.c). The Phone
+// and the Clock ask for no sound (apps/dialer/src/notifier.c, apps/clock/src/clock-notifier.c): their notifications
+// come with the ring and the klaxon the apps play themselves, so a call or an alarm never sounds twice. A missed
+// call is the one that does, message-new-instant, once, posted after the ring stopped and the Phone's Calls property
+// said so (apps/dialer/src/calls.c end_call), so that the call rule below does not hold it back.
 //
 // Silent, always: in feedbackd's Vibrate and Mute modes, in Do Not Disturb (org.gnome.desktop.notifications
-// show-banners off), during a call (the heads-up still shows), for an app whose sound alerts are off (its policy),
+// show-banners off), during a call, a ringing one too (CallWatch, sounds.js; the heads-up still shows), for an app
+// whose sound alerts are off (its policy),
 // for a low-urgency notification, and for a resident notification of the app in front, which GNOME acknowledges at
 // once (FdoNotificationDaemonSource) and shows no banner for.
 //
@@ -84,12 +93,30 @@ export function chosenSound(setting, dirs = GLib.get_system_data_dirs()) {
     return defaultSound(dirs) ?? undefined;
 }
 
+// The sound theme's names that are a notification's sound, from freedesktop's sound naming spec: a message
+// (message-new-instant, message-new-email), a dialog's notice (information, warning, question, error), the bell, a
+// window asking for attention. A name stands for the names under it too, as the theme looks them up
+// (message-new-instant-foo falls back to message-new-instant). Not message-sent-*, the sound of sending one.
+const NOTIFICATION_NAMES = ['message', 'dialog-information', 'dialog-warning', 'dialog-question', 'dialog-error',
+    'bell', 'window-attention'];
+const NOT_NOTIFICATION_NAMES = ['message-sent'];
+
+const under = (name, root) => name === root || name.startsWith(`${root}-`);
+
+// whether the theme sound @name is a notification's, which plays the phone's default notification sound
+export function isNotificationName(name) {
+    return !!name && NOTIFICATION_NAMES.some(root => under(name, root)) &&
+        !NOT_NOTIFICATION_NAMES.some(root => under(name, root));
+}
+
 // what a notification plays, or null for nothing: {file} or {name} (a sound theme's). @request its own: {file, name}
 export function soundFor(request, setting, dirs = GLib.get_system_data_dirs()) {
     if (request?.file)
         return {file: request.file};
     if (!request?.name)
         return null;
+    if (!isNotificationName(request.name))
+        return {name: request.name};
     const chosen = chosenSound(setting, dirs);
     if (chosen === null)
         return null;

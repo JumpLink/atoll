@@ -2,18 +2,25 @@
 //
 //   choice    soundFor/chosenSound in made-up data dirs: the default from vibeos-sounds' index (Argon), a file chosen
 //             (a URI or a path), one that is not there (the default), None, 'default', no sound installed (the sound
-//             theme's), an app's own file (as it is), a notification that asks for no sound.
+//             theme's), an app's own file (as it is), a notification that asks for no sound; which theme names are a
+//             notification's (the chosen sound) and which keep the theme's (a call's, an alarm's, a system event's).
 //   quiet     Vibrate, Mute, Do Not Disturb, a call, an app's sounds off, low urgency, the app in front.
 //   posted    NotifySound on a stand-in message tray (GObjects with GNOME's signals): a new notification and a replaced
 //             one each play once, after the Notify; the key, feedbackd's profile and Do Not Disturb read live from the
 //             real vibeos.Shell schema (memory backend); one taken away before it is looked at plays nothing; a source
 //             added later is followed; destroy lets go of everything.
+//   rings     a call and an alarm sound once: the Phone's incoming call and the Clock's ringing alarm, posted as their
+//             notifiers post them (no sound asked for), play nothing beside the Phone's ring and the Clock's klaxon,
+//             and while a call rings nothing else sounds; another app's call, alarm and system sounds keep the
+//             theme's, None or not.
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 import System from 'system';
 
-import {chosenSound, defaultSound, NONE, NOTIFICATION_KEY, NotifySound, quiet, soundFor} from './notifysound.js';
+import {
+    chosenSound, defaultSound, isNotificationName, NONE, NOTIFICATION_KEY, NotifySound, quiet, soundFor,
+} from './notifysound.js';
 
 let failures = 0;
 function check(name, ok, detail = '') {
@@ -71,6 +78,27 @@ check('... with None too', same(soundFor({file: own, name: null}, NONE, [second]
 check('... over a theme name beside it', same(soundFor({file: own, name: 'bell'}, '', [second]), {file: own}));
 check('no sound asked for: none', soundFor({file: null, name: null}, tethys, [second]) === null);
 check('no request: none', soundFor(null, '', [second]) === null);
+
+// what VibeOS's apps and freedesktop's theme ask for: a notification's names, and the names under them
+for (const name of ['message-new-instant', 'message', 'message-new-email', 'message-new-instant-sms',
+    'dialog-information', 'dialog-warning', 'dialog-question', 'dialog-error', 'bell', 'bell-terminal',
+    'bell-window-system', 'window-attention', 'window-attention-active'])
+    check(`${name} is a notification's`, isNotificationName(name));
+// a call's, an alarm's, a system event's, an action's, an alert's: the theme's own
+for (const name of ['phone-incoming-call', 'phone-outgoing-calling', 'phone-outgoing-busy', 'phone-hangup',
+    'phone-failure', 'alarm-clock-elapsed', 'complete-download', 'complete-media-burn', 'suspend-error', 'battery-low',
+    'battery-caution', 'power-plug', 'device-added', 'network-connectivity-lost', 'camera-shutter',
+    'message-sent-instant', 'message-sent-email', 'messages', 'bells', '', null])
+    check(`${name} is not a notification's`, !isNotificationName(name));
+for (const name of ['phone-incoming-call', 'phone-outgoing-calling', 'alarm-clock-elapsed', 'complete-download',
+    'suspend-error']) {
+    const request = {file: null, name};
+    check(`${name}: the theme's, not the chosen sound`, same(soundFor(request, tethys, [second]), {name}));
+    check(`${name}: the theme's with None too`, same(soundFor(request, NONE, [second]), {name}));
+}
+check('dialog-warning: the chosen sound', same(soundFor({file: null, name: 'dialog-warning'}, tethys, [second]),
+    {file: tethys}));
+check('bell, None: nothing', soundFor({file: null, name: 'bell'}, NONE, [second]) === null);
 
 // ---- quiet ----------------------------------------------------------------------------------------------------------
 
@@ -243,6 +271,76 @@ async function posted() {
     messages.post({name: 'message-new-instant'});
     check('not resident, the app in front: plays', same(await settle(), [{file: tethys}]));
     front = null;
+
+    // rings: the Phone's incoming call as apps/dialer/src/notifier.c posts it (resident, critical, no sound asked for:
+    // the Phone rings itself). The shell hears of the call over the bus (CallWatch), maybe after the notification, so
+    // it is silent before the call is seen too.
+    const phone = new Source('Phone', 'phone-app');
+    tray.add(phone);
+    const incoming = phone.post({urgency: 2, resident: true});
+    check('rings: the Phone\'s incoming call, the call not seen yet: nothing', same(await settle(), []), lines.at(-1));
+    calls.busy = true;                  // ringing in is a call (sounds.js callUp: INCOMING, RINGING_IN)
+    incoming.update({});
+    check('rings: ... seen, the notification posted again: nothing', same(await settle(), []));
+    const other = new Source('Another phone app');
+    tray.add(other);
+    messages.post({name: 'message-new-instant'});
+    messages.post({file: own});
+    other.post({name: 'phone-incoming-call'});
+    check('rings: while it rings, a message, an app\'s own file, another app\'s ring: nothing',
+        same(await settle(), []), lines.slice(-3).join('; '));
+    phone.post({urgency: 1, resident: true});           // answered: the ongoing call's
+    check('rings: the ongoing call\'s notification: nothing', same(await settle(), []));
+    calls.busy = false;
+    incoming.destroy();
+
+    // the call missed: the Phone's "Missed call" asks for message-new-instant, after the ring, when its Calls
+    // property says no call is up (apps/dialer/src/calls.c end_call): the default notification sound, once
+    const missed = phone.post({name: 'message-new-instant', resident: true});
+    check('rings: the missed call: the default notification sound, once', same(await settle(), [{file: tethys}]));
+    missed.update({});                                  // shown again (the service restarted): it asks for none
+    check('rings: ... shown again: nothing', same(await settle(), []));
+    calls.busy = true;                                  // another call rings, or is up
+    phone.post({name: 'message-new-instant', resident: true});
+    check('rings: a call missed while another rings: nothing', same(await settle(), []), lines.at(-1));
+    calls.busy = false;
+    missed.destroy();
+
+    // the Clock's ringing alarm as apps/clock/src/clock-notifier.c posts it (resident, critical, no sound asked for:
+    // the klaxon is the Clock's), and again when it is snoozed and rings again
+    const clock = new Source('Clock', 'clock-app');
+    tray.add(clock);
+    const alarm = clock.post({urgency: 2, resident: true});
+    check('rings: the Clock\'s ringing alarm: nothing over the klaxon', same(await settle(), []));
+    alarm.update({});
+    check('rings: ... rung again: nothing', same(await settle(), []));
+    front = 'clock-app';
+    alarm.update({});
+    check('rings: ... the Clock in front: nothing', same(await settle(), []));
+    front = null;
+    alarm.destroy();
+
+    // another app's call, alarm and system sounds: the theme's, the chosen notification sound or None not used
+    settings.set_string(NOTIFICATION_KEY, GLib.filename_to_uri(argon, null));
+    other.post({name: 'alarm-clock-elapsed'});
+    other.post({name: 'phone-incoming-call'});
+    other.post({name: 'complete-download'});
+    check('rings: another app\'s alarm, call and download: the theme\'s', same(await settle(),
+        [{name: 'alarm-clock-elapsed'}, {name: 'phone-incoming-call'}, {name: 'complete-download'}]));
+    settings.set_string(NOTIFICATION_KEY, NONE);
+    other.post({name: 'alarm-clock-elapsed'});
+    other.post({name: 'dialog-warning'});
+    check('rings: None: the alarm the theme\'s, a dialog-warning nothing', same(await settle(),
+        [{name: 'alarm-clock-elapsed'}]));
+    settings.reset(NOTIFICATION_KEY);
+    other.post({name: 'dialog-information'});
+    other.post({name: 'dialog-error'});
+    other.post({name: 'bell'});
+    check('rings: dialog-information, dialog-error and bell: the default notification sound', same(await settle(),
+        [{file: tethys}, {file: tethys}, {file: tethys}]));
+    tray.remove(phone);
+    tray.remove(clock);
+    tray.remove(other);
 
     const gone = messages.post({name: 'message-new-instant'});
     gone.destroy();
