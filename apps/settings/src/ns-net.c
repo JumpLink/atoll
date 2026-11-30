@@ -2059,6 +2059,18 @@ ns_page_ethernet (GtkWidget *row, gpointer data)
   with_client (ns_top_page (), ethernet_open);
 }
 
+void
+ns_net_with_client (NsPage *page, NsFill fill)
+{
+  with_client (page, fill);
+}
+
+NMClient *
+ns_net_client (void)
+{
+  return client;
+}
+
 /* ---- Printers ---- */
 
 /* CUPS: the printers from lpstat (the ones added, and the driverless ones it finds on the network), the

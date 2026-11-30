@@ -2,7 +2,8 @@
  *   - which IPv6 address a network's page shows: a global one first, else a unique local one (fc00::/7), never a
  *     link-local one, which every interface has and which says nothing about the network;
  *   - a static address typed on a wired network's page, checked whole before anything of it is written: the address,
- *     its network prefix length, the gateway and the DNS servers. */
+ *     its network prefix length, the gateway and the DNS servers;
+ *   - what the SSH row says to type: the address of a link an SSH client can reach the device on. */
 #pragma once
 
 #include <gio/gio.h>
@@ -38,4 +39,7 @@ void        ns_ip_static_clear (NsIpStatic *s);
 /* whether `a` and `b` (texts of one family) are in the same network of `prefix` bits */
 gboolean    ns_ip_same_network (const char *a, const char *b, guint prefix);
 
+/* the address an SSH client types for one link, of the link's `addrs` (texts, either family): its first IPv4 address
+ * that is not link-local (169.254/16) or loopback, else ns_ip_pick_v6's. NULL: none worth typing. */
+const char *ns_ip_pick_ssh (const char *const *addrs);
 

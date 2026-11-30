@@ -181,3 +181,17 @@ ns_ip_static_check (GSocketFamily family, const char *address, const char *prefi
   }
   return NS_IP_OK;
 }
+
+/* ---- SSH ---- */
+
+const char *
+ns_ip_pick_ssh (const char *const *addrs)
+{
+  for (guint i = 0; addrs && addrs[i]; i++) {
+    g_autoptr (GInetAddress) a = g_inet_address_new_from_string (addrs[i]);
+    if (a && g_inet_address_get_family (a) == G_SOCKET_FAMILY_IPV4 && !g_inet_address_get_is_link_local (a) &&
+        !nobodys (a))
+      return addrs[i];
+  }
+  return ns_ip_pick_v6 (addrs);
+}

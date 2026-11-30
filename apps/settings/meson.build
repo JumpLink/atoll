@@ -9,6 +9,9 @@ add_project_arguments('-DNS_REKEY="@0@"'.format(get_option('prefix') / get_optio
 # and the helper that sets the new password (through pkexec)
 add_project_arguments('-DNS_SET_PASSWORD="@0@"'.format(get_option('prefix') / get_option('libexecdir') /
                                                        'vibeos-set-own-password'), language: 'c')
+# and the one that turns OpenSSH's server on and off (through pkexec: src/vibeos-ssh.c)
+add_project_arguments('-DNS_SSH="@0@"'.format(get_option('prefix') / get_option('libexecdir') / 'vibeos-ssh'),
+                      language: 'c')
 # and the one that makes the screen lock Swipe (through pkexec; vibeos-daemons has it, auth/vibeos-set-screen-lock.c)
 add_project_arguments('-DNS_SET_SCREEN_LOCK="@0@"'.format(get_option('prefix') / get_option('libexecdir') /
                                                           'vibeos-set-screen-lock'), language: 'c')
@@ -41,7 +44,8 @@ resources = gnome.compile_resources('ns-resources', 'src/vibeos-settings.gresour
 gio = dependency('gio-2.0')
 monitors = static_library('monitors', 'src/ns-monitors.c', dependencies: [gio, cc.find_library('m', required: false)])
 mobile_modes = static_library('mobile-modes', 'src/ns-mobile-modes.c', dependencies: gio)
-# which IPv6 address a network's page shows, and a static address's checks: the app's and the tests'
+# which IPv6 address a network's page shows, a static address's checks, and the SSH row's links: the app's and the
+# tests'
 ip = static_library('ip', 'src/ns-ip.c', dependencies: gio)
 # a wired network's profile as its details page reads and saves it (libnm): the app's and the tests'
 libnm = dependency('libnm')
@@ -80,7 +84,7 @@ executable('vibeos-settings',
   'src/main.c', 'src/ns-ui.c', 'src/ns-pages.c', 'src/ns-parallax.c', 'src/ns-net.c', 'src/ns-bt.c',
   'src/ns-sound.c', 'src/ns-apps.c', 'src/ns-shell.c', 'src/ns-pattern.c', 'src/ns-privacy.c', 'src/ns-system.c',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
-  'src/ns-perms.c', 'src/ns-buttons.c',
+  'src/ns-perms.c', 'src/ns-buttons.c', 'src/ns-ssh.c',
   resources,
   link_with: [monitors, motor, mobile_modes, ip, wired, fonts, languages, power_hold, preview, lockstep, sounds],
   include_directories: sounds_inc,
@@ -141,6 +145,18 @@ configure_file(input: 'data/org.vibeos.set-own-password.policy.in', output: 'org
 install_data('data/50-vibeos-set-own-password.rules', install_dir: get_option('datadir') / 'polkit-1' / 'rules.d')
 install_data('data/vibeos-set-own-password.pam', rename: 'vibeos-set-own-password',
              install_dir: get_option('prefix') / 'lib' / 'pam.d')
+# the SSH switch (Network and internet): the helper that turns OpenSSH's server on (after the screen lock's PIN or
+# pattern) and off through systemd, run through pkexec, polkit's two actions for it, and sshd's settings for logins
+ssh_helper = executable('vibeos-ssh', 'src/vibeos-ssh.c', dependencies: gio, install: true,
+                        install_dir: get_option('libexecdir'))
+configure_file(input: 'data/org.vibeos.ssh.policy.in', output: 'org.vibeos.ssh.policy', configuration: policy,
+               install_dir: get_option('datadir') / 'polkit-1' / 'actions')
+install_data('data/vibeos-sshd.conf', rename: '50-vibeos.conf',
+             install_dir: get_option('sysconfdir') / 'ssh' / 'sshd_config.d')
+# the helper against a stand-in systemd on a D-Bus of the test's own (as root in a user and mount namespace of its
+# own), and sshd's own reading of the settings (each skipped without what it needs)
+test('ssh-helper', find_program('sh'), args: [files('tests/ssh-helper.sh'), ssh_helper, standin], timeout: 600)
+test('sshd-conf', find_program('sh'), args: [files('tests/sshd-conf.sh'), files('data/vibeos-sshd.conf')])
 # D-Bus activation (DBusActivatable=true): whatever opens a page through GApplication's "launch-panel" action,
 # GNOME's way of opening a Settings panel, starts the app when it is not running
 service = configuration_data()

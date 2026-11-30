@@ -13,3 +13,6 @@ usr/libexec/vibeos-set-own-password
 usr/lib/pam.d/vibeos-set-own-password
 usr/share/polkit-1/actions/org.vibeos.set-own-password.policy
 usr/share/polkit-1/rules.d/50-vibeos-set-own-password.rules
+usr/libexec/vibeos-ssh
+usr/share/polkit-1/actions/org.vibeos.ssh.policy
+etc/ssh/sshd_config.d/50-vibeos.conf

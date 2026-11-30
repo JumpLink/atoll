@@ -1,7 +1,7 @@
 /* ns-ip's helpers: ns_ip_pick_v6 on the lists NetworkManager hands a Wi-Fi page (a network with IPv6 only, the case that
  * showed no address at all; global before unique local, never link-local); a wired network's static address checked
- * whole (ns_ip_static_check: each problem the page names, the canonical form and the defaults it saves).
- * Documentation prefixes only. */
+ * whole (ns_ip_static_check: each problem the page names, the canonical form and the defaults it saves); the address
+ * the SSH row says to type. Documentation prefixes only. */
 #include "../src/ns-ip.h"
 
 static void
@@ -157,6 +157,18 @@ test_same_network (void)
   g_assert_false (ns_ip_same_network (NULL, "192.0.2.10", 24));
 }
 
+static void
+test_pick_ssh (void)
+{
+  const char *mixed[] = { "fe80::1", "169.254.3.4", "2001:db8::7", "192.0.2.7", "192.0.2.8", NULL };
+  const char *v6_only[] = { "fe80::1", "fd00::7", "2001:db8::7", NULL };
+  const char *nothing[] = { "fe80::1", "127.0.0.1", "169.254.3.4", NULL };
+  g_assert_cmpstr (ns_ip_pick_ssh (mixed), ==, "192.0.2.7");
+  g_assert_cmpstr (ns_ip_pick_ssh (v6_only), ==, "2001:db8::7");
+  g_assert_null (ns_ip_pick_ssh (nothing));
+  g_assert_null (ns_ip_pick_ssh (NULL));
+}
+
 int
 main (int argc, char **argv)
 {
@@ -168,5 +180,6 @@ main (int argc, char **argv)
   g_test_add_func ("/ip/static-v4-problems", test_static_v4_problems);
   g_test_add_func ("/ip/static-v6", test_static_v6);
   g_test_add_func ("/ip/same-network", test_same_network);
+  g_test_add_func ("/ip/pick-ssh", test_pick_ssh);
   return g_test_run ();
 }

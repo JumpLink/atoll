@@ -5,7 +5,11 @@
 #                      and their connections (GetSettings, Update2, AddConnection*, Delete), devices with their IPv4
 #                      and IPv6 settings, and activation (ActivateConnection, AddAndActivateConnection*,
 #                      DeactivateConnection), each with the signals NetworkManager sends
-# The test reads what was asked of them at /org/vibeos/Test (org.vibeos.Test: Calls, ClearCalls, SetDevice).
+#   systemd[:OPTION]   systemd's manager (org.freedesktop.systemd1): LoadUnit, StartUnit and StopUnit with their jobs
+#                      (JobNew, JobRemoved after the answer), Enable/DisableUnitFiles, Reload, Subscribe, and the units'
+#                      LoadState and ActiveState. OPTION: on (SSH running and enabled), no-ssh (no OpenSSH server),
+#                      fail (ssh.service fails to start), no-keygen (no vibeos-ssh-keygen.service)
+# The test reads what was asked of them at /org/vibeos/Test (org.vibeos.Test: Calls, ClearCalls, Units, SetDevice).
 #
 # The network: documentation addresses (RFC 5737, RFC 3849) and made-up MAC addresses (02:00:00:..., locally
 # administered) only, as every test of this repository uses:
@@ -26,6 +30,8 @@ from gi.repository import Gio, GLib
 V = GLib.Variant
 NM = 'org.freedesktop.NetworkManager'
 NMP = '/org/freedesktop/NetworkManager'
+SD = 'org.freedesktop.systemd1'
+SDP = '/org/freedesktop/systemd1'
 PROPS = 'org.freedesktop.DBus.Properties'
 OM = 'org.freedesktop.DBus.ObjectManager'
 TEST = 'org.vibeos.Test'
@@ -83,7 +89,15 @@ IFACES = {
                                  'Devices': 'ao', 'State': 'u', 'StateFlags': 'u', 'Default': 'b', 'Ip4Config': 'o',
                                  'Dhcp4Config': 'o', 'Default6': 'b', 'Ip6Config': 'o', 'Dhcp6Config': 'o',
                                  'Vpn': 'b', 'Controller': 'o', 'Master': 'o'}, {}, {'StateChanged': ['u', 'u']}),
-    TEST: ({}, {'Calls': ([], ['as']), 'ClearCalls': ([], []), 'SetDevice': (['s', 'u', 'b'], [])}, {}),
+    SD + '.Manager': ({'Version': 's'},
+                      {'LoadUnit': (['s'], ['o']), 'GetUnit': (['s'], ['o']), 'StartUnit': (['s', 's'], ['o']),
+                       'StopUnit': (['s', 's'], ['o']), 'EnableUnitFiles': (['as', 'b', 'b'], ['b', 'a(sss)']),
+                       'DisableUnitFiles': (['as', 'b'], ['a(sss)']), 'Reload': ([], []), 'Subscribe': ([], []),
+                       'Unsubscribe': ([], [])},
+                      {'JobNew': ['u', 'o', 's'], 'JobRemoved': ['u', 'o', 's', 's'], 'UnitFilesChanged': []}),
+    SD + '.Unit': ({'Id': 's', 'LoadState': 's', 'ActiveState': 's', 'SubState': 's', 'UnitFileState': 's'}, {}, {}),
+    TEST: ({}, {'Calls': ([], ['as']), 'ClearCalls': ([], []), 'Units': ([], ['a{s(ss)}']),
+                'SetDevice': (['s', 'u', 'b'], [])}, {}),
 }
 
 
@@ -458,6 +472,91 @@ def h_set_device(path, args, inv, params):
     reply(inv)
 
 
+# ---- systemd ----
+
+units = {}       # name -> path
+SD_OPTIONS = set()
+
+
+def unit(name):
+    if name in units:
+        return units[name]
+    path = f'{SDP}/unit/' + ''.join(c if c.isalnum() else f'_{ord(c):02x}' for c in name)
+    found = name in ('ssh.service', 'ssh.socket') and 'no-ssh' not in SD_OPTIONS or \
+        name == 'vibeos-ssh-keygen.service' and 'no-keygen' not in SD_OPTIONS
+    on = 'on' in SD_OPTIONS and name == 'ssh.service'
+    add(path, {SD + '.Unit': {'Id': name, 'LoadState': 'loaded' if found else 'not-found',
+                              'ActiveState': 'active' if on else 'inactive', 'SubState': 'running' if on else 'dead',
+                              'UnitFileState': ('enabled' if on else 'disabled') if found else ''}}, announce=False)
+    units[name] = path
+    return path
+
+
+def h_load(path, args, inv, params):
+    calls.append(f'LoadUnit {args[0]}')
+    reply(inv, '(o)', unit(args[0]))
+
+
+def job(name, start):
+    u = unit(name)
+    if get(u, SD + '.Unit', 'LoadState') != 'loaded':
+        raise Failure(SD + '.NoSuchUnit', f'Unit {name} not found.')
+    jid = counter.get('job', 0) + 1
+    counter['job'] = jid
+    jpath = f'{SDP}/job/{jid}'
+    emit(SDP, SD + '.Manager', 'JobNew', '(uos)', (jid, jpath, name))
+    fail = start and name == 'ssh.service' and 'fail' in SD_OPTIONS
+
+    def finish():
+        # one-shot units (the key maker) end inactive; a failed start too
+        state = 'active' if start and not fail and name != 'vibeos-ssh-keygen.service' else \
+            'failed' if fail else 'inactive'
+        put(u, SD + '.Unit', ActiveState=state, SubState='running' if state == 'active' else 'dead')
+        emit(SDP, SD + '.Manager', 'JobRemoved', '(uoss)', (jid, jpath, name, 'failed' if fail else 'done'))
+        return GLib.SOURCE_REMOVE
+    GLib.timeout_add(50, finish)
+    return jpath
+
+
+def h_start(path, args, inv, params):
+    calls.append(f'StartUnit {args[0]}')
+    reply(inv, '(o)', job(args[0], True))
+
+
+def h_stop(path, args, inv, params):
+    calls.append(f'StopUnit {args[0]}')
+    reply(inv, '(o)', job(args[0], False))
+
+
+def h_unit_files(path, args, inv, params, enable):
+    names = args[0]
+    calls.append(('EnableUnitFiles ' if enable else 'DisableUnitFiles ') + ' '.join(names))
+    for name in names:
+        u = unit(name)
+        if get(u, SD + '.Unit', 'LoadState') != 'loaded':
+            raise Failure(SD + '.NoSuchUnit', f'Unit file {name} does not exist.')
+    for name in names:
+        put(unit(name), SD + '.Unit', UnitFileState='enabled' if enable else 'disabled')
+    if enable:
+        reply(inv, '(ba(sss))', True, [])
+    else:
+        reply(inv, '(a(sss))', [])
+
+
+def h_units(path, args, inv, params):
+    for name in ('ssh.service', 'ssh.socket'):
+        unit(name)
+    reply(inv, '(a{s(ss)})', {n: (get(p, SD + '.Unit', 'ActiveState'), get(p, SD + '.Unit', 'UnitFileState'))
+                              for n, p in units.items()})
+
+
+def simple(name, sig=None, *values):
+    def h(path, args, inv, params):
+        calls.append(name)
+        reply(inv, sig, *values)
+    return h
+
+
 HANDLERS = {
     (OM, 'GetManagedObjects'): h_managed,
     (NM, 'ActivateConnection'): h_activate,
@@ -479,8 +578,18 @@ HANDLERS = {
     (NM + '.Settings.Connection', 'Update2'): h_update,
     (NM + '.Settings.Connection', 'Delete'): h_delete,
     (NM + '.Settings.Connection', 'GetSecrets'): lambda p, a, inv, x: reply(inv, '(a{sa{sv}})', {}),
+    (SD + '.Manager', 'LoadUnit'): h_load,
+    (SD + '.Manager', 'GetUnit'): h_load,
+    (SD + '.Manager', 'StartUnit'): h_start,
+    (SD + '.Manager', 'StopUnit'): h_stop,
+    (SD + '.Manager', 'EnableUnitFiles'): lambda p, a, inv, x: h_unit_files(p, a, inv, x, True),
+    (SD + '.Manager', 'DisableUnitFiles'): lambda p, a, inv, x: h_unit_files(p, a, inv, x, False),
+    (SD + '.Manager', 'Reload'): simple('Reload'),
+    (SD + '.Manager', 'Subscribe'): lambda p, a, inv, x: reply(inv),
+    (SD + '.Manager', 'Unsubscribe'): lambda p, a, inv, x: reply(inv),
     (TEST, 'Calls'): lambda p, a, inv, x: reply(inv, '(as)', calls),
     (TEST, 'ClearCalls'): lambda p, a, inv, x: (calls.clear(), reply(inv)),
+    (TEST, 'Units'): h_units,
     (TEST, 'SetDevice'): h_set_device,
 }
 
@@ -488,7 +597,7 @@ HANDLERS = {
 def main():
     global bus
     if len(sys.argv) < 3:
-        sys.exit('usage: standin.py ADDRESS nm...')
+        sys.exit('usage: standin.py ADDRESS nm|systemd[:OPTION,...]...')
     bus = Gio.DBusConnection.new_for_address_sync(
         sys.argv[1], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
         None, None)
@@ -500,6 +609,10 @@ def main():
             add('/org/freedesktop', {OM: {}}, announce=False)
             start_nm()
             names.append(NM)
+        elif kind == 'systemd':
+            SD_OPTIONS.update(o for o in options.split(',') if o)
+            add(SDP, {SD + '.Manager': {'Version': '258'}}, announce=False)
+            names.append(SD)
         else:
             sys.exit(f'standin.py: no stand-in for {kind}')
     # the names last: whoever waits for one finds everything there
