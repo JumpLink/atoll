@@ -35,8 +35,8 @@ if gjs.found() and dbus_run_session.found()
 endif
 
 # the keyboard's click and the volume sound (sounds.js): the motor, the defaults, when they are silent, the throttle,
-# the calls and a Backspace with nothing to delete, against stand-ins on a bus of the test's own (tests/sounds.sh);
-# needs gjs and a D-Bus daemon
+# the calls, a Backspace with nothing to delete and the keyboard's stream, against stand-ins on a bus of the test's
+# own (tests/sounds.sh); needs gjs and a D-Bus daemon
 glib_compile_schemas = find_program('glib-compile-schemas', required: false)
 if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
   test('sounds', find_program('tests/sounds.sh'), args: [meson.current_source_dir()], timeout: 120)
@@ -54,6 +54,14 @@ endif
 if gjs.found() and dbus_run_session.found()
   test('sounds-pipewire', find_program('tests/sounds-pipewire.sh'), args: [meson.current_source_dir()], timeout: 180,
     is_parallel: false)
+endif
+
+# how long the keyboard's click takes to be heard, before and after the keyboard's stream of silence (sounds.js
+# ClickStream), through the same private PipeWire (tests/key-click-latency.js): a measurement, printed, not a check
+# (meson test --benchmark); needs GStreamer's pulsesrc too, and is skipped without it
+if gjs.found() and dbus_run_session.found()
+  benchmark('key-click-latency', find_program('tests/sounds-pipewire.sh'),
+    args: [meson.current_source_dir(), 'key-click-latency.js'], timeout: 300)
 endif
 
 # what a Back button is called in an app's language, from catalogs it compiles (tests/back-names.sh); needs gjs and

@@ -1,9 +1,9 @@
 #!/bin/sh
-# sounds-pipewire.sh SOURCE_DIR: the keyboard's click and the volume sound really played, through a PipeWire of the
-# test's own (sounds-pipewire.js): a private runtime directory and session bus, pipewire, wireplumber (with no
-# hardware: no sound card, Bluetooth or camera is opened) and pipewire-pulse, and two null sinks, each recorded at
-# its monitor. The host's own PipeWire and WirePlumber are neither used nor touched: every process here is started by
-# this script, its pid kept, and ended by that pid.
+# sounds-pipewire.sh SOURCE_DIR [SCRIPT]: the keyboard's click and the volume sound really played, through a PipeWire of
+# the test's own (SCRIPT, by default sounds-pipewire.js; key-click-latency.js times the click): a private runtime
+# directory and session bus, pipewire, wireplumber (with no hardware: no sound card, Bluetooth or camera is opened) and
+# pipewire-pulse, and two null sinks, each recorded at its monitor. The host's own PipeWire and WirePlumber are neither
+# used nor touched: every process here is started by this script, its pid kept, and ended by that pid.
 #
 # Needs libcanberra-pulse (the driver the shell's sounds go through), gir1.2-gsound-1.0 and GNOME Shell's Gvc
 # (GVC_DIR names the directory with Gvc-1.0.typelib and libgvc.so; found under /usr/lib by default).
@@ -17,6 +17,7 @@ if [ -z "${SOUNDS_PW_INNER:-}" ]; then
 	SOUNDS_PW_INNER=1 exec dbus-run-session -- "$0" "$@"
 fi
 src=$1
+script=${2:-sounds-pipewire.js}
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 pids=""
@@ -83,5 +84,7 @@ done
 sleep 1
 pw-metadata -n default 0 default.configured.audio.sink '{ "name": "sink-a" }' >/dev/null
 sleep 1
+# another script of the same directory (key-click-latency.js), when one is named
+[ "$script" = sounds-pipewire.js ] || cp "$here/$script" "$t/ext/"
 cd "$t"
-gjs -m "$t/ext/sounds-pipewire.js"
+gjs -m "$t/ext/$script"

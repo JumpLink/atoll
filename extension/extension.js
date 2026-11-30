@@ -289,6 +289,13 @@ export default class VibeosExtension extends Extension {
         // the keyboard's and the volume's sounds (on where there is no motor to tick): made now so that the key's click
         // is in the server's cache before the first key
         sounds();
+        // and while the keyboard is up with the screen on, its stream of silence, so that a click does not wait for the
+        // output to start (sounds.js ClickStream); let go as the keyboard hides or the screen goes off
+        this._syncKeyboardSound = () =>
+            sounds().keyboardShown(!!Main.keyboard?.visible && (this._power?.interactive ?? true));
+        Main.keyboard?.connectObject?.('visibility-changed', () => this._syncKeyboardSound?.(), this);
+        this._power.connectObject('state-changed', () => this._syncKeyboardSound?.(), this);
+        this._syncKeyboardSound();
         // The shell's haptics never start feedbackd (NO_AUTO_START), they only find it running: Calls' and Chatty's
         // daemons started it at login, the Phone and Messaging apps in their place only on a ring. So it starts here.
         Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
@@ -347,6 +354,9 @@ export default class VibeosExtension extends Extension {
     }
 
     disable() {
+        Main.keyboard?.disconnectObject?.(this);
+        this._power?.disconnectObject(this);
+        this._syncKeyboardSound = null;
         destroySounds();
         this._frameLog?.destroy();
         this._frameLog = null;
