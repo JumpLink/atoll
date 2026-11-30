@@ -437,6 +437,10 @@ poco)
 	cat "$T/poco/ucm-hifi-earpiece.conf" >> "$P/usr/share/alsa/ucm2/Xiaomi/surya/HiFi.conf"
 	install -D -m 644 "$T/poco/communication-profile.lua" "$P/usr/share/wireplumber/scripts/vibeos/communication-profile.lua"
 	install -D -m 644 "$T/poco/61-vibeos-communication-profile.conf" "$P/usr/share/wireplumber/wireplumber.conf.d/61-vibeos-communication-profile.conf"
+	# The Wi-Fi stays connected through a sleep: NetworkManager arms WoWLAN with the "disconnect" trigger only (no
+	# packet wakes the phone, owner 2026-11-27). Without it mac80211 deauthenticated at every suspend and the link
+	# came back ~4 s after each wake (C1, 2026-11-30)
+	install -D -m 644 "$T/poco/61-surya-wowlan.conf" "$P/usr/lib/NetworkManager/conf.d/61-surya-wowlan.conf"
 	POSTINST_SH='# the sensor registry: a copy the ADSP may write, seeded once from the shipped one, never replaced
 	S=/var/lib/hexagonrpc/surya/persist
 	if getent passwd fastrpc > /dev/null; then
