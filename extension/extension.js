@@ -256,6 +256,8 @@ export default class VibeosExtension extends Extension {
             this._pairing.power = this._power;
         overWindows(this._power.layer);
         this._service.setPower(this._power);
+        // ... and the rotation, which watches no turn of the phone with it off
+        this._rotation.setPower(this._power);
         // ... and while it is off, the volume keys do nothing (an app that took them still gets them: a call)
         this._volume.screenOff = () => this._power && !this._power.interactive;
         // the apps a double press of the power key and the side button open (Settings > System > Gestures), or the

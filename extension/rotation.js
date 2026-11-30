@@ -10,7 +10,19 @@
 // An app can also have an orientation of its own, as an
 // Android app's manifest gives it: X-Phone-Orientation=landscape in its desktop file (a game) keeps the panel sideways
 // while it is in front, however the phone is held, or lies on the table; X-Phone-Orientation=portrait keeps it
-// upright (an app laid out for portrait only). Mutter's orientation manager turns the panel with the accelerometer;
+// upright (an app laid out for portrait only). A window can ask the same for itself, at any time, with its toplevel
+// tag (xdg-toplevel-tag-v1): "vibeos-orientation:landscape" or "vibeos-orientation:portrait", read before the desktop
+// file and followed as it changes. Android apps' composer sets it on an Android app's window when the app asks Android
+// for an orientation (YouTube's full-screen button), which nothing else tells the shell. As Android ends an app's
+// request when the phone is turned, a tag holds the panel only until the next turn of the phone (its accelerometer's
+// reading changes; the rule reads it itself, since mutter's tracking is held meanwhile): then the panel turns the way
+// the phone is held and follows it, and that tag is spent until the window sets one again (the composer clears it
+// once the panel has turned against it). The accelerometer is claimed for that only while the tagged window is in
+// front with the screen on and unlocked: never for a window behind, a locked or dark phone, or a tag that has ended.
+// The shell says it follows the tags (vibeos.Shell's OrientationTags, ORIENTATION_TAGS), and Android apps tag only a
+// shell that does. It follows them only on a mutter that is safe from them: one whose list of VibeOS's patches, beside
+// the libmutter the shell runs on, has 0007 (MUTTER_PATCHES). Mutter's orientation manager turns the panel with the
+// accelerometer;
 // while the panel is to stay upright or sideways its tracking is held and the panel set with a temporary monitor
 // config, as mutter applies the sensor's own. The shell's UI is laid out for an upright panel too, so a shell started
 // sideways turns before it is built (whenUpright). Docked (another monitor on) nothing is turned.
@@ -36,6 +48,52 @@ const NORMAL = 0;               // MtkMonitorTransform
 const SEASCAPE = 1;             // 90: the phone turned right, its left side up
 const LANDSCAPE = 3;            // 270: turned left, its right side up (what an app asking for landscape gets)
 const FOLLOW = -1;              // not a transform: the panel follows the phone
+const TAG = 'vibeos-orientation:';      // a window's toplevel tag asking for an orientation: TAG + landscape|portrait
+// A tag is safe only with VibeOS's mutter patch 0007: without it a tag set on a toplevel that has no window just then
+// (a modal dialog unmanaged with its parent) crashes mutter, and the session with it. Each mutter build lists the
+// patches it applied beside its library (image/mutter-patches-marker.sh: PREFIX/share/vibeos/mutter-patches, for
+// /opt/gnome-mobile and /usr), and the libmutter this shell runs on is the one its process has mapped. A mutter built
+// before the lists, a list without 0007, a library replaced on disk since it was loaded, anything unreadable: no tags.
+const TAG_PATCH = '0007-wayland-a-toplevel-tag-for-a-toplevel-without-a-window-is-ignored.patch';
+const MAPS = '/proc/self/maps';
+const MUTTER_PATCHES = 'share/vibeos/mutter-patches';
+
+// the running mutter's list has TAG_PATCH (the reason it has not, in the journal, once)
+function mutterHasTagPatch() {
+    let why;
+    try {
+        const decoder = new TextDecoder();
+        // "ADDRESS PERMS OFFSET DEV INODE PATH": the first libmutter-N.so* (not its clutter, cogl or mtk)
+        const lib = decoder.decode(GLib.file_get_contents(MAPS)[1]).split('\n')
+            .map(line => line.match(/^\S+\s+\S+\s+\S+\s+\S+\s+\d+\s+(\/.*)$/)?.[1])
+            .find(path => path && /\/libmutter-\d+\.so[^/]*$/.test(path));
+        if (!lib) {
+            why = 'no libmutter mapped';
+        } else if (lib.endsWith(' (deleted)')) {
+            why = `${lib}: replaced on disk since it was loaded`;
+        } else if (!lib.includes('/lib/')) {
+            why = `${lib}: not in a PREFIX/lib`;
+        } else {
+            const list = `${lib.slice(0, lib.lastIndexOf('/lib/'))}/${MUTTER_PATCHES}`;
+            if (decoder.decode(GLib.file_get_contents(list)[1]).split('\n').some(line => line.trim() === TAG_PATCH))
+                return true;
+            why = `${list} has not got 0007`;
+        }
+    } catch (e) {
+        why = e.message;        // no list (a mutter built before them), or no maps
+    }
+    console.log(`vibeos: rotation: Android apps' orientation tags off, mutter is not safe from them: ${why}`);
+    return false;
+}
+
+// a mutter with xdg-toplevel-tag and patch 0007
+const TAGS = typeof Meta.Window.prototype.get_tag === 'function' && mutterHasTagPatch();
+// what the shell says it does (vibeos.Shell's OrientationTags): Android apps' composer tags only if it is true
+export const ORIENTATION_TAGS = TAGS;
+// iio-sensor-proxy, read while a tag holds the panel: its accelerometer's readings, as the transforms they turn to
+const SENSOR_BUS = 'net.hadess.SensorProxy';
+const SENSOR_PATH = '/net/hadess/SensorProxy';
+const READINGS = new Map([['normal', 0], ['left-up', 1], ['bottom-up', 2], ['right-up', 3]]);
 // a tablet's, not transforms: which one is found when the panel turns (_resolve), from its natural shape
 const PORTRAIT = 'portrait';
 const LANDSCAPE_ANY = 'landscape';
@@ -142,6 +200,88 @@ export function displayConfig(method, params, type = null) {
         }));
 }
 
+// The first turn of the phone from the way it is held now: ONTURN(transform) once, with the transform of its new
+// way. The accelerometer is claimed on a system bus connection of the watch's own: iio-sensor-proxy keeps claims per
+// connection, and the shell's own (mutter's, released while its tracking is held, claimed again as it is let go)
+// must not be released with the watch's. Closing the connection releases it.
+class TurnWatch {
+    constructor(onTurn) {
+        this._onTurn = onTurn;
+        this._from = null;              // the first reading: the way the phone was held as the watch began
+        this._cancellable = new Gio.Cancellable();
+        this._bus = null;
+        this._open().catch(e => {
+            if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                console.log(`vibeos: rotation: no accelerometer for a tag's turn (${e.message})`);
+        });
+    }
+
+    async _open() {
+        const address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SYSTEM, this._cancellable);
+        this._bus = await new Promise((resolve, reject) => Gio.DBusConnection.new_for_address(address,
+            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, null,
+            this._cancellable, (_o, res) => {
+                try {
+                    resolve(Gio.DBusConnection.new_for_address_finish(res));
+                } catch (e) {
+                    reject(e);
+                }
+            }));
+        if (this._cancellable.is_cancelled()) {
+            this._close();
+            return;
+        }
+        this._bus.signal_subscribe(SENSOR_BUS, 'org.freedesktop.DBus.Properties', 'PropertiesChanged', SENSOR_PATH,
+            SENSOR_BUS, Gio.DBusSignalFlags.NONE, (_c, _s, _p, _i, _n, params) => {
+                const reading = params.deepUnpack()[1].AccelerometerOrientation;
+                if (reading)
+                    this._read(reading.deepUnpack());
+            });
+        await this._call('ClaimAccelerometer', SENSOR_BUS, null);
+        if (this._cancellable.is_cancelled())
+            return;
+        // the property as it is once claimed (a reading from before the claim may be stale)
+        const [value] = (await this._call('Get', 'org.freedesktop.DBus.Properties',
+            new GLib.Variant('(ss)', [SENSOR_BUS, 'AccelerometerOrientation']))).deepUnpack();
+        if (!this._cancellable.is_cancelled())
+            this._read(value.deepUnpack());
+    }
+
+    _call(method, iface, params) {
+        return new Promise((resolve, reject) => this._bus.call(SENSOR_BUS, SENSOR_PATH, iface, method, params, null,
+            Gio.DBusCallFlags.NO_AUTO_START, -1, this._cancellable, (bus, res) => {
+                try {
+                    resolve(bus.call_finish(res));
+                } catch (e) {
+                    reject(e);
+                }
+            }));
+    }
+
+    _read(reading) {
+        if (!READINGS.has(reading) || !this._onTurn)
+            return;
+        if (this._from === null) {
+            this._from = reading;
+        } else if (reading !== this._from) {
+            const onTurn = this._onTurn;
+            this._onTurn = null;
+            onTurn(READINGS.get(reading));
+        }
+    }
+
+    _close() {
+        this._bus?.close(null, null);
+        this._bus = null;
+    }
+
+    stop() {
+        this._onTurn = null;
+        this._cancellable.cancel();
+        this._close();
+    }
+}
+
 export class Rotation {
     constructor() {
         this._sensor = global.backend.get_orientation_manager();
@@ -165,6 +305,10 @@ export class Rotation {
         this._nextWait = 0;
         this._canInhibit = canInhibitTracking();    // else the orientation lock holds the panel
         this._lastNote = null;
+        this._spent = new WeakMap();    // window -> its tag that a turn of the phone ended
+        this._turns = null;             // {win, tag, watch}: the turn ending the tag that holds the panel
+        this._power = null;             // the screen's state (power.js): no turn watched while it is off
+        this._followTo = null;          // the transform a turn that ended a tag is to turn the panel to
         // a shell that died holding the orientation lock: the user's own setting back first
         const saved = lockHolders.size ? null : readSavedLock();
         if (saved !== null) {
@@ -195,6 +339,15 @@ export class Rotation {
         prompts?.connectObject('changed', () => this._sync(), this);
         const queue = () => this._queueSync();
         global.display.connectObject('restacked', queue, 'notify::focus-window', queue, this);
+        if (TAGS) {
+            const watch = win => win.connectObject('notify::tag', () => {
+                this._spent.delete(win);
+                queue();
+            }, this);
+            for (const win of global.display.list_all_windows())
+                watch(win);
+            global.display.connectObject('window-created', (_d, win) => watch(win), this);
+        }
         global.window_manager.connectObject('minimize', queue, 'unminimize', queue, 'map', queue,
             'destroy', () => {
                 this._destroyedAt = GLib.get_monotonic_time();
@@ -203,6 +356,14 @@ export class Rotation {
         Shell.AppSystem.get_default().connectObject('app-state-changed', (_sys, app) => this._appStateChanged(app),
             this);
         this._sync();
+    }
+
+    // the screen's state (power.js's Power, made after follow()): asleep, no turn of the phone is watched
+    setPower(power) {
+        this._power?.disconnectObject(this);
+        this._power = power;
+        power.connectObject('state-changed', () => this._queueSync(), this);
+        this._queueSync();
     }
 
     // A game tapped on the home screen turns the panel as it starts: waiting for its window, the game first drew a
@@ -243,9 +404,21 @@ export class Rotation {
         return global.display.sort_windows_by_stacking(windows).at(-1) ?? null;
     }
 
-    // X-Phone-Orientation in the window's app's desktop file: landscape (a game), portrait (an app laid out for
-    // portrait only, turning its icons itself as Aperture's nosensor activity does), or null to follow the phone
+    // the window's own tag (an Android app asking), unless a turn of the phone ended it: landscape, portrait or null
+    _taggedOrientation(win) {
+        const tag = TAGS ? win.get_tag() ?? '' : '';
+        if (this._spent.get(win) === tag)
+            return null;
+        return tag === `${TAG}landscape` ? 'landscape' : tag === `${TAG}portrait` ? 'portrait' : null;
+    }
+
+    // the window's tag, else X-Phone-Orientation in the window's app's desktop file: landscape (a game), portrait (an
+    // app laid out for portrait only, turning its icons itself as Aperture's nosensor activity does), or null to
+    // follow the phone
     _wantedOrientation(win) {
+        const tagged = this._taggedOrientation(win);
+        if (tagged)
+            return tagged;
         const info = this._tracker.get_window_app(win)?.get_app_info();
         return info?.get_string('X-Phone-Orientation') ?? null;
     }
@@ -272,6 +445,8 @@ export class Rotation {
             return;
         const front = this._bouncer ? null : this._frontApp();
         const wanted = front ? this._wantedOrientation(front) : null;
+        const awake = !this._power || this._power.interactive;
+        this._watchTurns(awake && front && this._taggedOrientation(front) ? front : null);
         if (!front && this._starting && !this._bouncer) {
             this.holdSideways();
             return;
@@ -286,6 +461,34 @@ export class Rotation {
             this.holdHome();
         else
             this.release();
+    }
+
+    // A tag holding the panel for WIN (null: none) ends at the phone's next turn: the tag spent, the panel turned the
+    // way the phone is held then, and following it
+    _watchTurns(win) {
+        const tag = win?.get_tag() ?? null;
+        if (this._turns?.win === win && this._turns?.tag === tag)
+            return;
+        this._turns?.watch.stop();
+        this._turns = null;
+        if (!win)
+            return;
+        const watch = this._watchTurn(transform => {
+            if (this._turns?.watch !== watch)
+                return;
+            this._turns = null;
+            watch.stop();
+            this._spent.set(win, tag);
+            this._followTo = transform;
+            this._note(`turned: ${tag} ends, to ${turnName(transform)}`);
+            this._sync();
+        });
+        this._turns = {win, tag, watch};
+    }
+
+    // the phone's next turn: ONTURN(transform); stop() on what it returns
+    _watchTurn(onTurn) {
+        return new TurnWatch(onTurn);
     }
 
     // true while a window that went away may still be followed by another of the same app: sync again after
@@ -380,13 +583,16 @@ export class Rotation {
                 const wanted = this._wanted;
                 if (wanted === FOLLOW) {
                     // held sideways for an app: upright first, as the phone lying flat has no way of its own; a
-                    // tablet turns the way it is held (mutter turns the panel on the sensor's next change only)
-                    const back = this._forced && this._held;
-                    this._note(`converge: wanted follow, ${back ? `held for an app: back to ${
-                        turnName(TABLET ? this._sensorTransform() : NORMAL)} first` : 'nothing held for an app'
-                    }; ${this._where()}`);
+                    // tablet turns the way it is held (mutter turns the panel on the sensor's next change only).
+                    // A turn of the phone that ended a tag: the way it was turned to.
+                    const turned = this._followTo;
+                    this._followTo = null;
+                    const back = (this._forced || turned !== null) && this._held;
+                    const to = turned ?? (TABLET ? this._sensorTransform() : NORMAL);
+                    this._note(`converge: wanted follow, ${back ? `held for an app: back to ${turnName(to)} first`
+                        : 'nothing held for an app'}; ${this._where()}`);
                     if (back)
-                        await this._turnTo(TABLET ? this._sensorTransform() : NORMAL);
+                        await this._turnTo(to);
                     if (this._again)
                         continue;
                     this._forced = false;
@@ -566,6 +772,9 @@ export class Rotation {
             GLib.source_remove(this._settleId);
         this._settleId = 0;
         this._setStarting(null);
+        this._turns?.watch.stop();
+        this._turns = null;
+        this._power?.disconnectObject(this);
         Shell.AppSystem.get_default().disconnectObject(this);
         this._sensor.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
@@ -574,6 +783,10 @@ export class Rotation {
         this._prompts = null;
         global.display.disconnectObject(this);
         global.window_manager.disconnectObject(this);
+        if (TAGS) {
+            for (const win of global.display.list_all_windows())
+                win.disconnectObject(this);
+        }
         if (this._held)
             this._inhibit(false);
         this._held = false;
