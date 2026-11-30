@@ -126,7 +126,9 @@ en_GB.UTF-8); `JOBS`; `BUILD_CHROOT`.
 - **Not as in the 0.1.3 image**: Debian's own ModemManager, libcamera and WebKitGTK. The release holds builds of
   ours (`+surya3`, `+surya20`, `+neo1`) that came with the S10e base; their patches, the source they apply to and how
   to rebuild them are in [`patches/`](../patches/README.md); `HOLD_DEBS=DIR` installs and holds such builds
-  instead. The boot splash is Debian's default (a device package sets its own). And the versions: Debian sid moves, so a build today is newer than 0.1.3's of 11-17.
+  instead. From 0.1.7 `build-system.sh` puts WebKitGTK `+neo6` (`WEBKIT=DIR`) over the base's `+neo1` and lifts its
+  hold: the archive carries VibeOS's WebKitGTK, and `vibeos-archive-keyring`'s apt pin
+  (`/etc/apt/preferences.d/vibeos-builds.pref`) keeps it over Debian's, so its next build comes as an update. The boot splash is Debian's default (a device package sets its own). And the versions: Debian sid moves, so a build today is newer than 0.1.3's of 11-17.
 - **What `build-system.sh` removes from either base**: systemd-resolved's copy of the build machine's resolv.conf,
   ssl-cert's snakeoil key and certificate (every device makes its own on the first boot, `vibeos-ssl-cert`), and the
   build machine's name in exim4's settings.

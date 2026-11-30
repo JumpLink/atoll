@@ -1,0 +1,17 @@
+#!/bin/sh
+# VibeOS's builds of Debian packages (WebKitGTK 6.0, +neoN) follow the archive from 1:0.1.7 on, kept over Debian's
+# by the pin in /etc/apt/preferences.d/vibeos-builds.pref. Images up to 0.1.6 held them, which keeps the archive's
+# newer build out as well: vibeos-unhold-builds lifts that hold. dpkg's lock is the running upgrade's until it ends,
+# so it runs in a unit of its own and waits for it; the next update then brings the archive's build. An image build
+# (no systemd, or DPKG_ROOT) lifts it itself.
+set -e
+
+#DEBHELPER#
+
+if [ "$1" = configure ] && [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+    systemd-run --no-block --quiet --collect --unit="vibeos-unhold-builds-$(date +%s)" \
+        --description="VibeOS: lift the holds on VibeOS's builds the archive updates" \
+        /usr/libexec/vibeos-archive-keyring/vibeos-unhold-builds > /dev/null 2>&1 || true
+fi
+
+exit 0

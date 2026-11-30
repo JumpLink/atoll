@@ -1,0 +1,39 @@
+#!/bin/sh
+# vibeos-unhold-builds: lifts the hold VibeOS images up to 0.1.6 (and hand installs) put on VibeOS's builds of
+# Debian packages, so that the VibeOS archive updates them; /etc/apt/preferences.d/vibeos-builds.pref keeps them on
+# VibeOS's builds instead. Only the packages that file names, and only where the installed version is one of
+# VibeOS's (the version the file pins): a hold on Debian's own version is someone's choice and stays.
+# vibeos-archive-keyring's postinst starts it in a unit of its own, so it waits for dpkg's lock (up to 30 minutes)
+# while the upgrade that installed it finishes. Nothing to do: exit 0, silently.
+set -uf
+PREF=${VIBEOS_BUILDS_PREF:-/etc/apt/preferences.d/vibeos-builds.pref}
+[ -r "$PREF" ] || exit 0
+# matches VERSION PATTERN: VERSION matches a Pin: version pattern as apt reads one: /a regular expression/, a prefix
+# ending in "*", or the version itself
+matches() {
+	case $2 in
+	/*/) printf '%s\n' "$1" | grep -Eq -e "$(printf '%s\n' "$2" | sed -e 's|^/||' -e 's|/$||')" ;;
+	*\*) case $1 in "${2%\*}"*) return 0 ;; esac; return 1 ;;
+	*) [ "$1" = "$2" ] ;;
+	esac
+}
+# each stanza's Pin: version pattern, then its Package: names
+H=
+while read -r glob pkgs; do
+	for p in $pkgs; do
+		s=$(dpkg-query -W -f '${db:Status-Abbrev}|${Version}' "$p" 2>/dev/null) || continue
+		case $s in
+		'hi |'*) ! matches "${s#*|}" "$glob" || H="$H $p" ;;
+		esac
+	done
+done <<-LIST
+$(awk '/^Package:/ {sub(/^Package:[ \t]*/, ""); p = $0} /^Pin:[ \t]*version[ \t]/ {sub(/^Pin:[ \t]*version[ \t]*/, ""); print $0, p}' "$PREF")
+LIST
+[ -n "$H" ] || exit 0
+i=0
+until apt-mark unhold $H > /dev/null 2>&1; do
+	i=$((i + 1))
+	[ $i -lt "${VIBEOS_UNHOLD_TRIES:-180}" ] || { echo "vibeos-unhold-builds: dpkg stayed locked; still held:$H" >&2; exit 1; }
+	sleep "${VIBEOS_UNHOLD_WAIT:-10}"
+done
+echo "vibeos-unhold-builds: no longer held, the VibeOS archive updates them:$H"
