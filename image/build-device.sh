@@ -250,6 +250,20 @@ s10e)
 	(cd "$ST/root" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
 	(cd "$P/usr/lib/firmware" 2>/dev/null && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$L/stage-firmware.txt"
 	echo "stage firmware: $(wc -l < "$L/stage-firmware.txt") files from $ST/root: $(tr '\n' ' ' < "$L/stage-firmware.txt")" >> "$L/firmware.txt"
+	# The panel's analog AOD hands are off from 0.1.7: the S10e's screen-off clock is the shell's digital one, and
+	# the hands' upload into the panel's side RAM is what jammed DSI and once inverted the panel (11-27, 11-28).
+	# Without their image the driver's clock start (a write of "analog ..." to self_clock, which only root may do)
+	# fails at request_firmware, before any panel write. vibeos-device-s10e 0.1.4.3 to 0.1.6 owned the image, so an
+	# upgrade removes it; a copy that no package owns and that is that image, the postinst renames (never deletes).
+	HANDS=usr/lib/firmware/samsung/s6e3fa7-beyond0-aod-hands.bin
+	[ ! -e "$P/$HANDS" ] || { echo "$ST/root/$HANDS: the AOD hands image does not ship from 0.1.7: leave it out of the stage" >&2; exit 1; }
+	POSTINST_SH='# the AOD hands image of 0.1.6 and before, off: renamed if no package owns it and it is that image
+	f=/usr/lib/firmware/samsung/s6e3fa7-beyond0-aod-hands.bin
+	if [ -f $f ] && ! dpkg-query -S $f > /dev/null 2>&1 &&
+		[ "$(sha256sum < $f | cut -d " " -f 1)" = aa542e5bbe35702d6c136be0e02605e02493ea4be04c824195e870ab9509f95d ]; then
+		mv $f $f.off-0.1.7
+	fi'
+	log "S10e: no AOD hands image ($HANDS) from 0.1.7; the postinst renames an unowned copy to .off-0.1.7"
 	# The kernel (from 0.1.5) is 7.2.15-s10e-2 #58, the one the S10e has run since 11-23: S10E_IMAGE, its Image byte
 	# for byte (source: linux-beyond0lte's main at e4852ec, config mobian/kernel.config), and S10E_MODULES, its
 	# modules_install tree, in place of the stage's 7.2.15-s10e modules. updates/hci_uart.ko is hci_uart with
