@@ -140,7 +140,7 @@ app recorder 'application.process.id = 7005 application.name = recorder'
 app chat2 'application.process.id = 7006 application.name = chat2'
 A=chat B=dialer V=vibe W=waydroid R=recorder P=chat2
 
-# the dialer rings (role, nothing recorded) and Vibe listens (a recording alone): no call
+# the dialer rings (role, nothing recorded) and Dictate listens (a recording alone, no role): no call
 play t-ring "$B" 'media.role = Communication'
 record t-vibe "$V"
 settle

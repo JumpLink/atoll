@@ -29,3 +29,4 @@ usr/share/wireplumber/wireplumber.conf.d/60-vibeos-bluetooth.conf
 usr/share/wireplumber/wireplumber.conf.d/60-vibeos-no-v4l2.conf
 usr/share/wireplumber/wireplumber.conf.d/61-vibeos-call-routing.conf
 usr/share/wireplumber/scripts/vibeos/call-routing.lua
+usr/share/wireplumber/scripts/vibeos/ducking.lua
