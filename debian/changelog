@@ -59,10 +59,12 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     card there instead of taking the screen, so closing an Android app's
     card stays in Recents. Android apps are never killed.
   * The Video Player, left full screen after a turn, fits the screen as
-    it is now (mutter patch 0006). Android apps can ask for their own
-    orientation (a YouTube video's full-screen button turns the screen
-    until the phone is turned), with mutter patch 0007, which the shell
-    checks for before it follows them.
+    it is now, and Android apps can ask for their own orientation (a
+    YouTube video's full-screen button turns the screen until the phone
+    is turned): mutter patches 0006 and 0007, in the window manager of a
+    new install. Phones that update keep their current window manager;
+    the Video Player and YouTube turning fixes come with a new install,
+    or with a later update.
   * An APK opened in Files goes to Android apps, which installs it with
     Android's own installer, where Android apps is installed.
   * Tablet: the Wi-Fi and Bluetooth tiles name the network and the
@@ -76,8 +78,8 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     the new language from the next one on.
   * VibeOS's WebKitGTK comes from the VibeOS archive as an update: an apt
     pin keeps it over Debian's in place of the hold images up to 0.1.6
-    put on it. A phone upgraded from 0.1.6 gets 2.54.2-2+neo6 with the
-    update after this one.
+    put on it. On a phone upgraded from 0.1.6 the faster browser engine
+    (2.54.2-2+neo6) arrives with the next update after 0.1.7.
 
  -- pulpoff <pashkovsky@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
 
