@@ -1,0 +1,92 @@
+#!/bin/sh
+# vibeos-esp-splash [ESP]: the POCO's boot splash. Plymouth starts in the ESP's initrd (initrd-mobian, the k22 ROM's:
+# initramfs-tools must not rebuild it, the modem needs it as it is), which has a theme of its own. This gives it the
+# theme /etc/plymouth/plymouthd.conf chooses, with vibeos-initrd-theme: only Plymouth's theme and plymouthd.conf in it
+# change. vibeos-device-poco's postinst runs it (an upgrade; a theme package's files, through its trigger), and
+# vibeos-esp-splash.path when plymouthd.conf changes (plymouth-set-default-theme).
+#
+# The ESP: ESP, a mounted folder (the tests), or else the FAT partition labelled pmOS_boot beside the root (the
+# initramfs maps the "linux" partition's two with losetup -P), mounted for this run only, in a mount namespace of
+# its own; one run at a time. Before anything changes, the new initrd is made and checked on the root (TMPDIR or
+# /var/tmp), and the ESP must have room for it and a copy of the old one (initrd-mobian.vibeos-prev, replacing an
+# earlier copy) plus 4 MiB; the new one may be at most 16 MiB larger than the old. The first initrd it replaces is
+# also kept on the root: /var/lib/vibeos/device/esp-initrd-original. Order: the copy of the old one, then the new
+# one as initrd-mobian.new, compared, renamed over initrd-mobian: at every point initrd-mobian is a whole initrd.
+# Exit 0: done, or nothing to do (the initrd has the theme already; no ESP beside the root: not a POCO's root).
+# Exit 1: not done, the ESP's files as they were (the message says why).
+set -u
+TOOL=${VIBEOS_INITRD_THEME:-/usr/libexec/vibeos-device/vibeos-initrd-theme}
+ROOT=${VIBEOS_ESP_ROOT:-/}
+STATE=${VIBEOS_ESP_STATE:-/var/lib/vibeos/device}
+ROOTMNT=${VIBEOS_ESP_ROOTMNT:-/}	# the tests: a root mounted elsewhere, beside its ESP
+LOCK=${VIBEOS_ESP_LOCK:-/run/vibeos-esp-splash.lock}
+MNTDIR=${VIBEOS_ESP_MNTDIR:-/run}
+say() { echo "vibeos-esp-splash: $*"; }
+fail() { say "not changed: $*" >&2; exit 1; }
+
+if [ -z "${1:-}" ] && [ -z "${VIBEOS_ESP_INNER:-}" ]; then
+	exec env VIBEOS_ESP_INNER=1 flock "$LOCK" unshare --mount --propagation private "$0"
+fi
+W= MNT=
+cleanup() {
+	[ -z "$W" ] || rm -rf "$W"
+	[ -z "$MNT" ] || { umount "$MNT" 2> /dev/null; rmdir "$MNT" 2> /dev/null; }
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
+if [ -n "${1:-}" ]; then
+	ESP=$1
+	[ -d "$ESP" ] || fail "$ESP is not a folder"
+else
+	src=$(findmnt -n -o SOURCE "$ROOTMNT" 2> /dev/null)
+	parent=$(lsblk -n -o PKNAME "$src" 2> /dev/null | head -n 1)
+	dev=
+	# probed here (blkid -p), not from udev's records: a FAT partition labelled pmOS_boot or typed as an ESP
+	for p in $([ -z "$parent" ] || lsblk -n -p -l -o NAME "/dev/$parent" 2> /dev/null | tail -n +2); do
+		v=$(blkid -p -o export "$p" 2> /dev/null)
+		echo "$v" | grep -qx 'TYPE=vfat' || continue
+		echo "$v" | grep -qix -e 'LABEL=pmOS_boot' -e 'PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b' || continue
+		dev=$p
+		break
+	done
+	[ -n "$dev" ] || { say "no ESP (pmOS_boot) beside the root ${src:-?}: nothing to do"; exit 0; }
+	MNT=$(mktemp -d "$MNTDIR/vibeos-esp.XXXXXX") || fail "no mount point"
+	mount -t vfat -o rw,noatime "$dev" "$MNT" || { rmdir "$MNT"; MNT=; fail "cannot mount $dev"; }
+	ESP=$MNT
+fi
+I=$ESP/initrd-mobian
+[ -f "$I" ] || fail "no initrd-mobian on the ESP"
+theme=$(sed -n 's/^[[:space:]]*Theme[[:space:]]*=[[:space:]]*//p' "$ROOT/etc/plymouth/plymouthd.conf" 2> /dev/null | head -n 1)
+"$TOOL" --root "$ROOT" --check "$I" > /dev/null
+case $? in
+0) say "the ESP's initrd has theme ${theme:-?} already"; exit 0 ;;
+1) ;;
+*) fail "vibeos-initrd-theme cannot give the ESP's initrd theme ${theme:-?} (above)" ;;
+esac
+W=$(mktemp -d "${TMPDIR:-/var/tmp}/vibeos-esp-splash.XXXXXX") || fail "no work folder"
+"$TOOL" --root "$ROOT" "$I" "$W/initrd-mobian" > "$W/out" || fail "vibeos-initrd-theme failed"
+old=$(stat -c %s "$I"); new=$(stat -c %s "$W/initrd-mobian")
+[ "$new" -le $((old + 16777216)) ] || fail "the new initrd ($new bytes) is more than 16 MiB larger than the old ($old)"
+prev=0; [ ! -f "$I.vibeos-prev" ] || prev=$(stat -c %s "$I.vibeos-prev")
+free=$(df -P -B1 "$ESP" | awk 'NR == 2 {print $4}')
+need=$((old + new + 4194304))
+[ -n "$free" ] && [ $((free + prev)) -ge $need ] ||
+	fail "the ESP has ${free:-?} bytes free (and $prev in the earlier copy), $need needed (the new initrd, a copy of the old, 4 MiB)"
+# the first initrd ever replaced, on the root
+if [ ! -e "$STATE/esp-initrd-original" ]; then
+	mkdir -p "$STATE" && cp "$I" "$STATE/esp-initrd-original.tmp" && cmp -s "$I" "$STATE/esp-initrd-original.tmp" &&
+		mv "$STATE/esp-initrd-original.tmp" "$STATE/esp-initrd-original" || fail "cannot keep a copy in $STATE"
+fi
+# the old one's copy on the ESP, then the new one beside it, then renamed over it
+rm -f "$I.vibeos-prev" "$I.vibeos-prev.tmp" "$I.new"
+cp "$I" "$I.vibeos-prev.tmp" && sync && cmp -s "$I" "$I.vibeos-prev.tmp" && mv -f "$I.vibeos-prev.tmp" "$I.vibeos-prev" ||
+	{ rm -f "$I.vibeos-prev.tmp"; fail "cannot copy the old initrd on the ESP"; }
+cp "$W/initrd-mobian" "$I.new" && sync && cmp -s "$W/initrd-mobian" "$I.new" ||
+	{ rm -f "$I.new"; fail "cannot write the new initrd on the ESP"; }
+mv -f "$I.new" "$I" || { rm -f "$I.new"; fail "cannot rename the new initrd over the old"; }
+sync
+cmp -s "$W/initrd-mobian" "$I" && "$TOOL" --root "$ROOT" --check "$I" > /dev/null ||
+	{ say "CHECK FAILED: initrd-mobian is not the new one after the rename (the old one: initrd-mobian.vibeos-prev)" >&2; exit 1; }
+say "$(cat "$W/out"); the old initrd: initrd-mobian.vibeos-prev on the ESP"
+exit 0

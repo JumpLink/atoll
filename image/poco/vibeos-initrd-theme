@@ -1,0 +1,253 @@
+#!/usr/bin/python3 -I
+# vibeos-initrd-theme [--root DIR] [--check] IN [OUT]: an initramfs (initramfs-tools': newc cpio segments, the last
+# one compressed) with Plymouth's theme as DIR has it: DIR/etc/plymouth/plymouthd.conf (or, without a Theme= there,
+# DIR/usr/share/plymouth/plymouthd.defaults) chooses the theme, and its folder DIR/usr/share/plymouth/themes/THEME
+# goes in whole. The POCO's: its initrd is the k22 ROM's, byte for byte (rebuilt by initramfs-tools on the phone it
+# loses the modem), and Plymouth starts there, with that initrd's own theme.
+#
+# Only the cpio segment that holds etc/plymouth/plymouthd.conf changes, and in it only three things: plymouthd.conf
+# (DIR's bytes), the chosen theme's folder (DIR's files), and the folders of the other graphical themes (left out;
+# Plymouth's text and details stay). Every other entry is copied as it was, byte for byte, in its place; the
+# segments before it as well. The segment is compressed again as initramfs-tools does it (zstd -9, gzip -9, xz
+# --check=crc32, lz4 -l). The theme's plugin must be in the initrd already (ModuleName=script: script.so): a plugin
+# is not added. The result is read back and checked before OUT is written (through a temporary file, renamed).
+#
+# Entries' times: the files', at most SOURCE_DATE_EPOCH when that is set.
+# --check: exit 0 when IN already has that theme as DIR has it, 1 when it would change (OUT not needed).
+# Without --check: OUT written when it would change (exit 0, "changed: ..."), nothing written when not ("up to
+# date"). Exit 2: IN or DIR cannot be used (the message says why). DIR defaults to /.
+import argparse, configparser, os, re, subprocess, sys, tempfile
+
+MAGIC = {b'\x28\xb5\x2f\xfd': ('zstd', ['zstd', '-dcq'], ['zstd', '-q', '-9']),
+         b'\x1f\x8b': ('gzip', ['gzip', '-dc'], ['gzip', '-n', '-9']),
+         b'\xfd7zXZ': ('xz', ['xz', '-dc'], ['xz', '--check=crc32', '-9']),
+         b'\x02\x21\x4c\x18': ('lz4', ['lz4', '-dc'], ['lz4', '-l', '-9', '-c'])}
+THEMES = 'usr/share/plymouth/themes/'
+CONF = 'etc/plymouth/plymouthd.conf'
+KEEP = ('text', 'details')
+
+
+def die(msg):
+    print('vibeos-initrd-theme: %s' % msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def entries(b, off=0):
+    """newc entries from off to the trailer: [(name, header fields, raw bytes)], and the offset after the trailer"""
+    out = []
+    while True:
+        h = b[off:off + 110]
+        if h[:6] != b'070701':
+            die('not a newc cpio entry at %d' % off)
+        f = [int(h[6 + 8 * i:14 + 8 * i], 16) for i in range(13)]
+        nsz, fsz = f[11], f[6]
+        name = b[off + 110:off + 110 + nsz - 1].decode('utf-8', 'surrogateescape')
+        end = ((((off + 110 + nsz + 3) & ~3) + fsz) + 3) & ~3
+        out.append((name, f, b[off:end]))
+        off = end
+        if name == 'TRAILER!!!':
+            return out, off
+
+
+def data(e):
+    name, f, raw = e
+    d0 = (110 + f[11] + 3) & ~3
+    return raw[d0:d0 + f[6]]
+
+
+def segments(b):
+    """[(kind, start, end, payload)]: kind 'cpio' (payload: its bytes) or a compressor's name (payload: the
+    decompressed cpio); the padding after a cpio belongs to it"""
+    segs, off = [], 0
+    while off < len(b):
+        if b[off:off + 6] == b'070701':
+            _, end = entries(b, off)
+            while end < len(b) and b[end] == 0:
+                end += 1
+            segs.append(('cpio', off, end, b[off:end]))
+            off = end
+            continue
+        for m, (kind, dec, _) in MAGIC.items():
+            if b[off:off + len(m)] == m:
+                r = subprocess.run(dec, input=b[off:], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                if r.returncode or r.stdout[:6] != b'070701':
+                    die('the %s segment at %d does not decompress to a cpio' % (kind, off))
+                segs.append((kind, off, len(b), r.stdout))
+                return segs
+        die('unknown data at %d (%s)' % (off, b[off:off + 4].hex()))
+    return segs
+
+
+def header(name, mode, size, mtime, ino, nlink):
+    n = name.encode('utf-8', 'surrogateescape') + b'\0'
+    f = [ino, mode, 0, 0, nlink, mtime, size, 0, 0, 0, 0, len(n), 0]
+    h = b'070701' + b''.join(b'%08X' % v for v in f) + n
+    return h + b'\0' * (-len(h) % 4)
+
+
+def mtime(path, st=None):
+    """a file's mtime, at most SOURCE_DATE_EPOCH when that is set (the same initrd from the same files)"""
+    t = int((st or os.stat(path)).st_mtime)
+    sde = os.environ.get('SOURCE_DATE_EPOCH', '')
+    return min(t, int(sde)) if sde.isdigit() else t
+
+
+def wanted(root):
+    """(theme, plymouthd.conf's bytes, {initrd path: (mode, bytes, mtime)}) from DIR"""
+    cp = os.path.join(root, CONF)
+    try:
+        conf = open(cp, 'rb').read()
+    except OSError as e:
+        die('no %s: %s' % (cp, e))
+    theme = None
+    for path in (cp, os.path.join(root, 'usr/share/plymouth/plymouthd.defaults')):
+        p = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            p.read(path)
+            theme = p.get('Daemon', 'Theme', fallback=None)
+        except (configparser.Error, OSError):
+            theme = None
+        if theme:
+            break
+    if not theme or not re.fullmatch(r'[A-Za-z0-9._+-]+', theme) or theme in ('.', '..'):
+        die('no usable Theme= in %s or plymouthd.defaults' % cp)
+    td = os.path.join(root, THEMES, theme)
+    tp = os.path.join(td, theme + '.plymouth')
+    p = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        p.read_string(open(tp, encoding='utf-8').read())
+    except (OSError, configparser.Error) as e:
+        die('theme %s: no readable %s (%s)' % (theme, tp, e))
+    module = p.get('Plymouth Theme', 'ModuleName', fallback=None)
+    if not module or not re.fullmatch(r'[A-Za-z0-9_-]+', module):
+        die('theme %s: no ModuleName' % theme)
+    # the theme's own paths must be in its folder: only that folder goes in
+    for sec in p.sections():
+        for k in ('ImageDir', 'ScriptFile'):
+            v = p.get(sec, k, fallback=None)
+            if v and not os.path.normpath(v).startswith('/' + THEMES + theme):
+                die('theme %s: %s=%s is outside its folder' % (theme, k, v))
+    files = {THEMES + theme: (0o40755, None, mtime(td))}
+    for d, dirs, names in os.walk(td):
+        dirs.sort()
+        for n in sorted(dirs + names):
+            full = os.path.join(d, n)
+            rel = THEMES + theme + '/' + os.path.relpath(full, td)
+            st = os.lstat(full)
+            if os.path.islink(full) or not (os.path.isdir(full) or os.path.isfile(full)):
+                die('theme %s: %s is not a plain file or folder' % (theme, rel))
+            if os.path.isdir(full):
+                files[rel] = (0o40755, None, mtime(full, st))
+            else:
+                files[rel] = (0o100644, open(full, 'rb').read(), mtime(full, st))
+    return theme, module, conf, mtime(cp), files
+
+
+def state(ents):
+    """the plymouth part of a segment: (conf bytes, {theme path: (mode type, bytes)}, graphical themes present)"""
+    conf, files, themes = None, {}, set()
+    for e in ents:
+        name, f, _ = e
+        if name == CONF:
+            conf = data(e)
+        if name.startswith(THEMES):
+            t = name[len(THEMES):].split('/')[0]
+            if t not in KEEP:
+                themes.add(t)
+                files[name] = (f[1] & 0o170000, data(e) if f[1] & 0o170000 == 0o100000 else None)
+    return conf, files, themes
+
+
+def main():
+    ap = argparse.ArgumentParser(add_help=True)
+    ap.add_argument('--root', default='/')
+    ap.add_argument('--check', action='store_true')
+    ap.add_argument('IN')
+    ap.add_argument('OUT', nargs='?')
+    a = ap.parse_args()
+    if not a.check and not a.OUT:
+        die('OUT is needed without --check')
+    theme, module, conf, conf_mtime, files = wanted(a.root)
+    try:
+        b = open(a.IN, 'rb').read()
+    except OSError as e:
+        die('cannot read %s: %s' % (a.IN, e))
+    segs = segments(b)
+    hold = [i for i, s in enumerate(segs) if any(e[0] == CONF for e in entries(s[3])[0])]
+    if len(hold) != 1:
+        die('%s: %d segments hold %s, not one' % (a.IN, len(hold), CONF))
+    i = hold[0]
+    kind, start, end, payload = segs[i]
+    ents, _ = entries(payload)
+    if not any(re.fullmatch(r'usr/lib/[^/]+/plymouth/%s\.so' % re.escape(module), e[0]) for e in ents):
+        die('%s: no Plymouth plugin %s.so for theme %s' % (a.IN, module, theme))
+    want = {k: (m & 0o170000, d) for k, (m, d, _) in files.items()}
+    old_conf, old_files, old_themes = state(ents)
+    if old_conf == conf and old_files == want:
+        print('up to date: theme %s' % theme)
+        return 0
+    if a.check:
+        print('would change: theme %s -> %s' % (','.join(sorted(old_themes)) or 'none', theme))
+        return 1
+    # the new segment: every entry in its place, plymouthd.conf with DIR's bytes, the other themes' entries out, the
+    # chosen theme's last, before the trailer (their parent, the themes folder, comes earlier)
+    ino = max(e[1][0] for e in ents) + 1
+    new_theme = []
+    for k in sorted(files):
+        m, d, mt = files[k]
+        new_theme.append(header(k, m, len(d) if d is not None else 0, mt, ino, 2 if d is None else 1) +
+                         (d + b'\0' * (-len(d) % 4) if d is not None else b''))
+        ino += 1
+    out = []
+    for e in ents:
+        name, f, raw = e
+        if name.startswith(THEMES) and name[len(THEMES):].split('/')[0] not in KEEP:
+            continue
+        if name == CONF:
+            if f[4] != 1:
+                die('%s: %s is a hard link' % (a.IN, CONF))
+            out.append(header(CONF, f[1], len(conf), conf_mtime, f[0], 1) + conf + b'\0' * (-len(conf) % 4))
+            continue
+        if name == 'TRAILER!!!':
+            out.extend(new_theme)
+        out.append(raw)
+    cpio = b''.join(out)
+    cpio += b'\0' * (-len(cpio) % 512)
+    if kind == 'cpio':
+        newseg = cpio + b'\0' * max(0, (end - start) - len(cpio)) if i < len(segs) - 1 else cpio
+    else:
+        comp = [c for m, (k, _, c) in MAGIC.items() if k == kind][0]
+        r = subprocess.run(comp, input=cpio, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if r.returncode:
+            die('%s failed: %s' % (comp[0], r.stderr.decode(errors='replace').strip()))
+        newseg = r.stdout
+    if kind == 'cpio' and i < len(segs) - 1 and len(newseg) != end - start:
+        die('%s: the plain segment that holds Plymouth would change size, and a segment follows it' % a.IN)
+    nb = b[:start] + newseg + b[end:]
+    # read back: the same segments, the plymouth part as wanted, every other entry byte for byte
+    nsegs = segments(nb)
+    if len(nsegs) != len(segs) or any(nsegs[j][3] != segs[j][3] for j in range(len(segs)) if j != i):
+        die('check: a segment other than Plymouth\'s changed')
+    nents, _ = entries(nsegs[i][3])
+    c2, f2, t2 = state(nents)
+    if c2 != conf or f2 != want or t2 != {theme}:
+        die('check: the new initrd does not have theme %s as %s has it' % (theme, a.root))
+    def rest(es):
+        return [e[2] for e in es if e[0] != CONF and not (e[0].startswith(THEMES) and
+                e[0][len(THEMES):].split('/')[0] not in KEEP)]
+    if rest(nents) != rest(ents):
+        die('check: an entry outside Plymouth\'s theme changed')
+    d = os.path.dirname(os.path.abspath(a.OUT))
+    fd, tmp = tempfile.mkstemp(prefix='.vibeos-initrd-theme.', dir=d)
+    with os.fdopen(fd, 'wb') as fo:
+        fo.write(nb)
+        fo.flush()
+        os.fsync(fo.fileno())
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, a.OUT)
+    print('changed: theme %s -> %s (%d entries out, %d in; %d -> %d bytes)' % (
+        ','.join(sorted(old_themes)) or 'none', theme, len(old_files), len(files), len(b), len(nb)))
+    return 0
+
+
+sys.exit(main())

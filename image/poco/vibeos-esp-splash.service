@@ -1,0 +1,10 @@
+[Unit]
+Description=VibeOS: the boot splash in the ESP's initrd follows plymouthd.conf
+Documentation=file:///usr/libexec/vibeos-device/vibeos-esp-splash
+ConditionPathExists=/etc/plymouth/plymouthd.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/vibeos-device/vibeos-esp-splash
+Nice=10
+IOSchedulingClass=idle
