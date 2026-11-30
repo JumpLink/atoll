@@ -2029,7 +2029,23 @@ ns_page_home (GtkWidget *row, gpointer data)
 
 /* ---- System ---- */
 
-/* System updates: Software's list of updates (VibeOS's store), or GNOME Software's where that is what there is */
+/* a Software without the System update page (older than the action): its list of updates, where the System update
+ * comes first anyway */
+static void
+system_update_shown (GObject *src, GAsyncResult *res, gpointer data)
+{
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GVariant) v = g_dbus_connection_call_finish (G_DBUS_CONNECTION (src), res, &error);
+  if (v)
+    return;
+  g_debug ("show-system-update: %s", error->message);
+  g_dbus_connection_call (G_DBUS_CONNECTION (src), "vibeos.Software", "/vibeos/Software", "org.freedesktop.Application",
+                          "ActivateAction", g_variant_new_parsed ("('show-updates', @av [], @a{sv} {})"), NULL,
+                          G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+}
+
+/* System updates: Software's System update (VibeOS itself, then its apps' updates), or GNOME Software's updates where
+ * that is what there is */
 static void
 updates_tapped (GtkWidget *row, gpointer data)
 {
@@ -2037,8 +2053,8 @@ updates_tapped (GtkWidget *row, gpointer data)
   g_autoptr (GDBusConnection) bus = sw ? g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL) : NULL;
   if (bus) {
     g_dbus_connection_call (bus, "vibeos.Software", "/vibeos/Software", "org.freedesktop.Application",
-                            "ActivateAction", g_variant_new_parsed ("('show-updates', @av [], @a{sv} {})"), NULL,
-                            G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+                            "ActivateAction", g_variant_new_parsed ("('show-system-update', @av [], @a{sv} {})"),
+                            NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, system_update_shown, NULL);
     return;
   }
   ns_spawn ((const char *const[]) { "gnome-software", "--mode=updates", NULL });
