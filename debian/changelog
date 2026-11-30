@@ -34,6 +34,40 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     which it keeps; a user whose picture was the earlier default gets the
     new one, and any other picture stays. The power-off cover shows the
     theme plymouthd.conf chooses.
+  * Admin prompts ask as the lock screen does: installing or removing an
+    app in Software, Settings' own changes and any other program's
+    prompt show the lock screen's PIN pad or pattern grid, never a
+    password field, and a wrong one counts toward the lock screen's
+    lockout. With Swipe nothing is asked to install or uninstall apps;
+    what still needs a secret (a package from a file, disks, firmware)
+    says it needs a screen lock. The login keyring follows the screen
+    lock: no password with Swipe, the PIN or pattern once one is set.
+    pkexec over ssh and sudo ask as before.
+  * The keyboard has Esc, Tab, Ctrl, Alt and the arrows in a terminal,
+    in its own top row, sliding with the keys (Settings › Keyboard ›
+    Terminal keys; on by default on a tablet). Ctrl and Alt hold for one
+    key, or lock with a long press. A terminal's window keeps its size
+    and slides up only as far as its cursor needs, also after a turn of
+    the screen with the keyboard up.
+  * Recents: a window that opens by itself while Recents is up becomes a
+    card there instead of taking the screen, so closing an Android app's
+    card stays in Recents. Android apps are never killed.
+  * The Video Player, left full screen after a turn, fits the screen as
+    it is now (mutter patch 0006). Android apps can ask for their own
+    orientation (a YouTube video's full-screen button turns the screen
+    until the phone is turned), with mutter patch 0007, which the shell
+    checks for before it follows them.
+  * An APK opened in Files goes to Android apps, which installs it with
+    Android's own installer, where Android apps is installed.
+  * Tablet: the Wi-Fi and Bluetooth tiles name the network and the
+    device, as a phone's do.
+  * Software: an app page's screenshots are the full-size pictures where
+    the screen has more pixels than the small ones, so they are sharp.
+  * Every app has an AppStream entry, so the store shows "VibeOS Project"
+    under its name.
+  * A new language from Settings reaches Vibe at once, an open Vibe
+    listening and speaking in it, and the shell's password prompt is in
+    the new language from the next one on.
 
  -- pulpoff <pashkovsky@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
 
