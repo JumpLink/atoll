@@ -705,16 +705,18 @@ Depends: ${misc:Depends},
 Description: VibeOS archive's signing key and apt source
  The OpenPGP key that signs VibeOS's apt archive at https://vibeos.top/apt
  (ed25519, 0802 5010 73FA FEAC CFF5  B808 FF24 1881 81F7 82CB), and the
- archive as an apt source (suite forky, component main), so that apt,
- PackageKit and Software get new versions of VibeOS and its apps.
+ archive as an apt source (suite forky, components main and system), so
+ that apt, PackageKit and Software get new versions of VibeOS and its apps;
+ the system component is what Software's System update installs.
  .
  The source is a configuration file: a change to it (or its removal) is kept
  through upgrades. The archive's opt-in mutter component is not in it.
  .
  Also the apt pin that keeps VibeOS's build of WebKitGTK 6.0 (2.54.3-1+neoN,
  from the archive) over Debian's own version, newer or not, in place of the
- hold images up to 0.1.6 put on it; an upgrade lifts that hold, so the
- archive's newer builds come with the next update.
+ hold images up to 0.1.6 put on it. Software's System update lifts that
+ hold and brings the archive's build in the same update; after a plain apt
+ full-upgrade the build comes with a second run.
 
 Package: vibeos-sandbox
 Architecture: any
