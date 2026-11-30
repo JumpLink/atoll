@@ -25,7 +25,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 
-import {Emitter, Win, app} from './rotation-tag-stand-ins.js';
+import {Emitter, Sensor, Win, app} from './rotation-tag-stand-ins.js';
 
 let failures = 0;
 function check(name, ok, detail = '') {
@@ -37,11 +37,13 @@ function check(name, ok, detail = '') {
 // the phone's one workspace: the windows over the launcher, the last in front
 const windows = [];
 const display = new Emitter();
+const monitorManager = new Emitter();    // the panel's way managed or not (touch mode)
 display.list_all_windows = () => [...windows];
 display.sort_windows_by_stacking = list => [...list];
 globalThis.global = {
     display,
     window_manager: new Emitter(),
+    backend: {get_monitor_manager: () => monitorManager},
     workspace_manager: {get_active_workspace: () => ({list_windows: () => [...windows]})},
 };
 
@@ -62,7 +64,7 @@ const settle = () => {
 function rotation(Rotation, {real = false} = {}) {
     const r = Object.create(Rotation.prototype);
     Object.assign(r, {
-        _sensor: new Emitter(), _tracker: null, _keyguard: null, _home: null, _held: false, _syncId: 0,
+        _sensor: new Sensor(), _tracker: null, _keyguard: null, _home: null, _held: false, _syncId: 0,
         _settleId: 0, _starting: null, _startingId: 0, _destroyedAt: 0, _forced: false, _resyncId: 0,
         _waits: new Map(), _spent: new WeakMap(), _turns: null, _followTo: null, _power: null, holds: [],
         watches: [],
