@@ -14,6 +14,12 @@
 # whatever the session's default output is (a Bluetooth headset's, say). The
 # firmware owns both DMAs meanwhile and their data is ignored.
 #
+# With a kernel that has hw:0,2 "Call Record" (both sides of the call, for
+# recording it), the card has the UCM "Voice Call" verb, and its PipeWire
+# profile: the card goes there before the streams start, so that the
+# recording's node is there for the call, and back to its own profile after
+# (exynos-callaudio-pw, never saved). Without it, the card stays as it is.
+#
 # Handset mode mutes the loudspeaker amp for the call and restores it after.
 # Without a mode, "Call Speaker Switch" picks it: exynos-callaudiod (the
 # session's CallAudio service) sets that when the dialer turns the speaker on,
@@ -61,6 +67,15 @@ for o in json.load(sys.stdin):
 ' "$2" "$3" 2>/dev/null
 }
 
+# the card's PipeWire profile, as that user: exynos-callaudio-pw get | has NAME | set NAME; its errors to the log
+prof() {
+	local uid=$1 err rc; shift
+	err=$(asuser "$uid" /usr/local/sbin/exynos-callaudio-pw "$@" 2>&1 >$RUN/prof.out); rc=$?
+	[ -z "$err" ] || log "$err"
+	cat $RUN/prof.out
+	return $rc
+}
+
 # pw-cat as that user, on the node $2 (the default one when empty). Only ever run in the background ("pwcat ... &"):
 # it execs, so $! is pw-cat itself, and the lock's descriptor is not left with it
 pwcat() {
@@ -85,7 +100,7 @@ kill_pid() {
 }
 
 start() {
-	local mode=${1:-} uid bar i v sink source
+	local mode=${1:-} uid bar i v sink source prev
 	if [ -z "$mode" ]; then
 		amixer -c0 cget name='Call Speaker Switch' 2>/dev/null | grep -q '^  : values=on' &&
 			mode=speaker || mode=handset
@@ -95,8 +110,23 @@ start() {
 	[ -n "$uid" ] || { log "no PipeWire session"; exit 1; }
 
 	if [ ! -f $RUN/play.pid ]; then
-		sink=$(node "$uid" 0 Audio/Sink)
-		source=$(node "$uid" 1 Audio/Source)
+		if [ ! -f $RUN/profile ] && prof "$uid" has "Voice Call" >/dev/null; then
+			prev=$(prof "$uid" get)
+			[ -n "$prev" ] && [ "$prev" != "Voice Call" ] || prev=HiFi
+			echo "$prev" > $RUN/profile
+			if prof "$uid" set "Voice Call" >/dev/null; then
+				log "card profile $prev -> Voice Call for the call"
+			else
+				log "Voice Call profile failed: nothing records this call"
+			fi
+		fi
+		# the profile's nodes come a moment after it
+		for i in $(seq 20); do
+			sink=$(node "$uid" 0 Audio/Sink)
+			source=$(node "$uid" 1 Audio/Source)
+			[ -n "$sink" ] && [ -n "$source" ] && break
+			sleep 0.1
+		done
 		[ -n "$sink" ] && [ -n "$source" ] ||
 			log "no PipeWire node on hw:0,0 or hw:0,1: the keep-alive streams go to the defaults"
 		pwcat "$uid" "$sink" --playback - </dev/zero >/dev/null 2>&1 &
@@ -129,12 +159,23 @@ start() {
 }
 
 stop() {
+	local uid p
 	if [ -e $FW ] && grep -q '^running' $FW; then
 		echo hangup > $FW
 		echo stop > $FW || log "firmware stop failed"
 	fi
 	kill_pid play
 	kill_pid rec
+	if [ -f $RUN/profile ]; then
+		uid=$(session_uid)
+		p=$(cat $RUN/profile)
+		if [ -n "$uid" ] && prof "$uid" set "$p" >/dev/null; then
+			log "card profile $p back"
+		else
+			log "card profile $p not back"
+		fi
+		rm -f $RUN/profile
+	fi
 	if [ -f $RUN/spkvol ]; then
 		[ -n "$(cat $RUN/spkvol)" ] && amixer -q -c0 cset name="$SPKVOL" "$(cat $RUN/spkvol)"
 		rm -f $RUN/spkvol
@@ -145,6 +186,6 @@ stop() {
 case "${1:-}" in
 start)	start "${2:-}" ;;
 stop)	stop ;;
-status)	[ -e $FW ] && head -1 $FW; ls $RUN 2>/dev/null ;;
+status)	[ -e $FW ] && head -1 $FW; ls $RUN 2>/dev/null; [ ! -f $RUN/profile ] || echo "back to: $(cat $RUN/profile)" ;;
 *)	echo "usage: $0 start [handset|speaker] | stop | status" >&2; exit 2 ;;
 esac
