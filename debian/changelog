@@ -48,6 +48,12 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     field, nothing selected) no longer clicks: the app's own sound for
     "nowhere to go" is the one sound. A field that does not tell the
     keyboard its text clicks as before.
+  * Galaxy S10e: calls can be recorded. Its kernel gives the Phone the
+    call's own sound (Call Record, and Call Voice for the announcement),
+    so Record and Record every call work there. A recording whose
+    announcement does not reach the other side within 10 seconds, as on a
+    call through a car or a headset, is not kept, and the in-call screen
+    says why.
   * POCO X3 NFC: the boot shows the VibeOS logo, which the POCO showed
     only when shutting down or restarting. Plymouth starts there in the
     initrd on the phone's ESP, which had Debian's theme only: the device
