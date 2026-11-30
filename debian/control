@@ -73,6 +73,7 @@ Depends: gnome-shell-extension-vibeos (= ${source:Version}),
          vibeos-launcher (>= ${source:Version}),
          vibeos-daemons (>= ${source:Version}),
          vibeos-archive-keyring,
+         vibeos-sounds (>= ${source:Version}),
          ${misc:Depends},
 Recommends: vibeos-session (= ${source:Version}),
             sim-apn (= ${source:Version}),
@@ -130,6 +131,7 @@ Recommends: feedbackd,
             gir1.2-gsound-1.0,
             libcanberra-pulse,
             sound-theme-freedesktop,
+            vibeos-sounds,
 Suggests: vibeos-session,
 Description: GNOME Shell extension of VibeOS, the shell for touch devices
  The shell@vibeos extension replaces GNOME Shell's top panel, overview and
@@ -389,6 +391,7 @@ Depends: sound-theme-freedesktop,
          ${shlibs:Depends},
          ${misc:Depends},
 Recommends: vibeos-daemons,
+            vibeos-sounds,
             feedbackd,
             gstreamer1.0-plugins-good,
 Description: Clock for VibeOS
@@ -423,7 +426,8 @@ Depends: gstreamer1.0-plugins-base,
          sound-theme-freedesktop,
          ${shlibs:Depends},
          ${misc:Depends},
-Recommends: modemmanager,
+Recommends: vibeos-sounds,
+            modemmanager,
             callaudiod,
             feedbackd,
             evolution-data-server,
@@ -442,7 +446,8 @@ Depends: gstreamer1.0-plugins-base,
          sound-theme-freedesktop,
          ${shlibs:Depends},
          ${misc:Depends},
-Recommends: modemmanager,
+Recommends: vibeos-sounds,
+            modemmanager,
             feedbackd,
             evolution-data-server,
 Description: Messaging app for VibeOS
@@ -477,6 +482,7 @@ Recommends: accountsservice,
             pkexec,
             vibeos-sandbox,
             vibeos-installer,
+            vibeos-sounds,
 Description: settings app for VibeOS
  VibeOS Settings is the settings app of VibeOS: connections (Wi-Fi,
  Bluetooth, mobile network, hotspot), sounds, notifications, display, battery,
@@ -681,6 +687,20 @@ Description: NASA solar-system parallax wallpaper for the VibeOS launcher
  launcher: the Sun, Earth, the Moon, Mars, Saturn and Jupiter from NASA's
  public-domain images over a drawn star field. Installing it makes it the
  default wallpaper; GNOME Settings' Background panel lists it too.
+
+Package: vibeos-sounds
+Architecture: all
+Multi-Arch: foreign
+Section: sound
+Depends: ${misc:Depends},
+Description: ringtones, notification sounds and alarm sounds of LineageOS for VibeOS
+ The ringtones, notification sounds and alarm sounds a LineageOS phone
+ ships, the Android Open Source Project's and LineageOS's own: 110
+ ringtones, 86 notification sounds and 26 alarm sounds in Ogg Vorbis, named
+ as LineageOS names them, with LineageOS's defaults, Orion, Argon and
+ Hassium. VibeOS Settings picks the phone ringtone, the default
+ notification sound and the default alarm sound from them, and the Phone,
+ Messages, the Clock and the shell play them.
 
 Package: vibeos-video
 Architecture: any
