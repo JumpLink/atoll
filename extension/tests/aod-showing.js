@@ -135,7 +135,9 @@ async function showing() {
         check(`power.js ${state}: aodShowing ${want}`, power.aodShowing === want);
     }
 
-    // the service as the shell makes it, on the test's bus; the sleep daemon's side is another connection
+    // the service as the shell makes it, on the test's bus; the sleep daemon's side is another connection. It
+    // watches the window in front (KeyboardOverlap): a display with none, whose signals go nowhere
+    globalThis.global ??= {display: {focus_window: null, connectObject() {}, disconnectObject() {}}};
     const service = new Service(null);
     const client = Gio.DBusConnection.new_for_address_sync(GLib.getenv('DBUS_SESSION_BUS_ADDRESS'),
         Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, null, null);
