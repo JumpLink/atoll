@@ -1,5 +1,16 @@
 vibeos (1:0.1.5) unstable; urgency=medium
 
+  * Ringtones, notification sounds and alarm sounds: LineageOS's own, 222
+    of them, in the new vibeos-sounds package, with its defaults, Orion,
+    Argon and Hassium. Settings › Sound and vibration › Sound patterns
+    picks the phone ringtone, the default notification sound and the
+    default alarm sound, each from a list that plays the sound tapped,
+    with None. Messages notifies with the notification sound, and the
+    shell plays it for the other apps' notifications that ask for one, on
+    the lock screen and with the shade open too. Nothing sounds in
+    Vibrate, Mute or Do Not Disturb, or out loud during a call. A sound
+    that is gone plays the default, and a call never rings silent unless
+    None is picked.
   * Browser: a page whose process ended, because it crashed or because
     the phone ran out of memory, shows "This page stopped working" (or
     "used too much memory") with a Reload button, in place of an empty
