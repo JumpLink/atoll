@@ -1343,10 +1343,10 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
             const [ok, ax] = this._kbExtra.transform_stage_point(sx, sy);
             const i = ok ? extraKeyAt(view.extraKeys, ax * view.scale - view.m.insetLeft) : -1;
             if (i >= 0)
-                this._kbExtraPress(id, i);
+                this._kbExtraPress(id, i, event.get_time());
         } else if (type === T.TOUCH_END || type === T.BUTTON_RELEASE) {
             if (this._kb.extraHeld?.id === id)
-                this._kbExtraRelease(true);
+                this._kbExtraRelease(true, event.get_time());
         } else if (type === T.TOUCH_CANCEL) {
             if (this._kb.extraHeld?.id === id)
                 this._kbExtraRelease(false);
@@ -1354,12 +1354,14 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         return Clutter.EVENT_STOP;
     }
 
-    _kbExtraPress(id, i) {
+    // @time: the press's event time (ms), for how long the finger stays down
+    _kbExtraPress(id, i, time = null) {
         const kb = this._kb;
         if (kb.extraHeld)
             this._kbExtraRelease(false);
         const key = EXTRA_KEYS[i];
-        const held = {id, i, timer: 0, locked: false};
+        // was: the modifier on or locked before this press
+        const held = {id, i, timer: 0, locked: false, time, was: kb.extraOn.has(i) || kb.extraLocked.has(i)};
         kb.extraHeld = held;
         sounds().keyTap();
         click();
@@ -1389,8 +1391,10 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         this._kbExtraShow();
     }
 
-    // the finger lifted (@tapped), or its touch cancelled
-    _kbExtraRelease(tapped) {
+    // The finger lifted (@tapped, at the event time @time), or its touch cancelled. A modifier held EXTRA_LOCK_MS is
+    // locked on; tapped, it goes on, or off where it was on. How long it was held is the events' own times where they
+    // are known: a shell too busy to run the lock's timer in time does not make a tap a hold, or a hold a tap.
+    _kbExtraRelease(tapped, time = null) {
         const kb = this._kb;
         const held = kb.extraHeld;
         if (!held)
@@ -1399,12 +1403,17 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
             GLib.source_remove(held.timer);
         kb.extraHeld = null;
         const i = held.i;
-        if (EXTRA_KEYS[i].mod && tapped && !held.locked) {
-            if (kb.extraOn.has(i) || kb.extraLocked.has(i)) {
+        if (EXTRA_KEYS[i].mod && tapped) {
+            const hold = time !== null && held.time !== null ? time - held.time >= EXTRA_LOCK_MS : held.locked;
+            if (hold) {
+                kb.extraLocked.add(i);
+                kb.extraOn.delete(i);
+            } else if (held.was) {
                 kb.extraOn.delete(i);
                 kb.extraLocked.delete(i);
             } else {
                 kb.extraOn.add(i);
+                kb.extraLocked.delete(i);
             }
         }
         this._kbExtraShow();
