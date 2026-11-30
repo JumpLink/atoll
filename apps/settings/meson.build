@@ -153,8 +153,9 @@ configure_file(input: 'data/org.vibeos.ssh.policy.in', output: 'org.vibeos.ssh.p
                install_dir: get_option('datadir') / 'polkit-1' / 'actions')
 install_data('data/vibeos-sshd.conf', rename: '50-vibeos.conf',
              install_dir: get_option('sysconfdir') / 'ssh' / 'sshd_config.d')
-# the helper against a stand-in systemd on a D-Bus of the test's own (as root in a user and mount namespace of its
-# own), and sshd's own reading of the settings (each skipped without what it needs)
+# the helper against a stand-in systemd on a D-Bus of the test's own (as root in a user, a mount and a PID namespace
+# of its own: off ends OpenSSH's processes, the test's stand-ins only), and sshd's own reading of the settings (each
+# skipped without what it needs)
 test('ssh-helper', find_program('sh'), args: [files('tests/ssh-helper.sh'), ssh_helper, standin], timeout: 600)
 test('sshd-conf', find_program('sh'), args: [files('tests/sshd-conf.sh'), files('data/vibeos-sshd.conf')])
 # D-Bus activation (DBusActivatable=true): whatever opens a page through GApplication's "launch-panel" action,

@@ -5,12 +5,15 @@
 #   - on: the host keys made first when the device has none (vibeos-ssh-keygen.service; without that unit,
 #     ssh-keygen -A itself), then started, and enabled only once it runs; on with SSH on already changes nothing
 #   - a server that fails to start is left off and disabled (never enabled)
-#   - off: both units disabled first, then stopped, the socket first
+#   - off: both units disabled first, then stopped, the socket first; then every process of OpenSSH's server left
+#     ends (SIGTERM; SIGKILL 5 s later for one that ignores it), and no other process
 #   - no OpenSSH server: 2; not root, or not on or off: 3, and nothing asked
 # The helper runs as root: in a user namespace of the test's own when the test is not root, and with /etc/ssh a tmpfs
-# of the test's own in a mount namespace (no host key there; ssh-keygen -A writes there and nowhere else). Without
-# dbus-daemon, gdbus, python3-gi or unshare the test is skipped (77). Nothing of the machine's systemd or system bus
-# is touched.
+# of the test's own in a mount namespace (no host key there; ssh-keygen -A writes there and nowhere else), in a PID
+# namespace of its own (its /proc shows the helper the test's processes only: the machine's own sshd is never seen,
+# let alone signalled). OpenSSH's server processes are sleep, run by the paths of OpenSSH's programs that this
+# machine has (bound over them in the mount namespace). Without dbus-daemon, gdbus, python3-gi or unshare the test is
+# skipped (77). Nothing of the machine's systemd or system bus is touched.
 set -u
 HELPER=$1
 STANDIN=$2
@@ -31,8 +34,8 @@ fail () {
 }
 
 if [ -z "${NS_SSH_TEST_INSIDE:-}" ]; then
-	[ "$(id -u)" = 0 ] && U=-m || U=-rm
-	unshare $U true 2> /dev/null || skip "unshare $U cannot make a namespace here"
+	[ "$(id -u)" = 0 ] && U="-m -p -f --mount-proc" || U="-r -m -p -f --mount-proc"
+	unshare $U true 2> /dev/null || skip "unshare $U cannot make the namespaces here"
 	# a wrong call, as whoever runs the test: refused before anything
 	"$HELPER" > /dev/null 2>&1; [ $? = 3 ] || fail "no argument: not 3"
 	"$HELPER" sideways > /dev/null 2>&1; [ $? = 3 ] || fail "sideways: not 3"
@@ -51,7 +54,9 @@ if [ -z "${NS_SSH_TEST_INSIDE:-}" ]; then
 	exit 0
 fi
 
-# ---- as root, in a mount namespace of the test's own ----
+# ---- as root, in a mount and a PID namespace of the test's own ----
+# the first process of a PID namespace is 1: anything else, and off would see (and end) the machine's own sshd
+[ $$ = 1 ] || { echo "ssh-helper: not in a PID namespace of its own (pid $$)"; exit 1; }
 mount -t tmpfs -o mode=755 none /etc/ssh || skip "no tmpfs over /etc/ssh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/ns-ssh.XXXXXX")
 PIDS=
@@ -121,6 +126,53 @@ systemd on
 expect "on before: ssh.service" "$(state ssh.service)" "active enabled"
 run off; expect "off from on: status" $? 0
 expect "off from on: ssh.service" "$(state ssh.service)" "inactive disabled"
+
+# off ends the logins open: every process of OpenSSH's server (one that ignores SIGTERM too, by SIGKILL 5 s on), and
+# nothing else
+PROGRAMS=
+for p in /usr/sbin/sshd /usr/lib/openssh/sshd-session /usr/lib/openssh/sshd-auth; do
+	[ -f "$p" ] && mount --bind "$(command -v sleep)" "$p" && PROGRAMS="$PROGRAMS $p"
+done
+if [ -n "$PROGRAMS" ]; then
+	systemd on
+	FAKES=
+	for p in $PROGRAMS; do
+		"$p" 600 &
+		FAKES="$FAKES $!"
+	done
+	set -- $PROGRAMS
+	# an ignored signal stays ignored across exec
+	(trap '' TERM; exec "$1" 600) &
+	FAKES="$FAKES $!"
+	sleep 600 &
+	OTHER=$!
+	PIDS="$PIDS $FAKES $OTHER"
+	sleep 0.5
+	for f in $FAKES; do
+		case " $PROGRAMS " in
+		*" $(readlink "/proc/$f/exe") "*) ;;
+		*) fail "sessions: a stand-in runs $(readlink "/proc/$f/exe"), not one of$PROGRAMS" ;;
+		esac
+	done
+	START=$(date +%s)
+	run off; expect "sessions, off: status" $? 0
+	TOOK=$(($(date +%s) - START))
+	expect "sessions, off: ssh.service" "$(state ssh.service)" "inactive disabled"
+	# an ended process (a zombie until this shell waits for it) has no program
+	for f in $FAKES; do
+		[ -z "$(readlink "/proc/$f/exe" 2> /dev/null)" ] || fail "sessions: $(readlink "/proc/$f/exe") ($f) runs on"
+	done
+	[ -n "$(readlink "/proc/$OTHER/exe" 2> /dev/null)" ] || fail "sessions: sleep, not OpenSSH's, ended too"
+	[ "$TOOK" -ge 4 ] || fail "sessions: off took ${TOOK} s: the one ignoring SIGTERM got no 5 s"
+	grep -q . "$T/helper.err" && fail "sessions: stderr: $(cat "$T/helper.err")"
+	kill "$OTHER"
+	# nothing left: off again ends nothing, at once
+	START=$(date +%s)
+	run off; expect "sessions, off again: status" $? 0
+	[ $(($(date +%s) - START)) -le 2 ] || fail "sessions: off with nothing to end waited"
+else
+	echo "ssh-helper: no OpenSSH server programs here to stand in for: ending the logins is left out"
+fi
 
 # a server that does not start: left off and disabled
 systemd fail
