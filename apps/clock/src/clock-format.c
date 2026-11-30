@@ -1,5 +1,6 @@
 /* How the Clock writes times, days and durations: see clock-format.h. */
 #include "clock-format.h"
+#include "vibeos-sounds.h"
 
 #include <glib/gi18n.h>
 #include <langinfo.h>
@@ -187,24 +188,23 @@ sound_name (const char *uri)
   return g_strdup (title);
 }
 
-/* the sound the service rings when no alarm sound is chosen (alarm-klaxon.c): Hassium where the Android alarm sounds
- * are installed, else the Clock's own alarm_expire ("Beep-Beep-Beep Alarm"), so that a phone without them is not told
- * it rings Hassium */
+/* the sound the service rings when no alarm sound is chosen (alarm-klaxon.c): Hassium where vibeos-sounds is
+ * installed, else the Clock's own alarm_expire ("Beep-Beep-Beep Alarm"), so that a phone without it is not told it
+ * rings Hassium */
 static char *
 default_alarm_sound (void)
 {
-  static const char *const sounds[] = { "sounds/android/alarms/Hassium.ogg", "vibeos-clock/sounds/alarm_expire.ogg" };
+  char *uri = vibeos_sounds_default_uri (VIBEOS_SOUND_ALARM);
   const char *const *dirs = g_get_system_data_dirs ();
 
-  for (guint s = 0; s < G_N_ELEMENTS (sounds); s++)
-    for (guint i = 0; dirs[i]; i++)
-      {
-        g_autofree char *path = g_build_filename (dirs[i], sounds[s], NULL);
+  for (guint i = 0; !uri && dirs[i]; i++)
+    {
+      g_autofree char *path = g_build_filename (dirs[i], "vibeos-clock", "sounds", "alarm_expire.ogg", NULL);
 
-        if (g_file_test (path, G_FILE_TEST_IS_REGULAR))
-          return g_filename_to_uri (path, NULL, NULL);
-      }
-  return NULL;
+      if (g_file_test (path, G_FILE_TEST_IS_REGULAR))
+        uri = g_filename_to_uri (path, NULL, NULL);
+    }
+  return uri;
 }
 
 char *
@@ -225,7 +225,7 @@ clock_ringtone_title (const char *ringtone, GSettings *settings)
       g_free (default_sound);
       default_sound = default_alarm_sound ();
     }
-  name = default_sound ? sound_name (default_sound) : g_strdup ("Hassium");
+  name = default_sound ? sound_name (default_sound) : g_strdup (vibeos_sounds_default_title (VIBEOS_SOUND_ALARM));
   /* the Clock's own sound without a title of its own (the package links it to freedesktop's alarm-clock-elapsed):
    * the picker's name for the default, not the file's name */
   if (default_sound && g_str_has_suffix (default_sound, "/vibeos-clock/sounds/alarm_expire.ogg")

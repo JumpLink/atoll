@@ -23,6 +23,11 @@ icu = [dependency('icu-i18n'), dependency('icu-uc')]
 locale_inc = include_directories('../../libvibeos')
 locale_src = files('../../libvibeos/vibeos-locale.c')
 
+# the phone's alarm sounds (vibeos-sounds, sounds/lib in the source): the default, the picker's list
+sounds_inc = include_directories('../../sounds/lib')
+sounds = static_library('sounds', '../../sounds/lib/vibeos-sounds.c', include_directories: sounds_inc,
+                        dependencies: gio)
+
 # the alarms, the timers and the stopwatch, and their rules: shared by the service, the app and the tests
 models = static_library('models', 'src/alarm-model.c', 'src/alarm-engine.c', 'src/timer-model.c',
                         'src/stopwatch-model.c', 'src/elapsed.c', c_args: gettext_args, include_directories: locale_inc,
@@ -31,8 +36,8 @@ models = static_library('models', 'src/alarm-model.c', 'src/alarm-engine.c', 'sr
 # the service: alarms, timers and the stopwatch, with the app closed
 executable('vibeos-clock-alarms', 'src/clock-service.c', 'src/alarm-service.c', 'src/timer-service.c',
            'src/stopwatch-service.c', 'src/alarm-klaxon.c', 'src/gst-start.c', 'src/alarm-notifications.c', 'src/clock-notifier.c',
-           'src/phone.c', locale_src, link_with: models, install: true, c_args: gettext_args,
-           include_directories: locale_inc,
+           'src/phone.c', locale_src, link_with: [models, sounds], install: true, c_args: gettext_args,
+           include_directories: [locale_inc, sounds_inc],
            dependencies: [gio, m, icu, dependency('gstreamer-1.0'), dependency('libpulse-mainloop-glib')])
 
 # the cities and their time zones (cities-data.h is made by tools/cities.py from DeskClock's cities.xml): the app's
@@ -48,7 +53,7 @@ executable('vibeos-clock', 'src/clock-main.c', 'src/clock-window.c', 'src/alarm-
            'src/expired-window.c', 'src/clock-navigator.c', 'src/clock-bar.c', 'src/clock-popup-menu.c',
            'src/clock-dialogs.c', 'src/analog-clock.c', 'src/city-picker.c', 'src/settings-page.c',
            'src/volume-slider.c', 'src/ringtone-picker.c', 'src/screensaver.c', resources,
-           link_with: [models, cities], install: true,
+           link_with: [models, cities, sounds], include_directories: sounds_inc, install: true,
            c_args: gettext_args,
            dependencies: [gio, m, dependency('gtk4', version: '>= 4.14'), dependency('vibeos-1'),
                           dependency('spongy-gtk-1')])
@@ -84,3 +89,8 @@ test('cities', executable('test-cities', 'tests/test-cities.c', link_with: citie
 # the minute after the next, so the test takes up to two
 test('service-gst-hang', find_program('python3'), timeout: 240, env: test_env,
      args: [files('tests/test-service-gst-hang.py'), meson.current_build_dir(), meson.current_source_dir()])
+
+# the alarm sound: the key read at each sound, the default (Hassium, vibeos-sounds), and what plays when the sound
+# chosen cannot (a file not there, a file that does not play, vibeos-sounds not installed); Silent plays nothing
+test('alarm-sound', find_program('python3'), timeout: 240, env: test_env,
+     args: [files('tests/test-alarm-sound.py'), meson.current_build_dir(), meson.current_source_dir()])

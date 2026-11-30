@@ -172,7 +172,7 @@ def main():
             f.write('#!/bin/sh\nexec sleep 100000\n')
         os.chmod(scanner, os.stat(scanner).st_mode | stat.S_IXUSR)
         # the default alarm sound where the service looks for it, in its data directories
-        for sub, name in (('sounds/android/alarms', 'Hassium.ogg'), ('vibeos-clock/sounds', 'alarm_expire.ogg')):
+        for sub, name in (('sounds/vibeos/alarms', 'Hassium.ogg'), ('vibeos-clock/sounds', 'alarm_expire.ogg')):
             os.makedirs(os.path.join(tmp, 'share', sub))
             shutil.copy(os.path.join(source, 'data', 'sounds', 'alarm_expire.ogg'), os.path.join(tmp, 'share', sub, name))
         system, system_address = start_bus(tmp, 'system')
