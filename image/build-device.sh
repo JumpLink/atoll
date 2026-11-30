@@ -365,6 +365,17 @@ s10e)
 	# brcmfmac as s10e-minimal does, under its lock (s10e-minimal comes from the stage)
 	install -D -m 755 "$T/s10e/s10e-wifi-revive" "$P/usr/local/sbin/s10e-wifi-revive"
 	install -D -m 644 "$T/s10e/s10e-wifi-revive.service" "$P/etc/systemd/system/s10e-wifi-revive.service"
+	# the shutdown's two bounds (U48, as the POCO's U46): reboot.target's job gives up after 60 s, not 30 min, and
+	# the SoC watchdog gets 30 s once systemd-shutdown runs, not the stage's "off" (90-s10e-watchdog.conf; 95 sorts
+	# after it and wins). Its driver refuses more than 82 s, and systemd then shuts down with no watchdog at all.
+	install -D -m 644 "$T/s10e/reboot-job-timeout.conf" "$P/usr/lib/systemd/system/reboot.target.d/60-job-timeout.conf"
+	install -D -m 644 "$T/s10e/95-s10e-shutdown-bound.conf" "$P/usr/lib/systemd/system.conf.d/95-s10e-shutdown-bound.conf"
+	[ "$(ls "$P/etc/systemd/system.conf.d" "$P/usr/lib/systemd/system.conf.d" 2> /dev/null | grep '\.conf$' | LC_ALL=C sort | tail -n 1)" = 95-s10e-shutdown-bound.conf ] ||
+		{ echo "a system.conf.d file sorts after 95-s10e-shutdown-bound.conf" >&2; exit 1; }
+	# the shutdown's watchdog is the one WatchdogDevice names: without it systemd takes /dev/watchdog0, which softdog
+	# can win at boot, and a softdog cannot reset a stalled kernel
+	grep -qx 'WatchdogDevice=/dev/watchdog-s10e' "$P/etc/systemd/system.conf.d/90-s10e-watchdog.conf" ||
+		{ echo "the stage's 90-s10e-watchdog.conf does not name /dev/watchdog-s10e" >&2; exit 1; }
 	install -d -m 700 "$P/var/lib/exynos-cp"; install -d "$P/var/lib/s10e"
 	identity s10e "Galaxy S10e" Samsung "Galaxy S10e"
 	gnss s10e "$P/etc/s10e-sleepd.conf"
