@@ -93,7 +93,7 @@ ln -sfn ../../Samsung/r8s/r8s.conf "$P/usr/share/alsa/ucm2/conf.d/S20FE/S20FE.co
 # the quiet boot (G780F/quietboot/rootfs, on the phone since 11-19): r8s-reached.service, which stands the
 # initramfs's 10-minute dead man's switch down once GDM is up (without it every VibeOS boot reboots itself after 10
 # minutes). Its Plymouth splash (debian-swirl at 1080x2400, and the plymouthd.conf choosing it) gives way to
-# build-device.sh's trapu
+# build-device.sh's vibeos theme
 Q=$G/quietboot/rootfs
 (cd "$Q" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
 [ -L "$P/etc/systemd/system/graphical.target.wants/r8s-reached.service" ] || { echo "r8s-reached not enabled" >&2; exit 1; }

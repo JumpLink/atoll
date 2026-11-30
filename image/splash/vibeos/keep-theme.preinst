@@ -1,0 +1,14 @@
+# The boot splash's theme over an upgrade (build-device.sh puts this in each device package's preinst, the
+# package's name in place of the placeholder): a plymouthd.conf whose Theme= is no theme this package installed is
+# the user's choice (plymouth-set-default-theme) and is kept, the postinst putting it back over the package's; one
+# naming this package's theme, by its name now or an earlier release's, takes the package's (the vibeos theme). dpkg
+# gives the scripts DPKG_ROOT and DPKG_ADMINDIR (test/splash-upgrade-test.sh: a made-up root).
+if [ "$1" = upgrade ]; then
+	c=$DPKG_ROOT/etc/plymouth/plymouthd.conf
+	rm -f "$c.vibeos-kept"
+	t=$(sed -n 's/^[[:space:]]*Theme[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' "$c" 2>/dev/null | head -n 1)
+	l=${DPKG_ADMINDIR:-$DPKG_ROOT/var/lib/dpkg}/info/@PACKAGE@.list
+	if [ -n "$t" ] && ! grep -qxF "/usr/share/plymouth/themes/$t" "$l" 2>/dev/null; then
+		cp -p "$c" "$c.vibeos-kept"
+	fi
+fi
