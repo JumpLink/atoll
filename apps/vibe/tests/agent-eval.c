@@ -1034,7 +1034,7 @@ start_case (Eval *e)
     }
   g_string_truncate (e->results, 0);
   e->t = 0;
-  /* the call ringing said as the app says it (dictate-window.c), with this case's switches */
+  /* the call ringing said as the app says it (vibe-window.c), with this case's switches */
   g_clear_pointer (&e->announced, g_free);
   if (json_object_has_member (e->kase, "announce_any") || json_object_has_member (e->kase, "announce_none"))
     {
@@ -1117,7 +1117,7 @@ english_voice (void)
   return NULL;
 }
 
-/* what the model is told goes on, as the app tells it (dictate-window.c) */
+/* what the model is told goes on, as the app tells it (vibe-window.c) */
 static void
 on_calls_changed (DictateCallWatch *watch, Eval *e)
 {

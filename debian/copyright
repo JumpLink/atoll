@@ -142,7 +142,7 @@ Comment:
 
 Files: apps/video/data/vibeos.Video.svg
        docs/icons/video.png
-       apps/dictate/data/vibeos.Agent.svg
+       apps/vibe/data/vibeos.Agent.svg
        docs/icons/vibe.png
 Copyright: 2026 pulpoff <pashkovsky@gmail.com>
 License: Expat
@@ -252,10 +252,10 @@ License: SGI-HP-CRCalc
  PURPOSE OR NON-INFRINGING. (The full notice, as the calculator shows it, is
  in apps/calculator/data/licenses.html.)
 
-Files: apps/dictate/src/dictate-ru.c
-       apps/dictate/src/dictate-ru.h
-       apps/dictate/src/dictate-ru-*.c
-       apps/dictate/src/dictate-ru-private.h
+Files: apps/vibe/src/dictate-ru.c
+       apps/vibe/src/dictate-ru.h
+       apps/vibe/src/dictate-ru-*.c
+       apps/vibe/src/dictate-ru-private.h
 Copyright: 2026 Evgeniy Chetvertkov (tiny-voca-ru)
            2026 Muhammed Nazeem (tiny-voca)
            2026 pulpoff <pashkovsky@gmail.com> (the port to C)

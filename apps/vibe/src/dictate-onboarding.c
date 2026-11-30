@@ -599,7 +599,7 @@ tries_new (Intro *in)
   return box;
 }
 
-/* the rule as it is kept: the card waits for a tap (dictate-window.c), or, with outward actions on a countdown
+/* the rule as it is kept: the card waits for a tap (vibe-window.c), or, with outward actions on a countdown
  * (outward-confirm, kept by the model side), a message or a call goes after three seconds unless it is cancelled */
 static const char *
 rule (Intro *in)

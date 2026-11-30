@@ -1,7 +1,7 @@
 /* navi-voice: the spoken directions.
  *
  * Spoken on the phone itself, never by a server, in Agent's voice: Navi has no voice setting of its own. For each
- * language it asks Agent's choice (vibeos-dictate's dictate_voice_choose: Agent's settings, then its voices in
+ * language it asks Agent's choice (Vibe's dictate_voice_choose, apps/vibe/src: Agent's settings, then its voices in
  * vibeos-dictate/voices/LANGUAGE in the user's data directory or the system's) and speaks with Agent's code
  * (dictate-voice.c: Piper with espeak-ng's phonemes, Russian's tiny-voca, run by ONNX Runtime), as the man or the
  * woman Agent's Voice setting has. A voice downloaded in either app speaks in both, and a change to Agent's choice is

@@ -184,7 +184,7 @@ main (int argc, char **argv)
       g_printerr ("%s\n", error ? error->message : "a question, please");
       return 2;
     }
-  /* as the app runs Moonshine (dictate-main.c) */
+  /* as the app runs Moonshine (vibe-main.c) */
   g_setenv ("MOONSHINE_ORT_SINGLE_THREAD", "1", FALSE);
   g_setenv ("DICTATE_TEST_OUTPUT", prefix, TRUE);
 

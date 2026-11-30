@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Vibe's stylesheets and icons, where GtkApplication looks for icons: the resource base path (/vibeos/Agent, from
+     the app id) + /icons. dictate.css and the microphone, Copy, Clear and radio marks are Dictate's (apps/dictate:
+     its speech code's dialogs use them in both apps); the speaker and the speaker off (Material Symbols' volume_off
+     beside the Dialer's), ✓ and ✕ (Material Symbols Rounded's check and close) are Vibe's own (data/icons) -->
+<gresources>
+  <gresource prefix="/vibeos/Agent">
+    <file>dictate.css</file>
+    <file>vibe.css</file>
+    <file alias="icons/scalable/actions/dictate-mic-symbolic.svg">icons/dictate-mic-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dictate-copy-symbolic.svg">icons/dictate-copy-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dictate-delete-symbolic.svg">icons/dictate-delete-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dictate-radio-on-symbolic.svg">icons/dictate-radio-on-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dictate-radio-off-symbolic.svg">icons/dictate-radio-off-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dictate-speak-symbolic.svg">icons/dictate-speak-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dictate-speak-off-symbolic.svg">icons/dictate-speak-off-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dictate-check-symbolic.svg">icons/dictate-check-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dictate-close-symbolic.svg">icons/dictate-close-symbolic.svg</file>
+  </gresource>
+</gresources>

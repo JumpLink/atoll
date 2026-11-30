@@ -1,7 +1,7 @@
 #!/bin/sh
 # The call recording's announcement (call-recorder.c; the language is picked in call-recording.c), "This call is now
-# being recorded" in each of VibeOS's languages. A Piper voice reads it through Dictate's own Piper code (voice-bench,
-# built from apps/dictate's voice-bench.c, dictate-voice.c and dictate-phonemes.c), and FFmpeg sets its loudness and
+# being recorded" in each of VibeOS's languages. A Piper voice reads it through Vibe's own Piper code (voice-bench,
+# built from apps/vibe's voice-bench.c, dictate-voice.c and dictate-phonemes.c), and FFmpeg sets its loudness and
 # makes it Ogg Opus.
 #
 # The voices are rhasspy/piper-voices' at revision e9c8a39444359388adaa94255becb37a5a2b8e51, the one

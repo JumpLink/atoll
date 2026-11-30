@@ -2,7 +2,7 @@
 Type=Application
 Name=Vibe
 Comment=Talk with your phone: an assistant that runs it by voice
-Exec=vibeos-dictate --agent
+Exec=vibeos-vibe
 Icon=vibeos.Agent
 Terminal=false
 StartupNotify=false

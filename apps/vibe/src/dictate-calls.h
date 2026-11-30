@@ -1,7 +1,7 @@
 /* dictate-calls: phone calls as Agent sees them, through the Phone's call service (vibeos.Dialer.Calls, which
  * vibeos-dialer-calls keeps on the session bus): the calls read, and a call that starts or stops ringing watched.
  *
- * The in-call tools (dictate-tools-phone.c) tell the service what to do; the app (dictate-main.c) watches it, and
+ * The in-call tools (dictate-tools-phone.c) tell the service what to do; the app (vibe-main.c) watches it, and
  * Agent says who is calling when the user wants that (dictate_calls_may_announce ()). A caller is said by name, or
  * as an unknown or a private number: never its digits.
  *

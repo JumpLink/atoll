@@ -1,6 +1,6 @@
 #!/bin/sh
-# build-debs.sh OUTDIR: the packages with the speech recognition Dictate (apps/dictate) uses, none of it in this
-# repository. Everything is downloaded from its makers' releases and checked against the sums below.
+# build-debs.sh OUTDIR: the packages with the speech recognition Dictate and Vibe (apps/dictate, apps/vibe) use, none
+# of it in this repository. Everything is downloaded from its makers' releases and checked against the sums below.
 #
 #   vibeos-dictate-moonshine   Moonshine's library (v0.1.6 release: libmoonshine.so, with the ONNX Runtime 1.23.2 it is
 #                           built against) in /usr/lib/vibeos-dictate. MIT.
@@ -158,7 +158,7 @@ License: MIT
 EOF
 package "$ROOT" vibeos-dictate-moonshine "$MOONSHINE_DEBVERSION" arm64 <<EOF
 Depends: libc6 (>= 2.34), libstdc++6, libgcc-s1
-Enhances: vibeos-dictate
+Enhances: vibeos-dictate, vibeos-vibe
 Section: sound
 Priority: optional
 Homepage: https://github.com/moonshine-ai/moonshine
@@ -202,7 +202,7 @@ License: Apache-2.0 and BSD-3-Clause
 EOF
 package "$ROOT" vibeos-dictate-vosk "$VOSK_DEBVERSION" arm64 <<EOF
 Depends: libc6 (>= 2.17), libstdc++6, libgcc-s1, libatomic1
-Enhances: vibeos-dictate
+Enhances: vibeos-dictate, vibeos-vibe
 Section: sound
 Priority: optional
 Homepage: https://alphacephei.com/vosk/
@@ -247,7 +247,7 @@ License: MIT
 EOF
 	package "$ROOT" "vibeos-dictate-$lang" "$MOONSHINE_DEBVERSION" all <<EOF
 Depends: vibeos-dictate-moonshine
-Enhances: vibeos-dictate
+Enhances: vibeos-dictate, vibeos-vibe
 Section: sound
 Priority: optional
 Homepage: https://github.com/moonshine-ai/moonshine
@@ -284,7 +284,7 @@ License: Apache-2.0
 EOF
 	package "$ROOT" "vibeos-dictate-$lang" "$VOSK_MODEL_DEBVERSION" all <<EOF
 Depends: vibeos-dictate-vosk
-Enhances: vibeos-dictate
+Enhances: vibeos-dictate, vibeos-vibe
 Section: sound
 Priority: optional
 Homepage: https://alphacephei.com/vosk/models

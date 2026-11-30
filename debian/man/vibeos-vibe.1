@@ -1,0 +1,60 @@
+.TH VIBEOS-VIBE 1 "2026-11-30" "vibeos 0.1.6+1" "VibeOS"
+.SH NAME
+vibeos-vibe \- voice assistant for VibeOS
+.SH SYNOPSIS
+.B vibeos-vibe
+.RB [ \-\-background ]
+.SH DESCRIPTION
+Vibe is a spoken conversation: a tap on the stage listens for one turn, which ends where the speaker pauses; what was
+said goes to a language model, on VibeOS's server or a GGUF file on the phone (llama.cpp), and the reply is written as
+it comes and spoken sentence by sentence in a Piper voice. A tap while it listens, thinks or speaks stops it. As its
+settings allow, the model can look up and act on the phone's contacts, calendar, calls, messages and settings.
+.PP
+Speech is recognised on the phone by the recognisers Dictate uses (Moonshine's for English, German and Spanish,
+Vosk's for French, Italian and Russian), in the language of the GSettings key
+.BR "vibeos.Dictate language" ,
+which Dictate's language button shares. Vibe's own settings are in the same schema.
+.PP
+The application id is
+.BR vibeos.Agent ,
+from when Vibe was called Agent. Its actions (org.gtk.Actions on /vibeos/Agent) are
+.B dictate
+(a tap's listen and stop),
+.B hold
+((bb): the power key held or let go, and whether the phone is locked; GNOME Shell's VibeOS extension sends it) and
+.BR hold\-cancel .
+.SH OPTIONS
+.TP
+.B \-\-background
+Runs with no window, for Announce calls: a call that rings is said aloud, and Vibe listens for what to do. The
+session starts it so while Announce calls is on
+.RI ( /etc/xdg/autostart/vibeos.Agent\-announce.desktop ).
+.PP
+.B \-\-agent
+is accepted and does nothing (it made vibeos-dictate Vibe until 0.1.6).
+.SH FILES
+.TP
+.I $XDG_DATA_HOME/vibeos-dictate/conversation.json
+The conversation, kept between starts.
+.TP
+.I $XDG_DATA_HOME/vibeos-dictate/voice-match
+Voice Match's enrollment.
+.TP
+.I $XDG_DATA_HOME/vibeos-dictate/debug-log/
+The debug log, while it is on in Settings.
+.TP
+.IR $XDG_DATA_HOME/vibeos-dictate/models/ ", " $XDG_DATA_HOME/vibeos-dictate/voices/
+Models and voices downloaded in Vibe or Dictate; the system's are in
+.I /usr/share/vibeos-dictate/
+(the vibeos-dictate-* packages).
+.TP
+.I /usr/share/vibeos-dictate/sounds/
+The state cues (listening, working, done, failed); one of the same name in
+.I $XDG_DATA_HOME/vibeos-dictate/sounds/
+is played instead.
+.SH ENVIRONMENT
+.TP
+.B MOONSHINE_ORT_SINGLE_THREAD
+vibeos-vibe sets it to 1 unless it is set: Moonshine runs on one thread.
+.SH SEE ALSO
+.BR vibeos-dictate (1)

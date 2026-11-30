@@ -7,7 +7,7 @@
 #
 #   NAVI_BUILD       apps/navi configured for the package:
 #                      meson setup --cross-file ROOT.ini --cross-file cross/aarch64-linux-gnu-clang.ini \
-#                        -Dprefix=/usr -Dmaplibre_stage=... -Dvoice_src=.../apps/dictate/src NAVI_BUILD apps/navi
+#                        -Dprefix=/usr -Dmaplibre_stage=... -Dvoice_src=.../apps/vibe/src NAVI_BUILD apps/navi
 #   LIBVIBEOS_BUILD  the same tree's libvibeos, built (Navi carries it privately: it may be newer than the system's)
 #   MAPLIBRE_SRC     the maplibre-native checkout the stage was built from (its licence notices go into the package)
 #   ROOT             the arm64 root filesystem (the sysroot of both builds), entered with sudo chroot

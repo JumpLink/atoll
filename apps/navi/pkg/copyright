@@ -4,11 +4,12 @@ Upstream-Contact: pulpoff <pashkovsky@gmail.com>
 Source: https://github.com/pulpoff/vibeos
 Comment:
  Navi (apps/navi), the libvibeos it was built with (libvibeos/) and the voice
- and speech code it shares with Agent and Dictate (apps/dictate/src) are
- VibeOS's. /usr/lib/vibeos-navi/libvibeos-navi-map.so.0 also holds MapLibre
- Native and the libraries MapLibre bundles, linked in statically; their
- notices are in LICENSES.maplibre.md.gz next to this file. No map data is
- shipped: the tiles come from VibeOS's map server (OpenStreetMap data, ODbL).
+ and speech code it shares with Vibe and Dictate (apps/vibe/src,
+ apps/dictate/src) are VibeOS's. /usr/lib/vibeos-navi/libvibeos-navi-map.so.0
+ also holds MapLibre Native and the libraries MapLibre bundles, linked in
+ statically; their notices are in LICENSES.maplibre.md.gz next to this file.
+ No map data is shipped: the tiles come from VibeOS's map server
+ (OpenStreetMap data, ODbL).
 
 Files: *
 Copyright: 2026 pulpoff <pashkovsky@gmail.com>
@@ -20,7 +21,7 @@ License: CC0-1.0
 Comment:
  The points of interest's icons are Maki's; see data/poi/LICENSE-maki.txt.
 
-Files: ../dictate/src/dictate-ru*
+Files: ../vibe/src/dictate-ru*
 Copyright: 2026 Evgeniy Chetvertkov (tiny-voca-ru)
            2026 Muhammed Nazeem (tiny-voca)
            2026 pulpoff <pashkovsky@gmail.com> (the port to C)

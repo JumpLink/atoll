@@ -1,3 +1,17 @@
+vibeos (1:0.1.6+1) UNRELEASED; urgency=medium
+
+  * Vibe is an app of its own: the vibeos-vibe package, with its own
+    program (vibeos-vibe) and its own sources (apps/vibe). Dictate stays
+    vibeos-dictate, and is only Dictate: it no longer links llama.cpp,
+    ONNX Runtime or espeak-ng. Either can be installed without the other.
+    An upgrade installs Vibe next to Dictate (the vibeos metapackage and
+    vibeos-dictate recommend it), and Vibe keeps its id (vibeos.Agent),
+    its settings, its conversation, its Voice Match sample, its debug log
+    and the models and voices downloaded for it, where they were. The
+    settings schema the two share is in the new vibeos-speech-common.
+
+ -- pulpoff <pashkovsky@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
+
 vibeos (1:0.1.5) unstable; urgency=medium
 
   * Browser: a page whose process ended, because it crashed or because

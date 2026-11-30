@@ -14,6 +14,8 @@
  * Not thread-safe: one voice is used from one thread at a time (espeak-ng is shared, under a lock). */
 #pragma once
 
+#include "dictate-voice-find.h"
+
 #include <gio/gio.h>
 
 G_BEGIN_DECLS
@@ -34,13 +36,8 @@ float        *dictate_voice_speak    (DictateVoice *self, const char *text, doub
 /* who speaks: "male" or "female", from the next text on; FALSE (and no change) for a voice that has no such speaker
  * (only tiny-voca has both) */
 gboolean      dictate_voice_set_gender (DictateVoice *self, const char *gender);
-/* the voice for `language` (two letters) where the voices are kept, the downloaded ones (dictate-download.h) and the
- * packaged ones: vibeos-dictate/voices/LANGUAGE in the user's data directory, then in the system's. A language
- * tiny-voca speaks has only it, in tiny-voca/; another the first in each by name of a Piper voice (NAME.onnx with
- * NAME.onnx.json beside it) and a Kokoro directory. NULL when there is none */
-char         *dictate_voice_find       (const char *language);
-/* `language`'s voice speaks as a man or a woman (dictate_voice_set_gender), downloaded yet or not */
-gboolean      dictate_voice_has_genders (const char *language);
+/* dictate_voice_find () and dictate_voice_has_genders (): where a language's voice is (dictate-voice-find.h, in
+ * apps/dictate/src with the rest of the speech code the apps share) */
 
 /* Agent's voice for `language`, as its settings (vibeos.Dictate) choose it: talk-voice's file where it is there, else
  * dictate_voice_find (language). *name: Kokoro's speaker (talk-voice-name), *gender: who speaks where the voice has a
@@ -49,7 +46,8 @@ gboolean      dictate_voice_has_genders (const char *language);
  * then. Another app that speaks with Agent's voices (Navi) asks this too, with dictate_voice_settings (), so that it
  * speaks as Agent does */
 char         *dictate_voice_choose     (GSettings *settings, const char *language, char **name, char **gender);
-/* Agent's settings, for dictate_voice_choose () in another app: NULL where vibeos-dictate is not installed */
+/* Agent's settings, for dictate_voice_choose () in another app: NULL where their schema (vibeos-speech-common) is
+ * not installed */
 GSettings    *dictate_voice_settings   (void);
 /* `key` is one of Agent's settings dictate_voice_choose () reads (for a "changed" handler) */
 gboolean      dictate_voice_is_choice_key (const char *key);

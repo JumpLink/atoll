@@ -77,7 +77,7 @@ test_russian (void)
   g_clear_pointer (&model, g_free);
   g_clear_pointer (&gender, g_free);
 
-  /* without Agent's settings (vibeos-dictate not installed): its defaults, the voice's own speaker */
+  /* without Agent's settings (vibeos-speech-common not installed): its defaults, the voice's own speaker */
   model = dictate_voice_choose (NULL, "ru", &name, &gender);
   g_assert_cmpstr (model, ==, tiny_voca);
   g_assert_null (name);

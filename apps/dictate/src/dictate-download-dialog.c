@@ -11,16 +11,11 @@
 #include "dictate-models.h"
 #include "dictate-package.h"
 #include "dictate-recogniser.h"
-#include "dictate-voice.h"
+#include "dictate-voice-find.h"
 
 #include <glib/gi18n.h>
 #include <string.h>
 #include <vibeos.h>
-
-#ifndef DICTATE_WITHOUT_TALK
-#include "dictate-calls.h"
-#include "dictate-l10n.h"
-#endif
 
 /* what a language lacks */
 typedef struct {
@@ -31,16 +26,22 @@ typedef struct {
   gboolean nothing;                             /* something it lacks has no download */
 } Needs;
 
-/* Agent's voice: one in its voices, or the one chosen in its settings */
+/* what Vibe handed in (dictate_download_set_talk): its conversation's part in a download */
+static const DictateDownloadTalk *talk_hooks;
+
+void
+dictate_download_set_talk (const DictateDownloadTalk *talk)
+{
+  talk_hooks = talk;
+}
+
+/* Vibe's voice: one in its voices, or the one chosen in its settings */
 static gboolean
 talk_has_voice (DictateTalk *talk, const char *language)
 {
-#ifdef DICTATE_WITHOUT_TALK
-  /* an app built without Agent's conversation only ever asks for a voice alone (voice_only) */
-  g_return_val_if_reached (FALSE);
-#else
-  return dictate_talk_has_voice (talk, language);
-#endif
+  /* a conversation passed in by an app that has not said what it needs of one: its voice is not asked for */
+  g_return_val_if_fail (talk_hooks && talk_hooks->has_voice, TRUE);
+  return talk_hooks->has_voice (talk, language);
 }
 
 /* `voice_only`: an app that only speaks (Navi), which needs the language's voice and nothing else */
@@ -283,40 +284,17 @@ show_failure (Offer *offer, const char *why)
 
 /* --- downloading */
 
-/* G5: in Agent, Vibe says how far the download is, at each quarter, in the language it speaks until then; not while it
- * says something else, nor in the quiet hours, nor with the replies only written */
+/* G5: in Vibe, how far the download is, at each quarter (Vibe says it, when it may: dictate_download_set_talk) */
 static void
 say_quarter (Offer *offer, guint64 received, guint64 size)
 {
-#ifndef DICTATE_WITHOUT_TALK
-  static const char *const SAID[] = {
-    /* TRANSLATORS: said aloud while a language downloads; %s is its name for itself (Deutsch) */
-    N_("Downloading %s: a quarter done."),
-    /* TRANSLATORS: said aloud while a language downloads; %s is its name for itself (Deutsch) */
-    N_("Downloading %s: half done."),
-    /* TRANSLATORS: said aloud while a language downloads; %s is its name for itself (Deutsch) */
-    N_("Downloading %s: three quarters done."),
-  };
   guint quarter = size ? (guint) (received * 4 / size) : 0;
-  g_autoptr (GSettings) settings = NULL;
-  g_autofree char *speaking = NULL, *line = NULL;
 
-  if (!offer->talk || offer->app || quarter <= offer->quarters || quarter > G_N_ELEMENTS (SAID))
+  if (!offer->talk || offer->app || quarter <= offer->quarters || quarter > 3)
     return;
   offer->quarters = quarter;
-  settings = g_settings_new ("vibeos.Dictate");
-  if (!dictate_talk_get_speak (offer->talk) || dictate_talk_get_state (offer->talk) != DICTATE_TALK_IDLE
-      || dictate_calls_quiet_now (settings))
-    return;
-  speaking = g_settings_get_string (settings, "language");
-  if (!*speaking)
-    {
-      g_free (speaking);
-      speaking = dictate_language_default ();
-    }
-  line = g_strdup_printf (dictate_l10n (speaking, SAID[quarter - 1]), language_name (offer->language));
-  dictate_talk_announce (offer->talk, speaking, line);
-#endif
+  if (talk_hooks && talk_hooks->downloading)
+    talk_hooks->downloading (offer->talk, offer->language, quarter);
 }
 
 static void
@@ -688,6 +666,105 @@ dictate_download_ensure (GtkWidget *window, const char *language, DictateTalk *t
                          gpointer data)
 {
   ensure (window, language, talk, NULL, ready, data);
+}
+
+/* --- the language list */
+
+typedef struct {
+  GtkWidget *window;            /* weak */
+  DictateTalk *talk;
+  DictateLanguageReady ready;
+  gpointer data;
+} Choice;
+
+static void
+choice_free (gpointer data)
+{
+  Choice *choice = data;
+
+  g_clear_weak_pointer (&choice->window);
+  g_clear_object (&choice->talk);
+  g_free (choice);
+}
+
+static void
+on_language_chosen (VibeosDialog *dialog, int response, Choice *choice)
+{
+  guint n;
+  const DictateLanguage *languages = dictate_languages (&n);
+
+  if (response < 100 || response - 100 >= (int) n || !choice->window)
+    return;
+  /* what it lacks is downloaded first, if the user wants it; until it is all in, the language stays as it was */
+  dictate_download_ensure (choice->window, languages[response - 100].code, choice->talk, choice->ready, choice->data);
+}
+
+static void
+on_language_row (VibeosPressable *row, VibeosDialog *dialog)
+{
+  /* a row answers with its index, offset past the standard responses */
+  vibeos_dialog_respond (dialog, 100 + GPOINTER_TO_INT (g_object_get_data (G_OBJECT (row), "dictate-index")));
+}
+
+void
+dictate_download_choose_language (GtkWidget *window, const char *current, DictateTalk *talk,
+                                  DictateLanguageReady ready, gpointer data)
+{
+  guint n;
+  const DictateLanguage *languages = dictate_languages (&n);
+  VibeosDialog *dialog = vibeos_dialog_new (_("Language"));
+  GtkWidget *list = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  Choice *choice = g_new0 (Choice, 1);
+
+  g_set_weak_pointer (&choice->window, window);
+  choice->talk = talk ? g_object_ref (talk) : NULL;
+  choice->ready = ready;
+  choice->data = data;
+  for (guint i = 0; i < n; i++)
+    {
+      gboolean checked = g_strcmp0 (languages[i].code, current) == 0;
+      g_autofree char *note = dictate_download_note (languages[i].code, talk);
+      GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+      GtkWidget *mark = gtk_image_new_from_icon_name (checked ? "dictate-radio-on-symbolic"
+                                                              : "dictate-radio-off-symbolic");
+      GtkWidget *texts = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+      GtkWidget *text = gtk_label_new (languages[i].name);
+      GtkWidget *row;
+
+      gtk_image_set_pixel_size (GTK_IMAGE (mark), 24);
+      gtk_widget_add_css_class (mark, "dictate-radio");
+      if (checked)
+        gtk_widget_add_css_class (mark, "dictate-radio-checked");
+      gtk_box_append (GTK_BOX (box), mark);
+      gtk_label_set_xalign (GTK_LABEL (text), 0);
+      gtk_box_append (GTK_BOX (texts), text);
+      if (note)
+        {
+          GtkWidget *under = gtk_label_new (note);
+
+          gtk_label_set_xalign (GTK_LABEL (under), 0);
+          gtk_label_set_wrap (GTK_LABEL (under), TRUE);
+          gtk_widget_add_css_class (under, "dictate-dialog-note");
+          gtk_box_append (GTK_BOX (texts), under);
+        }
+      gtk_widget_set_hexpand (texts, TRUE);
+      gtk_widget_set_valign (texts, GTK_ALIGN_CENTER);
+      gtk_box_append (GTK_BOX (box), texts);
+      row = vibeos_pressable_new (box);
+      gtk_widget_add_css_class (row, "dictate-dialog-item");
+      if (note)
+        gtk_widget_add_css_class (row, "dictate-dialog-item-two");
+      vibeos_pressable_set_ripple (VIBEOS_PRESSABLE (row), VIBEOS_RIPPLE_BOUNDED, 0);
+      g_object_set_data (G_OBJECT (row), "dictate-index", GINT_TO_POINTER (i));
+      g_signal_connect (row, "clicked", G_CALLBACK (on_language_row), dialog);
+      gtk_box_append (GTK_BOX (list), row);
+    }
+  gtk_widget_add_css_class (list, "dictate-dialog-list");
+  vibeos_dialog_set_content (dialog, list);
+  vibeos_dialog_add_button (dialog, _("Cancel"), VIBEOS_RESPONSE_CANCEL);
+  g_object_set_data_full (G_OBJECT (dialog), "dictate-choice", choice, choice_free);
+  g_signal_connect (dialog, "response", G_CALLBACK (on_language_chosen), choice);
+  vibeos_dialog_present (dialog, window);
 }
 
 void

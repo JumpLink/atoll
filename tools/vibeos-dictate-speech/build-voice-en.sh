@@ -1,6 +1,6 @@
 #!/bin/sh
 # build-voice-en.sh OUTDIR: vibeos-dictate-voice-en, Vibe's English voice (Piper's en_US-lessac-medium) in
-# /usr/share/vibeos-dictate/voices/en, where Vibe (vibeos-dictate) looks for a voice after the user's own data
+# /usr/share/vibeos-dictate/voices/en, where Vibe (vibeos-vibe) looks for a voice after the user's own data
 # directory. The files are the ones Vibe downloads when English is chosen (apps/dictate/src/dictate-download.c, the
 # same revision of rhasspy/piper-voices and the same sums), so a phone with the package needs no download.
 #
@@ -112,12 +112,12 @@ mkdir -p "$ROOT/DEBIAN"
 	echo "Maintainer: $MAINTAINER"
 	echo "Installed-Size: $(du -sk --exclude=DEBIAN "$ROOT" | cut -f1)"
 	cat <<EOF
-Enhances: vibeos-dictate
+Enhances: vibeos-vibe
 Section: sound
 Priority: optional
 Homepage: https://huggingface.co/rhasspy/piper-voices
 Description: English voice for VibeOS's Vibe assistant (Piper, Lessac)
- Piper's en_US-lessac-medium voice, where Vibe (vibeos-dictate) looks for it,
+ Piper's en_US-lessac-medium voice, where Vibe (vibeos-vibe) looks for it,
  so that English answers need no download. The voice is MIT, but the
  recordings it is trained from are under the Blizzard 2013 Lessac research
  licence, which forbids commercial use: see the copyright file.

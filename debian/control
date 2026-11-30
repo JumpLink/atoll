@@ -90,6 +90,7 @@ Recommends: vibeos-session (= ${source:Version}),
             vibeos-camera (>= ${source:Version}),
             vibeos-files (>= ${source:Version}),
             vibeos-dictate (>= ${source:Version}),
+            vibeos-vibe (>= ${source:Version}),
             vibeos-installer (>= ${source:Version}),
             vibeos-software (>= ${source:Version}),
             vibeos-video (>= ${source:Version}),
@@ -535,12 +536,13 @@ Description: file manager for VibeOS
 
 Package: vibeos-dictate
 Architecture: any
-Depends: gstreamer1.0-plugins-base,
+Depends: vibeos-speech-common (= ${source:Version}),
+         gstreamer1.0-plugins-base,
          ${shlibs:Depends},
          ${misc:Depends},
 Recommends: vibeos-dictate-en | vibeos-dictate-de | vibeos-dictate-es | vibeos-dictate-fr | vibeos-dictate-it | vibeos-dictate-ru,
-            vibeos-dictate-voice-en,
             gstreamer1.0-pulseaudio,
+            vibeos-vibe,
 Suggests: vibeos-dictate-de,
           vibeos-dictate-en,
           vibeos-dictate-es,
@@ -554,13 +556,6 @@ Description: dictation for VibeOS
  hears English, German, Spanish, French, Italian and Russian, the language
  chosen in its app bar.
  .
- Vibe, in the same package, is a spoken conversation: it listens, answers
- from a language model (VibeOS's server, or a GGUF file on the phone through
- llama.cpp) and speaks the answer with a Piper voice: English's comes in the
- vibeos-dictate-voice-en package, which this one recommends and VibeOS's
- system image has installed; the others are downloaded with their language
- when it is chosen.
- .
  The recognisers are not part of VibeOS: vibeos-dictate loads Moonshine's
  (English, German, Spanish) and Vosk's (French, Italian, Russian) libraries
  from /usr/lib/vibeos-dictate and their models from
@@ -568,6 +563,51 @@ Description: dictation for VibeOS
  vibeos-dictate-vosk and one per language (vibeos-dictate-en,
  vibeos-dictate-de, ...), made by tools/vibeos-dictate-speech in the source,
  install them.
+ .
+ Vibe, the spoken conversation, was part of this package until 0.1.6 and is
+ vibeos-vibe now; this package recommends it, so that an upgrade keeps it.
+
+Package: vibeos-vibe
+Architecture: any
+Depends: vibeos-speech-common (= ${source:Version}),
+         gstreamer1.0-plugins-base,
+         ${shlibs:Depends},
+         ${misc:Depends},
+Recommends: vibeos-dictate-en | vibeos-dictate-de | vibeos-dictate-es | vibeos-dictate-fr | vibeos-dictate-it | vibeos-dictate-ru,
+            vibeos-dictate-voice-en,
+            gstreamer1.0-pulseaudio,
+Suggests: vibeos-dictate-de,
+          vibeos-dictate-en,
+          vibeos-dictate-es,
+          vibeos-dictate-fr,
+          vibeos-dictate-it,
+          vibeos-dictate-ru,
+Breaks: vibeos-dictate (<< 1:0.1.6+1~)
+Replaces: vibeos-dictate (<< 1:0.1.6+1~)
+Description: voice assistant for VibeOS
+ Vibe is a spoken conversation: it listens, answers from a language model
+ (VibeOS's server, or a GGUF file on the phone through llama.cpp) and speaks
+ the answer with a Piper voice. It can look up and act on the phone's
+ contacts, calendar, calls and messages, as its settings allow, and says who
+ is calling when a call rings. Holding the power key talks to it.
+ .
+ It hears with Dictate's recognisers, from the same packages
+ (vibeos-dictate-moonshine, vibeos-dictate-vosk and one per language), and
+ keeps its voices, models and conversation where Dictate's package had them
+ (vibeos-dictate in the system's and the user's data directories). English's
+ voice comes in the vibeos-dictate-voice-en package, which this one
+ recommends and VibeOS's system image has installed; the others are
+ downloaded with their language when it is chosen.
+
+Package: vibeos-speech-common
+Architecture: all
+Depends: ${misc:Depends},
+Breaks: vibeos-dictate (<< 1:0.1.6+1~)
+Replaces: vibeos-dictate (<< 1:0.1.6+1~)
+Description: settings shared by Dictate and Vibe on VibeOS
+ The GSettings schema vibeos.Dictate: the speech language Dictate and Vibe
+ share, and Vibe's own settings beside it. vibeos-dictate and vibeos-vibe both
+ depend on it, so that either can be installed without the other.
 
 Package: vibeos-installer
 Architecture: any

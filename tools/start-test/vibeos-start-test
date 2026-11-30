@@ -42,8 +42,8 @@ compass|vibeos-compass|vibeos.Compass|window
 contacts|vibeos-contacts|vibeos.Contacts|window
 dialer|vibeos-dialer|vibeos.Dialer|window
 dictate|vibeos-dictate|vibeos.Dictate|window
-vibe|vibeos-dictate --agent|vibeos.Agent|window
-vibe-background|vibeos-dictate --agent --background|vibeos.Agent|bus
+vibe|vibeos-vibe|vibeos.Agent|window
+vibe-background|vibeos-vibe --background|vibeos.Agent|bus
 files|vibeos-files|vibeos.Files|window
 installer|vibeos-installer|vibeos.Installer|window
 messaging|vibeos-messaging|vibeos.Messaging|window
