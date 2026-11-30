@@ -25,6 +25,7 @@ COMPLETE, DELIVERED, YET_TO_SEND, SENDING, RESENDING, AWAITING_RETRY, FAILED, IN
 UNKNOWN_ERROR = 'org.freedesktop.ModemManager1.Error.MessageError.Unknown'
 NO_NETWORK = 'org.freedesktop.ModemManager1.Error.MobileEquipment.NoNetwork'
 ANNA, BOB = '+491701234567', '+491709999999'
+DORA = '+491704444444'
 
 failures = []
 
@@ -57,6 +58,10 @@ def block(data_home, number):
     db.close()
 
 
+# the phone's notification sound (vibeos.Shell's notification-sound), kept for every write_settings
+shell_keys = {}
+
+
 def write_settings(config_home, **keys):
     # the app's settings as its Settings page leaves them, in the keyfile backend's file, which the service follows
     # (GSETTINGS_BACKEND=keyfile); written whole and renamed in, so its monitor sees one change
@@ -65,6 +70,7 @@ def write_settings(config_home, **keys):
     with open(path + '.new', 'w') as f:
         f.write('[vibeos/Messaging]\n' + ''.join('%s=%s\n' % (k.replace('_', '-'), 'true' if v else 'false')
                                                      for k, v in keys.items()))
+        f.write('[vibeos/Shell]\n' + ''.join("%s='%s'\n" % kv for kv in shell_keys.items()))
     os.replace(path + '.new', path)
 
 
@@ -158,7 +164,13 @@ class Test:
         return rows[0][0] if rows else None
 
     def settings(self, **keys):
+        self.keys = keys
         write_settings(self.config_home, **keys)
+        self.settle(1.0)
+
+    def notification_sound(self, value):
+        shell_keys['notification-sound'] = value
+        write_settings(self.config_home, **getattr(self, 'keys', {'delivery_reports': False}))
         self.settle(1.0)
 
     def delivery_report(self, number, reference, state):
@@ -184,6 +196,8 @@ def run(t):
     n = t.wait('and notified, by its sender', lambda: t.notification('0170 9999999'))
     if n:
         check('as the Messaging\'s', n[1]['app'] == 'Messaging' and n[1]['desktop-entry'] == 'vibeos.Messaging',
+              n)
+        check('with the default notification sound, Argon, as its file', n[1]['sound-file'] == t.sound('Argon.ogg'),
               n)
 
     # a long message in parts: one message once all are in
@@ -397,6 +411,20 @@ def run(t):
            lambda: t.query('SELECT _id FROM parts WHERE text = ?', 'For the gateway'))
     t.wait('and deleted off the modem', lambda: sms not in t.report()['messages'])
 
+    # --- the notification sound, read at each notification: the one chosen; one that is not there, the default; None
+    for value, expected, what in (('file://' + t.sound('Tethys.ogg'), t.sound('Tethys.ogg'), 'the sound chosen'),
+                                  ('file://' + t.sound('Gone.ogg'), t.sound('Argon.ogg'),
+                                   'a sound that is not there: the default'),
+                                  ('none', None, 'None: no sound'),
+                                  ('', t.sound('Argon.ogg'), 'the default again')):
+        t.notification_sound(value)
+        t.incoming(DORA, what)
+        n = t.wait('notified: ' + what, lambda: next(((int(i), m) for i, m in t.report()['notifications'].items()
+                                                      if any(line.endswith(what)
+                                                             for line in m['body'].split('\n'))), None))
+        if n:
+            check(what, n[1]['sound-file'] == expected, n)
+
 
 def main():
     build, source = sys.argv[1], sys.argv[2]
@@ -406,13 +434,28 @@ def main():
         system, system_address = start_bus(tmp, 'system')
         session, session_address = start_bus(tmp, 'session')
         procs += [system, session]
-        # the app's settings: its schema compiled here, its values in a keyfile the test writes (write_settings)
-        subprocess.run(['glib-compile-schemas', '--targetdir', tmp, os.path.join(source, 'data')], check=True)
+        # the app's settings and the shell's (the notification sound): their schemas compiled here, their values in a
+        # keyfile the test writes (write_settings)
+        schemas = os.path.join(tmp, 'schemas')
+        os.makedirs(schemas)
+        for xml in (os.path.join(source, 'data', 'vibeos.Messaging.gschema.xml'),
+                    os.path.join(source, '..', '..', 'vibeos-launcher', 'data', 'vibeos.Shell.gschema.xml')):
+            shutil.copy(xml, schemas)
+        subprocess.run(['glib-compile-schemas', '--targetdir', tmp, schemas], check=True)
+        # the notification sounds (vibeos-sounds), two of them, in a data dir of the test's own
+        share = os.path.join(tmp, 'share')
+        os.makedirs(os.path.join(share, 'sounds', 'vibeos', 'notifications'))
+        sounds = os.path.join(source, '..', '..', 'sounds')
+        shutil.copy(os.path.join(sounds, 'index'), os.path.join(share, 'sounds', 'vibeos'))
+        for name in ('Argon.ogg', 'Tethys.ogg'):
+            shutil.copy(os.path.join(sounds, 'notifications', name), os.path.join(share, 'sounds', 'vibeos',
+                                                                                  'notifications'))
         config_home = os.path.join(tmp, 'config')
         write_settings(config_home, delivery_reports=False)
         env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=session_address, VIBEOS_MESSAGING_SYSTEM_BUS=system_address,
                    XDG_DATA_HOME=os.path.join(tmp, 'data'), XDG_CONFIG_HOME=config_home,
-                   GSETTINGS_BACKEND='keyfile', GSETTINGS_SCHEMA_DIR=tmp, LANG='C.UTF-8', LC_ALL='C.UTF-8')
+                   GSETTINGS_BACKEND='keyfile', GSETTINGS_SCHEMA_DIR=tmp, LANG='C.UTF-8', LC_ALL='C.UTF-8',
+                   XDG_DATA_DIRS=share + ':' + os.environ.get('XDG_DATA_DIRS', '/usr/local/share:/usr/share'))
         mock = subprocess.Popen([sys.executable, os.path.join(source, 'tests', 'mock-modem.py'), system_address,
                                  '--waiting'], env=env, stdout=subprocess.PIPE, text=True)
         procs.append(mock)
@@ -420,7 +463,9 @@ def main():
             print('FAIL the mock modem did not start')
             return 1
         procs.append(subprocess.Popen([os.path.join(build, 'vibeos-messaging-sms')], env=env))
-        run(Test(session_address, os.path.join(tmp, 'data', 'vibeos-messaging', 'bugle_db'), config_home))
+        test = Test(session_address, os.path.join(tmp, 'data', 'vibeos-messaging', 'bugle_db'), config_home)
+        test.sound = lambda name: os.path.join(share, 'sounds', 'vibeos', 'notifications', name)
+        run(test)
     finally:
         for p in reversed(procs):
             p.terminate()
