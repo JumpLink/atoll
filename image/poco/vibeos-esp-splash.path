@@ -1,0 +1,9 @@
+[Unit]
+Description=VibeOS: a boot splash chosen in plymouthd.conf goes into the ESP's initrd
+
+[Path]
+PathChanged=/etc/plymouth/plymouthd.conf
+Unit=vibeos-esp-splash.service
+
+[Install]
+WantedBy=paths.target

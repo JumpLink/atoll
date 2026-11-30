@@ -238,6 +238,7 @@ regdb_append() {
 	REGDB_RD=done
 }
 DEPS= DESC= KVER= POSTINST_EXTRA= POSTINST_SH= REGDB_KERNEL= REGDB_RD= POSTINST_BOOST=
+POSTINST_LATE= POSTINST_TRIGGERED= TRIGGERS=
 
 case $DEV in
 s10e)
@@ -463,7 +464,7 @@ poco)
 		{ echo "the POCO stage still names a reboot parameter or the Android restart" >&2; exit 1; }
 	identity poco "POCO X3 NFC" Xiaomi "POCO X3 NFC"
 	video h264,hevc		# venus; VP9 fails with decode errors and half the frames
-	DEPS="gdisk, cloud-guest-utils, hexagonrpcd, rmtfs, qrtr-tools, tqftpserv, qcom-phone-utils"
+	DEPS="gdisk, cloud-guest-utils, hexagonrpcd, rmtfs, qrtr-tools, tqftpserv, qcom-phone-utils, python3, zstd"	# the last two: vibeos-initrd-theme
 	# the extra Debian/Mobian packages (k22 versions, fetched by build-system.sh) and the POCO's own builds
 	[ -n "${TEST_OUT:-}" ] || cp $O/work/downloads/poco/*.deb "$W/debs/"
 	# Debian's firmware packages at the k22 versions: what the archive no longer has (firmware-atheros and
@@ -552,6 +553,21 @@ poco)
 		mcopy -i "$W/boot/esp.img" ::/vmlinuz-mobian - | cmp -s - "$POCO_ESP_KERNEL" || { echo "ESP: vmlinuz-mobian not replaced" >&2; exit 1; }
 		log "ESP vmlinuz-mobian <- $POCO_ESP_KERNEL ($(sha256sum < "$POCO_ESP_KERNEL" | cut -c1-16)), in its own clusters"
 	fi
+	# the boot splash in the ESP's initrd: given this package's theme below (after the splash), and kept as
+	# plymouthd.conf chooses on the phone by vibeos-esp-splash: the postinst (after the splash's own part), a theme
+	# package's files (the trigger), plymouth-set-default-theme (vibeos-esp-splash.path)
+	install -D -m 755 "$T/poco/vibeos-initrd-theme" "$P/usr/libexec/vibeos-device/vibeos-initrd-theme"
+	install -m 755 "$T/poco/vibeos-esp-splash" "$P/usr/libexec/vibeos-device/vibeos-esp-splash"
+	install -D -m 644 "$T/poco/vibeos-esp-splash.service" "$P/usr/lib/systemd/system/vibeos-esp-splash.service"
+	install -m 644 "$T/poco/vibeos-esp-splash.path" "$P/usr/lib/systemd/system/vibeos-esp-splash.path"
+	POSTINST_EXTRA="$POSTINST_EXTRA vibeos-esp-splash.path"
+	POSTINST_LATE='# the boot splash in the ESP'"'"'s initrd: the theme plymouthd.conf chooses (vibeos-esp-splash)
+	if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+		systemctl start vibeos-esp-splash.path 2> /dev/null || true
+		/usr/libexec/vibeos-device/vibeos-esp-splash || echo "vibeos-device-poco: the boot splash in the ESP'"'"'s initrd is unchanged" >&2
+	fi'
+	POSTINST_TRIGGERED=$POSTINST_LATE
+	TRIGGERS='interest-noawait /usr/share/plymouth/themes'
 	DESC="POCO X3 NFC (surya): kernel 7.2.15-22surya modules (the kernel and initramfs are on the ESP), the POCO's firmware, hexagonrpcd, sensors, UCM, sleep, cameras and tuning"
 	;;
 s5e)
@@ -918,8 +934,9 @@ esac
 # The boot splash, every device's: Plymouth's vibeos theme (splash/vibeos: the VibeOS logo on black, its pictures made by
 # make-boot.py) with this device's panel picture, and the plymouthd.conf that chooses it (the system image's names
 # debian-swirl: this one is diverted, below). A stage's debian-swirl does not go into the package. On the POCO,
-# Plymouth starts in the ESP's initrd, which carries its own theme: the POCO shows the vibeos theme when it shuts
-# down or restarts, and its boot keeps the initrd's own until that initrd has it.
+# Plymouth starts in the ESP's initrd, which carries its own theme: that initrd gets this one below (up to 0.1.6 it
+# kept the k22 ROM's debian-swirl, so the POCO's boot never showed the logo). The S5e's and the Mi Pad's initramfs
+# have no Plymouth (checked 11-30): their splash is the root's.
 SPL=$T/splash/vibeos
 case $DEV in s10e) PANEL='1080x2280' ;; s20|poco) PANEL='1080x2400' ;; s5e) PANEL='2560x1600' ;; nabu) PANEL='1600x2560' ;; esac
 [ "$(python3 -I -c 'import struct, sys; b = open(sys.argv[1], "rb").read(24)
@@ -934,6 +951,20 @@ install -D -m 644 "$SPL/plymouthd.conf" "$P/etc/plymouth/plymouthd.conf"
 # takes this one
 SPLASH_POSTINST=$(cat "$SPL/keep-theme.postinst")
 log "splash: vibeos, boot.png $PANEL ($(sha256sum < "$SPL/$DEV/boot.png" | cut -c1-16))"
+# the POCO's ESP initrd (the k22 ROM's) with this package's theme and plymouthd.conf: vibeos-initrd-theme changes
+# only those, every other entry stays byte for byte, and checks the result before writing it; read back from the ESP
+if [ $DEV = poco ]; then
+	ME=$(mktemp -d "$O/tmp/espi.XXXXXX")
+	mcopy -n -i "$W/boot/esp.img" ::/initrd-mobian "$ME/old"
+	python3 -I "$T/poco/vibeos-initrd-theme" --root "$P" "$ME/old" "$ME/new" > "$ME/out" ||
+		{ echo "ESP: vibeos-initrd-theme failed" >&2; exit 1; }
+	[ ! -f "$ME/new" ] || mcopy -o -i "$W/boot/esp.img" "$ME/new" ::/initrd-mobian
+	mcopy -n -i "$W/boot/esp.img" ::/initrd-mobian "$ME/back"
+	python3 -I "$T/poco/vibeos-initrd-theme" --root "$P" --check "$ME/back" > /dev/null ||
+		{ echo "ESP: initrd-mobian does not have the vibeos theme" >&2; exit 1; }
+	log "ESP initrd-mobian: $(cat "$ME/out") ($(sha256sum < "$ME/old" | cut -c1-16) -> $(sha256sum < "$ME/back" | cut -c1-16))"
+	rm -rf "${ME:?}"
+fi
 
 # the regulatory database (see regdb_cpio): the signers this kernel's cfg80211 trusts, and a built-in cfg80211 must
 # have its initramfs carry the database. The S20's initramfs is built into its kernel (in S20_BOOT, not built
@@ -1005,11 +1036,17 @@ if [ "\$1" = configure ]; then
 	$POSTINST_SH
 	$REGDB_SH
 $SPLASH_POSTINST
+	$POSTINST_LATE
 	glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null || true
+fi
+if [ "\$1" = triggered ]; then
+	$POSTINST_TRIGGERED
+	:
 fi
 exit 0
 EOF
 chmod 755 "$P/DEBIAN/postinst"
+[ -z "$TRIGGERS" ] || { echo "$TRIGGERS" > "$P/DEBIAN/triggers"; chmod 644 "$P/DEBIAN/triggers"; }
 # vibeos-growroot (the system's, the first boot) is a oneshot, and vibeos-device-setup, ordered before gdm, waits for it
 case $DEV in s10e|s5e|poco|s20|nabu)
 	not_held vibeos-growroot.service 10min "The system's first-boot grow; vibeos-device-setup, ordered before gdm, comes after it." ;;
