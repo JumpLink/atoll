@@ -119,7 +119,8 @@ const client = Object.assign(new Fake(), {
     },
 });
 function active(type, state, devices = [], vpn = false) {
-    return {vpn, state, get_connection_type: () => type, get_devices: () => devices, get_id: () => 'Wired connection 1'};
+    return Object.assign(new Fake(), {vpn, state, get_connection_type: () => type, get_devices: () => devices,
+        get_id: () => 'Wired connection 1'});
 }
 
 const shellSettings = new Gio.Settings({schema_id: 'vibeos.Shell'});
@@ -153,18 +154,23 @@ lan.fire('state-changed');
 check(s.ethernet.connected && s.ethernet.default && s.ethernet.name === 'Wired connection 1',
     'connected, the default network');
 
+// the client's signals as NetworkManager sends them: the list changes as a VPN starts, its state as it connects
 const vpn = active('vpn', NM.ActiveConnectionState.ACTIVATING, [], true);
 client.acs = [wired, vpn];
-s._syncNetwork();
+s._syncActiveConnections();
 check(!s.vpn.connected, 'a VPN still connecting: no shield');
 vpn.state = NM.ActiveConnectionState.ACTIVATED;
-s._syncNetwork();
-check(s.vpn.connected, 'a VPN connected: the shield');
-client.acs = [wired, active('wireguard', NM.ActiveConnectionState.ACTIVATED)];
-s._syncNetwork();
-check(s.vpn.connected, 'WireGuard connected: the shield');
+vpn.fire('notify::state');
+check(s.vpn.connected, 'a VPN connected (its notify::state only): the shield');
+const wg = active('wireguard', NM.ActiveConnectionState.ACTIVATING);
+client.acs = [wired, wg];
+s._syncActiveConnections();
+check(!s.vpn.connected && vpn.handlers.length === 0, 'WireGuard connecting: no shield; the VPN gone is let go');
+wg.state = NM.ActiveConnectionState.ACTIVATED;
+wg.fire('notify::state');
+check(s.vpn.connected, 'WireGuard connected (no default route, its notify::state only): the shield');
 client.acs = [wired];
-s._syncNetwork();
+s._syncActiveConnections();
 check(!s.vpn.connected, 'no VPN: no shield');
 
 // the switch, as Wi-Fi's: off until it is turned on, across a replug and a restart

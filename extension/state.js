@@ -91,6 +91,11 @@ export function chargingText(level, speed, amps = null) {
 }
 
 // the icon's 5 Wi-Fi levels (0-4) from NetworkManager's 0..100 strength
+// a VPN: a NetworkManager plugin's (its active connection's vpn) or WireGuard (a device of its own)
+function isVpn(connection) {
+    return connection.vpn || connection.get_connection_type() === 'wireguard';
+}
+
 function wifiLevel(strength) {
     if (strength >= 80)
         return 4;
@@ -210,11 +215,12 @@ export const SystemState = GObject.registerClass({
             'notify::wireless-enabled', () => this._syncNetwork(),
             'notify::wwan-enabled', () => this._syncNetwork(),
             'notify::primary-connection', () => this._syncNetwork(),
-            'notify::active-connections', () => this._syncNetwork(),
+            'notify::active-connections', () => this._syncActiveConnections(),
             'device-added', () => this._syncDevices(),
             'device-removed', () => this._syncDevices(),
             this);
         this._syncDevices();
+        this._syncActiveConnections();
     }
 
     _syncDevices() {
@@ -413,10 +419,22 @@ export const SystemState = GObject.registerClass({
             name: eth?.active_connection?.get_id() ?? '',
         };
         this.vpn = {
-            connected: client.get_active_connections().some(c => (c.vpn || c.get_connection_type() === 'wireguard') &&
+            connected: client.get_active_connections().some(c => isVpn(c) &&
                 c.state === NM.ActiveConnectionState.ACTIVATED),
         };
         this._changed();
+    }
+
+    // A VPN's active connection is in the list while it is still connecting, and its going on to connected changes
+    // nothing else the shell watches when it carries no default route (WireGuard with routes of its own, a split
+    // tunnel; the S20 FE, 11-30: no shield): each one's state is watched.
+    _syncActiveConnections() {
+        for (const c of this._vpnConnections ?? [])
+            c.disconnectObject(this);
+        this._vpnConnections = this._client.get_active_connections().filter(isVpn);
+        for (const c of this._vpnConnections)
+            c.connectObject('notify::state', () => this._syncNetwork(), this);
+        this._syncNetwork();
     }
 
     setWifiEnabled(enabled) {
@@ -808,7 +826,8 @@ export const SystemState = GObject.registerClass({
         this._brightness.destroy();
         for (const obj of [this._notifications, this._interface, this._location, this._touchscreen, this._power,
             this._color, this._client, this._wifiDevice, this._accessPoint, this._modemDevice, this._modem, this._mmModem,
-            this._upower, this._upowerDaemon, this._ppd, this._bt, this._rfkill, ...this._ethDevices ?? []])
+            this._upower, this._upowerDaemon, this._ppd, this._bt, this._rfkill, ...this._ethDevices ?? [],
+            ...this._vpnConnections ?? []])
             obj?.disconnectObject(this);
         const devices = this._bt.get_devices();
         for (let i = 0; i < devices.get_n_items(); i++)
