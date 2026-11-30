@@ -4,7 +4,10 @@
 # must be the mobile one: /opt/gnome-mobile/bin/gnome-shell with GSETTINGS_SCHEMA_DIR=/opt/gnome-mobile/share/
 # glib-2.0/schemas on a VibeOS phone, where it takes a few minutes). The extension's keyboard and its touch-focus
 # opening come from this tree (../../../extension). With TOUCH_SHOTS set to a directory, the test's screenshots are
-# kept there.
+# kept there. TOUCH_SCRIPT=turn.js runs turn.js instead (the keyboard and the screen turned against the terminal's
+# size), on a monitor of TOUCH_MONITOR (default 1080x2280) at TOUCH_SCALE (turn.js's default 3, a phone; 1600x2560 at
+# 2 is a tablet); TURN_CYCLES, TURN_EXTRA and TURN_VERBOSE are passed on to it, and TEST_SLOW (every wait for the
+# shell or the app that many times longer: an emulated shell under load) to either script.
 #
 # Not run by meson: it starts a whole shell, and needs python3 and dbus-daemon. Everything it runs is its own: a
 # session bus and a stand-in system bus, the runtime directory, HOME and XDG directories in a temporary directory,
@@ -24,11 +27,11 @@ trap 'set +e; [ -z "$bus" ] || kill "$bus" 2>/dev/null; rm -rf "${t:?}"' EXIT
 mkdir "$t/schemas" "$t/home" "$t/data" "$t/data/applications" "$t/config" "$t/cache" "$t/shots"
 mkdir -m 700 "$t/run"
 cp -a "$ext" "$t/ext"
-cp "$here/touch.js" "$here/probe.py" "$t/"
+cp "$here/touch.js" "$here/turn.js" "$here/probe.py" "$t/"
 cp "$ext/../vibeos-launcher/data/vibeos.Shell.gschema.xml" "$here/../data/vibeos.Terminal.gschema.xml" "$t/schemas/"
 glib-compile-schemas "$t/schemas"
 # the desktop file, for the shell to know the window's app (and its X-Vibeos-Keyboard), starting this binary
-sed "s|^Exec=.*|Exec=$binary|" "$here/../data/vibeos.Terminal.desktop" > "$t/data/applications/vibeos.Terminal.desktop"
+sed "s|^Exec=.*|Exec=$binary|" "$here/../data/vibeos.Terminal.desktop.in" > "$t/data/applications/vibeos.Terminal.desktop"
 echo "$binary" > "$t/binary"
 dbus-daemon --session --address="unix:path=$t/run/system_bus" --nofork --nopidfile >/dev/null 2>&1 &
 bus=$!
@@ -38,9 +41,12 @@ env -i PATH=/usr/bin:/bin HOME="$t/home" XDG_RUNTIME_DIR="$t/run" XDG_DATA_HOME=
 	GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$t/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}" \
 	${GI_TYPELIB_PATH:+GI_TYPELIB_PATH="$GI_TYPELIB_PATH"} ${LD_LIBRARY_PATH:+LD_LIBRARY_PATH="$LD_LIBRARY_PATH"} \
 	LANG=C.UTF-8 NO_AT_BRIDGE=1 GIO_USE_VFS=local GDK_DEBUG=no-portals \
+	${TOUCH_SCALE:+TOUCH_SCALE="$TOUCH_SCALE"} ${TURN_CYCLES:+TURN_CYCLES="$TURN_CYCLES"} \
+	${TURN_EXTRA:+TURN_EXTRA="$TURN_EXTRA"} ${TURN_VERBOSE:+TURN_VERBOSE="$TURN_VERBOSE"} ${TEST_SLOW:+TEST_SLOW="$TEST_SLOW"} \
 	DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" \
-	dbus-run-session -- timeout -k 10 1800 "$shell" --headless --wayland --no-x11 --virtual-monitor 1080x2280 \
-	--automation-script "$t/touch.js" > "$t/shell.log" 2>&1 || true
+	dbus-run-session -- timeout -k 10 5400 "$shell" --headless --wayland --no-x11 \
+	--virtual-monitor "${TOUCH_MONITOR:-1080x2280}" --automation-script "$t/${TOUCH_SCRIPT:-touch.js}" \
+	> "$t/shell.log" 2>&1 || true
 grep '^TEST' "$t/shell.log" || true
 if [ -n "${TOUCH_SHOTS:-}" ]; then
 	mkdir -p "$TOUCH_SHOTS"
