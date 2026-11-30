@@ -68,11 +68,6 @@ function spin(ms) {
     loop.run();
 }
 
-const wait = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
-    resolve();
-    return GLib.SOURCE_REMOVE;
-}));
-
 async function untilTrue(cond, ms) {
     const end = Date.now() + ms;
     while (Date.now() < end && !cond())
@@ -140,8 +135,9 @@ async function main() {
     check('D a pattern leaves the PIN length', secret.pinLength === 7);
     secret.failed();
     secret.failed();
-    // (the writes are async, one after the other: let them finish, away from this job, so theirs can run)
-    await wait(200);
+    // (the writes are async, one after the other: wait for the last one, however long a loaded machine takes)
+    while (secret._saving)
+        await secret._saving;
 
     // E
     const again = new OwnerSecret({groupFile: path('group'), stateFile: path('state/keyguard.json'),
