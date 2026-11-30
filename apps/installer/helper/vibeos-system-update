@@ -1,0 +1,482 @@
+#!/bin/sh
+# vibeos-system-update: VibeOS's system update, the "System update" Software shows first on Mine. App Installer starts
+# it through pkexec (polkit action org.vibeos.system-update); nothing here takes a package name from outside: what
+# moves is worked out on the phone, from apt.
+#
+#   start     (root) starts `run` in a transient system unit, vibeos-system-update.service, and returns: the update
+#             goes on when App Installer, Software or the shell stop, as their own packages are replaced. Started
+#             already: nothing.
+#   run       (root, in that unit) the update. --dry-run stops once the plan is made, nothing changed.
+#   recover   (root, vibeos-system-update-recover.service at boot) after a cut: dpkg --configure -a.
+#   plan FILE writes the plan of the apt configuration as it is (APT_CONFIG) to FILE; no root, nothing changed.
+#   preplan FILE V  the same once vibeos-archive-keyring V is in (below); check-power: exit 0 when the power allows.
+#   status    prints the state below.
+#
+# The system set: every installed package whose version in the VibeOS archive's system component (Origin VibeOS,
+# Component system) is newer than the installed one, and vibeos-archive-keyring at its newest VibeOS version (it is
+# published in main, where a phone of 0.1.6 finds it). Each moves to that EXACT version (pkg=version): apt's pins do not
+# choose it, and Debian's newer versions of the same names are never taken. Debian's packages move only as the set's
+# dependencies need them; there is never a full-upgrade. A package held by anyone stays as it is (the keyring's
+# vibeos-unhold-builds lifts the holds VibeOS's images put on VibeOS's own builds, and nothing else).
+#
+# The order, each its own apt transaction, a dry run before each:
+#   0  dpkg --configure -a when dpkg says something was left unfinished; the battery (at least 30 %, or a charger);
+#      apt-get update.
+#   -  the plan: when the keyring moves, made under a temporary apt configuration with the NEW keyring's sources and
+#      pin (downloaded and unpacked aside) and the holds its vibeos-unhold-builds would lift, so that a refusal comes
+#      before anything changed. Refused: a removal no package of the transaction replaces (Replaces together with
+#      Conflicts or Breaks), a package of the set that would not reach its version, a held package that would change,
+#      apt finding no solution. Then the free space.
+#   1  vibeos-archive-keyring alone, then its vibeos-unhold-builds at once (not from the transient unit its postinst
+#      starts otherwise: VIBEOS_SYSTEM_UPDATE=1 tells it so), then apt-get update: its sources may name new components.
+#      A new plan, refused as above.
+#   2  everything of the set but the device packages: downloaded first (a cut network changes nothing then), then
+#      installed. The automatic/manual marks stay as they were.
+#   3  the device packages (vibeos-device-*: kernel, firmware, the boot partition), alone.
+#   From step 1 to the end /var/lib/vibeos-system-update/running is there: a cut leaves it, and the next boot finishes
+#   dpkg's work (recover); the next update starts from a new plan.
+#
+# The state, /run/vibeos-system-update/status (readable by all, replaced whole), one key=value a line:
+#   state    starting checking downloading installing done refused failed interrupted planned
+#   percent  0-100   phase  plan keyring download system device   detail  the package apt is on
+#   reason   (refused, failed) battery space network removal missing held resolve dpkg busy
+#   names    the packages the reason is about     version  the vibeos version the update brings
+#   restart  yes once the phone should restart    size  the download, bytes
+# The journal (journalctl -u vibeos-system-update) has apt's own output.
+set -u
+umask 022
+
+RUN=${VIBEOS_SU_RUN:-/run/vibeos-system-update}
+LIB=${VIBEOS_SU_LIB:-/var/lib/vibeos-system-update}
+POWER=${VIBEOS_SU_POWER:-/sys/class/power_supply}
+ORIGIN=${VIBEOS_SU_ORIGIN:-VibeOS}
+COMPONENT=${VIBEOS_SU_COMPONENT:-system}
+KEYRING=vibeos-archive-keyring
+UNHOLD=/usr/libexec/vibeos-archive-keyring/vibeos-unhold-builds
+MIN_BATTERY=${VIBEOS_SU_MIN_BATTERY:-30}
+UNIT=vibeos-system-update
+SELF=$(command -v "$0" 2> /dev/null || echo "$0")
+# dpkg's database the plan reads (the temporary plan reads a copy)
+ADMINDIR=${VIBEOS_SU_ADMINDIR:-/var/lib/dpkg}
+APTGET="apt-get -q -o DPkg::Lock::Timeout=600"
+INSTALL="install -y --only-upgrade --fix-broken -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+
+say() { printf 'vibeos-system-update: %s\n' "$*"; }
+
+# ---- the state ---------------------------------------------------------------------------------------------------
+S_STATE= S_PERCENT=0 S_PHASE= S_DETAIL= S_REASON= S_NAMES= S_VERSION= S_RESTART=no S_SIZE=0
+status_write() {
+	mkdir -p "$RUN" && chmod 0755 "$RUN" || return 0
+	printf 'state=%s\npercent=%s\nphase=%s\ndetail=%s\nreason=%s\nnames=%s\nversion=%s\nrestart=%s\nsize=%s\n' \
+		"$S_STATE" "$S_PERCENT" "$S_PHASE" "$S_DETAIL" "$S_REASON" "$S_NAMES" "$S_VERSION" "$S_RESTART" "$S_SIZE" \
+		> "$RUN/status.new" && chmod 0644 "$RUN/status.new" && mv -f "$RUN/status.new" "$RUN/status"
+}
+state() { S_STATE=$1; S_PERCENT=${2:-$S_PERCENT}; S_PHASE=${3:-$S_PHASE}; S_DETAIL=; status_write; }
+# ends the run: refused or failed, with the reason and the names
+stop() {
+	S_STATE=$1 S_REASON=$2 S_NAMES=$(printf '%s' "${3:-}" | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//') S_DETAIL=
+	# dpkg's work cut short stays marked for the next boot (recover); anything else left nothing half done
+	[ "$2" = dpkg ] || [ -z "$MARKED" ] || rm -f "$LIB/running"
+	status_write
+	say "$1 ($2): ${3:-}"
+	cleanup_tmp
+	exit 0
+}
+
+TMPD= MARKED=
+cleanup_tmp() { [ -z "$TMPD" ] || rm -rf "$TMPD"; TMPD=; }
+
+# ---- what the VibeOS archive has -----------------------------------------------------------------------------------
+native_arch() {
+	SU_A=
+	eval "$(apt-config shell SU_A APT::Architecture 2> /dev/null)"
+	[ -z "$SU_A" ] || { echo "$SU_A"; return; }
+	dpkg --print-architecture
+}
+
+# cat_index FILTER...: the Packages files of the configured sources that match, uncompressed
+cat_index() {
+	apt-get indextargets --format '$(FILENAME)' "Origin: $ORIGIN" 'Identifier: Packages' "$@" 2> /dev/null |
+		while read -r f; do
+			[ -n "$f" ] || continue
+			if [ -x /usr/lib/apt/apt-helper ]; then
+				/usr/lib/apt/apt-helper cat-file "$f" 2> /dev/null || true
+			elif [ -r "$f" ]; then
+				cat "$f"
+			fi
+			# the next file's first stanza never runs into this one's last
+			echo
+		done
+}
+
+# newest ARCH: NAME VERSION, the newest version of each name, of the stanzas on stdin for ARCH (or all)
+newest() {
+	awk -v arch="$1" '
+		/^Package:/ { p = $2 } /^Version:/ { v = $2 } /^Architecture:/ { a = $2 }
+		/^$/ { if (p != "" && (a == arch || a == "all")) print p, v; p = v = a = "" }
+		END { if (p != "" && (a == arch || a == "all")) print p, v }' |
+	LC_ALL=C sort -s -k1,1 |
+	{
+		last= best=
+		while read -r p v; do
+			if [ "$p" = "$last" ]; then
+				! dpkg --compare-versions "$v" gt "$best" || best=$v
+			else
+				[ -z "$last" ] || echo "$last $best"
+				last=$p best=$v
+			fi
+		done
+		[ -z "$last" ] || echo "$last $best"
+	}
+}
+
+# archive_versions FILE: NAME VERSION of the system component's packages, and the keyring's newest of any component
+archive_versions() {
+	arch=$(native_arch)
+	cat_index "Component: $COMPONENT" | newest "$arch" > "$1.sys"
+	cat_index | awk -v k="$KEYRING" '/^Package:/ { f = ($2 == k) } f' | newest "$arch" > "$1.key"
+	LC_ALL=C sort -u -k1,1 "$1.key" "$1.sys" > "$1"
+	rm -f "$1.sys" "$1.key"
+}
+
+# installed STATUS NAME VERSION ("ii" installed, "hi" held) of every installed package
+installed() {
+	dpkg-query --admindir="$ADMINDIR" -W -f '${db:Status-Abbrev}|${Package}|${Version}\n' 2> /dev/null |
+		awk -F'|' '$1 ~ /^[ih]i/ { print substr($1, 1, 2), $2, $3 }'
+}
+
+# ---- the plan ------------------------------------------------------------------------------------------------------
+# plan OUT: writes OUT with lines
+#   set NAME OLD NEW       the system set (keyring and device packages included)
+#   held NAME OLD NEW      newer in the archive, held: stays
+#   inst NAME OLD NEW      what the dry run installs or upgrades (OLD "-": new), set or not
+#   remv NAME OLD BY       a removal, BY the package that replaces it ("-": none)
+#   refuse REASON NAME...  why it cannot be done
+#   rc N                   the dry run's exit status
+# STEP limits the dry run: "all" (default), "keyring", "system" (set minus keyring and device), "device".
+plan() {
+	out=$1 step=${2:-all}
+	: > "$out"
+	archive_versions "$out.arch"
+	installed > "$out.inst"
+	awk 'NR == FNR { a[$1] = $2; next } ($2 in a) { print $1, $2, $3, a[$2] }' "$out.arch" "$out.inst" |
+		while read -r st p old new; do
+			dpkg --compare-versions "$new" gt "$old" || continue
+			if [ "$st" = hi ]; then echo "held $p $old $new"; else echo "set $p $old $new"; fi
+		done >> "$out"
+	names=$(awk -v s="$step" -v k="$KEYRING" '$1 == "set" {
+			d = ($2 ~ /^vibeos-device-/); y = ($2 == k)
+			if (s == "all" || (s == "keyring" && y) || (s == "device" && d) || (s == "system" && !d && !y))
+				printf "%s=%s ", $2, $4 }' "$out")
+	if [ -n "$names" ]; then
+		# shellcheck disable=SC2086
+		LANG=C $APTGET -s -o Debug::NoLocking=1 -o APT::Get::Show-Versions=0 $INSTALL $names > "$out.sim" 2>&1
+		echo "rc $?" >> "$out"
+		check_sim "$out" "$out.sim" "$names"
+	fi
+	rm -f "$out.arch" "$out.inst"
+}
+
+# the names a stanza field lists, one a line, without versions or architectures
+field_names() { tr ',|' '\n\n' | sed -e 's/[ (].*//' -e 's/:.*//' -e 's/^ *//' | grep -v '^$' || true; }
+
+# check_sim OUT SIM NAMES: the dry run's lines into OUT, and the refusals
+check_sim() {
+	out=$1 sim=$2 names=$3
+	awk '/^Inst / { n = $2; if ($3 ~ /^\[/) { o = $3; gsub(/[][]/, "", o); v = $4 } else { o = "-"; v = $3 }
+			sub(/^\(/, "", v); print "inst", n, o, v }
+		/^Remv / { o = $3; gsub(/[][]/, "", o); print "remv", $2, o, "-" }' "$sim" > "$sim.lines"
+	# a removal is allowed when a package of the transaction replaces it: Replaces, and Conflicts or Breaks
+	while read -r kind n o v; do
+		[ "$kind" = remv ] || continue
+		by=-
+		for p in $(awk '$1 == "inst" { print $2 "=" $4 }' "$sim.lines"); do
+			fields=$(apt-cache show "$p" 2> /dev/null | awk '/^$/ { exit } { print }')
+			rep=$(printf '%s\n' "$fields" | sed -n 's/^Replaces: //p' | field_names)
+			con=$(printf '%s\n' "$fields" | sed -n -e 's/^Conflicts: //p' -e 's/^Breaks: //p' | field_names)
+			if printf '%s\n' "$rep" | grep -qxF "$n" && printf '%s\n' "$con" | grep -qxF "$n"; then
+				by=${p%%=*}
+				break
+			fi
+		done
+		echo "remv $n $o $by"
+	done < "$sim.lines" > "$sim.remv"
+	grep '^inst ' "$sim.lines" >> "$out"
+	cat "$sim.remv" >> "$out"
+	# a held package the transaction would change
+	held=$(dpkg-query --admindir="$ADMINDIR" -W -f '${db:Status-Abbrev}|${Package}\n' 2> /dev/null |
+		awk -F'|' '$1 ~ /^h/ { print $2 }')
+	hc=
+	for n in $(awk '{ print $2 }' "$sim.lines"); do
+		! printf '%s\n' "$held" | grep -qxF "$n" || hc="$hc $n"
+	done
+	[ -z "$hc" ] || echo "refuse held$hc" >> "$out"
+	bad=$(awk '$4 == "-" { printf " %s", $2 }' "$sim.remv")
+	[ -z "$bad" ] || echo "refuse removal$bad" >> "$out"
+	grep -q '^rc 0$' "$out" || echo "refuse resolve $(grep -E '^E: ' "$sim" | head -3 | tr '\n' ' ')" >> "$out"
+	# every package asked for reaches its version
+	miss=
+	for nv in $names; do
+		awk -v n="${nv%%=*}" -v v="${nv#*=}" '$1 == "inst" && $2 == n && $4 == v { f = 1 } END { exit !f }' \
+			"$sim.lines" || miss="$miss ${nv%%=*}"
+	done
+	[ -z "$miss" ] || echo "refuse missing$miss" >> "$out"
+	rm -f "$sim.lines" "$sim.remv"
+}
+
+# the plan's first refusal: REASON NAMES, or nothing
+refusal() { awk '$1 == "refuse" { $1 = ""; sub(/^ /, ""); print; exit }' "$1"; }
+
+# the version of `vibeos` the plan brings (else the keyring's)
+plan_version() {
+	awk '$1 == "set" && $2 == "vibeos" { v = $4 } $1 == "set" && $2 == k && w == "" { w = $4 }
+		END { print (v != "" ? v : w) }' k="$KEYRING" "$1"
+}
+
+# ---- the plan under the new keyring's configuration -------------------------------------------------------------
+# preplan OUT KVER: the whole update's dry run as it will be once vibeos-archive-keyring KVER is in, nothing changed
+preplan() {
+	out=$1 kver=$2 t=$TMPD
+	mkdir -p "$t/archives/partial" "$t/lists/partial" "$t/sources.d" "$t/prefs.d" "$t/dpkg" "$t/stub" "$t/k"
+	chmod 0755 "$t"
+	! id _apt > /dev/null 2>&1 || chown _apt:root "$t/archives/partial" "$t/lists/partial" 2> /dev/null || true
+	$APTGET install -y --download-only -o Dir::Cache::archives="$t/archives/" "$KEYRING=$kver" > /dev/null 2>&1 ||
+		return 1
+	deb=$(ls "$t/archives/${KEYRING}_"*.deb 2> /dev/null | head -1)
+	if [ -z "$deb" ]; then
+		# a file: source is read where it is, not copied
+		deb=$($APTGET -qq --print-uris install "$KEYRING=$kver" 2> /dev/null | awk -F"'" '$2 ~ /^file:/ { print $2 }' |
+			sed -e 's|^file:||' -e 's|^//||' | head -1)
+	fi
+	[ -n "$deb" ] && dpkg-deb -x "$deb" "$t/k" || return 1
+	SU_E= SU_P= SU_R= SU_L=
+	eval "$(apt-config shell SU_E Dir::Etc/d SU_P Dir::Etc::sourceparts/d SU_R Dir::Etc::preferencesparts/d \
+		SU_L Dir::State::lists/d 2> /dev/null)"
+	parts=${SU_P:-${SU_E:-/etc/apt/}sources.list.d/}
+	prefs=${SU_R:-${SU_E:-/etc/apt/}preferences.d/} lists=${SU_L:-/var/lib/apt/lists/}
+	for f in "$parts"*; do [ -f "$f" ] && cp "$f" "$t/sources.d/"; done
+	for f in "$t/k/etc/apt/sources.list.d/"*; do
+		[ -f "$f" ] || continue
+		# its Signed-By names where the key will be: the new key is in the unpacked copy until then
+		sed "s|/usr/share/keyrings/|$t/k/usr/share/keyrings/|g" "$f" > "$t/sources.d/${f##*/}"
+	done
+	for f in "$prefs"* "$t/k/etc/apt/preferences.d/"*; do [ -f "$f" ] && cp "$f" "$t/prefs.d/"; done
+	for f in "$lists"*; do [ -f "$f" ] && [ "${f##*/}" != lock ] && cp -p "$f" "$t/lists/"; done
+	# the holds the new keyring's vibeos-unhold-builds would lift: the script itself, with an apt-mark that only
+	# writes the names down
+	printf '#!/bin/sh\nshift\nprintf "%%s\\n" "$@" >> "%s"\n' "$t/unhold" > "$t/stub/apt-mark"
+	# and reads the holds where the plan does
+	printf '#!/bin/sh\nexec %s --admindir="%s" "$@"\n' "$(command -v dpkg-query)" "$ADMINDIR" > "$t/stub/dpkg-query"
+	chmod 0755 "$t/stub/apt-mark" "$t/stub/dpkg-query"; : > "$t/unhold"
+	if [ -f "$t/k/usr/libexec/vibeos-archive-keyring/vibeos-unhold-builds" ] && [ -f "$t/k/etc/apt/preferences.d/vibeos-builds.pref" ]; then
+		PATH="$t/stub:$PATH" VIBEOS_BUILDS_PREF="$t/k/etc/apt/preferences.d/vibeos-builds.pref" VIBEOS_UNHOLD_TRIES=1 \
+			sh "$t/k/usr/libexec/vibeos-archive-keyring/vibeos-unhold-builds" > /dev/null 2>&1 || true
+	fi
+	awk 'NR == FNR { u[$1] = 1; next }
+		/^Package:/ { p = $2 } /^Status: hold ok installed$/ && (p in u) { $0 = "Status: install ok installed" }
+		{ print }' "$t/unhold" "$ADMINDIR/status" > "$t/dpkg/status"
+	cat > "$t/apt.conf" <<-CONF
+	Dir::Etc::sourceparts "$t/sources.d/";
+	Dir::Etc::preferencesparts "$t/prefs.d/";
+	Dir::State::lists "$t/lists/";
+	Dir::State::status "$t/dpkg/status";
+	Dir::Cache::archives "$t/archives/";
+	Dir::Cache::pkgcache "";
+	Dir::Cache::srcpkgcache "";
+	CONF
+	# the system's own APT_CONFIG (a test's) is read first
+	if [ -n "${APT_CONFIG:-}" ]; then cat "$APT_CONFIG" "$t/apt.conf" > "$t/apt2.conf"; mv "$t/apt2.conf" "$t/apt.conf"; fi
+	saved_conf=${APT_CONFIG-} had_conf=${APT_CONFIG+1} saved_admin=$ADMINDIR
+	export APT_CONFIG="$t/apt.conf"
+	ADMINDIR=$t/dpkg
+	ok=1
+	if $APTGET update > "$t/update.log" 2>&1; then plan "$out" all; else cat "$t/update.log"; ok=; fi
+	if [ -n "$had_conf" ]; then export APT_CONFIG="$saved_conf"; else unset APT_CONFIG; fi
+	ADMINDIR=$saved_admin
+	[ -n "$ok" ]
+}
+
+# ---- preconditions -----------------------------------------------------------------------------------------------
+# a charger, or the battery at MIN_BATTERY % or more; a phone without a battery (a desk) is fine
+power_ok() {
+	bat= charger=
+	for d in "$POWER"/*; do
+		[ -r "$d/type" ] || continue
+		case $(cat "$d/type") in
+		Battery)
+			[ "$(cat "$d/scope" 2> /dev/null)" = Device ] && continue
+			c=$(cat "$d/capacity" 2> /dev/null) || continue
+			bat=$c
+			case $(cat "$d/status" 2> /dev/null) in Charging | Full) charger=1 ;; esac ;;
+		Mains | USB | USB_*)
+			[ "$(cat "$d/online" 2> /dev/null)" = 1 ] && charger=1 ;;
+		esac
+	done
+	[ -z "$bat" ] || [ -n "$charger" ] || [ "$bat" -ge "$MIN_BATTERY" ]
+}
+
+# the download's size in bytes for NAMES (apt's URIs)
+download_size() {
+	# shellcheck disable=SC2086
+	$APTGET -qq --print-uris $INSTALL "$@" 2> /dev/null | awk '{ s += $3 } END { printf "%d\n", s }'
+}
+
+space_ok() {
+	need=$1
+	for d in /var/cache/apt/archives /usr; do
+		free=$(df -Pk "$d" 2> /dev/null | awk 'NR == 2 { print $4 }')
+		[ -z "$free" ] && continue
+		# the download, its unpacked files, and 200 MB to spare
+		[ $((free * 1024)) -ge $((need * 3 + 209715200)) ] || return 1
+	done
+	return 0
+}
+
+# ---- doing it ------------------------------------------------------------------------------------------------------
+# apt_run LOW HIGH PHASE ARGS...: apt-get ARGS, its progress mapped into LOW..HIGH percent; its exit status.
+# apt's status lines: "dlstatus:ITEM:PERCENT:TEXT", "pmstatus:PACKAGE[:ARCH]:PERCENT:TEXT"; PERCENT has a decimal point.
+apt_run() {
+	low=$1 high=$2 phase=$3; shift 3
+	S_PHASE=$phase
+	rcf=$RUN/apt-rc
+	{ { VIBEOS_SYSTEM_UPDATE=1 DEBIAN_FRONTEND=noninteractive $APTGET -o APT::Status-Fd=3 "$@" 3>&1 1>&4 2>&4
+	    echo $? > "$rcf"; } |
+	  awk -F: '$1 == "dlstatus" || $1 == "pmstatus" {
+			for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+$/) break
+			if (i > NF) next
+			print int($i), ($1 == "pmstatus" ? $2 : "-"); fflush() }' |
+	  { while read -r p pkg; do
+		n=$((low + (high - low) * p / 100))
+		[ "$pkg" != - ] || pkg=
+		[ "$n" = "$S_PERCENT" ] && [ "$pkg" = "$S_DETAIL" ] && continue
+		S_PERCENT=$n S_DETAIL=$pkg
+		status_write
+	  done; }; } 4>&1
+	rc=$(cat "$rcf" 2> /dev/null || echo 1)
+	rm -f "$rcf"
+	S_PERCENT=$high
+	return "$rc"
+}
+
+recover_dpkg() {
+	if [ -n "$(dpkg --audit 2> /dev/null)" ]; then
+		say "dpkg left work unfinished: dpkg --configure -a"
+		DEBIAN_FRONTEND=noninteractive dpkg --configure -a --force-confdef --force-confold
+	fi
+}
+
+names_of() { awk -v w="$2" -v k="$KEYRING" '$1 == "set" {
+		d = ($2 ~ /^vibeos-device-/); y = ($2 == k)
+		if ((w == "keyring" && y) || (w == "device" && d) || (w == "system" && !d && !y) || (w == "download" && !y))
+			printf "%s=%s ", $2, $4 }' "$1"; }
+
+run() {
+	dry=
+	[ "${1:-}" != --dry-run ] || dry=1
+	[ "$(id -u)" = 0 ] || { say "run: not root"; exit 1; }
+	mkdir -p "$RUN" "$LIB" && chmod 0755 "$RUN"
+	exec 9> "$RUN/lock"
+	flock -n 9 || { say "already running"; exit 0; }
+	TMPD=$(mktemp -d /var/tmp/vibeos-system-update.XXXXXX) || exit 1
+	trap 'cleanup_tmp' EXIT
+	state checking 1 plan
+	power_ok || stop refused battery
+	recover_dpkg || stop failed dpkg
+	$APTGET update || stop failed network
+	state checking 4 plan
+	plan "$TMPD/plan" all
+	kver=$(awk -v k="$KEYRING" '$1 == "set" && $2 == k { print $4 }' "$TMPD/plan")
+	if [ -n "$kver" ]; then
+		preplan "$TMPD/plan" "$kver" || stop failed network
+	fi
+	cp "$TMPD/plan" "$LIB/plan"
+	S_VERSION=$(plan_version "$TMPD/plan")
+	r=$(refusal "$TMPD/plan")
+	[ -z "$r" ] || stop refused "${r%% *}" "$(printf '%s' "$r" | cut -s -d' ' -f2-)"
+	if ! grep -q '^set ' "$TMPD/plan"; then
+		S_PERCENT=100; state done 100 ""; say "nothing to update"; exit 0
+	fi
+	if [ -n "$dry" ]; then state planned 5; exit 0; fi
+
+	touch "$LIB/running"; MARKED=1
+	apt-mark showauto > "$LIB/auto-before" 2> /dev/null || : > "$LIB/auto-before"
+	if [ -n "$kver" ]; then
+		state installing 6 keyring
+		# shellcheck disable=SC2046
+		apt_run 6 9 keyring $INSTALL $(names_of "$TMPD/plan" keyring) || stop failed dpkg "$KEYRING"
+		[ ! -x "$UNHOLD" ] || VIBEOS_UNHOLD_TRIES=60 VIBEOS_UNHOLD_WAIT=2 "$UNHOLD" || true
+		$APTGET update || stop failed network
+		plan "$TMPD/plan" all
+		cp "$TMPD/plan" "$LIB/plan"
+		r=$(refusal "$TMPD/plan")
+		[ -z "$r" ] || stop refused "${r%% *}" "$(printf '%s' "$r" | cut -s -d' ' -f2-)"
+	fi
+	dl=$(names_of "$TMPD/plan" download)
+	if [ -n "$dl" ]; then
+		# shellcheck disable=SC2086
+		S_SIZE=$(download_size $dl)
+		space_ok "$S_SIZE" || stop refused space
+		state downloading 10 download
+		# shellcheck disable=SC2086
+		apt_run 10 45 download $INSTALL --download-only $dl || stop failed network
+	fi
+	sys=$(names_of "$TMPD/plan" system)
+	if [ -n "$sys" ]; then
+		state installing 45 system
+		# shellcheck disable=SC2086
+		apt_run 45 90 system $INSTALL $sys || stop failed dpkg
+	fi
+	dev=$(names_of "$TMPD/plan" device)
+	if [ -n "$dev" ]; then
+		state installing 90 device
+		# shellcheck disable=SC2086
+		apt_run 90 99 device $INSTALL $dev || stop failed dpkg "$(printf '%s' "$dev" | sed 's/=[^ ]*//g')"
+	fi
+	# the marks as they were: apt marks what it was asked for by name as installed by hand
+	auto=$(awk '$1 == "set" { print $2 }' "$TMPD/plan" | grep -xF -f "$LIB/auto-before" || true)
+	# shellcheck disable=SC2086
+	[ -z "$auto" ] || apt-mark auto $auto > /dev/null || true
+	rm -f "$LIB/running" "$LIB/auto-before"
+	S_RESTART=yes
+	state done 100 ""
+	cp "$RUN/status" "$LIB/last" 2> /dev/null || true
+	say "done: VibeOS $S_VERSION; restart to finish"
+}
+
+start() {
+	[ "$(id -u)" = 0 ] || { say "start: not root"; exit 1; }
+	if systemctl is-active --quiet "$UNIT.service"; then
+		say "already running"
+		exit 0
+	fi
+	systemctl reset-failed "$UNIT.service" > /dev/null 2>&1 || true
+	S_STATE=starting; status_write
+	exec systemd-run --quiet --collect --unit="$UNIT" --description="VibeOS system update" \
+		--setenv=LANG=C.UTF-8 --setenv=DEBIAN_FRONTEND=noninteractive --setenv=VIBEOS_SYSTEM_UPDATE=1 \
+		-p KillMode=mixed -p TimeoutStopSec=30min \
+		systemd-inhibit --what=sleep:idle:handle-lid-switch --who="System update" \
+		--why="VibeOS is being updated" --mode=block "$SELF" run
+}
+
+recover() {
+	[ -e "$LIB/running" ] || exit 0
+	S_STATE=checking; status_write
+	recover_dpkg || true
+	S_STATE=interrupted S_REASON=interrupted; status_write
+	say "an update was interrupted: dpkg's work is finished; the next System update completes it"
+}
+
+case ${1:-} in
+start) start ;;
+run) shift; run "$@" ;;
+recover) recover ;;
+plan) [ -n "${2:-}" ] || { echo "plan FILE" >&2; exit 2; }; plan "$2" "${3:-all}" ;;
+preplan)
+	[ -n "${3:-}" ] || { echo "preplan FILE KEYRING-VERSION" >&2; exit 2; }
+	TMPD=$(mktemp -d "${TMPDIR:-/var/tmp}/vibeos-system-update.XXXXXX") || exit 1
+	trap 'cleanup_tmp' EXIT
+	preplan "$2" "$3" ;;
+check-power) power_ok ;;
+status) cat "$RUN/status" 2> /dev/null || echo "state=" ;;
+*) echo "usage: vibeos-system-update start|run [--dry-run]|recover|plan FILE [STEP]|status" >&2; exit 2 ;;
+esac

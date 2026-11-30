@@ -3,8 +3,8 @@
 //
 //   - with Swipe (the user in vibeos-swipe and in sudo, in the active local session on seat0), install, uninstall and
 //     the Settings actions are YES, at once and without a prompt;
-//   - every exception is left to polkit as before (NOT_HANDLED), pkexec running a program too, and so is any action
-//     the rule does not list;
+//   - every exception is left to polkit as before (NOT_HANDLED), pkexec running a program too (but the system update's
+//     own helper under its own action), and so is any action the rule does not list;
 //   - nothing is granted to an ssh login (not local), a session in the background (not active), another seat, root, a
 //     user not in vibeos-swipe, or one in it who is not an administrator;
 //   - set-screen-lock: YES for the active local session, NO for anything else;
@@ -152,6 +152,18 @@ exceptions.forEach(function (id) {
 // pkexec running a program, whatever its action is called
 check('swipe: pkexec running a program is still asked for',
     swipe(action('org.freedesktop.timedate1.set-time', {program: '/usr/bin/bash'}), subject({})) === Result.NOT_HANDLED);
+
+// the system update: its own helper only
+check('swipe: the system update needs no prompt',
+    swipe(action('org.vibeos.system-update', {program: '/usr/libexec/vibeos-system-update'}), subject({})) === Result.YES);
+check('swipe: the system update action running another program is still asked for',
+    swipe(action('org.vibeos.system-update', {program: '/usr/bin/bash'}), subject({})) === Result.NOT_HANDLED);
+check('swipe: another action naming the helper is still asked for',
+    swipe(action('org.freedesktop.policykit.exec', {program: '/usr/libexec/vibeos-system-update'}), subject({})) ===
+        Result.NOT_HANDLED);
+check('swipe: the system update over ssh is still asked for',
+    swipe(action('org.vibeos.system-update', {program: '/usr/libexec/vibeos-system-update'}), subject({local: false})) ===
+        Result.NOT_HANDLED);
 
 // who is never let through
 var others = {

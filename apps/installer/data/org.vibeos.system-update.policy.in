@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  Software's "System update": App Installer runs vibeos-system-update through pkexec, and only it. The helper takes no
+  package names: it moves what is installed to the newer versions the VibeOS archive has, from the configured, signed
+  sources. The phone's own user in the active local session is asked as for a package update (the shell asks for the
+  PIN or the pattern; with Swipe, 45-vibeos-swipe.rules asks nothing); nobody else may.
+-->
+<policyconfig>
+  <vendor>VibeOS</vendor>
+  <action id="org.vibeos.system-update">
+    <description>Update VibeOS</description>
+    <description xml:lang="de">VibeOS aktualisieren</description>
+    <description xml:lang="es">Actualizar VibeOS</description>
+    <description xml:lang="fr">Mettre à jour VibeOS</description>
+    <description xml:lang="it">Aggiornare VibeOS</description>
+    <description xml:lang="nl">VibeOS bijwerken</description>
+    <description xml:lang="ru">Обновить VibeOS</description>
+    <description xml:lang="pl">Zaktualizuj VibeOS</description>
+    <description xml:lang="he">עדכון VibeOS</description>
+    <description xml:lang="uk">Оновити VibeOS</description>
+    <message>Installing the system update requires authentication</message>
+    <message xml:lang="de">Zum Installieren des Systemupdates ist eine Bestätigung nötig</message>
+    <message xml:lang="es">Para instalar la actualización del sistema hace falta autenticarse</message>
+    <message xml:lang="fr">L’installation de la mise à jour du système demande une authentification</message>
+    <message xml:lang="it">Per installare l’aggiornamento di sistema serve l’autenticazione</message>
+    <message xml:lang="nl">Voor het installeren van de systeemupdate is authenticatie nodig</message>
+    <message xml:lang="ru">Для установки обновления системы нужно подтверждение</message>
+    <message xml:lang="pl">Instalacja aktualizacji systemu wymaga uwierzytelnienia</message>
+    <message xml:lang="he">התקנת עדכון המערכת דורשת אימות</message>
+    <message xml:lang="uk">Для встановлення оновлення системи потрібне підтвердження</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@libexecdir@/vibeos-system-update</annotate>
+  </action>
+</policyconfig>

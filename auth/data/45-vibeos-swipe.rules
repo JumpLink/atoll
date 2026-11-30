@@ -11,7 +11,9 @@
 // It answers only for a process of a user in vibeos-swipe who is an administrator (in sudo, whose password would be
 // asked for otherwise), in the active session on the phone's own seat: an ssh login is remote (subject.local is false),
 // a session in the background is not active. Never for root, and never for pkexec running a program. Actions not
-// listed here are asked about as before: with Swipe the shell answers them with "Needs a screen lock". The exceptions
+// listed here are asked about as before: with Swipe the shell answers them with "Needs a screen lock". VibeOS's system
+// update is the one pkexec action let through, and only for its own helper: it installs nothing but the newer versions
+// of what is installed, from the configured, signed sources, as a package update does. The exceptions
 // below give root to whoever can run them, or wipe the phone's own storage: running a program as root, installing a
 // package from a file (its scripts run as root), new software sources or signing keys, systemd's units, users and
 // passwords, the phone's own disks, firmware, and turning on remote logins.
@@ -60,6 +62,10 @@
         "org.freedesktop.udisks2.loop-modify-others": true,
         "org.freedesktop.udisks2.loop-delete-others": true,
         "org.freedesktop.udisks2.cancel-job-other-user": true
+    };
+    // pkexec actions, each only for the one program its policy names
+    var PROGRAMS = {
+        "org.vibeos.system-update": "/usr/libexec/vibeos-system-update"
     };
     // whole services: date and time, networks, the modem, printers, power and the screen's colour profiles
     var PREFIXES = [
@@ -128,9 +134,10 @@
             !subject.isInGroup(GROUP) || !subject.isInGroup("sudo"))
             return polkit.Result.NOT_HANDLED;
         var id = action.id;
-        // pkexec names the program it would run: whatever the action, that is never without a prompt
-        if (action.lookup("program") !== undefined && action.lookup("program") !== null)
-            return polkit.Result.NOT_HANDLED;
+        // pkexec names the program it would run: never without a prompt, but for the programs above
+        var program = action.lookup("program");
+        if (program !== undefined && program !== null)
+            return PROGRAMS.hasOwnProperty(id) && PROGRAMS[id] === program ? polkit.Result.YES : polkit.Result.NOT_HANDLED;
         if (EXCEPT[id] === true || startsWithAny(id, EXCEPT_PREFIXES))
             return polkit.Result.NOT_HANDLED;
         if (ACTIONS[id] === true || startsWithAny(id, PREFIXES))

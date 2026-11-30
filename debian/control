@@ -653,6 +653,7 @@ Description: settings shared by Dictate and Vibe on VibeOS
 Package: vibeos-installer
 Architecture: any
 Depends: packagekit,
+         pkexec,
          vibeos-sandbox (>= ${source:Version}),
          ${shlibs:Depends},
          ${misc:Depends},

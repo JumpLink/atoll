@@ -37,8 +37,23 @@ install_data('data/vibeos.Installer1.xml', install_dir: datadir / 'dbus-1/interf
 # the default app for .deb files in the session: vibeos-session's gnome-mimeapps.list
 gnome.post_install(gtk_update_icon_cache: true, update_desktop_database: true)
 
+# the system update: the root helper (helper/vibeos-system-update), the polkit action pkexec checks for it, and the
+# unit that finishes an update cut short at the next boot
+libexecdir = get_option('prefix') / get_option('libexecdir')
+install_data('helper/vibeos-system-update', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
+helper_paths = configuration_data({'libexecdir': libexecdir})
+configure_file(input: 'data/org.vibeos.system-update.policy.in', output: 'org.vibeos.system-update.policy',
+               configuration: helper_paths, install_dir: datadir / 'polkit-1/actions')
+configure_file(input: 'data/vibeos-system-update-recover.service.in', output: 'vibeos-system-update-recover.service',
+               configuration: helper_paths, install_dir: get_option('prefix') / 'lib/systemd/system')
+
 # the translations, and their checks
 subdir('po')
 
+# the helper's plan against apt's own resolver in a made-up world (apt-get -s; skipped without apt-ftparchive), with
+# the keyring's vibeos-unhold-builds
+test('system-update', find_program('sh'),
+     args: [files('tests/system-update.sh'), files('helper/vibeos-system-update'),
+            meson.current_source_dir() / '../../archive/vibeos-unhold-builds'], timeout: 300)
 test('inst', executable('test-inst', 'tests/test-inst.c', include_directories: src, link_with: core,
                         dependencies: [gio, appstream]), timeout: 120)
