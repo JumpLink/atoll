@@ -32,7 +32,8 @@ test('logind-user-refresh', find_program('tests/logind-user-refresh.sh'), args: 
 install_data('vibeos-hide-replaced-apps', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 # /usr/share/vibeos first in XDG_DATA_DIRS, where the copies are (see the file)
 install_data('profile.d/vibeos-data-dirs.sh', install_dir: get_option('sysconfdir') / 'profile.d')
-test('hide-replaced-apps', find_program('tests/hide-replaced-apps.sh'), args: [meson.current_source_dir()])
+test('hide-replaced-apps', find_program('tests/hide-replaced-apps.sh'), args: [meson.current_source_dir()],
+     timeout: 120)  # 13-19 s in an emulated (qemu) arm64 build, more on a loaded host
 # the dock switcher's udev rule is opt-in: on a plug or an unplug vibeos-dock starts a session, which would take over a
 # desktop that did not ask for it. Linked into /etc/udev/rules.d by whoever wants it
 install_data('71-vibeos-dock.rules', install_dir: datadir / 'vibeos-session')
@@ -54,13 +55,15 @@ install_data('logind.conf.d/vibeos-lid.conf', install_dir: prefix / 'lib' / 'sys
 # (see the files); check-bluetooth.py, the image's check of them, run on a made-up system with this machine's BlueZ
 install_data('systemd-system/bluetooth.service.d/50-vibeos.conf', install_dir: systemd_system / 'bluetooth.service.d')
 install_data('systemd-user/obex.service.d/50-vibeos.conf', install_dir: systemd_user / 'obex.service.d')
-test('bluetooth-dropins', find_program('tests/bluetooth-dropins.sh'), args: [meson.current_source_dir()])
+test('bluetooth-dropins', find_program('tests/bluetooth-dropins.sh'), args: [meson.current_source_dir()],
+     timeout: 120)  # 13-21 s in an emulated (qemu) arm64 build, more on a loaded host
 # a car's hands-free kit gets the phone's calls from ModemManager (PipeWire's HFP gateway), and an app's call
 # (call-routing.lua); a Bluetooth microphone is never the default one
 install_data('wireplumber/60-vibeos-bluetooth.conf', 'wireplumber/60-vibeos-no-v4l2.conf',
              'wireplumber/61-vibeos-call-routing.conf', install_dir: datadir / 'wireplumber' / 'wireplumber.conf.d')
 install_data('wireplumber/scripts/vibeos/call-routing.lua', install_dir: datadir / 'wireplumber' / 'scripts' / 'vibeos')
-test('call-routing', find_program('tests/call-routing.sh'), args: [meson.current_source_dir()], timeout: 120)
+test('call-routing', find_program('tests/call-routing.sh'), args: [meson.current_source_dir()],
+     timeout: 300)  # 72-81 s in an emulated (qemu) arm64 build, over 120 s on a loaded host
 
 # VibeOS as a session a display manager offers (gdm/): GNOME's own session with the shell in the vibeos
 # mode, whose only difference is the extension, always on
