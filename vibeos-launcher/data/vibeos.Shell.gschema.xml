@@ -195,5 +195,10 @@
       <summary>Default notification sound</summary>
       <description>A sound file's URI; 'none' for no sound; empty or 'default' for the default, Argon (LineageOS's, from vibeos-sounds). Messages notifies with it (the notification's sound-file), and the shell plays it for every notification that asks for a sound theme's sound; a notification that names a file of its own plays that file. A file that is not there plays the default. Silent in feedbackd's Vibrate and Mute modes, in Do Not Disturb and during a call.</description>
     </key>
+    <key name="lockscreen-sounds" type="b">
+      <default>true</default>
+      <summary>Screen locking sound</summary>
+      <description>On a tablet, LineageOS's lock sound as the screen locks (the power key, the screen timeout, the cover, a lock action) and its unlock sound as the lock screen is unlocked (vibeos-sounds' ui/Lock.ogg and ui/Unlock.ogg), 6 dB under the event sounds' volume, as Android's lockscreen_sounds_enabled. Neither for the lock the session starts in, nor when the screen only wakes to the lock screen. A phone plays neither, and Settings shows the switch on a tablet only (the device's own panel 600 dp or more at its smallest). Silent in feedbackd's Vibrate and Mute modes, in Do Not Disturb, during a call and while the output is muted or at zero.</description>
+    </key>
 </schema>
 </schemalist>

@@ -30,10 +30,12 @@ cleanup() {
 	rm -rf "${t:?}"
 }
 trap cleanup EXIT
-mkdir -p "$t/ext/sounds" "$t/config/wireplumber/wireplumber.conf.d" "$t/state" "$t/cache" "$t/home"
+mkdir -p "$t/ext/sounds" "$t/ext/ui" "$t/config/wireplumber/wireplumber.conf.d" "$t/state" "$t/cache" "$t/home"
 mkdir -m 700 "$t/run"
-cp "$src/sounds.js" "$src/flagfile.js" "$t/ext/"
+cp "$src/sounds.js" "$src/flagfile.js" "$src/locksound.js" "$src/notifysound.js" "$t/ext/"
 cp "$src/sounds/key-tap.oga" "$t/ext/sounds/"
+# a tablet's lock sound, vibeos-sounds' own file
+cp "$src/../sounds/ui/Lock.ogg" "$t/ext/ui/"
 cp "$here/sounds-pipewire.js" "$t/ext/"
 cat > "$t/config/wireplumber/wireplumber.conf.d/10-test.conf" <<'CONF'
 wireplumber.profiles = {

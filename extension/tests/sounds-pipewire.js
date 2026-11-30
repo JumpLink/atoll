@@ -6,6 +6,11 @@
 //              it came from the server's sample cache.
 //   volume     the volume sound is heard on the sink whose volume changes: the default one and another one, and on the
 //              new default one after the default moves.
+//   lock       a tablet's lock sound (locksound.js: LineageOS's Lock.ogg, from vibeos-sounds) plays through the same
+//              player 6 dB under the same sound played at full, as Android's config_lockSoundVolumeDb (a peak about
+//              half as high): as a stream, where libcanberra hands canberra.volume on. A sample played from the
+//              server's cache is not turned down (the same peak at 0 and -6 dB), which is why locksound.js does not
+//              cache it; the test says so if that ever changes.
 //   throttle   twenty steps of a drag in 400 ms play a few times, not twenty.
 //   silent     a muted sink and a sink at zero play nothing (counted at the player, since a muted sink is silent anyway).
 //   untouched  no volume, mute or default sink changed through all of it.
@@ -19,6 +24,7 @@ import GLib from 'gi://GLib';
 import System from 'system';
 
 import {KEY_SAMPLE, Player, Sounds} from './sounds.js';
+import {LOCK, lockSoundAttrs} from './locksound.js';
 
 let failures = 0;
 function check(name, ok, detail = '') {
@@ -207,6 +213,33 @@ const before = snapshot();
         await sleep(300); // eslint-disable-line no-await-in-loop
         print(`INFO ${logs.slice(n).join(' | ')}`);
     }
+}
+
+// ---- the lock sound -------------------------------------------------------------------------------------------------------
+
+{
+    // vibeos-sounds' Lock.ogg (copied beside this by the script), as locksound.js plays it, and the same at 0 dB
+    const file = `${GLib.path_get_dirname(KEY_SAMPLE)}/../ui/Lock.ogg`;
+    const peakOf = async (volume, extra = {}) => {
+        const heard = await record(async () => {
+            player.play({...lockSoundAttrs(LOCK, file), 'canberra.volume': volume, ...extra}, null);
+        });
+        return heard.a.peak;
+    };
+    check('lock: the lock sound is there to play', GLib.file_test(file, GLib.FileTest.EXISTS), file);
+    const quiet = await peakOf(lockSoundAttrs(LOCK, file)['canberra.volume']);
+    const full = await peakOf('0');
+    // 10^(-6/20) = 0.501; the recording's own peak picking leaves a little either way
+    checkHeard('lock: played 6 dB down, as Android plays it: about half the peak of the same at 0 dB',
+        full > 0.02 && quiet / full > 0.42 && quiet / full < 0.6,
+        `-6 dB: ${quiet.toFixed(4)}, 0 dB: ${full.toFixed(4)}, ratio ${(quiet / Math.max(full, 1e-9)).toFixed(3)}`);
+    // the server's cache: cached first, then played at -6 dB
+    const inCache = {'event.id': 'lock-cached', 'canberra.cache-control': 'permanent'};
+    player.preload({...lockSoundAttrs(LOCK, file), ...inCache});
+    await sleep(300);
+    const cached = await peakOf(lockSoundAttrs(LOCK, file)['canberra.volume'], inCache);
+    print(`INFO the same at -6 dB from the server's sample cache: peak ${cached.toFixed(4)} ` +
+        `(${cached > quiet * 1.5 ? 'not turned down, as known' : 'turned down: the cache could be used now'})`);
 }
 
 // ---- the volume sound ----------------------------------------------------------------------------------------------------

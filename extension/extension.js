@@ -26,6 +26,7 @@ import {AppSwitchKey} from './keys.js';
 import {Keyguard} from './keyguard.js';
 import {KeyLaunch} from './keylaunch.js';
 import {LanguageFollow} from './language.js';
+import {LockSounds} from './locksound.js';
 import {MicrophonePrompts} from './micprompt.js';
 import {NoWindowMipmaps} from './mipmaps.js';
 import {NotifySound} from './notifysound.js';
@@ -45,7 +46,7 @@ import {SystemState} from './state.js';
 import {StatusBar, hideShellPanel} from './statusbar.js';
 import {Taskbar} from './taskbar.js';
 import {SystemTheme} from './theme.js';
-import {TABLET, geometry} from './units.js';
+import {TABLET, deviceIsTablet, geometry} from './units.js';
 import {VolumeDialog} from './volume.js';
 import {WhenLocked} from './whenlocked.js';
 
@@ -273,6 +274,9 @@ export default class VibeosExtension extends Extension {
         this._keyLaunch = new KeyLaunch({service: this._service, keyguard: this._keyguard, power: this._power,
             shade: this._shade});
         this._power.doublePress = this._keyLaunch;
+        // a tablet's lock and unlock sounds, LineageOS's (locksound.js): from after the lock the session starts in
+        this._lockSounds = new LockSounds({keyguard: this._keyguard, sounds: sounds(), tablet: () => deviceIsTablet(),
+            interactive: () => this._power?.interactive ?? true});
         this._appSwitch = new AppSwitchKey(() => this._keyLaunch.sideKey());
         // ... and in recents, which takes the keys while it is open
         this._service.navigation.sideKey = () => this._keyLaunch.sideKey();
@@ -300,6 +304,8 @@ export default class VibeosExtension extends Extension {
             try {
                 this._keyguard.lock();
             } finally {
+                // that lock made no sound; the next ones do
+                this._lockSounds?.started();
                 // ... and the first frame the shell draws is the lock screen, with its wallpaper (the keyguard decodes
                 // it in a worker thread)
                 this._releaseStartupWithWallpaper();
@@ -377,6 +383,8 @@ export default class VibeosExtension extends Extension {
         this._endMark = null;
         this._appSwitch?.destroy();
         this._appSwitch = null;
+        this._lockSounds?.destroy();
+        this._lockSounds = null;
         if (this._service?.navigation)
             this._service.navigation.sideKey = null;
         if (this._power)
