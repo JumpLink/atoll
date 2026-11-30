@@ -44,6 +44,7 @@ import {
 } from './task.js';
 import {AndroidText} from './text.js';
 import {geometry, screenPixels, TABLET} from './units.js';
+import {showsWhenLocked} from './whenlocked.js';
 
 Object.assign(ICONS, L3_ICONS);
 
@@ -662,12 +663,25 @@ export function warmUp() {
 // A swiped-away app is asked to close, and its process killed when it hasn't after
 // KILL_MS (a game ignoring the request, an app stuck). Its window, if it goes, takes the kill with it. A SIGKILL, not
 // mutter's kill: for a Wayland client that is a protocol error, which a stuck client never reads.
+// Never an Android app's: its window's client is Waydroid's composer, which draws every Android app, and its death
+// takes SurfaceFlinger and all of them with it. Its close is enough: the composer removes the app's task in Android.
 const KILL_MS = 5000;
 const closing = new Map();      // window -> the kill's timeout
+
+// a window of Waydroid's composer: an Android app's (app id waydroid.<package>), or its own "Waydroid"
+export function isAndroidWindow(win) {
+    const id = win.get_wm_class() ?? '';
+    return id === 'Waydroid' || id.startsWith('waydroid.') ||
+        (Shell.WindowTracker.get_default().get_window_app(win)?.get_id() ?? '').startsWith('waydroid.');
+}
 
 function closeApp(win) {
     if (closing.has(win))
         return;
+    if (isAndroidWindow(win)) {
+        win.delete(global.get_current_time());
+        return;
+    }
     const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, KILL_MS, () => {
         closing.delete(win);
         win.disconnectObject(closing);
@@ -695,6 +709,8 @@ export function forgetClosing() {
     }
     closing.clear();
 }
+
+const ARRIVAL_RETRY_MS = 100;   // a window that came under a finger or while the cards move: a card once they are done
 
 export class Recents {
     // nav: the gesture navigation (the launcher, its icons, the home); running: the app the swipe started over, or
@@ -788,10 +804,8 @@ export class Recents {
         this._busy = false;
         this.shown = false;
 
-        global.display.connectObject('window-created', (_d, win) => {
-            if (win.get_window_type() === Meta.WindowType.NORMAL)
-                this._interrupted();
-        }, this);
+        this._arrivals = new Set();                 // the GLib sources looking at windows that came meanwhile
+        global.display.connectObject('window-created', (_d, win) => this._windowCreated(win), this);
         // a tablet turned meanwhile: the layer, the scrim and the grid as the screen is now
         geometry.connectObject('changed', () => this._turned(), this);
         this.layout();
@@ -1905,7 +1919,81 @@ export class Recents {
         this._tween('pullback', PULLBACK_MS, u => this._homeSwipe(t * (1 - u)));
     }
 
-    // The window was asked for elsewhere (a notification, a launch): get out of its way at once
+    // A window that maps by itself while recents is up (an app opening one in the background, a window made again
+    // for an app being closed) becomes a new card in front, minimized: it neither shows nor takes the focus, and
+    // recents stays. Every new window used to make recents go and take the screen: the Android app just swiped away
+    // came back full screen (11-29). Nothing the user asked for can open meanwhile but through recents itself (its
+    // grab holds every touch and key; a card, App info and the taskbar leave it first), except what comes over the
+    // lock screen too: a call coming in, an alarm ringing, for which recents gets out of the way at once.
+    _windowCreated(win) {
+        if (!this.shown || this._busy || win.get_window_type() !== Meta.WindowType.NORMAL)
+            return;
+        // its app, its parent and whether it is in the taskbar come with the client's first requests, before its first
+        // frame (which waits for mutter's configure): looked at as soon as those are in
+        this._later(win, 0);
+    }
+
+    _later(win, ms) {
+        const look = () => {
+            this._arrivals.delete(id);
+            this._arrived(win);
+            return GLib.SOURCE_REMOVE;
+        };
+        const id = ms ? GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, look) : GLib.idle_add(GLib.PRIORITY_HIGH, look);
+        this._arrivals.add(id);
+    }
+
+    _arrived(win) {
+        const actor = win.get_compositor_private();
+        if (this._destroyed || this._busy || !actor || this._tasks.some(t => t.win === win))
+            return;
+        if (showsWhenLocked(win)) {
+            this._interrupted();
+            return;
+        }
+        // a dialog (on its app's card already), the launcher, a shell surface: left as they are
+        if (win.get_window_type() !== Meta.WindowType.NORMAL || !this._nav.isTask(win))
+            return;
+        if (!win.minimized) {
+            Main.wm.skipNextEffect(actor);
+            win.minimize();
+        }
+        // not under a finger, nor while the cards move (a fling, a dismissed card's neighbours closing up): after
+        if (this._touch || this._reflowing || this._scrolling) {
+            this._later(win, ARRIVAL_RETRY_MS);
+            return;
+        }
+        this._addTask(win);
+    }
+
+    // a card in front, as the newest; the cards on screen stay where they are
+    _addTask(win) {
+        const app = Shell.WindowTracker.get_default().get_window_app(win);
+        const path = app ? this._nav.icons.get(app.get_id())?.path : null;
+        const view = new TaskView(win, this._scale, this.layer);
+        const chip = new Chip(app, path || null, this._scale, this.layer);
+        // stacked as the first card is, under the others and the actions
+        this.layer.set_child_above_sibling(view.root, this._scrim);
+        this.layer.set_child_above_sibling(chip.root, view.root);
+        const task = {id: ++taskIds, win, app, view, chip, dx: 0, dy: 0, ry: 0, alpha: 1, radius: null};
+        win.connectObject('unmanaged', () => this._lost(task), this);
+        this._tasks.unshift(task);
+        if (!this._gridMode && this._tasks.length > 1)
+            this._scroll += PITCH;
+        this._scroll = Math.min(this._scroll, this._maxScroll());
+        // the pages moved, not the strip: no tick
+        this._overPage = this._nearestPage();
+        this._empty?.destroy();
+        this._empty = null;
+        task.memoryKey = memoryKey(win, app);
+        measureApps([task.memoryKey], memory => {
+            if (!this._destroyed && memory[task.memoryKey])
+                task.chip.setMemory(memory[task.memoryKey]);
+        });
+        this.layout();
+    }
+
+    // The window must be seen at once (a call coming in, an alarm): get out of its way
     _interrupted() {
         if (!this.shown || this._busy)
             return;
@@ -2103,6 +2191,9 @@ export class Recents {
             Main.popModal(this._grab);
         this._grab = null;
         global.display.disconnectObject(this);
+        for (const id of this._arrivals)
+            GLib.source_remove(id);
+        this._arrivals.clear();
         geometry.disconnectObject(this);
         for (const task of this._tasks) {
             if (task.dismissed && !task.lost)
