@@ -10,7 +10,7 @@ src=$1
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "${t:?}"' EXIT
-cp "$here/rotation-tag.js" "$here/rotation-tag-stand-ins.js" "$t/"
+cp "$here/rotation-tag.js" "$here/rotation-tag-stand-ins.js" "$src/service.js" "$t/"
 for v in tags old; do
 	sed -E -e "s#'gi://Meta'#'./gi-Meta-$v.js'#" -e "s#'gi://Shell'#'./gi-Shell.js'#" \
 	    -e "s#'gi://GIRepository\?version=3.0'#'./gi-GIRepository.js'#" \

@@ -11,6 +11,11 @@
 //   sensor   the turn watch on a stand-in iio-sensor-proxy: the accelerometer claimed on a connection of its own (not
 //            the shell's), the reading once claimed the way the phone is held, "undefined" (flat) no turn, the first
 //            other way the turn with its transform, once; stopped, the claim goes with its connection
+//   battery  the rule's own claim, on that sensor: only while a tagged window is in front with the screen on and
+//            unlocked; none left when the screen goes off, the phone locks, the window goes behind another or home,
+//            or its tag ends (cleared, a turn, destroyed); one claim at a time
+//   service  vibeos.Shell declares OrientationTags (b, read), the rule's ORIENTATION_TAGS: true with tags, false
+//            without
 //   old      a mutter without tags: no window is watched, a tag is not read, the desktop file decides
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -48,16 +53,18 @@ const settle = () => {
         ;
 };
 
-// a rule following the phone, its holds recorded instead of the panel turned
-function rotation(Rotation) {
+// a rule following the phone, its holds recorded instead of the panel turned; its turn watches the test's (turn()),
+// or with REAL the rule's own, on the stand-in iio-sensor-proxy
+function rotation(Rotation, {real = false} = {}) {
     const r = Object.create(Rotation.prototype);
     Object.assign(r, {
         _sensor: new Emitter(), _tracker: null, _keyguard: null, _home: null, _held: false, _syncId: 0,
         _settleId: 0, _starting: null, _startingId: 0, _destroyedAt: 0, _forced: false, _resyncId: 0,
-        _waits: new Map(), _spent: new WeakMap(), _turns: null, _followTo: null, holds: [], watches: [],
+        _waits: new Map(), _spent: new WeakMap(), _turns: null, _followTo: null, _power: null, holds: [],
+        watches: [],
     });
     // the phone's turns, as the test makes them: turn(transform) on the watch running
-    r._watchTurn = onTurn => {
+    r._watchTurn = real ? r._watchTurn : onTurn => {
         const watch = {onTurn, stopped: false, stop() {
             this.stopped = true;
         }};
@@ -77,6 +84,7 @@ function rotation(Rotation) {
         r[method] = () => r.holds.push(name);
     const keyguard = new Emitter();
     keyguard.showing = false;
+    r.keyguard = keyguard;
     r.follow(keyguard, {isHome: () => false});
     settle();
     return r;
@@ -272,6 +280,74 @@ await spin(300);
 setReading('normal');
 await spin(150);
 check('sensor: a watch stopped at once never calls', turns.length === 1, turns.join(','));
+
+// ---- battery: the accelerometer claimed only while a tag in front needs it ------------------------------------
+const active = () => sensor.claims.filter(c => !sensor.vanished.includes(c) && !sensor.releases.includes(c)).length;
+async function claims(what, want) {
+    settle();
+    await spin(400);
+    check(`battery: ${what}`, active() === want, `${active()} claimed, ${sensor.claims.length} in all`);
+}
+windows.length = 0;
+const b = rotation(Rotation, {real: true});
+const power = new Emitter();
+power.interactive = true;
+b.setPower(power);
+const tube = open(new Win('YouTube (battery)', app()));
+await claims('no tag: none claimed', 0);
+tube.setTag('vibeos-orientation:landscape');
+await claims('a tag in front: one claim', 1);
+power.interactive = false;                      // the screen off (power.js's sleep)
+power.emit('state-changed');
+await claims('the screen off: none', 0);
+power.interactive = true;
+power.emit('state-changed');
+await claims('the screen on again: one again', 1);
+b.keyguard.showing = true;                      // locked
+b.keyguard.emit('changed');
+await claims('locked: none', 0);
+b.keyguard.showing = false;
+b.keyguard.emit('changed');
+await claims('unlocked: one again', 1);
+const over = open(new Win('mail (battery)', app()));
+await claims('another app in front: none', 0);
+windows.splice(windows.indexOf(over), 1);
+display.emit('restacked');
+await claims('the tagged window in front again: one', 1);
+tube.minimized = true;                          // home
+display.emit('restacked');
+await claims('home: none', 0);
+tube.minimized = false;
+display.emit('restacked');
+await claims('back from home: one', 1);
+const claimsBefore = sensor.claims.length;
+tube.setTag('vibeos-orientation:portrait');     // a new request: the old claim goes, a new one from here
+await claims('a tag changed: still one claim at a time', 1);
+check('battery: a tag changed: claimed anew', sensor.claims.length === claimsBefore + 1,
+    `${sensor.claims.length - claimsBefore}`);
+tube.setTag('');                                // the composer cleared it
+await claims('the tag cleared: none', 0);
+tube.setTag('vibeos-orientation:portrait');
+await claims('tagged again: one', 1);
+setReading('left-up');                          // the phone turned: the tag ends
+await claims('the tag ended by a turn: none', 0);
+check('battery: the turn was taken', b._followTo === 1, `to ${b._followTo}`);
+tube.setTag('vibeos-orientation:landscape');
+await claims('tagged once more: one', 1);
+b.destroy();
+await claims('destroyed: none', 0);
+
+// ---- vibeos.Shell says it follows the tags --------------------------------------------------------------------
+const source = new TextDecoder().decode(GLib.file_get_contents(GLib.build_filenamev([GLib.path_get_dirname(
+    import.meta.url.replace(/^file:\/\//, '')), 'service.js']))[1]);
+const xml = source.match(/const IFACE = `([\s\S]*?)`;/)?.[1] ?? '';
+const property = Gio.DBusNodeInfo.new_for_xml(xml).lookup_interface('vibeos.Shell')?.lookup_property('OrientationTags');
+check('service: vibeos.Shell has OrientationTags, a boolean to read', property?.signature === 'b' &&
+    property.flags === Gio.DBusPropertyInfoFlags.READABLE, `${property?.signature}`);
+check('service: its value is the rule\'s ORIENTATION_TAGS', /get OrientationTags\(\) \{\s*return ORIENTATION_TAGS;/
+    .test(source));
+check('service: ORIENTATION_TAGS true with tags, false without', (await import('./rotation-tags.js'))
+    .ORIENTATION_TAGS === true && old.ORIENTATION_TAGS === false);
 
 print(failures ? `FAILED ${failures}` : 'ALL PASSED');
 System.exit(failures ? 1 : 0);

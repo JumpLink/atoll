@@ -17,7 +17,10 @@
 // request when the phone is turned, a tag holds the panel only until the next turn of the phone (its accelerometer's
 // reading changes; the rule reads it itself, since mutter's tracking is held meanwhile): then the panel turns the way
 // the phone is held and follows it, and that tag is spent until the window sets one again (the composer clears it
-// once the panel has turned against it). Mutter's orientation manager turns the panel with the accelerometer;
+// once the panel has turned against it). The accelerometer is claimed for that only while the tagged window is in
+// front with the screen on and unlocked: never for a window behind, a locked or dark phone, or a tag that has ended.
+// The shell says it follows the tags (vibeos.Shell's OrientationTags, ORIENTATION_TAGS), and Android apps tag only a
+// shell that does. Mutter's orientation manager turns the panel with the accelerometer;
 // while the panel is to stay upright or sideways its tracking is held and the panel set with a temporary monitor
 // config, as mutter applies the sensor's own. The shell's UI is laid out for an upright panel too, so a shell started
 // sideways turns before it is built (whenUpright). Docked (another monitor on) nothing is turned.
@@ -45,6 +48,8 @@ const LANDSCAPE = 3;            // 270: turned left, its right side up (what an 
 const FOLLOW = -1;              // not a transform: the panel follows the phone
 const TAG = 'vibeos-orientation:';      // a window's toplevel tag asking for an orientation: TAG + landscape|portrait
 const TAGS = typeof Meta.Window.prototype.get_tag === 'function';      // a mutter with xdg-toplevel-tag
+// what the shell says it does (vibeos.Shell's OrientationTags): Android apps' composer tags only if it is true
+export const ORIENTATION_TAGS = TAGS;
 // iio-sensor-proxy, read while a tag holds the panel: its accelerometer's readings, as the transforms they turn to
 const SENSOR_BUS = 'net.hadess.SensorProxy';
 const SENSOR_PATH = '/net/hadess/SensorProxy';
@@ -261,6 +266,7 @@ export class Rotation {
         this._lastNote = null;
         this._spent = new WeakMap();    // window -> its tag that a turn of the phone ended
         this._turns = null;             // {win, tag, watch}: the turn ending the tag that holds the panel
+        this._power = null;             // the screen's state (power.js): no turn watched while it is off
         this._followTo = null;          // the transform a turn that ended a tag is to turn the panel to
         // a shell that died holding the orientation lock: the user's own setting back first
         const saved = lockHolders.size ? null : readSavedLock();
@@ -306,6 +312,14 @@ export class Rotation {
         Shell.AppSystem.get_default().connectObject('app-state-changed', (_sys, app) => this._appStateChanged(app),
             this);
         this._sync();
+    }
+
+    // the screen's state (power.js's Power, made after follow()): asleep, no turn of the phone is watched
+    setPower(power) {
+        this._power?.disconnectObject(this);
+        this._power = power;
+        power.connectObject('state-changed', () => this._queueSync(), this);
+        this._queueSync();
     }
 
     // A game tapped on the home screen turns the panel as it starts: waiting for its window, the game first drew a
@@ -382,7 +396,8 @@ export class Rotation {
             return;
         const front = this._keyguard.showing ? null : this._frontApp();
         const wanted = front ? this._wantedOrientation(front) : null;
-        this._watchTurns(front && this._taggedOrientation(front) ? front : null);
+        const awake = !this._power || this._power.interactive;
+        this._watchTurns(awake && front && this._taggedOrientation(front) ? front : null);
         if (!front && this._starting && !this._keyguard.showing) {
             this.holdSideways();
             return;
@@ -710,6 +725,7 @@ export class Rotation {
         this._setStarting(null);
         this._turns?.watch.stop();
         this._turns = null;
+        this._power?.disconnectObject(this);
         Shell.AppSystem.get_default().disconnectObject(this);
         this._sensor.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
