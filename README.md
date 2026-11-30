@@ -60,7 +60,7 @@ What works on each device, and its downloads, are on [vibeos.top](https://vibeos
 <td width="50%" valign="top"><img src="docs/icons/dictate.png" width="64" height="64" align="left" alt=""><b>Dictate</b><br><code>vibeos-dictate</code><br>Speech to text on the device itself, with nothing sent anywhere, in English, German, Spanish, French, Italian or Russian</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/icons/vibe.png" width="64" height="64" align="left" alt=""><b>Vibe</b><br><code>vibeos-dictate</code><br>An assistant you talk to, by holding the power key: it answers aloud, turns on the torch and the phone's switches, searches the web and finds a place's opening hours on OpenStreetMap; the answers come from a language model on VibeOS's server</td>
+<td width="50%" valign="top"><img src="docs/icons/vibe.png" width="64" height="64" align="left" alt=""><b>Vibe</b><br><code>vibeos-vibe</code><br>An assistant you talk to, by holding the power key: it answers aloud, turns on the torch and the phone's switches, searches the web and finds a place's opening hours on OpenStreetMap; the answers come from a language model on VibeOS's server</td>
 <td width="50%" valign="top"><img src="docs/icons/software.png" width="64" height="64" align="left" alt=""><b>Software</b><br><code>vibeos-software</code><br>The app store, on the VibeOS store at vibeos.top: featured apps, apps and games by category, search, an app's page with screenshots, ratings and reviews, updates and Update all, and a store account to review apps and see them on every device. Installing, updating and uninstalling go through App Installer</td>
 </tr>
 <tr>
@@ -131,7 +131,8 @@ shell; the device images do.
 | `vibeos-session` | The "VibeOS" session (GDM, or a systemd unit with no display manager) |
 | `vibeos-daemons` | The PIN check, alarm wake-ups, the touch GPU boost, and the system colours (`vibeos-theme`) |
 | `vibeos-launcher` | The home screen |
-| `vibeos-dialer`, `vibeos-messaging`, `vibeos-contacts`, `vibeos-browser`, `vibeos-camera`, `vibeos-files`, `vibeos-clock`, `vibeos-calendar`, `vibeos-calculator`, `vibeos-weather`, `vibeos-compass`, `vibeos-dictate`, `vibeos-software`, `vibeos-installer`, `vibeos-settings`, `vibeos-terminal`, `vibeos-video` | The apps |
+| `vibeos-dialer`, `vibeos-messaging`, `vibeos-contacts`, `vibeos-browser`, `vibeos-camera`, `vibeos-files`, `vibeos-clock`, `vibeos-calendar`, `vibeos-calculator`, `vibeos-weather`, `vibeos-compass`, `vibeos-dictate`, `vibeos-vibe`, `vibeos-software`, `vibeos-installer`, `vibeos-settings`, `vibeos-terminal`, `vibeos-video` | The apps |
+| `vibeos-speech-common` | The speech settings Dictate and Vibe share (the vibeos.Dictate schema) |
 | `vibeos-navi` | Navi, car navigation with MapLibre Native inside; built on its own by `apps/navi/pkg/build-deb.sh` |
 | `vibeos-sandbox` | The sandbox the apps installed from Software run in, with Android's permissions: they ask for the camera, the microphone and the location |
 | `vibeos-iconpack-vibeos` | The VibeOS icons, the default: large Material Symbols glyphs on squircles in each app's colour |
@@ -141,7 +142,7 @@ shell; the device images do.
 | `vibeos-unifiedpush` | Push messages for the apps: one connection to the push server for all of them (UnifiedPush) |
 | `libvibeos-1-0`, `libspongy-1-0`, `libspongy-gtk-1-0`, `gir1.2-spongy-1`, `fonts-vibeos-roboto` | The apps' Material 3 widgets, Android-style scroll physics, and Roboto |
 
-Dictate's speech recognisers are [Moonshine](https://github.com/moonshine-ai/moonshine) (MIT; English, German,
+Dictate's and Vibe's speech recognisers are [Moonshine](https://github.com/moonshine-ai/moonshine) (MIT; English, German,
 Spanish, with punctuation) and [Vosk](https://alphacephei.com/vosk/) (Apache-2.0; French, Italian, Russian). They are
 not built from this tree: `tools/vibeos-dictate-speech/build-debs.sh` packages their own releases as
 `vibeos-dictate-moonshine`, `vibeos-dictate-vosk` and one package per language (`vibeos-dictate-en`,
