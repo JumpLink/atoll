@@ -6,12 +6,16 @@
 //             one is left alone; with the panel's clock the start waits for its frame, as before
 //   showing   power.js's state as vibeos.Shell AodShowing on the test's bus: false awake and black, true with the
 //             AOD, each change announced once, and nothing after the service is gone
+//   plugged   power.js: a panel with a low power mode (the S10e's) shows the AOD on its battery as before, whatever the
+//             charger does; one without (the S20's) only on a charger: black after a start on the battery, the AOD
+//             at a plug while asleep, black at an unplug, a plug during the sleep's fade, a tablet's wake floor
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 
 import {Aod, Panel} from './a/aod.js';
 import {Power, State} from './p/power.js';
+import {Power as TabletPower} from './q/power.js';
 import {Service} from './p/service.js';
 
 Gio._promisify(Gio.DBusConnection.prototype, 'call');
@@ -196,10 +200,133 @@ async function showing() {
     power.emit('state-changed');
 }
 
+// --- the AOD on a charger only, for a panel without a low power mode (power.js)
+
+// a Power as far as going to sleep and a charger's plug or unplug look at it; what it does to the panel, the AOD and
+// the outputs goes into .did. fade: 'now' ends a fade at once, 'held' keeps it for the test to end (.endFade)
+function fakePower(P, {hasLowPower, plugged, aod = true, fade = 'now'}) {
+    const p = Object.create(P.prototype);
+    const did = [];
+    Object.assign(p, {
+        _state: State.AWAKE, _system: {battery: {plugged}}, _plugged: plugged, _plugWaitId: 0, _fadeAnim: null,
+        _vibeos: {get_boolean: key => key === 'aod' ? aod : true},
+        _panel: {hasLowPower, lowPower: on => did.push(`lpm ${on}`), wakeGesture() {}},
+        _aod: {visible: false, prepare: () => did.push('prepare'), shown: () => did.push('shown'),
+            hidden: () => did.push('hidden')},
+        _keyguard: {lock() {}}, _menu: null, doublePress: null,
+        _fit() {}, _showLayer() {}, _syncTimeout() {}, _setActive() {},
+        _outputsOff(off) {
+            did.push(`outputs ${off ? 'off' : 'on'}`);
+            this._outputsAreOff = off;
+            if (off)
+                this._offAt = GLib.get_monotonic_time();
+        },
+        _fade(to, duration, interpolator, onDone) {
+            if (fade === 'now') {
+                onDone?.();
+                return;
+            }
+            this._fadeAnim = {};
+            this.endFade = () => {
+                this._fadeAnim = null;
+                onDone?.();
+            };
+        },
+    });
+    p.did = did;
+    p.changes = 0;
+    p.connect('state-changed', () => p.changes++);
+    return p;
+}
+
+function plug(p, plugged) {
+    p.did.length = 0;
+    p._system.battery.plugged = plugged;
+    p._syncPlugged();
+}
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+async function plugged() {
+    // the S10e: a low power mode, so the AOD on its battery, and a charger changes nothing
+    const s10e = fakePower(Power, {hasLowPower: true, plugged: false});
+    s10e.goToSleep('timeout');
+    check('S10e, on its battery: the AOD, as before', s10e.state === State.DOZING && s10e.aodShowing &&
+        s10e._aod.visible && s10e.did.includes('shown') && !s10e.did.includes('outputs off'), s10e.did.join(', '));
+    const changes = s10e.changes;
+    plug(s10e, true);
+    plug(s10e, false);
+    check('S10e: a charger in and out while asleep changes nothing', s10e.state === State.DOZING &&
+        s10e.changes === changes && s10e.did.length === 0, s10e.did.join(', '));
+    const s10eOn = fakePower(Power, {hasLowPower: true, plugged: true});
+    s10eOn.goToSleep('timeout');
+    check('S10e, on a charger: the AOD', s10eOn.state === State.DOZING);
+    const s10eOff = fakePower(Power, {hasLowPower: true, plugged: false, aod: false});
+    s10eOff.goToSleep('timeout');
+    check('S10e, the AOD off: black, as before', s10eOff.state === State.ASLEEP);
+
+    // the S20: no low power mode
+    const s20 = fakePower(Power, {hasLowPower: false, plugged: false});
+    s20.goToSleep('timeout');
+    check('S20, started on its battery: black, no AOD', s20.state === State.ASLEEP && !s20.aodShowing &&
+        !s20._aod.visible && same(s20.did, ['prepare', 'lpm true', 'outputs off']), s20.did.join(', '));
+    let before = s20.changes;
+    plug(s20, true);
+    check('S20, plugged in asleep: the AOD, the panel on, its time and level drawn afresh',
+        s20.state === State.DOZING && s20.aodShowing && s20._aod.visible &&
+        same(s20.did, ['outputs on', 'lpm false', 'prepare', 'shown']) && s20.changes === before + 1,
+    s20.did.join(', '));
+    before = s20.changes;
+    plug(s20, true);
+    check('S20, plugged in again (no change): nothing', s20.did.length === 0 && s20.changes === before);
+    plug(s20, false);
+    check('S20, unplugged asleep: black, the outputs off', s20.state === State.ASLEEP && !s20.aodShowing &&
+        !s20._aod.visible && same(s20.did, ['hidden', 'lpm true', 'outputs off']) && s20.changes === before + 1,
+    s20.did.join(', '));
+
+    // awake, a charger changes nothing now; the next sleep on the charger is the AOD
+    s20._state = State.AWAKE;
+    plug(s20, true);
+    check('S20, plugged in awake: nothing until the screen goes off',
+        s20.state === State.AWAKE && s20.did.length === 0);
+    s20.did.length = 0;
+    s20.goToSleep('power');
+    check('S20, the screen off on a charger: the AOD', s20.state === State.DOZING && s20.did.includes('shown'),
+        s20.did.join(', '));
+
+    // the AOD off: black either way
+    const s20Off = fakePower(Power, {hasLowPower: false, plugged: false, aod: false});
+    s20Off.goToSleep('timeout');
+    plug(s20Off, true);
+    check('S20, the AOD off: plugged in asleep stays black', s20Off.state === State.ASLEEP && s20Off.did.length === 0);
+
+    // plugged in while the sleep's fade to black is under way: the fade's end shows the AOD, no outputs off
+    const mid = fakePower(Power, {hasLowPower: false, plugged: false, fade: 'held'});
+    mid.goToSleep('power');
+    plug(mid, true);
+    const atPlug = [...mid.did];
+    mid.did.length = 0;
+    mid.endFade();
+    check('S20, plugged in during the fade: the AOD at its end', mid.state === State.DOZING &&
+        same(atPlug, ['outputs on', 'lpm false', 'prepare']) && same(mid.did, ['shown']),
+    `${atPlug.join(', ')} | ${mid.did.join(', ')}`);
+
+    // a tablet's panel off only just now: the AOD after its wake floor (1.5 s)
+    const tablet = fakePower(TabletPower, {hasLowPower: false, plugged: false});
+    tablet.goToSleep('power');
+    plug(tablet, true);
+    check('tablet, plugged in just after going dark: waits for the wake floor', tablet.state === State.ASLEEP &&
+        tablet._plugWaitId !== 0 && tablet.did.length === 0, tablet.did.join(', '));
+    await wait(1700);
+    check('tablet, after the floor: the AOD', tablet.state === State.DOZING && tablet._plugWaitId === 0 &&
+        tablet.did.includes('outputs on') && tablet.did.includes('shown'), tablet.did.join(', '));
+}
+
 const loop = new GLib.MainLoop(null, false);
 (async () => {
     await panels();
     await showing();
+    await plugged();
 })().catch(e => {
     failed++;
     logError(e);
