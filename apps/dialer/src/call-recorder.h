@@ -8,7 +8,9 @@
  *
  * A recording is Ogg Opus, mono (the two sides mixed), written as it goes, so one cut short still plays. Its folder is
  * made 0700 and the file 0600: only the user reads their recordings. With an announcement asked for, a call is
- * recorded only as announced: when it cannot be played to the other side, the recording ends and its file goes.
+ * recorded only as announced: when it cannot be played to the other side (an error, or not played to its end within
+ * CALL_RECORDER_ANNOUNCE_MS: a sink that never takes it, a PCM something else holds), the recording ends and its
+ * file goes.
  *
  * One recording at a time. */
 #pragma once
@@ -16,12 +18,18 @@
 #include <glib.h>
 
 #define CALL_RECORDER_WAIT_MS 10000
+#define CALL_RECORDER_ANNOUNCE_MS 10000     /* the announcements are 2.3 to 3.1 s */
 
 typedef struct _CallRecorder CallRecorder;
 
-/* the recording ended by itself: failed when it never recorded (no source in time, the file could not be written,
- * the announcement could not be played into the call), not when its source went after it had recorded */
-typedef void (*CallRecorderStopped) (gboolean failed, gpointer data);
+/* how a recording ended by itself */
+typedef enum {
+  CALL_RECORDER_ENDED,          /* it had recorded, and its source went (the call's profile left) */
+  CALL_RECORDER_FAILED,         /* it never recorded: no source in time, the file could not be written */
+  CALL_RECORDER_NOT_ANNOUNCED,  /* the announcement could not be played into the call: not recorded, its file gone */
+} CallRecorderEnd;
+
+typedef void (*CallRecorderStopped) (CallRecorderEnd end, gpointer data);
 
 CallRecorder *call_recorder_new (CallRecorderStopped stopped, gpointer data);
 void          call_recorder_free (CallRecorder *self);
@@ -42,3 +50,5 @@ char         *call_recorder_announcement (void);
 /* for the tests: GStreamer elements in place of pulsesrc and pulsesink, with no sound server to look the PCMs up in
  * ("audiotestsrc is-live=true", "fakesink sync=true") */
 void          call_recorder_set_test_elements (CallRecorder *self, const char *source, const char *sink);
+/* for the tests: how long the announcement may take to be played into the call, CALL_RECORDER_ANNOUNCE_MS otherwise */
+void          call_recorder_set_test_announce_ms (CallRecorder *self, guint ms);

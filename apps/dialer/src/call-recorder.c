@@ -42,6 +42,7 @@ struct _CallRecorder {
   guint gst_wait_id;            /* the recording waits for GStreamer */
   GstElement *uplink, *local;   /* the announcement, into the call and on the phone */
   gboolean announced;
+  guint announce_id, announce_ms; /* the announcement played into the call to its end in time, or no recording */
 
   char *test_source, *test_sink;
 };
@@ -79,9 +80,12 @@ drain (GstElement *pipeline)
 
 /* the recording over (its file complete when it was drained first), or failed and its file gone */
 static void
-finish (CallRecorder *self, gboolean failed, gboolean report)
+finish (CallRecorder *self, CallRecorderEnd end, gboolean report)
 {
+  gboolean failed = end != CALL_RECORDER_ENDED;
+
   g_clear_handle_id (&self->wait_id, g_source_remove);
+  g_clear_handle_id (&self->announce_id, g_source_remove);
   if (self->gst_wait_id)
     gst_start_cancel (self->gst_wait_id);
   self->gst_wait_id = 0;
@@ -100,7 +104,7 @@ finish (CallRecorder *self, gboolean failed, gboolean report)
   g_clear_pointer (&self->source, g_free);
   g_clear_pointer (&self->sink, g_free);
   if (report)
-    self->stopped (failed, self->data);
+    self->stopped (end, self->data);
 }
 
 /* --- the announcement */
@@ -114,13 +118,14 @@ on_uplink_message (GstBus *bus, GstMessage *message, gpointer data)
   switch (GST_MESSAGE_TYPE (message))
     {
     case GST_MESSAGE_EOS:
+      g_clear_handle_id (&self->announce_id, g_source_remove);
       drop_pipeline (&self->uplink);
       return G_SOURCE_REMOVE;
     case GST_MESSAGE_ERROR:
       /* the other side did not hear it: no recording */
       gst_message_parse_error (message, &error, NULL);
       g_warning ("recorder: cannot play the announcement into the call: %s", error->message);
-      finish (self, TRUE, TRUE);
+      finish (self, CALL_RECORDER_NOT_ANNOUNCED, TRUE);
       return G_SOURCE_REMOVE;
     default:
       return G_SOURCE_CONTINUE;
@@ -145,6 +150,19 @@ on_local_message (GstBus *bus, GstMessage *message, gpointer data)
     default:
       return G_SOURCE_CONTINUE;
     }
+}
+
+/* the announcement not played to its end in time: a sink that does not take it (its PCM held by something else, a
+ * node that never starts) gives no error, so the other side would not hear it while the call is recorded */
+static gboolean
+on_announce_over (gpointer data)
+{
+  CallRecorder *self = data;
+
+  self->announce_id = 0;
+  g_warning ("recorder: the announcement was not played into the call in %u ms", self->announce_ms);
+  finish (self, CALL_RECORDER_NOT_ANNOUNCED, TRUE);
+  return G_SOURCE_REMOVE;
 }
 
 /* the announcement into @device, the sound server's sink, or the default one for NULL */
@@ -189,13 +207,14 @@ announce (CallRecorder *self)
   if (!self->uplink)
     {
       g_warning ("recorder: no announcement: %s", error->message);
-      finish (self, TRUE, TRUE);
+      finish (self, CALL_RECORDER_NOT_ANNOUNCED, TRUE);
       return;
     }
   g_clear_error (&error);
   self->local = announce_pipeline (self, NULL, on_local_message, &error);
   if (!self->local)
     g_warning ("recorder: no announcement on the phone: %s", error->message);
+  self->announce_id = g_timeout_add (self->announce_ms, on_announce_over, self);
   gst_start_set_state (self->uplink, GST_STATE_PLAYING, NULL, NULL);
   if (self->local)
     gst_start_set_state (self->local, GST_STATE_PLAYING, NULL, NULL);
@@ -231,10 +250,10 @@ on_recording_message (GstBus *bus, GstMessage *message, gpointer data)
       /* the source gone (the call's profile left before the call ended here), or the file not written */
       gst_message_parse_error (message, &error, NULL);
       g_warning ("recorder: the recording stopped: %s", error->message);
-      finish (self, !recorded (self), TRUE);
+      finish (self, recorded (self) ? CALL_RECORDER_ENDED : CALL_RECORDER_FAILED, TRUE);
       return G_SOURCE_REMOVE;
     case GST_MESSAGE_EOS:
-      finish (self, !recorded (self), TRUE);
+      finish (self, recorded (self) ? CALL_RECORDER_ENDED : CALL_RECORDER_FAILED, TRUE);
       return G_SOURCE_REMOVE;
     default:
       return G_SOURCE_CONTINUE;
@@ -314,7 +333,7 @@ on_gst_ready (gboolean ready, gpointer data)
   else
     {
       g_warning ("recorder: no recording without GStreamer");
-      finish (self, TRUE, TRUE);
+      finish (self, CALL_RECORDER_FAILED, TRUE);
     }
 }
 
@@ -335,7 +354,7 @@ begin (CallRecorder *self)
   if (!make_file (self->path, &error))
     {
       g_warning ("recorder: cannot make the file: %s", error->message);
-      finish (self, TRUE, TRUE);
+      finish (self, CALL_RECORDER_FAILED, TRUE);
       return;
     }
   self->file_made = TRUE;
@@ -343,7 +362,7 @@ begin (CallRecorder *self)
   if (!self->recording)
     {
       g_warning ("recorder: cannot record: %s", error->message);
-      finish (self, TRUE, TRUE);
+      finish (self, CALL_RECORDER_FAILED, TRUE);
       return;
     }
   self->state = RECORDING;
@@ -370,7 +389,7 @@ on_wait_over (gpointer data)
   self->wait_id = 0;
   g_warning ("recorder: no %s on %s in %d ms", self->source ? "sink" : "source",
              self->source ? self->playback : self->capture, CALL_RECORDER_WAIT_MS);
-  finish (self, TRUE, TRUE);
+  finish (self, CALL_RECORDER_FAILED, TRUE);
   return G_SOURCE_REMOVE;
 }
 
@@ -500,6 +519,7 @@ call_recorder_new (CallRecorderStopped stopped, gpointer data)
 
   self->stopped = stopped;
   self->data = data;
+  self->announce_ms = CALL_RECORDER_ANNOUNCE_MS;
   self->pa_loop = pa_glib_mainloop_new (NULL);
   gst_start_begin (NULL);
   return self;
@@ -553,7 +573,7 @@ call_recorder_stop (CallRecorder *self)
 {
   if (self->state == RECORDING)
     drain (self->recording);
-  finish (self, FALSE, FALSE);
+  finish (self, CALL_RECORDER_ENDED, FALSE);
 }
 
 gboolean
@@ -575,4 +595,10 @@ call_recorder_set_test_elements (CallRecorder *self, const char *source, const c
   g_free (self->test_sink);
   self->test_source = g_strdup (source);
   self->test_sink = g_strdup (sink);
+}
+
+void
+call_recorder_set_test_announce_ms (CallRecorder *self, guint ms)
+{
+  self->announce_ms = ms;
 }

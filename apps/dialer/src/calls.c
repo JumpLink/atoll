@@ -379,9 +379,9 @@ stop_recording (Calls *self)
   self->recording_since = 0;
 }
 
-/* the recorder ended a recording by itself: failed to start, or its audio went */
+/* the recorder ended a recording by itself: failed to start, not announced (so not recorded), or its audio went */
 static void
-on_recorder_stopped (gboolean failed, gpointer data)
+on_recorder_stopped (CallRecorderEnd end, gpointer data)
 {
   Calls *self = data;
   Call *call = find_call (self, self->recording_call);
@@ -391,7 +391,10 @@ on_recorder_stopped (gboolean failed, gpointer data)
     call->record_ended = TRUE;
   self->recording_call = 0;
   self->recording_since = 0;
-  if (failed)
+  if (end == CALL_RECORDER_NOT_ANNOUNCED)
+    self->callbacks.recording_failed (id, _("Call not recorded: the announcement could not be played into the call"),
+                                      self->data);
+  else if (end == CALL_RECORDER_FAILED)
     self->callbacks.recording_failed (id, _("Failed to start call recording"), self->data);
   self->callbacks.changed (self->data);
 }
