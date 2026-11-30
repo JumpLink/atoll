@@ -11,7 +11,8 @@ was checked against the build that made the shipped binaries; each README says h
 | [mutter](mutter/) (mutter-mobile) | 51.1.mobile.22 | mutter-mobile tag 51.1.mobile.22 | system image, `/opt/gnome-mobile` | GPL-2.0-or-later |
 | [gnome-shell](gnome-shell/) (gnome-shell-mobile) | 51.1.mobile.22 | gnome-shell-mobile tag 51.1.mobile.22 | system image, `/opt/gnome-mobile` | GPL-2.0-or-later |
 | [modemmanager](modemmanager/1.24.2-2+surya3/) | 1.24.2-2+surya3 | Debian modemmanager 1.24.2-2 | system image | GPL-2.0-or-later |
-| [modemmanager](modemmanager/1.24.2-2+surya6/) | 1.24.2-2+surya6 | Debian modemmanager 1.24.2-2 | POCO X3 NFC image | GPL-2.0-or-later |
+| [modemmanager](modemmanager/1.24.2-2+surya6/) | 1.24.2-2+surya6 | Debian modemmanager 1.24.2-2 | POCO X3 NFC image, 0.1.4.3 | GPL-2.0-or-later |
+| [modemmanager](modemmanager/1.24.2-2+surya10/) | 1.24.2-2+surya10 | Debian modemmanager 1.24.2-2 | POCO X3 NFC image, 0.1.5 and later | GPL-2.0-or-later |
 | [modemmanager](modemmanager/1.24.2-2+surya3+fajita6/) | 1.24.2-2+surya3+fajita6 | Debian modemmanager 1.24.2-2 | OnePlus 6T device zip (kernel 7.4) | GPL-2.0-or-later |
 | [modemmanager](modemmanager/1.24.2-2+surya3+fajita7/) | 1.24.2-2+surya3+fajita7 | Debian modemmanager 1.24.2-2 | not in an image yet (OnePlus 6T kernel pre-release) | GPL-2.0-or-later |
 | [network-manager](network-manager/1.58.1-1+fajita1/) | 1.58.1-1+fajita1 | Debian network-manager 1.58.1-1 | OnePlus 6T device zip (kernel 7.4) | GPL-2.0-or-later |
@@ -22,7 +23,7 @@ was checked against the build that made the shipped binaries; each README says h
 | [libcamera](libcamera/0.7.2-1+surya21+fajita12/) | 0.7.2-1+surya21+fajita12 | Debian libcamera 0.7.2-1 | not in an image yet (OnePlus 6T) | LGPL-2.1-or-later |
 | [webkit2gtk](webkit2gtk/2.54.2-2+neo1/) | 2.54.2-2+neo1 | Debian webkit2gtk 2.54.2-2 | system image | BSD-2-Clause (the files changed) |
 | [iio-sensor-proxy](iio-sensor-proxy/3.9-1+gts4lv3/) | 3.9-1+gts4lv3 | Debian iio-sensor-proxy 3.9-1 | Galaxy Tab S5e image, 0.1.4.3 | GPL-3 |
-| [iio-sensor-proxy](iio-sensor-proxy/3.9-1+vibeos1/) | 3.9-1+vibeos1 | Debian iio-sensor-proxy 3.9-1 | Galaxy Tab S5e image, 0.1.5 | GPL-3 |
+| [iio-sensor-proxy](iio-sensor-proxy/3.9-1+vibeos1/) | 3.9-1+vibeos1 | Debian iio-sensor-proxy 3.9-1 | Galaxy Tab S5e image, 0.1.5 and later; POCO X3 NFC and Xiaomi Pad 5 images, 0.1.6 | GPL-3 |
 | [hexagonrpc](hexagonrpc/0.5.0-24-g40e5041/) | 0.5.0-24-g40e5041 | hexagonrpc 598b591 + upstream pull request #27 | POCO X3 NFC, Galaxy Tab S5e and Xiaomi Pad 5 device packages | GPL-3.0-or-later |
 
 "System image" is the VibeOS system image (`vibeos-system`, 0.1.4.3 and later), which every device image is built
@@ -66,7 +67,7 @@ the kernel.
 
 | Device | Applies to | Shipped in | Licence |
 | --- | --- | --- | --- |
-| [Galaxy S10e](u-boot-s10e/) | [chiffathefox/u-boot](https://github.com/chiffathefox/u-boot) `exynos9820` at `dec4927b4ad5` | 0.1.4.3, 0.1.5 | GPL-2.0-or-later; see the README |
-| [Galaxy Tab S5e](u-boot-s5e/) | [sm7150-mainline/u-boot](https://github.com/sm7150-mainline/u-boot) at `f8c04469e828` | 0.1.4.3, 0.1.5 | GPL-2.0-or-later; logo LGPL-3.0-or-later |
-| [POCO X3 NFC](u-boot-poco/) | [sm7150-mainline/u-boot](https://github.com/sm7150-mainline/u-boot) at `f8c04469e828` | 0.1.4.3, 0.1.5 | GPL-2.0-or-later; logo LGPL-3.0-or-later |
-| [Galaxy S20 FE](u-boot-s20/) | [chiffathefox/u-boot](https://github.com/chiffathefox/u-boot) at `dec4927b4ad5` | 0.1.4.3, 0.1.5 | GPL-2.0-or-later; see the README |
+| [Galaxy S10e](u-boot-s10e/) | [chiffathefox/u-boot](https://github.com/chiffathefox/u-boot) `exynos9820` at `dec4927b4ad5` | 0.1.4.3, 0.1.5, 0.1.6 | GPL-2.0-or-later; see the README |
+| [Galaxy Tab S5e](u-boot-s5e/) | [sm7150-mainline/u-boot](https://github.com/sm7150-mainline/u-boot) at `f8c04469e828` | 0.1.4.3, 0.1.5, 0.1.6 | GPL-2.0-or-later; logo LGPL-3.0-or-later |
+| [POCO X3 NFC](u-boot-poco/) | [sm7150-mainline/u-boot](https://github.com/sm7150-mainline/u-boot) at `f8c04469e828` | 0.1.4.3, 0.1.5, 0.1.6 | GPL-2.0-or-later; logo LGPL-3.0-or-later |
+| [Galaxy S20 FE](u-boot-s20/) | [chiffathefox/u-boot](https://github.com/chiffathefox/u-boot) at `dec4927b4ad5` | 0.1.4.3, 0.1.5, 0.1.6 | GPL-2.0-or-later; see the README |

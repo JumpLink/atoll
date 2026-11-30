@@ -47,6 +47,9 @@ ls "$M/boot" > "$W/boot-before.txt" 2>/dev/null || true
 F=0
 bad() { echo "  FAIL: $*"; F=$((F + 1)); }
 ok() { echo "  ok: $*"; }
+# debfiles DEB...: the files and symlinks the packages ship (no directories), one absolute path a line, sorted. From
+# the data archive's names, not dpkg-deb -c's columns, which split a name with spaces (UCM's "HiFi 1.conf" kind)
+debfiles() { for f in "$@"; do dpkg-deb --fsys-tarfile "$f" | tar -tf - | sed -n -e '/\/$/d' -e 's|^\./|/|p'; done | LC_ALL=C sort; }
 # ---- APT: the archive's packages over OLD's first boot
 apt_upgrade() {
 	set -- "$APT"/*.deb
@@ -60,8 +63,8 @@ apt_upgrade() {
 	*)    KM=${KEYMODS:-} ;;
 	esac
 	OP=$(ls "$OLD"/debs/vibeos-device-*.deb)
-	dpkg-deb -c "$OP" | awk '$1 !~ /^d/ {n = $6; sub(/^\./, "", n); print n}' | LC_ALL=C sort > "$W/old-files.txt"
-	for f in "$@"; do dpkg-deb -c "$f" | awk '$1 !~ /^d/ {n = $6; sub(/^\./, "", n); print n}'; done | LC_ALL=C sort > "$W/new-files.txt"
+	debfiles "$OP" > "$W/old-files.txt"
+	debfiles "$@" > "$W/new-files.txt"
 	LC_ALL=C comm -23 "$W/old-files.txt" "$W/new-files.txt" > "$W/old-only.txt"
 	sums() { (cd "$M" && find "$@" -type f -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r sha256sum); }
 	if [ -n "${HANDKV:-}" ]; then
@@ -223,9 +226,9 @@ if [ -n "${OLD:-}" ]; then
 		bad "the earlier setup: $(cat "$M/var/lib/vibeos/device/result" 2>/dev/null)"
 	if [ -n "${APT:-}" ]; then apt_upgrade; exit $?; fi
 	# the files only the old device package had (not directories, not conffiles: dpkg keeps those)
-	dpkg-deb -c "$(ls "$OLD"/debs/vibeos-device-*.deb)" | awk '$1 !~ /^d/ {print $6}' | sed 's|^\.||' | sort > "$W/old-files.txt"
-	dpkg-deb -c "$(ls "$D"/debs/vibeos-device-*.deb)" | awk '$1 !~ /^d/ {print $6}' | sed 's|^\.||' | sort > "$W/new-files.txt"
-	dpkg-deb -I "$(ls "$OLD"/debs/vibeos-device-*.deb)" conffiles 2>/dev/null | sort > "$W/old-conffiles.txt"
+	debfiles "$(ls "$OLD"/debs/vibeos-device-*.deb)" > "$W/old-files.txt"
+	debfiles "$(ls "$D"/debs/vibeos-device-*.deb)" > "$W/new-files.txt"
+	dpkg-deb -I "$(ls "$OLD"/debs/vibeos-device-*.deb)" conffiles 2>/dev/null | LC_ALL=C sort > "$W/old-conffiles.txt"
 	comm -23 "$W/old-files.txt" "$W/new-files.txt" | comm -23 - "$W/old-conffiles.txt" > "$W/old-only.txt"
 	# as the device zip does it: its payload over the root, the debs replaced, no result
 	rm -rf "$M/var/lib/vibeos/device/debs"; rm -f "$M/var/lib/vibeos/device/result"

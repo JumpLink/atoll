@@ -17,7 +17,8 @@ const WAKE = 'XF86WakeUp';
 const POWER_KEYCODE = 124;
 
 export class HardwareKeys {
-    // onPower(pressed, timeMs) for each press and release of the power key; onWake() for a double tap
+    // onPower(pressed, timeMs, repeat) for each press and release of the power key, and each repeat of it held (pressed
+    // and repeat true); onWake() for a double tap
     constructor({onPower, onWake}) {
         this._onPower = onPower;
         this._onWake = onWake;
@@ -52,11 +53,11 @@ export class HardwareKeys {
     _activated(action, pressed, timestamp) {
         if (action === this._power && action) {
             // a held key repeats after org.gnome.desktop.peripherals.keyboard's delay (500 ms, the long press's own
-            // timeout): each repeat would start the press over, so a hold never opened the menu and its up slept
+            // timeout): told as a repeat, the sign that the key is still down (keyrepeat.js). Taken as presses, each
+            // started the press over, so a hold never opened the menu and its up slept
             const event = Clutter.get_current_event();
-            if (pressed && event && event.get_flags() & Clutter.EventFlags.FLAG_REPEATED)
-                return;
-            this._onPower(pressed, timestamp);
+            const repeat = pressed && !!event && !!(event.get_flags() & Clutter.EventFlags.FLAG_REPEATED);
+            this._onPower(pressed, timestamp, repeat);
         }
         else if (action === this._wake && action && pressed)
             this._onWake();

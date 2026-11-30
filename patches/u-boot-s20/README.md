@@ -1,4 +1,4 @@
-# U-Boot for the Galaxy S20 FE (r8s, Exynos 990), VibeOS 0.1.4.3 and 0.1.5
+# U-Boot for the Galaxy S20 FE (r8s, Exynos 990), VibeOS 0.1.4.3, 0.1.5 and 0.1.6
 
 The U-Boot in the S20 FE's boot image: S-Boot starts it in the boot image's kernel slot, through a small shim
 (`shim/`), and it boots Linux from a FIT inside the image. Five patches to
@@ -59,6 +59,7 @@ time (a `date` in `PATH` answering `date -d @1795532197` for the `+FORMAT` call,
 - `shim/build-ubshim.sh` on that `u-boot.bin` gives `ubshim.bin` byte for byte (sha256
   `46d5484da82615bcde7b8e08b8b7a2bbee210fd775ec8b2aa02135013e8577fc`), and the kernel slot of the 0.1.4.3 `boot.img`
   is that file. For 0.1.5 the same two hashes are what the release record names; its `boot.img` was not read back here.
+  0.1.6's `boot.img` is 0.1.5's, byte for byte.
 
 ## Licence
 

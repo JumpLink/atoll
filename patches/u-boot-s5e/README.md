@@ -1,4 +1,4 @@
-# U-Boot for the Galaxy Tab S5e (gts4lvwifi), VibeOS 0.1.4.3 and 0.1.5
+# U-Boot for the Galaxy Tab S5e (gts4lvwifi), VibeOS 0.1.4.3, 0.1.5 and 0.1.6
 
 The U-Boot in the tablet's recovery partition, the one that starts Linux (and, from its menu, LineageOS or its
 recovery). Five patches to the [sm7150-mainline U-Boot](https://github.com/sm7150-mainline/u-boot) (the
@@ -18,7 +18,7 @@ recovery). Five patches to the [sm7150-mainline U-Boot](https://github.com/sm715
 
 `u-boot-nodtb.bin`, sha256 `3376fbf29db4b674...`, at the start of the recovery partition of the tablet's boot image
 (`recovery.img` of the device zip, gzip-compressed as the Android kernel of that image, with a devicetree appended).
-The same binary is in 0.1.4.3 and 0.1.5.
+The same binary is in 0.1.4.3, 0.1.5 and 0.1.6.
 
 ## Build
 

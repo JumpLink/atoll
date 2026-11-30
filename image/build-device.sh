@@ -45,6 +45,109 @@ case "$(readlink -f "$W")" in */research-dl/*) exit 1 ;; esac
 # enable UNIT...: the links "systemctl enable" makes, made in the package's own tree (the zip has no systemctl)
 enable() { systemctl --root="$P" enable "$@" > "$L/enable.txt" 2>&1 || { cat "$L/enable.txt" >&2; exit 1; }; }
 mask() { for u; do mkdir -p "$P/etc/systemd/system"; ln -sfn /dev/null "$P/etc/systemd/system/$u"; done; }
+# gnss BOX SLEEPCONF (the S10e and the S20, 0.1.6): GNSS_DEBS, the folder of the tested GNSS set (DEBS.SHA256SUMS,
+# vibeos-gnss and this phone's vibeos-gnss-box-BOX, at a release version): both go into debs/, which the first boot
+# installs in one dpkg -i (vibeos-device-setup; the box depends on vibeos-gnss). With them the sleep daemon's file
+# SLEEPCONF (from the stage) must run gnss-sleep before and after a sleep (the stage's GNSS copy), and without them it
+# must not (gnss-sleep would not be there). GNSS_DEBS unset: no GNSS, as before 0.1.6
+gnss() {
+	if [ -z "${GNSS_DEBS:-}" ]; then
+		! grep -q gnss-sleep "$2" || { echo "$2 runs gnss-sleep, but there is no GNSS_DEBS" >&2; exit 1; }
+		log "GNSS: none (no GNSS_DEBS)"
+		return 0
+	fi
+	grep -q '^before_sleep=.*/usr/lib/vibeos-gnss/gnss-sleep before' "$2" && grep -q '^after_sleep=.*/usr/lib/vibeos-gnss/gnss-sleep after' "$2" ||
+		{ echo "$2: no gnss-sleep hooks (with GNSS_DEBS the stage's GNSS copy)" >&2; exit 1; }
+	(cd "$GNSS_DEBS" && sha256sum -c --quiet DEBS.SHA256SUMS) || { echo "$GNSS_DEBS: DEBS.SHA256SUMS fails" >&2; exit 1; }
+	for g in vibeos-gnss vibeos-gnss-box-$1; do
+		f=$(ls "$GNSS_DEBS"/${g}_*_arm64.deb 2> /dev/null || true)
+		[ -n "$f" ] && [ "$(echo "$f" | wc -l)" = 1 ] || { echo "$GNSS_DEBS: not one $g package" >&2; exit 1; }
+		grep -q "  ${f##*/}\$" "$GNSS_DEBS/DEBS.SHA256SUMS" || { echo "$f: not in DEBS.SHA256SUMS" >&2; exit 1; }
+		[ "$(dpkg-deb -f "$f" Package)" = "$g" ] || { echo "$f: not $g" >&2; exit 1; }
+		v=$(dpkg-deb -f "$f" Version)
+		case $v in *~*) echo "$f: $v is not a release version" >&2; exit 1 ;; esac
+		cp "$f" "$W/debs/"
+		log "GNSS: $g $v ($(sha256sum < "$f" | cut -c1-16)) in debs/; $2 runs gnss-sleep"
+	done
+}
+
+# ssc_iio [STAGE-VERSION] (the devices whose sensors are behind Qualcomm's sensor core, SSC: the S5e, the POCO, the Mi
+# Pad): iio-sensor-proxy as VibeOS builds it, 3.9-1+vibeos1 (SSC_IIO: the VibeOS archive's file, refused unless it is
+# byte for byte SSC_IIO_SHA256), in debs/, in place of the system's Debian 3.9-1: the SSC drivers (libssc) wait for the
+# sensor core, and with it a sensor is found and opened while D-Bus calls come in (a claim waits, Has goes to every
+# client), and the SSC light level is smoothed. STAGE-VERSION: the stage's own iio-sensor-proxy of that version, which it
+# replaces; without it debs/ must have none. vibeos-device-setup leaves a +vibeosN build unheld, so the archive updates
+# it. A Nura conversion for an SSC phone (the OnePlus 6T) gives nura-to-vibeos the same file in --device-debs, checked
+# against this sum first. The Exynos phones (the S10e, the S20: sensors on the shub, not SSC) keep Debian's
+SSC_IIO_SHA256=32314796a904b8cebaa69b395ef4a9c198b94716136295dcf731b614d184afce
+ssc_iio() {
+	f=${SSC_IIO:?set SSC_IIO (image/local.conf): iio-sensor-proxy_3.9-1+vibeos1_arm64.deb}
+	[ "$(sha256sum < "$f" | cut -d' ' -f1)" = $SSC_IIO_SHA256 ] || { echo "$f: not iio-sensor-proxy 3.9-1+vibeos1 ($SSC_IIO_SHA256)" >&2; exit 1; }
+	[ "$(dpkg-deb -f "$f" Package) $(dpkg-deb -f "$f" Version)" = "iio-sensor-proxy 3.9-1+vibeos1" ] ||
+		{ echo "$f: not iio-sensor-proxy 3.9-1+vibeos1" >&2; exit 1; }
+	if [ -n "${1:-}" ]; then
+		[ -f "$W/debs/iio-sensor-proxy_${1}_arm64.deb" ] || { echo "the stage has no iio-sensor-proxy $1" >&2; exit 1; }
+		rm "$W/debs/iio-sensor-proxy_${1}_arm64.deb"
+	fi
+	! ls "$W"/debs/iio-sensor-proxy_*.deb > /dev/null 2>&1 || { echo "debs/ has another iio-sensor-proxy: $(ls "$W"/debs/iio-sensor-proxy_*.deb)" >&2; exit 1; }
+	cp "$f" "$W/debs/iio-sensor-proxy_3.9-1+vibeos1_arm64.deb"
+	log "debs: iio-sensor-proxy 3.9-1+vibeos1 ($(echo $SSC_IIO_SHA256 | cut -c1-16)), in place of ${1:+the stage's $1 and }the system's Debian 3.9-1"
+}
+
+# boost LINE...: input-boost (vibeos-daemons: the GPU's and CPUs' clock floors while the screen is touched) with this
+# device's floors, LINE... as its drop-in; the postinst enables it (the unit is the system's, not in this tree) and
+# takes over from a touchboost.py still running (boost_handover). The package depends on VIBEOS_DAEMONS_MIN, the first
+# vibeos-daemons whose input-boost reads these settings
+boost() {
+	: "${VIBEOS_DAEMONS_MIN:?set VIBEOS_DAEMONS_MIN (image/local.conf): the first vibeos-daemons that reads the device floors of input-boost}"
+	dpkg --validate-version "$VIBEOS_DAEMONS_MIN" 2>/dev/null || { echo "VIBEOS_DAEMONS_MIN=$VIBEOS_DAEMONS_MIN: not a version" >&2; exit 1; }
+	install -d "$P/etc/systemd/system/input-boost.service.d"
+	printf '%s\n' "# $DEV's floors for input-boost (man input-boost)" "$@" > "$P/etc/systemd/system/input-boost.service.d/device.conf"
+	chmod 644 "$P/etc/systemd/system/input-boost.service.d/device.conf"
+	POSTINST_EXTRA="$POSTINST_EXTRA input-boost.service"
+	# the drop-in's environment as shell words, for the postinst's input-boost --rest: Environment=A=b or
+	# Environment="A=b c" (one assignment a line, no quote or specifier inside)
+	BOOST_ENV=
+	for l; do
+		case $l in Environment=*) ;; *) continue ;; esac
+		w=${l#Environment=}; w=${w#\"}; w=${w%\"}
+		case $w in *[\"\'%\\]*) echo "boost: $l: a quote, % or \\ in it" >&2; exit 1 ;; esac
+		BOOST_ENV="$BOOST_ENV '$w'"
+	done
+	POSTINST_BOOST=$(boost_handover)
+	log "input-boost: its drop-in device.conf ($(sha256sum < "$P/etc/systemd/system/input-boost.service.d/device.conf" | cut -c1-16)), enabled by the postinst; Depends: vibeos-daemons (>= $VIBEOS_DAEMONS_MIN)"
+}
+# boost_handover: the postinst's part, at configure. A touchboost.py running (0.1.5's POCO and Tab S5e: the upgrade
+# has removed its files, not stopped it) gives way to input-boost now, not at the next boot; never are both
+# writing min_freq. The POCO's touchboost.py leaves its floors where they are on a stop (no SIGTERM handler):
+# input-boost --rest puts them at rest, with this device's settings, also when input-boost then fails to start. An
+# input-boost running already (a developer install) is restarted with the drop-in
+boost_handover() {
+	cat <<EOT
+if systemctl is-active -q touchboost.service 2>/dev/null; then
+		systemctl stop touchboost.service || true
+		if systemctl is-active -q touchboost.service 2>/dev/null; then
+			echo "touchboost.service did not stop: input-boost starts at the next boot" >&2
+		else
+			env -i$BOOST_ENV /usr/sbin/input-boost --rest || true
+			systemctl daemon-reload || true
+			systemctl restart input-boost.service || true
+		fi
+	elif systemctl is-active -q input-boost.service 2>/dev/null; then
+		systemctl daemon-reload || true
+		systemctl restart input-boost.service || true
+	fi
+EOT
+}
+# no_touchboost: the stage's own touch boost (touchboost.py and its unit, the POCO's and the Tab S5e's) left out:
+# input-boost does what it did. Not conffiles, so an upgrade from a package that had them removes them
+no_touchboost() {
+	for f in usr/local/sbin/touchboost.py etc/systemd/system/touchboost.service etc/systemd/system/touchboost.service.d \
+		etc/systemd/system/multi-user.target.wants/touchboost.service; do
+		[ -e "$P/$f" ] || [ -L "$P/$f" ] || continue
+		rm -rf "${P:?}/$f"; log "/$f: left out (input-boost)"
+	done
+}
 # not_held UNIT TIME WHY: a start timeout for a oneshot the GUI waits for (they wait for ever by default; a hang
 # would keep gdm from ever starting). Past TIME it is stopped and the boot goes on
 not_held() {
@@ -134,7 +237,7 @@ regdb_append() {
 	log "initramfs $(basename "$1"): regulatory.db and .p7s appended (at byte $n, padded to $(((n + 3) / 4 * 4)))"
 	REGDB_RD=done
 }
-DEPS= DESC= KVER= POSTINST_EXTRA= POSTINST_SH= REGDB_KERNEL= REGDB_RD=
+DEPS= DESC= KVER= POSTINST_EXTRA= POSTINST_SH= REGDB_KERNEL= REGDB_RD= POSTINST_BOOST=
 
 case $DEV in
 s10e)
@@ -171,9 +274,21 @@ s10e)
 	zstd -q -19 -f "$S10E_SHUB" -o "$SH" && chmod 644 "$SH"
 	[ "$(sha256sum < "$SH" | cut -c1-16)" = 65f247c2e0e20566 ] || { echo "$SH: not the S10e's compressed copy" >&2; exit 1; }
 	install -D -m 644 "$S10E_HCI_UART" "$P/usr/lib/modules/$KVER/updates/hci_uart.ko"
+	# the display-stall fix v4 (11-28, passed on the S10e): DECON resets its FIFOs after a stuck packet and waits for a
+	# late DSI answer, and the panel takes the AOD's hands upload off the AOD's entry and has INVOFF and SWRESET in its
+	# init sequence again (linux-9820 s10e-7.2.15 at 169e80acf874, built against this kernel: its vermagic, the
+	# kernel's symbol CRCs; the panel module takes four new exports of the DECON one). S10E_DISPLAY: the directory with
+	# the two modules, in updates/ as on the phone
+	DS=${S10E_DISPLAY:?set S10E_DISPLAY}
+	for e in exynos9820-decon-kms:a009b8e126e26ea6 panel-samsung-s6e3fa7-beyond0:f9b9d8877ed257c1; do
+		m=${e%%:*}
+		[ "$(sha256sum < "$DS/$m.ko" | cut -c1-16)" = "${e#*:}" ] || { echo "$DS/$m.ko: not the v4 module (${e#*:})" >&2; exit 1; }
+		[ "$(/usr/sbin/modinfo -F vermagic "$DS/$m.ko" | cut -d' ' -f1)" = $KVER ] || { echo "$DS/$m.ko: not for $KVER" >&2; exit 1; }
+		install -D -m 644 "$DS/$m.ko" "$P/usr/lib/modules/$KVER/updates/$m.ko"
+	done
 	depmod -b "$P/usr" $KVER 2>> "$L/depmod.txt"
 	install -m 755 "$S10E_IMAGE" "$P/boot/s10e/Image"
-	log "/boot/s10e/Image <- $S10E_IMAGE ($(sha256sum < "$S10E_IMAGE" | cut -c1-16)); updates/hci_uart.ko <- $S10E_HCI_UART; bcm4775-shub <- $S10E_SHUB"
+	log "/boot/s10e/Image <- $S10E_IMAGE ($(sha256sum < "$S10E_IMAGE" | cut -c1-16)); updates/hci_uart.ko <- $S10E_HCI_UART; bcm4775-shub <- $S10E_SHUB; updates/ display v4 <- $S10E_DISPLAY"
 	cp "$P/boot/s10e/Image" "$P/boot/s10e/Image.prev"		# U-Boot's second menu entry
 	REGDB_KERNEL=$P/boot/s10e/Image
 	# the initramfs's /init <- s10e/init (11-23, owner: nothing stops the boot to the GUI): Mobian always boots,
@@ -228,11 +343,15 @@ s10e)
 	install -D -m 644 "$T/s10e/s10e-wifi-revive.service" "$P/etc/systemd/system/s10e-wifi-revive.service"
 	install -d -m 700 "$P/var/lib/exynos-cp"; install -d "$P/var/lib/s10e"
 	identity s10e "Galaxy S10e" Samsung "Galaxy S10e"
+	gnss s10e "$P/etc/s10e-sleepd.conf"
 	video h264,hevc		# MFC; VP9 not tried yet
 	enable exynos-modem.service s10e-sleepd.service s10e-gpu-load.service s10e-touch-bind.service \
 		s10e-bt-addr.service s10e-arm-reset.service s10e-boot-ok.service s10e-usb-net.service s10e-usb-watch.service \
 		s10e-firstboot.service s10e-dp-audio.service s10e-cec-recheck.timer s10e-wifi-revive.service
 	mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+	# the Mali-G76 floored at 572 MHz while touched (156 MHz rest: the first frames of a gesture at a quarter of the
+	# clock they needed, 2026-11-04); panfrost is loaded by s10e-gpu-load
+	boost "[Unit]" "After=s10e-gpu-load.service" "[Service]" "Environment=INPUT_BOOST_GPU_HZ=572000000"
 	# boot: U-Boot (recovery, and boot for a whole-phone install): the first 4 MiB of v51-pinsleep (the S10e
 	# kit's default since 11-1x, r7's zip); the kernel, initramfs and arguments are in /boot/s10e above
 	head -c 4194304 "${S10E_UBOOT:?set S10E_UBOOT}" > "$W/boot/uboot.img"
@@ -252,6 +371,17 @@ poco)
 	KIMG=${POCO_K22_IMG:?set POCO_K22_IMG}
 	[ -d "$KR/usr/lib/modules/7.2.15-surya" ] || { echo "mount the k22 root at $KR first" >&2; exit 1; }
 	(cd "$ST/root" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
+	# touchboost.py's floors (0.1.5: a540e67a), in input-boost: the CPUs at the Zix/Android input-boost values and
+	# the Adreno 618 at 565 MHz while touched, the GPU's rest the 267 MHz its udev rule sets (61-gpu-devfreq.rules);
+	# the GPU held while a camera streams (it debayers every frame: the 20 MP front camera made 23 fps instead of 28
+	# at 267 MHz, 2026-10-14), every floor while a video records (camss and venus up: the soft ISP and the
+	# conversion for the encoder are 2.5 cores at 1080p60)
+	no_touchboost
+	boost "[Service]" "Environment=INPUT_BOOST_GPU=/sys/class/devfreq/5000000.gpu" \
+		"Environment=INPUT_BOOST_GPU_HZ=565000000" "Environment=INPUT_BOOST_GPU_REST=267000000" \
+		"Environment=\"INPUT_BOOST_CPU=policy0=1324800 policy6=1209600\"" \
+		"Environment=INPUT_BOOST_GPU_WHILE=/sys/devices/platform/soc@0/ace0000.camss/power/runtime_status" \
+		"Environment=\"INPUT_BOOST_ALL_WHILE=/sys/devices/platform/soc@0/ace0000.camss/power/runtime_status /sys/devices/platform/soc@0/aa00000.video-codec/power/runtime_status\""
 	# The stage's /var/lib/hexagonrpc/surya/persist is our POCO's own sensor registry (copied from its persist
 	# partition on 10-05, then written by its ADSP: calibration among it): never shipped. The directory goes in
 	# empty. On the first boot the postinst seeds it from the registry the payload ships anyway (sensors/registry:
@@ -298,7 +428,7 @@ poco)
 	# what build.sh did in the chroot, as files: the units it enabled (and masked), the kernel hooks diverted
 	for u in surya-grow-root.service neo-charge-guard.service neo-gps-unlock.service neo-audio-heal.service \
 		hexagonrpcd-resume.service hexagonrpcd-adsp-rootpd.service hexagonrpcd-adsp-sensorspd.service surya-sleepd.service \
-		surya-cameras.service surya-call-uplink.service touchboost.service; do
+		surya-cameras.service surya-call-uplink.service; do
 		[ -e "$P/etc/systemd/system/$u" ] || [ -e "$P/usr/lib/systemd/system/$u" ] || [ -e "$P/lib/systemd/system/$u" ] ||
 			{ echo "  $u: not in the stage, postinst enables it" >> "$L/build.txt"; POSTINST_EXTRA="$POSTINST_EXTRA $u"; continue; }
 		enable "$u"
@@ -356,6 +486,7 @@ poco)
 		case ${f##*/} in linux-image-*) continue ;; gstreamer1.0-libcamera_*) continue ;; esac	# kernel: files only; gst: system's +surya21
 		cp "$f" "$W/debs/"
 	done
+	ssc_iio		# iio-sensor-proxy 3.9-1+vibeos1 (the system's libssc2)
 	# boot: U-Boot for BOOT, made here by poco/mkrecovery.py from LineageOS 22.2 surya 20261102's boot.img (its
 	# header and DTB byte for byte, gzip(u-boot.bin) as the kernel) and POCO_UBOOT, the U-Boot build whose recovery
 	# image the k22 zip carried (POCOs ran it from recovery since 11-09): checked first, by making that
@@ -427,9 +558,10 @@ s5e)
 	# The Tab S5e: device stage device-20261111-dual (device.sh, read from the tablet 11-11; its firmware from
 	# the tablet's vendor/modem partitions), with the tablet's kernel since 11-19 (7.2.15-gts4lv-uc: slot image
 	# linux-k11-uc.img e57e0831, modules from that build's modules_install) and the two device files the tablet
-	# changed since, from work-20261119/tabk: touchboost.py 4d633e7c, and gts4lv-powerkey as the tablet runs it
-	# on 11-24 (5ef44a11: radios left as they are for a sleep since 11-20, the power key passed on to the shell,
-	# and only the upside-down portrait swaps the volume keys, as the volume slider is vertical)
+	# changed since, from work-20261119/tabk: gts4lv-powerkey as the tablet runs it on 11-24 (5ef44a11: radios
+	# left as they are for a sleep since 11-20, the power key passed on to the shell, and only the upside-down
+	# portrait swaps the volume keys, as the volume slider is vertical). Its touchboost.py (0.1.5: tabk's, c083032f)
+	# is input-boost since 0.1.6
 	ST=${S5E_STAGE:?set S5E_STAGE}
 	TK=${S5E_TABK:?set S5E_TABK}
 	[ "$(sha256sum < "$TK/gts4lv-powerkey.20261124" | cut -c1-16)" = 5ef44a117b8b5dda ] ||
@@ -437,8 +569,31 @@ s5e)
 	(cd "$ST/root" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
 	KVER=7.2.15-gts4lv-uc
 	rm -rf "$P/usr/lib/modules"; modules $KVER "${S5E_MODULES:?set S5E_MODULES}"
-	for f in $(cd "$P" && find . -name touchboost.py | sed 's|^\./||'); do install -m 755 "$TK/touchboost.py" "$P/$f"; log "/$f <- tabk/touchboost.py"; done
+	# touchboost.py's floors, in input-boost: the CPUs at 1.32 and 1.36 GHz, the Adreno 615 at 355 MHz while touched (its
+	# drop-in gpu.conf), at rest at its lowest; the GPU yielded while a game holds it (gts4lv-gpu-boost's
+	# /run/gts4lv-gpu-boost: a touch's release used to put it back to 180 MHz in the middle of a match), held while
+	# a camera streams, every floor while a video records
+	no_touchboost
+	boost "[Service]" "Environment=INPUT_BOOST_GPU=/sys/class/devfreq/5000000.gpu" "Environment=INPUT_BOOST_GPU_HZ=355000000" \
+		"Environment=\"INPUT_BOOST_CPU=policy0=1324800 policy6=1363200\"" \
+		"Environment=INPUT_BOOST_GPU_YIELD=/run/gts4lv-gpu-boost" \
+		"Environment=INPUT_BOOST_GPU_WHILE=/sys/devices/platform/soc@0/acb3000.isp/power/runtime_status" \
+		"Environment=\"INPUT_BOOST_ALL_WHILE=/sys/devices/platform/soc@0/acb3000.isp/power/runtime_status /sys/devices/platform/soc@0/aa00000.video-codec/power/runtime_status\""
 	for f in $(cd "$P" && find . -name gts4lv-powerkey -type f | sed 's|^\./||'); do install -m 755 "$TK/gts4lv-powerkey.20261124" "$P/$f"; log "/$f <- tabk/gts4lv-powerkey.20261124"; done
+	# gts4lv-modem's RAM copies of the modem's own storage (modemst1/2, fsg, fsc in /run/gts4lv/efs: this tablet's NV
+	# data, which rmtfs serves the modem) and its rmtfs and tqftpserv logs were world-readable (0644 in a 0755 folder):
+	# root's alone now, UMask=0077 for the unit (rmtfs and tqftpserv are its own children, root's; nothing else reads
+	# them). /run/gts4lv itself stays 0755 when this unit is the first to make it (the init's dualboot marker in it is
+	# the Boot Android launcher's TryExec, read in the user's session)
+	U=$P/etc/systemd/system/gts4lv-modem.service
+	grep -qx 'ExecStart=/usr/local/sbin/gts4lv-modem' "$U" && grep -q 'mkdir -p /run/gts4lv/efs' "$P/usr/local/sbin/gts4lv-modem" &&
+		grep -q 'rmtfs -r -o /run/gts4lv/efs' "$P/usr/local/sbin/gts4lv-modem" || { echo "$U: not the gts4lv-modem that copies the modem storage" >&2; exit 1; }
+	! grep -q '^User=\|^UMask=' "$U" || { echo "$U: a User= or UMask= of its own" >&2; exit 1; }
+	mkdir -p "$U.d"
+	printf '%s\n' '[Service]' '# the modem storage copies (/run/gts4lv/efs) and the logs of rmtfs and tqftpserv: root'"'"'s alone' 'UMask=0077' \
+		'ExecStartPre=/usr/bin/mkdir -p -m 0755 /run/gts4lv' > "$U.d/50-vibeos-private.conf"
+	chmod 644 "$U.d/50-vibeos-private.conf"
+	log "gts4lv-modem: UMask=0077 (the modem storage copies and their logs root's alone; /run/gts4lv 0755)"
 	(cd "$P/usr/lib/firmware" && find . -type f | sed 's|^\./||') > "$L/stage-firmware.txt"
 	echo "stage firmware: $(wc -l < "$L/stage-firmware.txt") files from $ST/root (the tablet's vendor/modem partitions, 11-11)" >> "$L/firmware.txt"
 	# the SSC's sensor configs (sensors/config, 18 files): Samsung's per-model values, as the tablet's persist keeps
@@ -446,6 +601,7 @@ s5e)
 	# tablet's own registry at the first start). Ruling 2026-11-27: shipped as they are
 	echo "sensor config: Samsung per-model (from the vendor persist layout); each tablet uses its own persist calibration at first boot" >> "$L/firmware.txt"
 	for u in $(sed -e 's/#.*//' "$ST/enable"); do
+		[ "$u" != touchboost.service ] || continue	# input-boost (above)
 		[ -e "$P/etc/systemd/system/$u" ] || [ -e "$P/usr/lib/systemd/system/$u" ] || [ -e "$P/lib/systemd/system/$u" ] ||
 			{ POSTINST_EXTRA="$POSTINST_EXTRA $u"; continue; }
 		enable "$u"
@@ -455,15 +611,9 @@ s5e)
 	DEPS="hexagonrpcd, rmtfs, qrtr-tools, tqftpserv"
 	[ -n "${TEST_OUT:-}" ] || cp $O/work/downloads/s5e/*.deb "$W/debs/"
 	cp "$ST"/debs/*.deb "$W/debs/"
-	# iio-sensor-proxy: VibeOS's 3.9-1+vibeos1 (S5E_IIO, checked by its sha256) in place of the stage's
-	# 3.9-1+gts4lv3, whose early claim and light smoothing it has; vibeos-device-setup leaves it unheld, so the
-	# VibeOS archive updates it. It runs on this package's libssc.so.2, as +gts4lv3 did.
-	[ -f "$W/debs/iio-sensor-proxy_3.9-1+gts4lv3_arm64.deb" ] || { echo "$ST/debs: no iio-sensor-proxy 3.9-1+gts4lv3" >&2; exit 1; }
-	[ "$(sha256sum < "${S5E_IIO:?set S5E_IIO}" | cut -c1-16)" = 32314796a904b8ce ] ||
-		{ echo "$S5E_IIO: not iio-sensor-proxy 3.9-1+vibeos1 (32314796)" >&2; exit 1; }
-	rm "$W/debs/iio-sensor-proxy_3.9-1+gts4lv3_arm64.deb"
-	cp "$S5E_IIO" "$W/debs/iio-sensor-proxy_3.9-1+vibeos1_arm64.deb"
-	log "debs: iio-sensor-proxy 3.9-1+vibeos1 <- $S5E_IIO, in place of the stage's 3.9-1+gts4lv3"
+	# iio-sensor-proxy: VibeOS's 3.9-1+vibeos1 (ssc_iio) in place of the stage's 3.9-1+gts4lv3, whose early claim and
+	# light smoothing it has. It runs on this package's libssc.so.2, as +gts4lv3 did.
+	ssc_iio 3.9-1+gts4lv3
 	# boot: the recovery partition as the tablet has it since 11-19 (U-Boot dual + LineageOS recovery in its
 	# first 34 MiB, from the 11-19 backup), with linux-k11-uc.img (kernel + initramfs + DT) at 34 MiB; the
 	# installer writes the extent list at its end. The kit's extents and keepmisc tools.
@@ -666,6 +816,7 @@ s20)
 	mask console-setup.service keyboard-setup.service exim4.service lm-sensors.service systemd-binfmt.service \
 		proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount neard.service
 	identity r8s "Galaxy S20 FE" Samsung "Galaxy S20 FE"
+	gnss s20 "$P/etc/r8s-sleepd.conf"
 	video h264,hevc		# MFC; VP9 not tried yet
 	cp "$SB" "$W/boot/boot.img"
 	# the power-on logo, which the device zip puts into up_param as the S10e's does: src/s10e-logo (the same tar
@@ -746,6 +897,7 @@ nabu)
 	DEPS="hexagonrpcd, rmtfs, qrtr-tools, tqftpserv, qbootctl"
 	(cd "$ST/debs" && sha256sum -c --quiet ../debs.sha256) || { echo "$ST/debs: not the stage's packages" >&2; exit 1; }
 	cp "$ST"/debs/*.deb "$W/debs/"
+	ssc_iio		# iio-sensor-proxy 3.9-1+vibeos1 (the system's libssc2)
 	# boot: boot_b's image, byte for byte the one the tablet boots (b3, 2026-11-25: this kernel, NABU_MODULES's
 	# nt36523_ts in its initramfs, no bring-up masks on its command line)
 	BI=${NABU_BOOT:?set NABU_BOOT}
@@ -810,7 +962,8 @@ for f in "$W"/debs/firmware-*.deb; do
 	done || exit 1
 	rm -rf "${FX:?}"
 done
-# the package
+# the package; input-boost's device floors need the vibeos-daemons that reads them (boost)
+[ -z "$POSTINST_BOOST" ] || DEPS="${DEPS:+$DEPS, }vibeos-daemons (>= $VIBEOS_DAEMONS_MIN)"
 cat > "$P/DEBIAN/control" <<EOF
 Package: vibeos-device-$DEV
 Version: $V
@@ -837,6 +990,7 @@ if [ "\$1" = configure ]; then
 	for u in $POSTINST_EXTRA; do
 		case \$u in --global:*) systemctl --global enable "\${u#--global:}" || true ;; *) systemctl enable "\$u" 2>/dev/null || true ;; esac
 	done
+	$POSTINST_BOOST
 	depmod -a $KVER || true
 	$POSTINST_SH
 	$REGDB_SH

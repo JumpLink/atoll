@@ -657,11 +657,17 @@ drag_draw_cells (int c)
 
 /* ---- the drop bar ------------------------------------------------------------------------------------------------ */
 
+static TextFont *
+bar_font (void)
+{
+  return text_font_axes ("VibeOS Roboto", 600, dp (BAR_TEXT_SP), "opsz=16");
+}
+
 static TextLayout *
 bar_label (void)
 {
   if (!G.font) {
-    G.font = text_font_axes ("VibeOS Roboto", 600, dp (BAR_TEXT_SP), "opsz=16");
+    G.font = bar_font ();
     G.glyph = svg_texture (REMOVE_SVG, (int) lroundf (dp (BAR_ICON_DP)));
   }
   if (!G.remove) {
@@ -669,6 +675,16 @@ bar_label (void)
     G.cancel = text_layout (G.font, _("Cancel"), 0, 1, TEXT_LEFT);
   }
   return G.from_drawer ? G.cancel : G.remove;
+}
+
+/* the drop bar's font asked for again, in the font picked (main.c font_apply): its words laid out in it when it next
+ * shows */
+void
+drag_font_changed (void)
+{
+  if (G.font)
+    G.font = bar_font ();
+  drag_language_changed ();
 }
 
 void

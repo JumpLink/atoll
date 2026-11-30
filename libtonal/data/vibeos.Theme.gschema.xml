@@ -5,10 +5,11 @@
   <schema id="vibeos.Theme" path="/vibeos/Theme/">
     <key name="source" type="s">
       <choices><choice value="wallpaper"/><choice value="preset"/></choices>
-      <default>"wallpaper"</default>
+      <default>"preset"</default>
       <summary>Where the seed comes from</summary>
-      <description>"wallpaper": the seed is the wallpaper's main colour (vibeos-theme --wallpaper sets it when the
-        wallpaper changes); "preset": the seed was picked by hand.</description>
+      <description>"preset": one of the colours Settings offers (Wallpaper and style), the default seed until one is
+        picked. "wallpaper": the seed was taken from a picture (vibeos-theme --wallpaper --apply, by hand); nothing
+        sets it by itself and Settings does not offer it: VibeOS's colours are its presets.</description>
     </key>
     <key name="seed" type="u">
       <default>0x007c88</default>
@@ -57,6 +58,24 @@
       <default>{}</default>
       <summary>The tonal palettes in dark mode, as light-palettes (the primary palette is less colourful in
         dark)</summary>
+    </key>
+    <key name="light-tones" type="a{sau}">
+      <default>{}</default>
+      <summary>The tonal palettes in light mode at every whole tone: "accent1" ... "error", each the colours of tones
+        0 to 100 (101 of them, by tone)</summary>
+      <description>For programs that need a tone the stops do not have: the shell's colours are tones of these, as
+        Android's system UI takes its colours from the palettes.</description>
+    </key>
+    <key name="dark-tones" type="a{sau}">
+      <default>{}</default>
+      <summary>The tonal palettes in dark mode at every whole tone, as light-tones</summary>
+    </key>
+    <key name="applied" type="(usdb)">
+      <default>(0, "", 0, false)</default>
+      <summary>The seed, style, contrast and pure black the stored colours above were computed from</summary>
+      <description>vibeos-theme --apply writes it with them. Where it differs from seed, style, contrast and
+        pure-black, the stored colours are not the theme's yet (the seed was set without --apply, or the system was
+        updated from a version that stored less): the shell then runs vibeos-theme --apply.</description>
     </key>
   </schema>
 </schemalist>

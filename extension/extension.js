@@ -39,6 +39,7 @@ import {destroySounds, sounds} from './sounds.js';
 import {SystemState} from './state.js';
 import {StatusBar, hideShellPanel} from './statusbar.js';
 import {Taskbar} from './taskbar.js';
+import {SystemTheme} from './theme.js';
 import {TABLET, geometry} from './units.js';
 import {VolumeDialog} from './volume.js';
 import {WhenLocked} from './whenlocked.js';
@@ -58,6 +59,13 @@ export default class VibeosExtension extends Extension {
         } catch (e) {
             logError(e, 'vibeos: High contrast');
             this._highContrast = null;
+        }
+        // the system's colours (Settings' Wallpaper and style), before anything is drawn with them too
+        try {
+            this._theme = new SystemTheme();
+        } catch (e) {
+            logError(e, 'vibeos: the system theme');
+            this._theme = null;
         }
 
         // ~/.config/vibeos/debug: the shell's Eval and Screenshot D-Bus calls are open to every client, for
@@ -229,7 +237,7 @@ export default class VibeosExtension extends Extension {
         // ... and while it is off, the volume keys do nothing (an app that took them still gets them: a call)
         this._volume.screenOff = () => this._power && !this._power.interactive;
         // the apps a double press of the power key and the side button open (Settings > System > Gestures), or the
-        // side button's recents; and Agent, listening while the power key is held
+        // side button's recents; and Agent, listening while the power key is held, once Vibe is picked for it
         this._keyLaunch = new KeyLaunch({service: this._service, keyguard: this._keyguard, power: this._power,
             shade: this._shade});
         this._power.doublePress = this._keyLaunch;
@@ -356,6 +364,8 @@ export default class VibeosExtension extends Extension {
         this._displayChange = null;
         this._highContrast?.destroy();
         this._highContrast = null;
+        this._theme?.destroy();
+        this._theme = null;
         this._chord?.destroy();
         this._chord = null;
         this._whenLocked?.destroy();

@@ -34,7 +34,7 @@ import {_, formatNumber, pgettext} from './l10n.js';
 import {ICONS as L3_ICONS} from './l3icondata.js';
 import {PathInterpolator} from './launch.js';
 import {VelocityTracker} from './motion.js';
-import {Color, cogl, setSource} from './palette.js';
+import {Color, cogl, setSource, themed, themedStyle} from './palette.js';
 import {overWindows} from './scanout.js';
 import {openAppInfo} from './settings.js';
 import {
@@ -71,7 +71,7 @@ const CHIP_FADE_MS = 185;
 // (the owner's) its memory use, and the menu's chevron at the end. It is never narrower than minW and grows to fit the
 // name and the memory, up to the card's width less the insets.
 const CHIP = {inset: 36, minW: 464, h: 108, icon: 72, iconX: 18, textX: 114, memGap: 24, arrow: 72, arrowEnd: 24};
-const CHIP_COLOUR = [34, 44, 45];
+const CHIP_COLOUR = Color.recentsChip;
 const CHIP_RADIUS = 84;                 // a pill, collapsed or expanded
 // expanded (revealAnim, for the menu): the background grows out at the top and start, taller and wider, and so does
 // the icon; the name's start moves by half the icon's growth, the chevron to the new end, upside down
@@ -92,7 +92,7 @@ const MENU_ALPHA = clampToProgress(LINEAR, 0.48, 0.74), ROWS_ALPHA = clampToProg
 // down by the map's height (Recents._actions)
 const ACTIONS = [329, 1812, 750, 1956];
 const MAP_MARGIN = 42;
-const BUTTON_COLOUR = [31, 41, 42];
+const BUTTON_COLOUR = Color.recentsButton;
 const BUTTON_H = 144, BUTTON_PAD = 48, BUTTON_ICON = 60, BUTTON_ICON_GAP = 24;
 const DISABLED_ALPHA = 0.29;
 const CLEAR_ALL_LEFT = 150;             // its left edge when scrolled to it: the oldest card's left − 48 − its width
@@ -237,15 +237,13 @@ class Chip {
             opacity: 0, offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY,
         });
         // St keeps the radius to half the height: a pill at either height
-        this._pill = new St.Widget({
-            style: `background-color: rgb(${CHIP_COLOUR}); border-radius: ${u(CHIP_RADIUS)}px;`,
-        });
+        this._pill = new St.Widget();
+        themedStyle(this._pill, () => `background-color: rgb(${CHIP_COLOUR}); border-radius: ${u(CHIP_RADIUS)}px;`);
         this.root.add_child(this._pill);
         // the pressed state: a tint over the pill
-        this._press = new St.Widget({
-            style: `background-color: rgba(${Color.onSurface}, ${PRESSED_ALPHA}); border-radius: ${u(CHIP_RADIUS)}px;`,
-            opacity: 0,
-        });
+        this._press = new St.Widget({opacity: 0});
+        themedStyle(this._press,
+            () => `background-color: rgba(${Color.onSurface}, ${PRESSED_ALPHA}); border-radius: ${u(CHIP_RADIUS)}px;`);
         this.root.add_child(this._press);
         const gicon = appGicon(app, path);
         if (gicon) {
@@ -360,10 +358,10 @@ class TaskMenu {
         this.items = items;
         this.height = items.length * MENU.rowH;
         this.root = new St.Widget({
-            style: `background-color: rgb(${CHIP_COLOUR}); border-radius: ${u(MENU.r)}px;`,
             clip_to_allocation: true, opacity: 0,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY,
         });
+        themedStyle(this.root, () => `background-color: rgb(${CHIP_COLOUR}); border-radius: ${u(MENU.r)}px;`);
         this._rows = new Clutter.Actor({width: u(MENU.w), height: u(this.height)});
         this._rows.set_pivot_point(0, 0);
         this.root.add_child(this._rows);
@@ -371,10 +369,10 @@ class TaskMenu {
             const top = i * MENU.rowH;
             // the row's pressed state: a pill just inside the panel's sides
             const press = new St.Widget({
-                style: `background-color: rgba(${Color.onSurface}, ${PRESSED_ALPHA}); ` +
-                    `border-radius: ${u(CHIP_RADIUS)}px;`,
                 x: u(1.5), y: u(top), width: u(MENU.w - 3), height: u(MENU.rowH), opacity: 0,
             });
+            themedStyle(press, () => `background-color: rgba(${Color.onSurface}, ${PRESSED_ALPHA}); ` +
+                `border-radius: ${u(CHIP_RADIUS)}px;`);
             this._rows.add_child(press);
             const icon = new VectorIcon(item.icon, u(MENU.icon), Color.onSurface);
             icon.set_position(u(MENU.iconX), u(top + (MENU.rowH - MENU.icon) / 2));
@@ -609,9 +607,9 @@ class Button {
         this._scale = scale;
         this.root = new St.Widget({
             height: u(BUTTON_H), opacity: 0,
-            style: `background-color: rgb(${BUTTON_COLOUR}); border-radius: ${u(BUTTON_H / 2)}px;`,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY,
         });
+        themedStyle(this.root, () => `background-color: rgb(${BUTTON_COLOUR}); border-radius: ${u(BUTTON_H / 2)}px;`);
         // the button: the icon, a gap, then the label, centred in the pill
         this._content = new Clutter.Actor();
         this._text = new AndroidText(text, 14, 700, {colour: Color.onSurface, embolden: true});
@@ -712,8 +710,8 @@ export class Recents {
         // (a tablet's grid has the phone's scrim too, dark and a little see-through: its own light grey background was
         // too bright, owner 11-20)
         this._scrimAlpha = SCRIM_ALPHA;
-        this._scrim = new Clutter.Actor({width: m.width, height: m.height, opacity: 0,
-            background_color: cogl(SCRIM)});
+        this._scrim = new Clutter.Actor({width: m.width, height: m.height, opacity: 0});
+        themed(this._scrim, () => (this._scrim.background_color = cogl(SCRIM)));
         this.layer.add_child(this._scrim);
 
         // the running task first, then the others, most recent first (from every workspace: the mobile shell gives

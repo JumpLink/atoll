@@ -238,8 +238,10 @@ load_stylesheet (VibeosTheme *self)
   g_autoptr (GString) css = g_string_new (NULL);
   g_autoptr (GBytes) sheet = g_resources_lookup_data ("/vibeos/libvibeos/vibeos.css", 0, NULL);
   g_autofree char *source = g_strndup (g_bytes_get_data (sheet, NULL), g_bytes_get_size (sheet));
-  /* its sizes in sp and dp, its weights before Bold text: in px and weights for the font settings in effect */
-  g_autofree char *converted = vibeos_css_convert (source, vibeos_font_scale (), vibeos_bold_text ());
+  /* its sizes in sp and dp, its weights before Bold text and its families: in px, weights and the font picked for
+   * the font settings in effect */
+  g_autofree char *converted = vibeos_css_convert_full (source, vibeos_font_scale (), vibeos_bold_text (),
+                                                        vibeos_font_family ());
 
   /* the colours first, as @define-color lines, then the stylesheet that uses them */
   for (int i = 0; i < VIBEOS_N_COLORS; i++)
@@ -470,7 +472,9 @@ vibeos_init_full (VibeosInitFlags flags)
   self->flags = flags;
   /* the font settings first, so that the stylesheet is loaded once, with them (vibeos-text.c) */
   {
+    extern void _vibeos_text_follow_font (void);
     extern void _vibeos_text_set_following (gboolean);
+    _vibeos_text_follow_font ();
     _vibeos_text_set_following ((flags & VIBEOS_INIT_SCALED_TEXT) != 0);
   }
   /* the cursor's touch handle put away as the keyboard types (vibeos-text-handles.c) */

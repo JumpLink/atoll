@@ -71,27 +71,47 @@ call (SmsClient *self, const char *method, GVariant *parameters)
                           G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_called, (gpointer) method);
 }
 
-gint64
-sms_client_get_conversation (SmsClient *self, const char * const *numbers)
+static void
+on_conversation (GObject *source, GAsyncResult *result, gpointer data)
 {
+  g_autoptr(GTask) task = data;
   g_autoptr(GError) error = NULL;
-  g_autoptr(GVariant) reply = NULL;
+  g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
   gint64 id = 0;
 
-  if (!self->bus)
-    return 0;
-  /* synchronous: the app opens the conversation it gets, and the service answers from its store at once */
-  reply = g_dbus_connection_call_sync (self->bus, SMS_BUS_NAME, SMS_PATH, SMS_INTERFACE, "GetConversation",
-                                       g_variant_new ("(^as)", numbers), G_VARIANT_TYPE ("(x)"),
-                                       G_DBUS_CALL_FLAGS_NONE, 5000, NULL, &error);
-  if (!reply)
+  if (reply)
+    g_variant_get (reply, "(x)", &id);
+  else
     {
       g_dbus_error_strip_remote_error (error);
       g_warning ("messages: GetConversation: %s", error->message);
-      return 0;
     }
-  g_variant_get (reply, "(x)", &id);
-  return id;
+  g_task_return_int (task, id);
+}
+
+void
+sms_client_get_conversation (SmsClient *self, const char * const *numbers, GAsyncReadyCallback callback,
+                             gpointer data)
+{
+  GTask *task = g_task_new (self, NULL, callback, data);
+
+  if (!self->bus)
+    {
+      g_task_return_int (task, 0);
+      g_object_unref (task);
+      return;
+    }
+  g_dbus_connection_call (self->bus, SMS_BUS_NAME, SMS_PATH, SMS_INTERFACE, "GetConversation",
+                          g_variant_new ("(^as)", numbers), G_VARIANT_TYPE ("(x)"), G_DBUS_CALL_FLAGS_NONE, 5000,
+                          NULL, on_conversation, task);
+}
+
+gint64
+sms_client_get_conversation_finish (SmsClient *self, GAsyncResult *result)
+{
+  gssize id = g_task_propagate_int (G_TASK (result), NULL);
+
+  return MAX (id, 0);
 }
 
 void

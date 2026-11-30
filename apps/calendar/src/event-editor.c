@@ -402,14 +402,16 @@ on_done (VibeosPressable *button, Editor *editor)
   done (editor);
 }
 
+/* @data: the editor's page, held while the question is up (its Editor is the page's "cal-editor") */
 static void
 on_discard_answer (int index, gpointer data)
 {
-  Editor *editor = data;
+  GtkWidget *page = data;
+  Editor *editor = g_object_get_data (G_OBJECT (page), "cal-editor");
 
-  if (index == 0)
+  if (index == 0 && editor)
     cal_window_pop (editor->window);
-  g_object_unref (editor->page);
+  g_object_unref (page);
 }
 
 /* Back and Cancel: "Do you want to discard changes?" when something changed */

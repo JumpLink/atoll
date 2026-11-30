@@ -3,8 +3,18 @@
  * and answered in a voice (dictate-talk.h).
  *
  * Vibe also watches the phone's calls (dictate-calls.h): one that rings is said aloud while Agent's window is open,
- * or always with Announce calls on, when Vibe keeps running with no window (--background starts it so, with the
- * session, data/vibeos.Agent-announce.desktop).
+ * or always with Announce calls on, when Vibe keeps running with no window (--background starts it so).
+ *
+ * The session starts it once, at login (--login, data/vibeos.Agent-login.desktop): with Vibe's introduction due, its
+ * window comes up and Vibe introduces itself (the owner's design: Vibe speaks as soon as the phone starts); with
+ * Announce calls on, it stays with no window; with neither it ends at once. Nothing else is loaded at login: the
+ * models come with a window, and go with it. It looks at the settings itself because the session applies no
+ * condition: systemd's xdg-autostart generator, which starts the session's entries, reads no
+ * X-GNOME-AutostartCondition (tests/test-login.sh). Two entries started it before, one for each setting, and so both
+ * started at every login: one took the bus name and the other ended, and whichever took it brought Vibe's window up,
+ * the introduction or the conversation, under the lock screen; nothing closed it, and it kept its voice and its models
+ * for as long as the session lasted. A window out of sight and idle now closes (vibe-window.c), and Vibe with it
+ * unless Announce calls keeps it.
  *
  * The shell has Agent listen from when the power key is held (its "hold" action: extension/keylaunch.js) until the
  * speaker pauses after it is let go, its window opened, or on a locked phone with no window, answering aloud and only
@@ -27,6 +37,7 @@
 #define APP_ID          "vibeos.Agent"
 
 static gboolean background;     /* --background: Agent for Announce calls, no window until a call rings */
+static gboolean login;          /* --login: as the session starts it (see above) */
 static DictateCallWatch *watch;
 static GSettings *settings;
 static gboolean held;           /* the app kept running with no window: Announce calls is on */
@@ -293,18 +304,36 @@ main (int argc, char **argv)
   /* no gst_init () here: with no plugin registry it forks the plugin scanner, and a driver that hangs under it
    * would keep the app from registering on the bus. It runs on a thread once the app is up (dictate_env_start) */
 
-  /* --background: Vibe with no window, for Announce calls; --agent, which made vibeos-dictate Vibe before Vibe was an
-   * app of its own, means nothing now. Both taken out before GApplication parses */
+  /* --background: Vibe with no window, for Announce calls; --login: as the session starts it; --agent, which made
+   * vibeos-dictate Vibe before Vibe was an app of its own, means nothing now. All taken out before GApplication
+   * parses */
   for (int i = 1; i < argc;)
-    if (g_str_equal (argv[i], "--agent") || g_str_equal (argv[i], "--background"))
+    if (g_str_equal (argv[i], "--agent") || g_str_equal (argv[i], "--background") || g_str_equal (argv[i], "--login"))
       {
         if (g_str_equal (argv[i], "--background"))
           background = TRUE;
+        else if (g_str_equal (argv[i], "--login"))
+          login = TRUE;
         memmove (argv + i, argv + i + 1, (argc - i) * sizeof *argv);
         argc--;
       }
     else
       i++;
+  if (login)
+    {
+      g_autoptr (GSettings) s = g_settings_new ("vibeos.Dictate");
+      gboolean intro = g_settings_get_boolean (s, "first-run"), calls = g_settings_get_boolean (s, "announce-calls");
+
+      if (!intro && !calls)
+        {
+          g_message ("login: nothing to do: the introduction is over and Announce calls is off");
+          return 0;
+        }
+      g_message ("login: %s", intro ? "the introduction is due: its window comes up"
+                                    : "Announce calls is on: Vibe stays, with no window");
+      /* the introduction's window, else none, as for Announce calls */
+      background = !intro;
+    }
   /* its icons and stylesheets are found under the app's resource path, /vibeos/Agent (+ /icons) */
   app = gtk_application_new (APP_ID, G_APPLICATION_DEFAULT_FLAGS);
   {
@@ -319,9 +348,9 @@ main (int argc, char **argv)
   g_signal_connect (app, "startup", G_CALLBACK (on_startup), NULL);
   g_signal_connect (app, "activate", G_CALLBACK (on_activate), NULL);
   g_signal_connect (app, "shutdown", G_CALLBACK (on_shutdown), NULL);
-  /* --background while Vibe runs already (the session starting it as the setting turned on): nothing to do, and
-   * no window brought up */
-  if (background)
+  /* --background or --login while Vibe runs already (a restart in a new language, or opened as the session starts):
+   * nothing to do, and no window brought up */
+  if (background || login)
     {
       g_autoptr (GError) error = NULL;
 

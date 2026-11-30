@@ -8,9 +8,11 @@
 // wakes it for the double press), and on a locked phone the bouncer comes up first and the app opens once the phone
 // is unlocked, as KeyguardManager.requestDismissKeyguard has it.
 //
-// Holding the power key (vibeos.Shell power-hold-agent, on by default) talks to Agent, as Android's "press and hold
-// for the assistant": Agent listens from the long press, through any pause while the key is held, and once it is let
-// go until the speaker pauses, as Android's assistant listens on; then it answers. Agent is told through its
+// Holding the power key opens the power menu (power.js), or talks to Agent (Vibe), as Android 17's "Press & hold power
+// button" has it: vibeos.Shell power-key-hold, 'power-menu' or 'vibe' (Settings > System > Gestures), the power menu
+// by default and Vibe only when the user picks it (owner, 11-28). Read at each press. Held for Vibe, Agent listens from
+// the long press, through any pause while the key is held, and once it is let go until the speaker pauses, as
+// Android's assistant listens on; then it answers. Agent is told through its
 // GApplication action "hold" ((bb): held, locked), which D-Bus activation queues for it while it starts. On an
 // unlocked phone its window opens as an app a key opens; on a locked one nothing is unlocked and no window shows:
 // Agent listens and answers aloud, and only reads (no alarm set, no call, no message) until the phone is unlocked.
@@ -22,7 +24,7 @@ import Shell from 'gi://Shell';
 
 const DOUBLE_PRESS_KEY = 'power-double-press-app';
 const SIDE_KEY = 'side-key-app';
-const HOLD_KEY = 'power-hold-agent';
+const HOLD_KEY = 'power-key-hold';
 const RECENTS = 'recents';
 const AGENT = 'vibeos.Agent.desktop';
 const AGENT_NAME = 'vibeos.Agent';
@@ -45,11 +47,6 @@ export class KeyLaunch {
         return this._settings?.settings_schema.has_key(key) ? this._settings.get_string(key) : null;
     }
 
-    // a switch's value, or `fallback` when the installed schema is older than the key
-    _flag(key, fallback) {
-        return this._settings?.settings_schema.has_key(key) ? this._settings.get_boolean(key) : fallback;
-    }
-
     _app(id) {
         return id ? Shell.AppSystem.get_default().lookup_app(id) : null;
     }
@@ -66,9 +63,9 @@ export class KeyLaunch {
             this._open(app, 'power key double press');
     }
 
-    // power.js: whether holding the power key talks to Agent (else it opens the power menu)
+    // power.js: whether holding the power key talks to Agent (else it opens the power menu): Vibe picked, and installed
     get holdArmed() {
-        return this._flag(HOLD_KEY, false) && !!this._app(AGENT);
+        return this._value(HOLD_KEY) === 'vibe' && !!this._app(AGENT);
     }
 
     // the power key held long enough (held), and let go (!held): Agent listens from the one until the speaker pauses

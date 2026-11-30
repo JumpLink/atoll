@@ -301,6 +301,15 @@ on_destroy (GtkWidget *window, gpointer data)
   incall.window = incall.stack = incall.answer = incall.incall = incall.snackbar = NULL;
 }
 
+/* the call service reached: the calls are known now */
+static void
+on_calls_ready (CallsClient *client, GtkApplication *app)
+{
+  g_signal_handlers_disconnect_by_func (client, on_calls_ready, app);
+  incall_window_present (app);
+  g_application_release (G_APPLICATION (app));
+}
+
 void
 incall_window_present (GtkApplication *app)
 {
@@ -308,6 +317,16 @@ incall_window_present (GtkApplication *app)
   GtkOverlay *overlay;
 
   incall.app = app;
+  /* the service that started us has the call: asked for it without waiting, we wait for its answer here */
+  if (!calls_client_is_ready (client))
+    {
+      if (!g_signal_handler_find (client, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, on_calls_ready, NULL))
+        {
+          g_application_hold (G_APPLICATION (app));
+          g_signal_connect (client, "ready", G_CALLBACK (on_calls_ready), app);
+        }
+      return;
+    }
   if (!incall.window)
     {
       /* nothing to show: the app was started for a call that ended meanwhile */

@@ -37,7 +37,7 @@ Debian source package `libcamera` 0.7.2-1 (`libcamera_0.7.2-1.dsc`, sha256
 ## Shipped in
 
 `libcamera0.7`, `libcamera-ipa`, `libcamera-v4l2` and `gstreamer1.0-libcamera` 0.7.2-1+gts4lv1 in the Galaxy Tab S5e
-device image (`vibeos-device-s5e` 0.1.4.3 and 0.1.5), installed over the system image's packages.
+device image (`vibeos-device-s5e` 0.1.4.3, 0.1.5 and 0.1.6), installed over the system image's packages.
 
 ## Licence
 

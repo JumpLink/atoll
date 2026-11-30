@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-11-28 09:48+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -517,6 +517,18 @@ msgstr "Бокова кнопка"
 #: src/main.c
 msgid "side key button app recents camera shortcut"
 msgstr "бокова клавіша кнопка додаток нещодавні камера ярлик"
+
+# android: Settings power_menu_setting_name
+#: src/main.c src/ns-buttons.c
+msgid "Press & hold power button"
+msgstr "Утримування кнопки живлення"
+
+#: src/main.c
+msgid ""
+"power key long press hold menu power off restart digital assistant vibe agent"
+msgstr ""
+"кнопка живлення довге натискання утримування меню вимкнути перезапустити "
+"цифровий помічник vibe агент"
 
 #: src/main.c src/ns-pages.c src/ns-system.c
 msgid "Mouse and touchpad"
@@ -1564,16 +1576,17 @@ msgid "Shown to Bluetooth devices and on the network."
 msgstr "Показується пристроям Bluetooth і в мережі."
 
 #: src/ns-bt.c
-msgid "Visible to Bluetooth devices"
-msgstr "Видимий для пристроїв Bluetooth"
+msgid ""
+"The phone is visible to nearby devices only while the Bluetooth page is open."
+msgstr ""
+"Телефон видимий для пристроїв поблизу, лише поки відкрита сторінка Bluetooth."
 
 #: src/ns-bt.c
-msgid "Others can find the phone and pair with it"
-msgstr "Інші можуть знайти телефон і підключитися до нього"
-
-#: src/ns-bt.c
-msgid "Others can find the tablet and pair with it"
-msgstr "Інші можуть знайти планшет і підключитися до нього"
+msgid ""
+"The tablet is visible to nearby devices only while the Bluetooth page is "
+"open."
+msgstr ""
+"Планшет видимий для пристроїв поблизу, лише поки відкрита сторінка Bluetooth."
 
 #: src/ns-buttons.c
 msgid "Use double-press"
@@ -1637,33 +1650,46 @@ msgstr "Увімкнено / Відкрити %s"
 msgid "Recent apps"
 msgstr "Нещодавні додатки"
 
+# android: Settings power_menu_long_press_category_title
 #: src/ns-buttons.c
-msgid "Hold power button for Vibe"
-msgstr "Утримувати кнопку живлення для Vibe"
+msgid "Press & hold power button to access"
+msgstr "Утримувати кнопку живлення, щоб відкрити"
+
+# android: Settings power_menu_long_press_for_assistant_title (adapted)
+#. the assistant is Vibe, named under the row as its launcher entry is
+#: src/ns-buttons.c
+msgid "Digital assistant"
+msgstr "Цифровий помічник"
+
+# android: Settings power_menu_long_press_for_power_menu_title (adapted)
+#: src/ns-buttons.c
+msgid "Power menu"
+msgstr "Меню кнопки живлення"
+
+# android: Settings power_menu_power_volume_up_hint
+#: src/ns-buttons.c
+msgid ""
+"Power menu:\n"
+"Press the power button and the volume up button at the same time"
+msgstr ""
+"Меню кнопки живлення:\n"
+"одночасно натисніть кнопки живлення й збільшення гучності"
 
 #: src/ns-buttons.c
 msgid ""
-"Hold it to talk to Vibe; it listens until you stop speaking. Power menu: "
-"power and volume up together"
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked phone, Vibe only answers questions until you unlock it."
 msgstr ""
-"Утримуйте її, щоб поговорити з Vibe; асистент слухає, доки ви не замовкнете. "
-"Меню кнопки живлення: одночасно кнопки живлення й збільшення гучності"
-
-#: src/ns-buttons.c
-msgid ""
-"Off: holding the power button opens the power menu. On a locked phone, Vibe "
-"only answers questions until you unlock it."
-msgstr ""
-"Вимкнено: утримання кнопки живлення відкриває меню кнопки живлення. На "
+"Vibe слухає, поки ви утримуєте кнопку, і далі, доки ви не замовкнете. На "
 "заблокованому телефоні Vibe лише відповідає на запитання, доки ви його не "
 "розблокуєте."
 
 #: src/ns-buttons.c
 msgid ""
-"Off: holding the power button opens the power menu. On a locked tablet, Vibe "
-"only answers questions until you unlock it."
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked tablet, Vibe only answers questions until you unlock it."
 msgstr ""
-"Вимкнено: утримання кнопки живлення відкриває меню кнопки живлення. На "
+"Vibe слухає, поки ви утримуєте кнопку, і далі, доки ви не замовкнете. На "
 "заблокованому планшеті Vibe лише відповідає на запитання, доки ви його не "
 "розблокуєте."
 
@@ -1833,6 +1859,11 @@ msgstr "Масштаб"
 #: src/ns-displays.c
 msgid "Displays"
 msgstr "Дисплеї"
+
+#: src/ns-net.c
+msgid "The network service is not running. Networks show here once it starts."
+msgstr ""
+"Мережева служба не працює. Мережі з’являться тут, щойно вона запуститься."
 
 #: src/ns-net.c
 msgid "WPA Enterprise"
@@ -3010,6 +3041,12 @@ msgstr "Фіолетовий"
 msgid "Slate"
 msgstr "Сланцевий"
 
+#. TRANSLATORS: a font's preview, shown in each font Settings offers: a capital and a small letter of your
+#. * alphabet (in an alphabet without capitals, two of its letters)
+#: src/ns-pages.c
+msgid "Aa"
+msgstr "Аа"
+
 #: src/ns-pages.c
 msgid "Parallax wallpaper"
 msgstr "Паралакс фонового малюнка"
@@ -3037,6 +3074,10 @@ msgstr "Зображення"
 #: src/ns-pages.c
 msgid "Style"
 msgstr "Стиль"
+
+#: src/ns-pages.c
+msgid "Font"
+msgstr "Шрифт"
 
 #: src/ns-pages.c
 msgid "Pack / system"
@@ -3471,6 +3512,16 @@ msgstr "Дозволи"
 #: src/ns-perms.c
 msgid "Not sandboxed: full access"
 msgstr "Без ізоляції: повний доступ"
+
+# android: Settings power_menu_summary_long_press_for_assistant
+#: src/ns-power-hold.c
+msgid "Access digital assistant"
+msgstr "Відкрити цифровий помічник"
+
+# android: Settings power_menu_summary_long_press_for_power_menu
+#: src/ns-power-hold.c
+msgid "Access power menu"
+msgstr "Відкрити меню кнопки живлення"
 
 # android: Etar recurrence_end_continously (other app, short)
 #: src/ns-privacy.c

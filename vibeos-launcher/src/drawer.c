@@ -12,7 +12,13 @@
  * has a word starting with each word typed, then the ones whose generic name or keywords
  * do. Enter opens the first; scrolling the list puts the keyboard away; back, or the sheet closing, ends the search.
  *
- * A tablet's sheet floats: narrower than the screen, centred; a tap beside it closes it as back does. It is the tablet
+ * A tablet's sheet floats: narrower than the screen, centred; a tap beside it closes it as back does. It is only as
+ * tall as all its apps need (the pill, the rows, below the last row as much room as above the first), up to the
+ * screen's below the status bar, and stands on the screen's bottom; the finger, the commit and the fling go by its
+ * own way up (a fling is as fast over it as 1 px/ms is over the screen's), and its list scrolls and stretches only
+ * when the rows are more than the sheet at its tallest shows. While the search is in use (the pill has the typing, or
+ * something is typed) it grows to its tallest in 200 ms, so the pill and what it finds stay above the keyboard,
+ * and it goes back down when the search ends. It is the tablet
  * shade's material: the screen behind it blurred as the open shade blurs it, under the shade panel's tint, or opaque
  * where the shade is (extension/shadelook.js measures whether the GPU holds the frame rate under its blur, and keeps
  * the verdict in shade-look.json; none yet, the shade starts with the blur). The look changes only while the sheet is
@@ -41,6 +47,7 @@
 #define HOME_MIN_SCALE       0.9f         /* the sheet's scale at the end of the swipe home */
 #define HOME_SUCCESS         0.5f         /* past this (decelerate3 of the swipe) the release goes home */
 #define HOME_REVERT_MS       80.0
+#define SHEET_RESIZE_MS      200.0        /* a tablet's sheet to its tallest for the search, and back */
 
 #define SHEET_RGB            0x082D31     /* at SHEET_ALPHA over the blur */
 #define SHEET_ALPHA          0.54f
@@ -87,6 +94,9 @@ static struct {
   SpongyList  list;
   float       list_top_amount, list_bottom_amount;
   float       list_top, list_h, cols_x0, col_w, icon, row_h, label_y;
+  float       sheet_h;             /* open, from its top to the screen's bottom: a phone's below the status bar */
+  float       sheet_from, sheet_to;
+  double      sheet_t0;            /* 0: not resizing */
   int         cols;
   float       sx, sw;              /* the sheet's left and width: the screen's on a phone */
   bool        outside;             /* the finger came down beside a tablet's sheet */
@@ -116,10 +126,18 @@ status_px (void)
   return roundf (dp (N.status_dp));
 }
 
+/* the sheet's way from gone (its top the status bar's height below the screen) to open: the screen's height for a
+ * phone's */
+static float
+travel (void)
+{
+  return D.sheet_h + status_px ();
+}
+
 static float
 sheet_top (void)
 {
-  return status_px () + N.H * (1 - D.f);
+  return N.H - D.sheet_h + travel () * (1 - D.f);
 }
 
 float
@@ -185,6 +203,13 @@ items (void)
   return D.found ? D.found : N.sorted;
 }
 
+/* A tablet's list scrolls and stretches only when its rows are more than the sheet shows; a phone's always */
+static bool
+list_scrolls (void)
+{
+  return !N.tablet || D.list.max_offset > 0.5f;
+}
+
 static void
 list_sync (void)
 {
@@ -194,6 +219,46 @@ list_sync (void)
     spongy_list_init (&D.list, D.list_h, content);
   else
     spongy_list_set_size (&D.list, D.list_h, content);
+}
+
+/* The open sheet's height: the screen's below the status bar; a tablet's only what every app's row needs (a row's
+ * pitch ends the last as the list's top and the first row's icon offset start the first; what the search finds does
+ * not shrink it), but its tallest while the search is in use */
+static float
+sheet_h_wanted (void)
+{
+  float full = N.H - status_px ();
+  if (!N.tablet || (D.query && (D.focused || D.query->len)))
+    return full;
+  int rows = MAX (1, ((int) (N.sorted ? N.sorted->len : 0) + D.cols - 1) / D.cols);
+  return MIN (full, roundf (D.list_top + first_icon_top () + rows * D.row_h));
+}
+
+static void
+sheet_resized (void)
+{
+  D.list_h = D.sheet_h - D.list_top;
+  list_sync ();
+  spongy_edge_set_size (&D.bump, D.sheet_h);
+}
+
+/* the search began or ended: the sheet grows or shrinks to its height for that, at once while it is gone */
+static void
+sheet_retarget (void)
+{
+  float to = sheet_h_wanted ();
+  if (to == D.sheet_to)
+    return;
+  N.now = MAX (N.now, g_get_monotonic_time () / 1000.0);
+  D.sheet_from = D.sheet_h;
+  D.sheet_to = to;
+  D.sheet_t0 = N.now;
+  if (D.f <= 0 && !D.settling) {
+    D.sheet_h = to;
+    D.sheet_t0 = 0;
+    sheet_resized ();
+  }
+  wl_schedule (N.wl);
 }
 
 static void search_filter (void);
@@ -295,14 +360,16 @@ drawer_layout (void)
     D.list_top = dp (N.search ? LIST_TOP_DP : SEARCH_TOP_DP);
     D.cols_x0 = dp (WS_SIDE_DP);
   }
-  D.list_h = N.H - status_px () - D.list_top;
   D.col_w = (D.sw - 2 * (D.cols_x0 - D.sx)) / D.cols;
   /* the icon at its set size while it fits its column (with the press's 1.1); the row grows or shrinks with it */
   D.icon = roundf (MIN (dp (N.drawer_icon_dp), D.col_w / 1.1f));
   D.row_h = dp (N.tablet ? tab ()->row : LIST_ROW_DP) + D.icon - roundf (dp (ICON_DP));
   D.label_y = D.icon + dp ((N.tablet ? TAB_LIST_LABEL_BASELINE_DP : LIST_LABEL_BASELINE_DP) - ICON_DP);
+  D.sheet_h = D.sheet_to = sheet_h_wanted ();
+  D.sheet_t0 = 0;
+  D.list_h = D.sheet_h - D.list_top;
   search_filter ();                /* the apps again (an app installed or removed), or the list's size */
-  spongy_edge_init (&D.bump, N.H - status_px ());
+  spongy_edge_init (&D.bump, D.sheet_h);
 }
 
 /* ---- the search ----------------------------------------------------------------------------------------------- */
@@ -403,6 +470,19 @@ search_filter (void)
   list_sync ();
 }
 
+/* the search's font asked for again, in the font picked (main.c font_apply), and its texts laid out in it */
+void
+drawer_font_changed (void)
+{
+  if (!D.hint)
+    return;
+  D.search_font = text_font_axes ("VibeOS Roboto", 400, dp (SEARCH_TEXT_SP), "opsz=16");
+  g_clear_pointer (&D.query_text, text_layout_free);
+  if (D.query->len)
+    D.query_text = text_layout (D.search_font, D.query->str, 0, 1, TEXT_LEFT);
+  drawer_language_changed ();
+}
+
 void
 drawer_language_changed (void)
 {
@@ -420,6 +500,7 @@ query_changed (void)
   if (D.query->len)
     D.query_text = text_layout (D.search_font, D.query->str, 0, 1, TEXT_LEFT);
   search_filter ();
+  sheet_retarget ();
   spongy_list_scroll_to (&D.list, 0);
   caret_restart ();
   ime_sync ();
@@ -431,6 +512,7 @@ static void
 search_focus (void)
 {
   D.focused = true;
+  sheet_retarget ();
   caret_restart ();
   ime_sync ();
   wl_text_input_show (N.wl);
@@ -444,6 +526,7 @@ search_blur (void)
   if (!D.query || !D.focused)
     return;
   D.focused = false;
+  sheet_retarget ();
   caret_restart ();
   ime_sync ();
   wl_schedule (N.wl);
@@ -459,6 +542,7 @@ search_end (void)
   g_string_truncate (D.query, 0);
   g_clear_pointer (&D.query_text, text_layout_free);
   search_filter ();
+  sheet_retarget ();
   spongy_list_scroll_to (&D.list, 0);
   wl_schedule (N.wl);
 }
@@ -551,21 +635,22 @@ settle (float to, float v_px_ms)
   if (!open)
     search_blur ();                /* the keyboard goes as the sheet does; the results stay until it is gone */
   float rest = open ? 1 - D.f : D.f;
-  float av = fabsf (v_px_ms);
-  double ms = MAX (SETTLE_MIN_MS, SETTLE_BASE_MS / MAX (2, av / 2) * MAX (0.2, rest));
-  float start = D.f + (open ? 1 : -1) * av * SINGLE_FRAME_MS / N.H;   /* one frame ahead */
+  /* the speed as it would be over the screen's way: a shorter sheet settles as soon after the finger as a phone's */
+  float av = fabsf (v_px_ms), aw = av * (N.H / travel ());
+  double ms = MAX (SETTLE_MIN_MS, SETTLE_BASE_MS / MAX (2, aw / 2) * MAX (0.2, rest));
+  float start = D.f + (open ? 1 : -1) * av * SINGLE_FRAME_MS / travel ();   /* one frame ahead */
   D.from = CLAMP (start, 0, 1);
   D.to = to;
   D.t0 = N.now;
   D.ms = ms;
-  D.curve = av > dp (FAST_FLING_PX_MS_DP) ? SPONGY_DECELERATE_QUINT : SPONGY_DECELERATE_CUBIC;
+  D.curve = aw > dp (FAST_FLING_PX_MS_DP) ? SPONGY_DECELERATE_QUINT : SPONGY_DECELERATE_CUBIC;
   D.settling = true;
   if (open) {
     if (D.overshot) {
       spongy_edge_release (&D.bump, N.now);
     } else {
       /* the container's bump: at least 13 × 1000 px/s into its bottom edge */
-      float s = MIN (0, (1 - D.f) * (N.H - status_px ()) / (INTERP_COEFF * ms) + v_px_ms);
+      float s = MIN (0, (1 - D.f) * D.sheet_h / (INTERP_COEFF * ms) + v_px_ms);
       int v = MAX (MIN_ABSORB, abs ((int) lroundf (s * FLING_VELOCITY_MULTIPLIER)));
       spongy_edge_absorb (&D.bump, v, N.now);
     }
@@ -659,6 +744,18 @@ drawer_frame (void)
       D.revert_t0 = 0;
     more = true;
   }
+  if (D.sheet_t0) {
+    float t = CLAMP ((N.now - D.sheet_t0) / SHEET_RESIZE_MS, 0, 1);
+    D.sheet_h = roundf (D.sheet_from + (D.sheet_to - D.sheet_from) * spongy_curve (SPONGY_DECELERATE_CUBIC, t));
+    if (t >= 1) {
+      D.sheet_h = D.sheet_to;
+      D.sheet_t0 = 0;
+    }
+    sheet_resized ();
+    if (t >= 1)
+      ime_sync ();                 /* the pill where it came to rest, for the keyboard */
+    more = true;
+  }
   take_look ();
   bool a = false;
   D.bump_amount = spongy_edge_frame (&D.bump, N.now, true, &a);
@@ -677,7 +774,7 @@ drag_to (float y, double t)
   float disp = y - D.down_y;
   if (!D.catch_anim)
     disp += D.opening ? dp (SLOP_DP) : -dp (SLOP_DP);
-  float f = D.f_start - disp / N.H;
+  float f = D.f_start - disp / travel ();
   if (f > 1) {
     /* over-drag past open: the whole overshoot × 0.02 goes to the bottom edge's stretch on every move */
     spongy_edge_pull (&D.bump, PULL_MULTIPLIER * (f - 1), t);
@@ -727,9 +824,10 @@ drawer_touch_down (float x, float y, double t)
   }
   D.catch_anim = false;
   D.f_start = D.f;
-  D.outside = x < D.sx || x >= D.sx + D.sw;
+  /* beside a tablet's sheet, or above a short one */
+  D.outside = x < D.sx || x >= D.sx + D.sw || (N.tablet && y < sheet_top ());
   D.list_touch = !D.outside && y >= sheet_top () + D.list_top;
-  if (D.list_touch)
+  if (D.list_touch && list_scrolls ())
     spongy_list_down (&D.list, y, t);
   return true;
 }
@@ -768,7 +866,8 @@ drawer_touch_move (float x, float y, double t)
       return;
     }
   }
-  if (D.list_touch) {
+  /* (a list that does not scroll draws nothing new for the finger: no frame) */
+  if (D.list_touch && list_scrolls ()) {
     if (spongy_list_move (&D.list, y, t)) {
       D.decided = true;
       search_blur ();              /* a scroll puts the keyboard away */
@@ -819,7 +918,7 @@ drawer_touch_up (float x, float y, double t)
     float vx, vy;
     spongy_velocity_get (&D.vel, t, &vx, &vy);
     float v = vy / 1000;                       /* px/ms, + down */
-    bool fling = fabsf (v) > dp (FLING_PX_MS_DP);
+    bool fling = fabsf (v) > dp (FLING_PX_MS_DP) * (travel () / N.H);   /* (the screen's way's 1 px/ms, scaled) */
     /* opening commits past 0.4, closing past 0.6 of its own way: the same line, f = 0.4 */
     float to = fling ? (v < 0 ? 1 : 0) : (D.f > OPEN_THRESHOLD ? 1 : 0);
     settle (to, v);
@@ -1058,7 +1157,7 @@ drawer_prepare (void)
     gfx_pass_end ();
   }
   if (D.bump_amount != 0) {
-    int h = (int) ceilf (N.H - status_px ());
+    int h = (int) ceilf (D.sheet_h);
     gfx_pass_begin (target (&D.box_target, N.W, h), (GfxColor) { 0, 0, 0, 0 });
     draw_box (list_stretched);
     gfx_pass_end ();

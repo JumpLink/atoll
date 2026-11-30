@@ -21,7 +21,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {animate, Animator, clamp, FAST_OUT_SLOW_IN, fling, lerp, MIN_FLING_VELOCITY, Spring,
     VelocityTracker} from './motion.js';
 import {NotificationStack} from './notifications.js';
-import {Color, rgba, SHADE_PANEL, TabletShade} from './palette.js';
+import {Color, rgba, SHADE_PANEL, TabletShade, themed} from './palette.js';
 import {clipAbove, QSPanel} from './qs.js';
 import {wholeFrames} from './redraws.js';
 import {shadeLayout} from './shadelayout.js';
@@ -95,12 +95,9 @@ export const Shade = GObject.registerClass({
         this._blur.enabled = false;
         this._blurLayer.add_effect(this._blur);
         this.add_child(this._blurLayer);
-        this._tint = new St.Widget({
-            width: this.width,
-            height: this.height,
-            style: `background-color: ${rgba(SHADE_PANEL[0].map(Math.round), SHADE_PANEL[1])};`,
-            opacity: 0,
-        });
+        this._tint = new St.Widget({width: this.width, height: this.height, opacity: 0});
+        // the tint and the notification panel's scrim in the theme's colours as it changes (_fitLayout sets them first)
+        themed(this._tint, () => this._layout && this._styleScrims(), false);
         this.add_child(this._tint);
 
         this._qs = new QSPanel(state, this);
@@ -762,6 +759,18 @@ export const Shade = GObject.registerClass({
         this._fitLayout();
     }
 
+    // over the blurred screen: the dim; without the blur, an opaque layer. The notification panel is half opaque
+    // over either: a phone's rounded at the top, a tablet's as long as its notifications (stackPanelChanged) and round
+    // at every corner
+    _styleScrims() {
+        const r = px(this._layout.panel.radius).toFixed(2);
+        this._tint.style = this._blurLook
+            ? `background-color: ${rgba(SHADE_PANEL[0].map(Math.round), SHADE_PANEL[1])};`
+            : `background-color: ${rgba(TabletShade.scrim)};`;
+        this._scrim.style = `background-color: ${rgba(Color.notificationScrim, 0.5)}; ` +
+            `border-radius: ${this._layout.phone ? `${r}px ${r}px 0 0` : `${r}px`};`;
+    }
+
     // the layout for the screen as it is turned now: a turn to landscape leaves no second pull to be in
     _fitLayout() {
         const layout = this._layout = shadeLayout(this._statusBar?.barHeight ?? BAR_HEIGHT);
@@ -770,20 +779,9 @@ export const Shade = GObject.registerClass({
         if (QS_TRAVEL === 0)
             this._q = 0;
         const {panel} = layout;
-        const r = px(panel.radius).toFixed(2);
-        // over the blurred screen: the dim; without the blur, an opaque layer. The notification panel is half opaque
-        // over either
-        this._tint.style = this._blurLook
-            ? `background-color: ${rgba(SHADE_PANEL[0].map(Math.round), SHADE_PANEL[1])};`
-            : `background-color: ${rgba(TabletShade.scrim)};`;
-        if (layout.phone) {
-            this._scrim.style = `background-color: ${rgba(Color.notificationScrim, 0.5)}; ` +
-                `border-radius: ${r}px ${r}px 0 0;`;
-        } else {
-            // the panel as long as its notifications (stackPanelChanged), every corner round
-            this._scrim.style = `background-color: ${rgba(Color.notificationScrim, 0.5)}; border-radius: ${r}px;`;
+        this._styleScrims();
+        if (!layout.phone)
             this._qs.remove_clip();
-        }
         // a phone's panel that runs off the bottom of the screen is a pull longer, so its end never shows on the way
         // down; a tablet's has the stack's height (setFrame below)
         this._scrim.set_size(px(panel.width), px(panel.height + (panel.roundBottom ? 0 : H)));

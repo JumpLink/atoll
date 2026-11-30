@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-11-28 09:48+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Italian\n"
@@ -515,6 +515,18 @@ msgstr "Tasto laterale"
 #: src/main.c
 msgid "side key button app recents camera shortcut"
 msgstr "tasto laterale pulsante app recenti fotocamera scorciatoia"
+
+# android: Settings power_menu_setting_name
+#: src/main.c src/ns-buttons.c
+msgid "Press & hold power button"
+msgstr "Tieni premuto il tasto di accensione"
+
+#: src/main.c
+msgid ""
+"power key long press hold menu power off restart digital assistant vibe agent"
+msgstr ""
+"tasto di accensione pressione prolungata tieni premuto menu spegni riavvia "
+"assistente digitale vibe agente"
 
 #: src/main.c src/ns-pages.c src/ns-system.c
 msgid "Mouse and touchpad"
@@ -1574,16 +1586,19 @@ msgid "Shown to Bluetooth devices and on the network."
 msgstr "Mostrato ai dispositivi Bluetooth e sulla rete."
 
 #: src/ns-bt.c
-msgid "Visible to Bluetooth devices"
-msgstr "Visibile ai dispositivi Bluetooth"
+msgid ""
+"The phone is visible to nearby devices only while the Bluetooth page is open."
+msgstr ""
+"Il telefono è visibile ai dispositivi vicini solo mentre la pagina Bluetooth "
+"è aperta."
 
 #: src/ns-bt.c
-msgid "Others can find the phone and pair with it"
-msgstr "Gli altri possono trovare il telefono e accoppiarsi"
-
-#: src/ns-bt.c
-msgid "Others can find the tablet and pair with it"
-msgstr "Gli altri possono trovare il tablet e accoppiarsi"
+msgid ""
+"The tablet is visible to nearby devices only while the Bluetooth page is "
+"open."
+msgstr ""
+"Il tablet è visibile ai dispositivi vicini solo mentre la pagina Bluetooth è "
+"aperta."
 
 #: src/ns-buttons.c
 msgid "Use double-press"
@@ -1647,33 +1662,46 @@ msgstr "On / Apri %s"
 msgid "Recent apps"
 msgstr "App recenti"
 
+# android: Settings power_menu_long_press_category_title
 #: src/ns-buttons.c
-msgid "Hold power button for Vibe"
-msgstr "Tieni premuto il tasto di accensione per Vibe"
+msgid "Press & hold power button to access"
+msgstr "Per accedere devi tenere premuto il tasto di accensione"
+
+# android: Settings power_menu_long_press_for_assistant_title
+#. the assistant is Vibe, named under the row as its launcher entry is
+#: src/ns-buttons.c
+msgid "Digital assistant"
+msgstr "Assistente digitale"
+
+# android: Settings power_menu_long_press_for_power_menu_title
+#: src/ns-buttons.c
+msgid "Power menu"
+msgstr "Menu del tasto di accensione"
+
+# android: Settings power_menu_power_volume_up_hint
+#: src/ns-buttons.c
+msgid ""
+"Power menu:\n"
+"Press the power button and the volume up button at the same time"
+msgstr ""
+"Menu del tasto di accensione:\n"
+"Premi contemporaneamente il tasto di accensione e il tasto Alza il volume"
 
 #: src/ns-buttons.c
 msgid ""
-"Hold it to talk to Vibe; it listens until you stop speaking. Power menu: "
-"power and volume up together"
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked phone, Vibe only answers questions until you unlock it."
 msgstr ""
-"Tienilo premuto per parlare con Vibe; Vibe ascolta finché non smetti di "
-"parlare. Menu di accensione: tasto di accensione e volume su insieme"
-
-#: src/ns-buttons.c
-msgid ""
-"Off: holding the power button opens the power menu. On a locked phone, Vibe "
-"only answers questions until you unlock it."
-msgstr ""
-"Off: se tieni premuto il tasto di accensione si apre il menu di accensione. "
+"Vibe ascolta mentre tieni premuto il tasto e finché non smetti di parlare. "
 "Se il telefono è bloccato, Vibe risponde solo alle domande finché non lo "
 "sblocchi."
 
 #: src/ns-buttons.c
 msgid ""
-"Off: holding the power button opens the power menu. On a locked tablet, Vibe "
-"only answers questions until you unlock it."
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked tablet, Vibe only answers questions until you unlock it."
 msgstr ""
-"Off: se tieni premuto il tasto di accensione si apre il menu di accensione. "
+"Vibe ascolta mentre tieni premuto il tasto e finché non smetti di parlare. "
 "Se il tablet è bloccato, Vibe risponde solo alle domande finché non lo "
 "sblocchi."
 
@@ -1839,6 +1867,12 @@ msgstr "Dimensioni di visualizzazione"
 #: src/ns-displays.c
 msgid "Displays"
 msgstr "Display"
+
+#: src/ns-net.c
+msgid "The network service is not running. Networks show here once it starts."
+msgstr ""
+"Il servizio di rete non è in esecuzione. Le reti compariranno qui non appena "
+"si avvia."
 
 #: src/ns-net.c
 msgid "WPA Enterprise"
@@ -3022,6 +3056,12 @@ msgstr "Viola"
 msgid "Slate"
 msgstr "Ardesia"
 
+#. TRANSLATORS: a font's preview, shown in each font Settings offers: a capital and a small letter of your
+#. * alphabet (in an alphabet without capitals, two of its letters)
+#: src/ns-pages.c
+msgid "Aa"
+msgstr "Aa"
+
 #: src/ns-pages.c
 msgid "Parallax wallpaper"
 msgstr "Sfondo con parallasse"
@@ -3049,6 +3089,10 @@ msgstr "Immagine"
 #: src/ns-pages.c
 msgid "Style"
 msgstr "Stile"
+
+#: src/ns-pages.c
+msgid "Font"
+msgstr "Carattere"
 
 #: src/ns-pages.c
 msgid "Pack / system"
@@ -3481,6 +3525,16 @@ msgstr "Autorizzazioni"
 #: src/ns-perms.c
 msgid "Not sandboxed: full access"
 msgstr "Senza sandbox: accesso completo"
+
+# android: Settings power_menu_summary_long_press_for_assistant
+#: src/ns-power-hold.c
+msgid "Access digital assistant"
+msgstr "Accedi all'assistente digitale"
+
+# android: Settings power_menu_summary_long_press_for_power_menu
+#: src/ns-power-hold.c
+msgid "Access power menu"
+msgstr "Accedi al menu del tasto di accensione"
 
 # android: Etar recurrence_end_continously (other app, short)
 #: src/ns-privacy.c

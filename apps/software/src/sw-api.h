@@ -108,6 +108,13 @@ char       *sw_api_escape        (const char *text);
 /* forgets every kept answer (signing in or out changes what they hold) */
 void        sw_api_clear_cache   (SwApi *self);
 
+/* Runs `func` once GLib's network monitor is made: at once if it is, else from the main loop when a worker has made
+ * it. libsoup asks for the monitor on a session's first request, and made on the main thread the NetworkManager one
+ * reads NetworkManager's properties synchronously: 25 s when NetworkManager owns its name and does not answer, with
+ * the window frozen. Every request waits for it, and so do the images and the updates' metered network. */
+typedef void (*SwApiNetworkFunc) (gpointer data);
+void        sw_api_when_network_known (SwApiNetworkFunc func, gpointer data);
+
 /* the errors' sentences for the user: the server's message, or ours for a network failure; a rate limit with the
  * wait in it */
 char       *sw_api_error_describe (const SwApiError *error);

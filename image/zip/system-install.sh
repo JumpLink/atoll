@@ -313,6 +313,11 @@ prepare)
 			mknod $RDEV b ${MM%%:*} ${MM##*:} || die "cannot make $RDEV"
 		fi
 		guard "$RDEV"
+		# a recovery with metadata encryption keeps its map over userdata after /data is unmounted: on Whole device the
+		# new partition is userdata's, still under it, and nothing could check or mount the root there. The table is
+		# written; after a restart the map is gone (there is no userdata any more) and the existing partition is chosen
+		HELD=$(holders "$RDEV")
+		[ -z "$HELD" ] || die "Android's data is still mapped over $RDEV ($HELD): recovery keeps that map after /data is unmounted, and the root cannot be checked under it. The partition table is written: restart into recovery$( [ -n "$AUTO" ] && echo ' and install again' || echo ', install again and choose the existing partition')"
 		wipe_ends "$RDEV"
 		ln -sf $RDEV $T-root || die "cannot link $RDEV"
 		put dev "${ODEV:-$RDEV}"; put loop "$LOOP"
@@ -400,13 +405,13 @@ finish)
 			CF=
 			[ "$(getprop external_storage.casefold.enabled)" = 1 ] && CF="-O casefold -C utf8"
 			/system/bin/make_f2fs -f -g android -O project_quota,extra_attr $CF -O compression -O extra_attr \
-				$U > $T-f2fs.log 2>&1 || die "cannot format userdata: $(tail -n 2 $T-f2fs.log)"
+				$U > $T-f2fs.log 2>&1 || die "cannot format userdata: $(lastlines $T-f2fs.log)"
 		else
-			/system/bin/mke2fs -F -t ext4 -b 4096 $U > $T-ext4.log 2>&1 || die "cannot format userdata: $(tail -n 2 $T-ext4.log)"
+			/system/bin/mke2fs -F -t ext4 -b 4096 $U > $T-ext4.log 2>&1 || die "cannot format userdata: $(lastlines $T-ext4.log)"
 		fi
 		for m in metadata omr; do
 			[ -e $BY/$m ] || continue
-			/system/bin/mke2fs -F -t ext4 -b 4096 $BY/$m > $T-meta.log 2>&1 || die "cannot format $m: $(tail -n 2 $T-meta.log)"
+			/system/bin/mke2fs -F -t ext4 -b 4096 $BY/$m > $T-meta.log 2>&1 || die "cannot format $m: $(lastlines $T-meta.log)"
 			break
 		done
 	fi

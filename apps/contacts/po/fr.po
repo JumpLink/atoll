@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-contacts\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-24 14:32+0100\n"
+"POT-Creation-Date: 2026-11-28 05:16+0100\n"
 "PO-Revision-Date: 2026-11-24 03:42+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: French\n"
@@ -685,6 +685,16 @@ msgstr "Paramètres des contacts"
 #: src/ct-people.c
 msgid "Create contact"
 msgstr "Créer un contact"
+
+#: src/ct-people.c
+msgid "The address book service is not running, so contacts cannot be shown."
+msgstr ""
+"Le service de carnet d'adresses n'est pas lancé : impossible d'afficher les "
+"contacts."
+
+#: src/ct-people.c
+msgid "Try again"
+msgstr "Réessayer"
 
 # android: Contacts emptyGroup
 #: src/ct-people.c

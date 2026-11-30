@@ -40,6 +40,7 @@ typedef struct {
   gpointer snack_data;
   GDestroyNotify snack_destroy;
   gulong search_changed;
+  GCancellable *making_monitor; /* the volume monitor being made (make_monitor) */
 } Shell;
 
 #define SHELL(s) ((Shell *) (s))
@@ -66,8 +67,11 @@ back_entry_free (gpointer data)
 GList *
 fm_shell_mounts (FmShell *shell)
 {
-  GList *mounts = g_volume_monitor_get_mounts (shell->monitor), *visible = NULL;
+  GList *mounts, *visible = NULL;
 
+  if (!shell->monitor)
+    return NULL;
+  mounts = g_volume_monitor_get_mounts (shell->monitor);
   for (GList *l = mounts; l; l = l->next)
     if (!g_mount_is_shadowed (l->data))
       visible = g_list_prepend (visible, g_object_ref (l->data));
@@ -1535,6 +1539,45 @@ on_mount_removed (GVolumeMonitor *monitor, GMount *mount, FmShell *shell)
   on_mounts_changed (monitor, mount, shell);
 }
 
+/* GIO's volume monitor asks each of GVfs's (the disks', MTP's, Online Accounts' ...) on the session bus as it is
+ * made, synchronously, and the bus starts them: one that is slow to start (Online Accounts' waits for goa-daemon,
+ * which waits for NetworkManager) held the window back 25 s. Made on a worker instead, by a thread with no main
+ * context of its own, it still tells its changes to the main loop, where it is used; the media show once it is
+ * there. */
+static void
+monitor_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  g_task_return_pointer (task, g_volume_monitor_get (), g_object_unref);
+}
+
+static void
+on_monitor (GObject *source, GAsyncResult *result, gpointer data)
+{
+  GVolumeMonitor *monitor = g_task_propagate_pointer (G_TASK (result), NULL);
+  Shell *s = data;
+  FmShell *shell = &s->pub;
+
+  /* NULL: the window closed meanwhile */
+  if (!monitor)
+    return;
+  g_clear_object (&s->making_monitor);
+  shell->monitor = monitor;
+  g_signal_connect (shell->monitor, "mount-added", G_CALLBACK (on_mounts_changed), shell);
+  g_signal_connect (shell->monitor, "mount-changed", G_CALLBACK (on_mounts_changed), shell);
+  g_signal_connect (shell->monitor, "mount-removed", G_CALLBACK (on_mount_removed), shell);
+  on_mounts_changed (monitor, NULL, shell);
+}
+
+static void
+make_monitor (Shell *s)
+{
+  g_autoptr(GTask) task = NULL;
+
+  s->making_monitor = g_cancellable_new ();
+  task = g_task_new (NULL, s->making_monitor, on_monitor, s);
+  g_task_run_in_thread (task, monitor_thread);
+}
+
 static void
 on_settings_changed (GSettings *settings, const char *key, FmShell *shell)
 {
@@ -1562,7 +1605,10 @@ shell_free (gpointer data)
   snack_clear (s);
   g_clear_handle_id (&s->toast_timeout, g_source_remove);
   g_clear_pointer (&s->toast_anim, vibeos_anim_free);
-  g_signal_handlers_disconnect_by_data (shell->monitor, shell);
+  g_cancellable_cancel (s->making_monitor);
+  g_clear_object (&s->making_monitor);
+  if (shell->monitor)
+    g_signal_handlers_disconnect_by_data (shell->monitor, shell);
   g_signal_handlers_disconnect_by_data (shell->settings, shell);
   if (s->layout)
     g_signal_handlers_disconnect_by_data (s->layout, shell);
@@ -1715,7 +1761,6 @@ fm_window_new (GtkApplication *app, GSettings *settings)
   shell->remotes_path = g_build_filename (config_dir, "remotes.ini", NULL);
   shell->remotes = fm_remotes_load (shell->remotes_path);
   shell->state = fm_state_new (config_dir, state_dir);
-  shell->monitor = g_volume_monitor_get ();
   shell->back = g_ptr_array_new_with_free_func (back_entry_free);
   g_object_set_data_full (G_OBJECT (window), "fm-shell", shell, shell_free);
   gtk_window_set_title (GTK_WINDOW (window), _("Files"));
@@ -1779,9 +1824,7 @@ fm_window_new (GtkApplication *app, GSettings *settings)
   gtk_box_prepend (GTK_BOX (s->row), fm_drawer_get_rail (shell->drawer));
 
   g_signal_connect (fm_browser_get_list (shell->browser), "selection-changed", G_CALLBACK (on_list_changed), shell);
-  g_signal_connect (shell->monitor, "mount-added", G_CALLBACK (on_mounts_changed), shell);
-  g_signal_connect (shell->monitor, "mount-changed", G_CALLBACK (on_mounts_changed), shell);
-  g_signal_connect (shell->monitor, "mount-removed", G_CALLBACK (on_mount_removed), shell);
+  make_monitor (s);
   g_signal_connect (shell->settings, "changed", G_CALLBACK (on_settings_changed), shell);
 
   gtk_shortcut_controller_add_shortcut (GTK_SHORTCUT_CONTROLLER (shortcuts),

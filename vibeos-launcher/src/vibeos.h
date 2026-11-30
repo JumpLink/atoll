@@ -154,6 +154,7 @@ bool   tiles_sync        (void);                       /* the apps again: instal
 void   tiles_reload_icons (void);                      /* every icon again, for new icon settings */
 void   tiles_relabel     (void);                       /* every label again, for another grid */
 void   tiles_language_changed (void);                  /* every label again, in a new language, sorted again */
+void   tiles_font_changed (void);                      /* every label again, in the font picked */
 int    tiles_icon_px     (void);                       /* the size the icons are drawn at */
 Tile  *tiles_get         (const char *id);
 GHashTable *tiles_apps   (void);                       /* id -> GAppInfo, as model_reconcile takes them */
@@ -183,6 +184,7 @@ bool   home_clock_at     (float x, float y);              /* on the clock widget
 void   home_open_clock   (void);                          /* the Clock app, grown out of the clock widget */
 void   home_model_changed (void);                        /* icons added or taken away: the pages reflowed */
 void   home_clock_tick   (void);
+void   home_font_changed (void);                         /* the clock in the font picked, from home_layout on */
 bool   home_icon_rect    (const char *id, float r[4]);
 /* for a drag. "page" -1 is the dock; a page's cells are in the strip's coordinates (page p from x = p·pitch, before
  * the scroll and the spring-loaded shrink), the dock's on the screen; a page's index is the model's (page 0's start
@@ -226,6 +228,7 @@ void   nav_shown         (guint64 frame);                /* that frame is on scr
 /* drawer.c */
 void   drawer_layout     (void);
 void   drawer_language_changed (void);                   /* the search's texts again, in a new language */
+void   drawer_font_changed (void);                       /* the search's texts again, in the font picked */
 float  drawer_progress   (void);                         /* f: 0 home, 1 all apps */
 bool   drawer_frame      (void);
 void   drawer_draw       (void);
@@ -268,6 +271,7 @@ void   popup_open_options (float x, float y);
 bool   popup_is_open     (void);                         /* open, not closing: a touch goes to it */
 bool   popup_showing     (void);                         /* open or closing: its icon's tile is in use */
 void   popup_close       (void);
+void   popup_font_changed (void);                        /* the next menu in the font picked */
 void   popup_close_now   (void);
 bool   popup_frame       (void);
 void   popup_draw        (void);
@@ -287,6 +291,7 @@ void   drag_up           (float x, float y);
 void   drag_cancel       (bool now);                     /* now: no 500 ms before the workspace comes back */
 bool   drag_busy         (void);                         /* landing or the workspace coming back: touches wait */
 void   drag_language_changed (void);                     /* the drop bar's words again, in a new language */
+void   drag_font_changed (void);                         /* the drop bar in the font picked when it next shows */
 void   drag_hurry        (void);
 bool   drag_frame        (void);
 float  drag_spring       (void);                         /* 0 normal .. 1 zoomed out for the drop, eased */

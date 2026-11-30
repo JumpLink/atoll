@@ -447,9 +447,18 @@ main (int argc, char **argv)
   service.session = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
   if (!service.session)
     g_error ("no session bus: %s", error->message);
-  service.system = system_bus (&error);
-  if (!service.system)
-    g_error ("no system bus: %s", error->message);
+  /* no system bus (yet), where the modem is: waited for, not ended for, which the unit would only restart at
+   * once, again and again; the app works without the service meanwhile */
+  while (!(service.system = system_bus (&error)))
+    {
+      static gboolean told;
+
+      if (!told)
+        g_warning ("no system bus, waiting for it: %s", error->message);
+      told = TRUE;
+      g_clear_error (&error);
+      g_usleep (5 * G_USEC_PER_SEC);
+    }
   service.settings = g_settings_new (DIALER_APP_ID);
   service.log = call_log_open (log_path, gnome_calls, &error);
   if (!service.log)

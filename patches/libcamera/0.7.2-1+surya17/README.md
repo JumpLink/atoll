@@ -24,7 +24,7 @@ Debian source package `libcamera` 0.7.2-1 (`libcamera_0.7.2-1.dsc`, sha256
 ## Shipped in
 
 `libcamera0.7` and `libcamera-ipa` 0.7.2-1+surya17 (with `libcamera-v4l2` 0.7.2-1+surya2) in the POCO X3 NFC device
-image (`vibeos-device-poco` 0.1.4.3), installed over the system image's packages.
+image (`vibeos-device-poco` 0.1.4.3, 0.1.5 and 0.1.6), installed over the system image's packages.
 
 As with +surya20, these packages were not made by one full build: `libcamera.so.0.7.2`, `ipa_soft_simple.so` and
 `soft_ipa_proxy` were built from this series on the phone (15 October 2026); every other file comes unchanged from

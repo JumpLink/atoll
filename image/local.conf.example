@@ -46,6 +46,7 @@ S10E_IMAGE=				# its kernel, 7.2.15-s10e-2 #58: the Image of that build, which t
 S10E_MODULES=				# that kernel build's modules_install tree (lib/modules)
 S10E_HCI_UART=				# hci_uart.ko with the hci_bcm sleep fix, built against that kernel (updates/)
 S10E_SHUB=				# bcm4775-shub.ko with the GNSS device, built against that kernel (stripped, uncompressed)
+S10E_DISPLAY=				# the display-stall fix v4: exynos9820-decon-kms.ko and panel-samsung-s6e3fa7-beyond0.ko (updates/)
 POCO_STAGE=				# POCO X3 NFC: device stage
 POCO_K22_IMG=				# its 0.1.1 ROM image (the ESP is read from it)
 POCO_K22_ZIP=				# its 0.1.1 ROM zip (recovery-uboot.img, which POCO_UBOOT must make again)
@@ -58,7 +59,6 @@ S5E_TABK=				# the tablet's recovery backup, linux-k11-uc.img, its kernel Image-
 S5E_MODULES=				# its kernel build's modules_install tree (lib/modules)
 S5E_KIT_TOOLS=				# extents, keepmisc and dmlinear (static aarch64 helpers)
 S5E_UBOOT=				# its dual-boot U-Boot, u-boot-nodtb.bin as s5e/build-uboot.sh builds it (s5e/uboot.env)
-S5E_IIO=				# iio-sensor-proxy_3.9-1+vibeos1_arm64.deb (VibeOS's build, in place of the stage's +gts4lv3)
 S20_DIR=				# Galaxy S20 FE: its kit (build/, kit/rootfs, kit/modem, quietboot/rootfs)
 S20_SLEEP=				# its sleep helper sources
 S20_KBUILD=				# its release kernel's build directory (O=: Image, modules, kernel.release), built with
@@ -69,7 +69,14 @@ S20_SHUB=				# the sensor hub's bcm4775b1-shub-r8s.patch (3b2a01e5): the C strin
 S20_SHUB_KO=				# bcm4775-shub.ko as the phone runs it (linux-r8s-gnss 45d57acf: the GNSS engine as
 					# /dev/bcm4775-gnss), built against S20_KBUILD, in place of that tree's own; checked: its vermagic and
 					# every symbol CRC. Unset, the package has the tree's module, without the GNSS device
+GNSS_DEBS=				# the S10e's and the S20's GNSS (0.1.6): DEBS.SHA256SUMS, vibeos-gnss and vibeos-gnss-box-s10e/-s20 at a
+					# release version, into the device zip's debs/; the stage's sleep file then runs gnss-sleep (its GNSS
+					# copy; S20_SLEEP for the S20). Unset: no GNSS
+SSC_IIO=				# iio-sensor-proxy_3.9-1+vibeos1_arm64.deb, the VibeOS archive's (S5e, POCO, Mi Pad; build-device.sh
+					# ssc_iio checks its sha256)
 # DEVICE_VERSION=			# a device package's version instead of the system image's (SYSIMG)
+VIBEOS_DAEMONS_MIN=			# the S10e's, POCO's and S5e's packages depend on vibeos-daemons (>= this): the first one whose
+					# input-boost reads their drop-ins' floors (1:0.1.6, set at release time; a test set names its own)
 NABU_STAGE=				# Xiaomi Pad 5: device stage (root/, debs/ with debs.sha256, firmware.txt)
 NABU_MODULES=				# its kernel build's modules_install tree (lib/modules)
 NABU_BOOT=				# its boot_b image (b3)

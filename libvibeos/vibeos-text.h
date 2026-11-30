@@ -11,6 +11,12 @@
  * Font size is org.gnome.desktop.interface text-scaling-factor, the key GNOME's own apps follow too (linearly).
  * Bold text is vibeos.Interface bold-text: on, weights are 300 heavier (400 is drawn as 700), up to 1000.
  *
+ * The font is vibeos.Interface font, Settings' pick in Wallpaper and style: "system" (each app's own family) or a
+ * family, which then comes first in every font-family of the stylesheets below that names the system's sans-serif
+ * families (VibeOS Roboto, Roboto, Google Sans Flex, Adwaita Sans, sans-serif, system-ui), with them after it for the
+ * letters it lacks; monospaced and other families stay. Every app follows it, whether or not it follows the font
+ * sizes, and VibeosText::changed comes with it too. Text an app sets in C takes vibeos_font_families ().
+ *
  * An app follows both once it asks to, with vibeos_init_full (VIBEOS_INIT_SCALED_TEXT). Until then nothing here
  * changes what it draws: sp is px at a font size of 1 and Bold text is on, as the apps were drawn before they had
  * these settings. So an app can move its sizes to sp and dp first (and look the same), then ask.
@@ -21,8 +27,8 @@
  * next frame, with no transition: a widget that sizes text itself (Pango sizes in C) reads vibeos_sp () in the
  * signal, or as it measures.
  *
- * For tests and development, the environment overrides the settings: VIBEOS_FONT_SCALE (0.5 to 3) and
- * VIBEOS_BOLD_TEXT (1 or 0). */
+ * For tests and development, the environment overrides the settings: VIBEOS_FONT_SCALE (0.5 to 3),
+ * VIBEOS_BOLD_TEXT (1 or 0) and VIBEOS_FONT (a family, or "system"). */
 #pragma once
 
 #include <gtk/gtk.h>
@@ -40,6 +46,13 @@ double   vibeos_font_scale  (void);
 /* Bold text in effect: the setting in an app that follows it, else on */
 gboolean vibeos_bold_text   (void);
 
+/* the font picked in effect (vibeos.Interface font), NULL for the system's: each app's own family */
+const char *vibeos_font_family   (void);
+/* A Pango family list for text an app sets in `own` (its family list: "VibeOS Roboto", "Google Sans Flex, VibeOS
+ * Roboto"): the font picked first, then `own`; `own` alone with the system's. For font descriptions made in C: read
+ * it as you lay out, and again in VibeosText::changed. The string stays valid for the life of the process. */
+const char *vibeos_font_families (const char *own);
+
 /* the px of `sp` at the font size in effect: for Pango sizes and line heights set in C */
 double   vibeos_sp          (double sp);
 /* `weight` (100 to 1000) as Bold text in effect draws it */
@@ -52,6 +65,10 @@ double   vibeos_sp_at_scale (double sp, double scale);
  * font-weight 300 heavier (normal and bold too, as 400 and 700). Nothing else changes, comments and strings
  * included. */
 char    *vibeos_css_convert (const char *css, double scale, gboolean bold);
+/* vibeos_css_convert, and every font-family declaration that names a system sans-serif family (above) with `family`
+ * first; NULL leaves them as they are. A family with characters a font's name has no need of (quotes, braces,
+ * semicolons ...) is left out, as NULL. */
+char    *vibeos_css_convert_full (const char *css, double scale, gboolean bold, const char *family);
 
 /* Loads a stylesheet with sp and dp sizes for the whole display at `priority`
  * (GTK_STYLE_PROVIDER_PRIORITY_APPLICATION and up), converted for the settings in effect and again whenever they

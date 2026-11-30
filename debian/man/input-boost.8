@@ -1,22 +1,47 @@
-.TH INPUT-BOOST 8 "2026-11-16" "vibeos 0.1.0" "VibeOS"
+.TH INPUT-BOOST 8 "2026-11-28" "vibeos 0.1.0" "VibeOS"
 .SH NAME
-input-boost \- GPU clock floor while the touchscreen is touched
+input-boost \- GPU and CPU clock floors while the screen is touched
 .SH SYNOPSIS
 .B input-boost
+.RB [ \-\-rest ]
 .SH DESCRIPTION
-Reads the input devices (without grabbing them) and, while a finger is on the touchscreen and for a moment after, raises the minimum frequency of the GPU's devfreq (and optionally of CPU frequency policies), as Android's input boost does. It runs as input-boost.service, which is not enabled on installation: the floor must suit the device.
+Reads the input devices (without grabbing them) and, while a finger or a pen is on the screen and for a moment after, raises the minimum frequency of the GPU's devfreq and of CPU frequency policies, as Android's input boost does. The power and volume keys boost too. The floors can also stay up while some hardware is busy: a camera, or a camera and the video encoder. Sysfs is written only when what the floors hold changes.
+.PP
+It runs as input-boost.service, which is not enabled on installation: a device package enables it, with the device's floors in a drop-in (input-boost.service.d/).
+.PP
+With
+.BR \-\-rest ,
+it puts the floors at rest and ends: the unit runs it after the daemon stops, for a daemon that crashed or was killed while boosted.
 .SH ENVIRONMENT
 .TP
 .B INPUT_BOOST_GPU
 The GPU's devfreq directory (default: the first /sys/class/devfreq/*.gpu).
 .TP
 .B INPUT_BOOST_GPU_HZ
-Its floor while boosted, in Hz (default 572000000).
+Its floor while boosted, in Hz (default 572000000; 0: no GPU floor).
+.TP
+.B INPUT_BOOST_GPU_REST
+Its floor otherwise, in Hz (default: its floor when input-boost started, or its lowest frequency if that was the boost itself or a game held it then).
 .TP
 .B INPUT_BOOST_CPU
-CPU floors while boosted, as "policy0=1300000 policy4=1066000" (kHz; default none).
+CPU floors while boosted, as "policy0=1324800 policy6=1209600" (kHz; default none).
+.TP
+.B INPUT_BOOST_CPU_REST
+Their floors otherwise, the same way (default: as for the GPU, the lowest being cpuinfo_min_freq).
 .TP
 .B INPUT_BOOST_HOLD_MS
-How long the boost outlasts the last event (default 1200).
+How long the boost outlasts the last event (default 1000). A finger that rests on the screen holds it, for 10 s at most without an event.
+.TP
+.B INPUT_BOOST_GPU_WHILE
+Runtime PM status files (space separated): the GPU's floor stays up while any of them reads "active".
+.TP
+.B INPUT_BOOST_ALL_WHILE
+Runtime PM status files (space separated): every floor stays up while all of them read "active".
+.TP
+.B INPUT_BOOST_GPU_YIELD
+A file: while it exists, the GPU's floor belongs to someone else (a game) and is not written (default /run/vibeos/gpu-boost).
+.TP
+.B INPUT_BOOST_WAIT_S
+How long the start waits for the GPU's devfreq to appear (default 30).
 .SH SEE ALSO
-systemd.exec(5)
+systemd.exec(5), systemd.unit(5)

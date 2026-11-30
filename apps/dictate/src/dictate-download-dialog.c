@@ -284,6 +284,20 @@ show_failure (Offer *offer, const char *why)
 
 /* --- downloading */
 
+static guint running;           /* progress dialogs up: downloads and installations going on */
+
+static void
+progress_up_gone (gpointer data, GObject *dialog)
+{
+  running--;
+}
+
+gboolean
+dictate_download_running (void)
+{
+  return running > 0;
+}
+
 /* G5: in Vibe, how far the download is, at each quarter (Vibe says it, when it may: dictate_download_set_talk) */
 static void
 say_quarter (Offer *offer, guint64 received, guint64 size)
@@ -460,6 +474,8 @@ start (Offer *offer)
   vibeos_dialog_add_button (dialog, _("Cancel"), VIBEOS_RESPONSE_CANCEL);
   hold (dialog, offer, (GDestroyNotify) offer_release);
   g_set_weak_pointer (&offer->progress, dialog);
+  running++;
+  g_object_weak_ref (G_OBJECT (dialog), progress_up_gone, NULL);
   g_signal_connect (dialog, "response", G_CALLBACK (on_progress_response), offer);
 
   /* the package first, when there is one to install; the files once it is in */

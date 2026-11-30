@@ -59,6 +59,20 @@ window.vibeos.cal-window {
   color: @vibeos_on_surface_variant;
 }
 
+/* the calendar service cannot be reached: under the toolbar, the text and under it "Try again" */
+.cal-notice {
+  margin: 4dp 16dp 8dp 16dp;
+  padding: 12dp 8dp 4dp 16dp;
+  border-radius: 12dp;
+  background-color: @vibeos_surface_container_high;
+  color: @vibeos_on_surface;
+  font-size: 14sp;
+}
+
+.cal-notice > label {
+  margin-right: 8dp;
+}
+
 /* a tablet's date row under the toolbar: the date, then the weekday or the week's number, smaller */
 .cal-date-row {
   min-height: 42dp;

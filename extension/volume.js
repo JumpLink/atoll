@@ -18,10 +18,11 @@ import {vibrate} from './haptics.js';
 import {Canvas, paintIcon, VectorIcon} from './icons.js';
 import {_, pgettext} from './l10n.js';
 import {animate, animateSpring, bezier, clamp, EMPHASIZED_DECELERATE, lerp, Spring} from './motion.js';
-import {Color, rgba, setSource} from './palette.js';
+import {Color, rgba, setSource, themed} from './palette.js';
 import {openSettings} from './settings.js';
 import {sounds} from './sounds.js';
 import {HEIGHT, px, SCALE, screenPixels, TABLET} from './units.js';
+import {VolumeGrabs} from './volumegrabs.js';
 
 // --- geometry, screen px; the window runs from the status bar's bottom to the screen's
 const ROOT_W = 528;                     // how far the panel slides
@@ -270,8 +271,6 @@ class VolumeDialog extends St.Widget {
         this._body = new St.Widget({
             x: px(PILL_X), y: px(BODY_TOP), width: px(PILL_W), height: px(PILL_BOTTOM - BODY_TOP),
             reactive: true,
-            style: `background-color: ${rgba(Color.surface)}; ` +
-                `border-radius: 0 0 ${px(PILL_RADIUS).toFixed(2)}px ${px(PILL_RADIUS).toFixed(2)}px;`,
         });
         this.add_child(this._body);
         this._ringerBg = new St.Widget({x: px(PILL_X), width: px(PILL_W), reactive: true});
@@ -302,9 +301,9 @@ class VolumeDialog extends St.Widget {
         const ripple = new St.Widget({
             x: px((BUTTON - SETTINGS_RIPPLE) / 2), y: px((BUTTON - SETTINGS_RIPPLE) / 2),
             width: px(SETTINGS_RIPPLE), height: px(SETTINGS_RIPPLE),
-            style: shapeStyle(Color.onSurface, SETTINGS_RIPPLE / 2, 0.1),
             opacity: 0,
         });
+        this._settingsRipple = ripple;
         const box = new St.Widget({width: px(BUTTON), height: px(BUTTON)});
         box.add_child(ripple);
         box.add_child(dots);
@@ -316,6 +315,9 @@ class VolumeDialog extends St.Widget {
         this.add_child(this._settings);
 
         this._setupRinger();
+        // the pill, the ripple and the ringer in the theme's colours, as it changes too (the slider and the dots draw
+        // with them)
+        themed(this, () => this._restyle());
 
         // show/hide spring on f; the pill is opaque whenever any of it is on screen
         this._f = 0;
@@ -353,11 +355,14 @@ class VolumeDialog extends St.Widget {
         this._dbus = dbus;
         this._volumeActions = new Map();       // accelerator action -> +1 / -1
         this._takenKeys = new Set();           // ... handed to the app that took the keys, or dropped, until let go
+        // the keys' grabs report their releases, which the chord needs
+        const grabs = new VolumeGrabs(dbus);
         const activated = dbus._emitAcceleratorActivated;
         const deactivated = dbus._emitAcceleratorDeactivated;
         this._restoreKeys = () => {
             dbus._emitAcceleratorActivated = activated;
             dbus._emitAcceleratorDeactivated = deactivated;
+            grabs.destroy();
         };
         dbus._emitAcceleratorActivated = (action, device, timestamp) => {
             const direction = this._volumeKey(action);
@@ -367,10 +372,14 @@ class VolumeDialog extends St.Widget {
             }
             const event = Clutter.get_current_event();
             const repeat = !!(event && event.get_flags() & Clutter.EventFlags.FLAG_REPEATED);
+            // a press of its own: whatever an earlier one's release was to do, it is not coming any more
+            if (!repeat)
+                this._takenKeys.delete(action);
             // The app in front took the volume keys (service.js TakeVolumeKeys): it gets this one, and the release
             // is swallowed. On the press, where Android acts on the release: the shell is not always told of the
-            // release (none came for a key from a virtual keyboard, 2026-11-07), and a ringing timer that a press
-            // could not stop would go on ringing.
+            // release (none came for a key from a virtual keyboard, 2026-11-07; none came for any key until
+            // volumegrabs.js asked for them, 11-28), and a ringing timer that a press could not stop would go on
+            // ringing.
             const taker = this.keysTaker?.();
             if (taker) {
                 this._takenKeys.add(action);
@@ -384,8 +393,9 @@ class VolumeDialog extends St.Widget {
                 return;
             }
             // a volume key waits for the power key: with volume down the two are a screenshot, with volume up the
-            // power menu (chord.js)
-            if (this.chord)
+            // power menu (chord.js). Only a key whose release is reported: one that was never let go would make a
+            // chord with every later press of the power key
+            if (this.chord && grabs.released.has(action))
                 this.chord.volumeKey(direction, () => this.volumeKey(direction, repeat), repeat);
             else
                 this.volumeKey(direction, repeat);
@@ -667,6 +677,14 @@ class VolumeDialog extends St.Widget {
                 b.shapeAnim = null;
             });
         });
+        this._layoutRinger();
+    }
+
+    _restyle() {
+        this._body.style = `background-color: ${rgba(Color.surface)}; ` +
+            `border-radius: 0 0 ${px(PILL_RADIUS).toFixed(2)}px ${px(PILL_RADIUS).toFixed(2)}px;`;
+        this._settingsRipple.style = shapeStyle(Color.onSurface, SETTINGS_RIPPLE / 2, 0.1);
+        // the ringer's background and buttons
         this._layoutRinger();
     }
 

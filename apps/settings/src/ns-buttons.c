@@ -1,10 +1,11 @@
 /* System > Gestures: what a double press of the power key and the side button open, and what holding the power key
  * does. Laid out as Android 17's Gestures and its "Double-press power button" page: a row per button saying what it
  * opens ("On / Open Camera"), and on the button's page a "Use double-press" switch over the list of what it can open,
- * the one it opens marked. Under them, "Hold power button for Vibe" (vibeos.Shell power-hold-agent, read by the
- * shell at each press: extension/keylaunch.js): on, holding the key talks to Vibe, who listens on after the key is
- * let go until the speaker pauses, and the power menu is power and volume up together; off, holding the key opens
- * the power menu, as before.
+ * the one it opens marked. Under them, Android 17's "Press & hold power button" ("Access power menu"), whose page picks
+ * the power menu or the digital assistant, Vibe (vibeos.Shell power-key-hold, read by the shell at each press:
+ * extension/keylaunch.js; ns-power-hold.h): the power menu by default, and Vibe only when the user picks it. With Vibe,
+ * holding the key talks to Vibe, who listens on after the key is let go until the speaker pauses, and the power menu
+ * is power and volume up together, as the page's footnote says. Without Vibe installed only the power menu is offered.
  *
  * The choice is the shell's, in vibeos.Shell power-double-press-app and side-key-app (extension/keylaunch.js reads
  * them at each press): an app's desktop file id, 'recents' (the side button only), or '' for off. An app that is not
@@ -12,6 +13,7 @@
  * there only on a device with such a key: an input device that reports KEY_APPSELECT (ns-caps.c). */
 #include "ns-caps.h"
 #include "ns-pages.h"
+#include "ns-power-hold.h"
 
 #include <gio/gdesktopappinfo.h>
 
@@ -220,18 +222,122 @@ button_page (GtkWidget *row, gpointer data)
   ns_push (page);
 }
 
+/* ---- Press & hold power button: the power menu or Vibe ---- */
+
+typedef struct {
+  GSettings *s;
+  GPtrArray *rows;      /* the choices' rows, each with its "ns-value" and "ns-mark" */
+  GtkWidget *foot;      /* the footnote's label: the power menu's chord and what Vibe does, shown with Vibe picked */
+} Hold;
+
+static gboolean
+vibe_installed (void)
+{
+  g_autoptr (GDesktopAppInfo) app = g_desktop_app_info_new (NS_HOLD_VIBE_APP);
+  return app != NULL;
+}
+
+/* what holding the key does now, as the shell sees it */
+static const char *
+hold_now (GSettings *s)
+{
+  g_autofree char *v = g_settings_get_string (s, NS_HOLD_KEY);
+  return ns_hold_in_effect (v, vibe_installed ());
+}
+
+static void
+hold_free (Hold *h)
+{
+  g_ptr_array_unref (h->rows);
+  g_free (h);
+}
+
+static void
+hold_sync (Hold *h)
+{
+  const char *now = hold_now (h->s);
+  for (guint i = 0; i < h->rows->len; i++)
+    gtk_widget_set_opacity (g_object_get_data (h->rows->pdata[i], "ns-mark"),
+                            !g_strcmp0 (g_object_get_data (h->rows->pdata[i], "ns-value"), now));
+  gtk_widget_set_visible (gtk_widget_get_parent (h->foot), g_str_equal (now, NS_HOLD_VIBE));
+}
+
+static void
+hold_changed (NsPage *page)
+{
+  hold_sync (g_object_get_data (G_OBJECT (page), "ns-hold"));
+}
+
+static void
+hold_picked (GtkWidget *row, gpointer data)
+{
+  Hold *h = data;
+  g_settings_set_string (h->s, NS_HOLD_KEY, g_object_get_data (G_OBJECT (row), "ns-value"));
+  hold_sync (h);
+}
+
+static void
+hold_page (GtkWidget *row, gpointer data)
+{
+  GtkWidget *c;
+  NsPage *page = ns_page_new (_("Press & hold power button"), &c);
+  GSettings *s = ns_page_settings (page, SHELL_SCHEMA);
+  if (!s || !ns_has_key (s, NS_HOLD_KEY)) {
+    ns_push (page);
+    return;
+  }
+  Hold *h = g_new0 (Hold, 1);
+  h->s = s;
+  h->rows = g_ptr_array_new ();
+  g_object_set_data_full (G_OBJECT (page), "ns-hold", h, (GDestroyNotify) hold_free);
+
+  GtkWidget *g = ns_group (c, _("Press & hold power button to access"));
+  g_autoptr (GDesktopAppInfo) vibe = g_desktop_app_info_new (NS_HOLD_VIBE_APP);
+  for (const char *const *v = ns_hold_choices; *v; v++) {
+    gboolean assistant = g_str_equal (*v, NS_HOLD_VIBE);
+    if (assistant && !vibe)
+      continue;
+    /* the assistant is Vibe, named under the row as its launcher entry is */
+    GtkWidget *r = ns_row (g, NULL, assistant ? _("Digital assistant") : _("Power menu"),
+                           assistant ? g_app_info_get_display_name (G_APP_INFO (vibe)) : NULL);
+    g_object_set_data_full (G_OBJECT (r), "ns-value", g_strdup (*v), g_free);
+    GtkWidget *mark = ns_mark_new (FALSE);
+    ns_row_suffix (r, mark);
+    g_object_set_data (G_OBJECT (r), "ns-mark", mark);
+    ns_row_on_activate (r, hold_picked, h);
+    g_ptr_array_add (h->rows, r);
+  }
+  g_autofree char *foot = g_strconcat (
+    _("Power menu:\nPress the power button and the volume up button at the same time"), "\n\n",
+    ns_device_text (_("Vibe listens while you hold the button and until you stop speaking. On a locked phone, Vibe "
+                      "only answers questions until you unlock it."),
+                    _("Vibe listens while you hold the button and until you stop speaking. On a locked tablet, Vibe "
+                      "only answers questions until you unlock it.")),
+    NULL);
+  h->foot = ns_footnote (c, foot);
+
+  hold_sync (h);
+  g_signal_connect_object (s, "changed::" NS_HOLD_KEY, G_CALLBACK (hold_changed), page, G_CONNECT_SWAPPED);
+  ns_push (page);
+}
+
 /* ---- Gestures ---- */
 
+/* the row says what its button opens, or (no "ns-button") what holding the power key does */
 static void
 row_sync (GtkWidget *row)
 {
   const Button *b = g_object_get_data (G_OBJECT (row), "ns-button");
   GSettings *s = g_object_get_data (G_OBJECT (row), "ns-settings");
+  if (!b) {
+    ns_row_set_subtitle (row, ns_hold_summary (hold_now (s)));
+    return;
+  }
   g_autofree char *text = summary (b, s);
   ns_row_set_subtitle (row, text);
 }
 
-/* the row says what the button opens again when its page closes: an app can be installed or removed meanwhile */
+/* the rows say what their buttons do again when a page closes: an app can be installed or removed meanwhile */
 static void
 gestures_back (NsPage *page)
 {
@@ -269,17 +375,14 @@ ns_page_gestures (GtkWidget *row, gpointer data)
     g_signal_connect_object (s, sig, G_CALLBACK (row_sync), r, G_CONNECT_SWAPPED);
     g_ptr_array_add (rows, r);
   }
-  /* holding the power key: Vibe, or the power menu */
-  if (s && ns_has_key (s, "power-hold-agent")) {
-    g = ns_group (c, NULL);
-    ns_row_switch (g, _("Hold power button for Vibe"),
-                   _("Hold it to talk to Vibe; it listens until you stop speaking. Power menu: power and volume up "
-                     "together"),
-                   s, "power-hold-agent");
-    ns_footnote (c, ns_device_text (_("Off: holding the power button opens the power menu. On a locked phone, Vibe "
-                                      "only answers questions until you unlock it."),
-                                    _("Off: holding the power button opens the power menu. On a locked tablet, Vibe "
-                                      "only answers questions until you unlock it.")));
+  /* holding the power key: the power menu, or Vibe */
+  if (s && ns_has_key (s, NS_HOLD_KEY)) {
+    GtkWidget *r = ns_row (g, NULL, _("Press & hold power button"), NULL);
+    g_object_set_data (G_OBJECT (r), "ns-settings", s);
+    ns_row_on_activate (r, hold_page, NULL);
+    row_sync (r);
+    g_signal_connect_object (s, "changed::" NS_HOLD_KEY, G_CALLBACK (row_sync), r, G_CONNECT_SWAPPED);
+    g_ptr_array_add (rows, r);
   }
   ns_page_on_back (page, gestures_back);
   ns_push (page);

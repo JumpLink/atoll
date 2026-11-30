@@ -1,4 +1,4 @@
-vibeos (1:0.1.6+1) UNRELEASED; urgency=medium
+vibeos (1:0.1.7) UNRELEASED; urgency=medium
 
   * Vibe is an app of its own: the vibeos-vibe package, with its own
     program (vibeos-vibe) and its own sources (apps/vibe). Dictate stays
@@ -11,6 +11,68 @@ vibeos (1:0.1.6+1) UNRELEASED; urgency=medium
     settings schema the two share is in the new vibeos-speech-common.
 
  -- pulpoff <pashkovsky@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
+
+vibeos (1:0.1.6) unstable; urgency=medium
+
+  * The colour picked in Settings › Wallpaper and style now reaches the
+    whole system at once, with no restart: the notification shade and
+    the notifications, the quick settings tiles, the volume slider, the
+    power menu, the lock screen, recents, the back gesture and a tablet's
+    taskbar take it, and High contrast goes over it. Settings' battery
+    chart and an app's crash page use the theme's colours too.
+  * Wallpaper and style has a Font picker below Color: VibeOS Roboto or
+    Google Sans Flex (the new fonts-vibeos-sansflex). The shell, the home
+    screen and every app switch to the font picked at once.
+  * Every app opens at once, even when a service it uses does not answer,
+    and says what is missing instead of showing nothing: Dictate and Vibe
+    and Software without NetworkManager, Files without GVfs, Video Player
+    without a sound server, Clock, Phone and Messages without their
+    services, Camera before the shell answers, and Navi before GStreamer.
+    Settings' network pages, Calendar and Contacts say when
+    NetworkManager or the address book and calendar service is not
+    there, with Try again, and fill in once it is.
+  * Calendar no longer crashes when Discard is picked in the event editor,
+    and the reminder service no longer crashes when it stops (at a language
+    change or a logout) after events with a time zone.
+  * The power key as on Android 17: a short press after Volume up no
+    longer opens the power menu; holding the key opens the power menu, or
+    Vibe if Settings › Buttons › Press & hold power button says so. The
+    volume keys work again when the VibeOS shell extension is turned off.
+  * Bluetooth asks: the phone asks before every pairing (it no longer
+    answers a car kit's or a headset's PIN by itself), only a device the
+    user said yes to is trusted, and any other asks before it connects.
+    The phone is visible to other devices only while the Bluetooth page is
+    open, as on Android 17. Bluetooth file transfer offers Object Push
+    only, and the phone's network is never shared over Bluetooth.
+  * A call in an app (a SIP or a video call app) goes to a connected car
+    or headset, as a phone call does, and a Bluetooth microphone is never
+    picked as the default one for anything else.
+  * Settings: the Language list has the ten languages VibeOS speaks, not
+    every locale installed, and Formats lists their regions with the one
+    set first. A network's page shows its IPv6 address. The volume and
+    vibration sliders play and vibrate what they are set to.
+  * Vibe starts from one entry at login and closes its window when it is
+    out of sight; its introduction plays once per install.
+  * Power off and Restart blank the screen at once, with the boot splash's
+    picture on it.
+  * One touch boost, input-boost, for every device: the POCO X3 NFC and the
+    Galaxy Tab S5e move to it from their own scripts, and the Galaxy S10e
+    has one again.
+  * Navi: Back while driving asks "End navigation?"; drive mode draws
+    less, on the night's map ("Dark map while driving" in Navi's
+    settings); out of sight without a route it lets the phone sleep, and
+    with one it keeps the phone up; it speaks every language in the voice
+    Vibe uses for it.
+  * Tablets: the app drawer's sheet is only as tall as its apps need.
+  * OnePlus 6T: JumpLink's kernel 7.4; VoLTE provisioned for 1&1; the
+    modem wakes the phone for calls; the SIM's provisioning session opened
+    as Android's RIL does; ModemManager quiets the modem while the phone
+    sleeps, and NetworkManager disconnects only its own bearer.
+  * Installing on the whole device of a phone whose recovery keeps
+    Android's encrypted data mapped now says to restart into recovery and
+    install again, where it used to stop with an empty error.
+
+ -- pulpoff <pashkovsky@gmail.com>  Sat, 28 Nov 2026 09:57:30 +0100
 
 vibeos (1:0.1.5) unstable; urgency=medium
 

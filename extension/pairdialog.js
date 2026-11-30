@@ -6,8 +6,9 @@
 // 30 s for its PIN) leaves a notification once the phone is unlocked, whose tap starts it again from the phone.
 //
 // ask(question) -> {answer, close(reason), update(entered)}: `answer` resolves to the reply (the PIN typed, the
-// passkey as a number, true) or null for no (Cancel, Don't allow, a notification swiped away); close() takes the
-// question away unanswered, resolving null (reason 'canceled': BlueZ gave up on it).
+// passkey as a number, true; REMOVE for a "wants to connect" question's Remove) or null for no (Cancel, Don't allow,
+// a notification swiped away); close() takes the question away unanswered, resolving null (reason 'canceled': BlueZ
+// gave up on it).
 //
 // The dialog sits in modalDialogGroup, under the on-screen keyboard (the input panel group, which takes input through
 // the dialog's grab), and moves up out of the keyboard's way.
@@ -21,9 +22,10 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
+import {REMOVE} from './bluetooth.js';
 import {_} from './l10n.js';
 import {animate, bezier} from './motion.js';
-import {Color, cogl, font, rgba} from './palette.js';
+import {Color, cogl, font, pickedFont, rgba} from './palette.js';
 import {openSettings} from './settings.js';
 import {WIDTH, dp, sp} from './units.js';
 
@@ -51,6 +53,11 @@ function title(question) {
     if (question.kind === 'microphone') {
         /* TRANSLATORS: an app records sound for the first time and asks for the microphone; %s is the app's name */
         return _('Allow %s to use the microphone?').replace('%s', question.name);
+    }
+    if (question.kind === 'connect') {
+        /* TRANSLATORS: a Bluetooth device paired with no question on the phone connects for the first time; %s is its
+           name */
+        return _('%s wants to connect').replace('%s', question.name);
     }
     return question.kind === 'service'
         /* TRANSLATORS: a Bluetooth device asks to connect to one of the phone's services; %s is its name */
@@ -148,6 +155,12 @@ export class Dialog {
         case 'service':
             this._buttons([[_("Don't allow"), null], [_('Allow'), () => true]]);
             break;
+        case 'connect':
+            /* TRANSLATORS: under "<device> wants to connect", for a device paired with no question on the phone */
+            add(text(_('It was paired without asking you. Allow it to connect from now on, or remove it.'), 14, 400,
+                Color.onSurfaceVariant, w));
+            this._buttons([[_('Remove'), () => REMOVE], [_('Allow'), () => true]]);
+            break;
         case 'microphone':
             this._buttons([[_("Don't allow"), () => 'no'], [_('Allow'), () => 'yes']]);
             break;
@@ -169,7 +182,8 @@ export class Dialog {
             height: dp(FIELD_H_DP),
             style: `border: ${dp(2)}px solid ${rgba(Color.primary)}; border-radius: ${dp(4)}px; ` +
                 `padding: 0 ${dp(16)}px; background-color: transparent; color: ${rgba(Color.onSurface)}; ` +
-                `caret-color: ${rgba(Color.primary)}; font-size: ${sp(16)}px; font-family: "Google Sans Flex";`,
+                `caret-color: ${rgba(Color.primary)}; font-size: ${sp(16)}px; ` +
+                `font-family: ${pickedFont() ? `"${pickedFont()}", ` : ''}"Google Sans Flex";`,
         });
         const ct = entry.clutter_text;
         ct.max_length = max;
@@ -367,7 +381,7 @@ export class Dialog {
 const RETRY_KEEP_S = 300;
 
 function notice(question) {
-    return (question.kind === 'service'
+    return (question.kind === 'service' || question.kind === 'connect'
         /* TRANSLATORS: the lock screen's line while a Bluetooth device waits to connect; %s is its name */
         ? _('Unlock to let %s connect')
         /* TRANSLATORS: the lock screen's line while a Bluetooth device waits to pair; %s is its name */

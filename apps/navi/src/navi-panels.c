@@ -17,6 +17,7 @@
 #include "navi-voice.h"
 #ifdef HAVE_DICTATION
 #include "dictate-engine.h"
+#include "dictate-gst.h"
 #include "dictate-models.h"
 #ifdef HAVE_PIPER
 #include "dictate-download-dialog.h"
@@ -1019,7 +1020,12 @@ search_mic (NaviPanels *p)
     g_autofree char *language = dictation_language ();
     if (!language)
       return NULL; /* no model at all */
-    gst_init (NULL, NULL); /* the microphone is read through GStreamer (the voice may not have started it yet) */
+    /* the microphone is read through GStreamer, which starts on a thread of its own: gst_init () may hang for good
+     * (a driver under the plugin scanner). Until it is up there is no microphone, and the next search has it */
+    if (!dictate_gst_ready ()) {
+      dictate_gst_start (NULL, NULL, NULL);
+      return NULL;
+    }
     p->dictation = G_OBJECT (dictate_engine_new ());
     p->dictated = g_string_new (NULL);
     dictate_engine_set_language (DICTATE_ENGINE (p->dictation), language);
