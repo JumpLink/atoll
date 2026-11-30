@@ -4,7 +4,12 @@
 # not play the default and then the sound theme's ring, and with none of them playing a tone of the ringer's own; None
 # rings without a sound. There is no sound server (PULSE_SERVER names none), so every sound fails to play and each
 # step of the fallback shows in the service's log. Buses and mock phone as test-calls.py has them; the data dirs are
-# the test's own: vibeos-sounds' Orion and index, and a sound theme's ring.
+# the test's own: vibeos-sounds' Orion and index, and a sound theme's ring. While each call rings, the Phone's
+# notifications ask for no sound (the mock notification server has the hints): it never rings twice. Each of these
+# calls is missed: its notification asks for the default notification sound once, after the ring stopped, with the
+# Calls property already saying no call is up (what the shell reads: it sounds only then). A call missed while
+# another is up asks too, with that call up, so the shell keeps it silent; shown again after the shell restarted,
+# the missed calls ask for no sound.
 #
 # usage: test-ringtone.py BUILD_DIR SOURCE_DIR
 import importlib.util
@@ -38,6 +43,34 @@ class Log:
         self.mark = len(self.text())
 
 
+# a missed call's notification's sound: the theme name the shell plays as the default notification sound
+MISSED_SOUND = {'sound-name': 'message-new-instant'}
+
+
+def no_second_ring(t, what):
+    """the Phone's notifications while it rings ask the shell for no sound: the ringer is the only one that rings
+    (the shell plays what a notification asks for, extension/notifysound.js)"""
+    report = t.report()
+    incoming = [n for n in report['notifications'].values() if n['body'] == 'Incoming call']
+    check('%s: the incoming call\'s notification is up' % what, bool(incoming), report['notifications'])
+    check('%s: no notification asked for a sound while it rang' % what, not report['sounded'], report['sounded'])
+
+
+def missed_sounds_once(t, what, live):
+    """the call just missed: its notification asks for the default notification sound once, the Calls property
+    saying @live (a call up) when it came"""
+    t.wait('%s: the missed call\'s notification asks for a sound' % what,
+           lambda: any(s['title'] == 'Missed call' for s in t.report()['sounded']), timeout=10)
+    t.settle(1)
+    sounded = t.report()['sounded']
+    check('%s: once, the default notification sound, and nothing else' % what,
+          len(sounded) == 1 and sounded[0]['title'] == 'Missed call' and sounded[0]['sound'] == MISSED_SOUND,
+          sounded)
+    check('%s: %s' % (what, 'a call was up then (the shell keeps it silent)' if live else
+                      'no call was up any more (the shell sounds it)'),
+          bool(sounded) and sounded[0]['live'] == live, sounded)
+
+
 def ring(t, log, what, until, timeout=30, hold=0):
     """an incoming call that rings until @until(the log since it came) holds, and @hold s more, then is hung up"""
     t.wait('no call left', lambda: not t.calls(), timeout=10)
@@ -48,9 +81,11 @@ def ring(t, log, what, until, timeout=30, hold=0):
            timeout=timeout)
     t.wait(what, lambda: until(log.since()), timeout=timeout)
     t.settle(hold)
+    no_second_ring(t, what)
     text = log.since()
     t.phone('RemoteHangup', (path, base.R_TERMINATED), '(oi)')
     t.wait('%s: hung up' % what, lambda: not t.calls(), timeout=10)
+    missed_sounds_once(t, what, False)
     return text
 
 
@@ -111,6 +146,30 @@ def run(t, log, share):
     check('without vibeos-sounds: the theme\'s ring or none, then the tone', order(text, 'ringing with a tone', done)
           and ('no ringtone installed' in text or 'phone-incoming-call.oga' in text) and 'Orion' not in text,
           text[-1500:])
+
+    # a call missed while another is up: it asks, and the Calls property has the call that is up (so the shell is
+    # silent: nothing sounds during a call)
+    t.wait('no call left', lambda: not t.calls(), timeout=10)
+    t.phone('Incoming', ('+491701234567',), '(s)')
+    first = t.wait('the first call: INCOMING',
+                   lambda: next((c['id'] for c in t.calls() if c['state'] == base.INCOMING), 0), timeout=30)
+    t.service('Answer', (first,), '(u)')
+    t.wait('the first call is up', lambda: t.call(first)['state'] == base.ACTIVE, timeout=30)
+    t.phone('Clear')
+    path = t.phone('Incoming', ('+493023575124',), '(s)')[0]
+    t.wait('a second call waits', lambda: any(c['state'] == base.CALL_WAITING for c in t.calls()), timeout=30)
+    t.phone('RemoteHangup', (path, base.R_TERMINATED), '(oi)')
+    missed_sounds_once(t, 'missed while a call is up', True)
+    t.service('Hangup', (first,), '(u)')
+    t.wait('the call that was up is over', lambda: not t.calls(), timeout=10)
+
+    # the shell restarted: every missed call's notification is shown again, without a sound
+    t.phone('Clear')
+    t.phone('RestartNotifications')
+    t.wait('the missed calls are shown again', lambda: sum(
+        1 for entry in t.report()['log'] if entry[0] == 'Notify' and entry[4] == 'Missed call') >= 6, timeout=10)
+    t.settle(1)
+    check('shown again: no sound', not t.report()['sounded'], t.report()['sounded'])
 
 
 def main():

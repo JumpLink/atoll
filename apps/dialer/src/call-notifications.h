@@ -35,8 +35,10 @@ void call_notifications_show_call (CallNotifications *self, guint call_id, CallN
 void call_notifications_clear_call (CallNotifications *self);
 
 /* a missed call's notification: @log_id is its row in the call log, @who what it is called, @number for calling
- * back ("" or NULL for a withheld one: no Call back) */
-void call_notifications_show_missed (CallNotifications *self, gint64 log_id, const char *who, const char *number);
+ * back ("" or NULL for a withheld one: no Call back). @alert: the call was just missed, so it sounds (the phone's
+ * default notification sound); FALSE when it is shown again */
+void call_notifications_show_missed (CallNotifications *self, gint64 log_id, const char *who, const char *number,
+                                     gboolean alert);
 void call_notifications_clear_missed (CallNotifications *self, gint64 log_id);
 /* every missed call is seen */
 void call_notifications_clear_all_missed (CallNotifications *self);
