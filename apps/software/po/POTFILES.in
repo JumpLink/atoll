@@ -12,6 +12,7 @@ src/sw-list.c
 src/sw-mine.c
 src/sw-reviews.c
 src/sw-search.c
+src/sw-system.c
 src/sw-viewer.c
 src/sw-widgets.c
 src/sw-window.c
