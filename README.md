@@ -10,21 +10,23 @@ and every VibeOS app runs on any Mobian or Debian device with the stock services
 German, Spanish, French, Italian, Dutch, Russian, Polish, Ukrainian and Hebrew: the shell, the launcher and every app.
 
 <p align="center">
-  <img src="docs/screenshots/home.png" width="19%" alt="Home screen">
-  <img src="docs/screenshots/drawer.png" width="19%" alt="App drawer">
-  <img src="docs/screenshots/shade.png" width="19%" alt="Quick settings">
-  <img src="docs/screenshots/recents.png" width="19%" alt="Recents">
-  <img src="docs/screenshots/lock.png" width="19%" alt="Lock screen">
+  <img src="docs/screenshots/home.png" width="19%" align="top" alt="Home screen">
+  <img src="docs/screenshots/drawer.png" width="19%" align="top" alt="App drawer">
+  <img src="docs/screenshots/shade.png" width="19%" align="top" alt="Quick settings">
+  <img src="docs/screenshots/recents.png" width="19%" align="top" alt="Recents">
+  <img src="docs/screenshots/lock.png" width="19%" align="top" alt="Lock screen">
 </p>
 
 ## Where it runs
 
-| Device class | Status |
+| Device | Status |
 |---|---|
-| **Phones** | In daily use: Samsung Galaxy S10e, POCO X3 NFC and Samsung Galaxy S20 FE, on mainline Linux (the S20 FE without Bluetooth and the cameras yet). The OnePlus 6T has a device zip converted from Nura's build, not yet installed on one |
-| **Tablets** | Being brought up: the Samsung Galaxy Tab S5e (Wi-Fi), which VibeOS lays out as a tablet (two panes, a navigation rail and a taskbar), and the Xiaomi Pad 5 (cameras: coming in 0.1.5; image: coming) |
-| **Desktops and laptops with a touch screen** | Planned: the same shell and apps, with a docked desktop for keyboard and mouse |
-| **TV boxes** (like Android TV) | Planned: a remote-friendly home screen on the same base |
+| **Phones** | In daily use: Samsung Galaxy S10e, POCO X3 NFC, Samsung Galaxy S20 FE, OnePlus 6T and POCO F1, on mainline Linux. The S20 FE has no Bluetooth or cameras yet. A contributor runs the 6T every day on their own builds ([its state](image/nura/fajita-mainline.md)); our zip for it, on JumpLink's Linux 7.4, has not been on a 6T yet |
+| **Tablets** | In daily use: the Samsung Galaxy Tab S5e, which VibeOS lays out as a tablet (two panes, a navigation rail and a taskbar), and the Xiaomi Pad 5 (no sleep yet; a first installer for testers) |
+| **Touch laptops and desktops** | Planned: the same shell and apps, with a docked desktop for keyboard and mouse |
+| **Any Mobian device** | VibeOS uses the stock services only, never a device check: where Mobian runs well, VibeOS can |
+
+What works on each device, and its downloads, are on [vibeos.top](https://vibeos.top/#devices).
 
 ## The apps
 
@@ -72,25 +74,32 @@ German, Spanish, French, Italian, Dutch, Russian, Polish, Ukrainian and Hebrew: 
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/dialer.png" width="19%" alt="Phone">
-  <img src="docs/screenshots/messaging.png" width="19%" alt="Messages">
-  <img src="docs/screenshots/contacts.png" width="19%" alt="Contacts">
-  <img src="docs/screenshots/browser.png" width="19%" alt="Browser">
-  <img src="docs/screenshots/camera.png" width="19%" alt="Camera">
+  <img src="docs/screenshots/dialer.png" width="19%" align="top" alt="Phone">
+  <img src="docs/screenshots/messaging.png" width="19%" align="top" alt="Messages">
+  <img src="docs/screenshots/contacts.png" width="19%" align="top" alt="Contacts">
+  <img src="docs/screenshots/browser.png" width="19%" align="top" alt="Browser">
+  <img src="docs/screenshots/camera.png" width="19%" align="top" alt="Camera">
 </p>
 <p align="center">
-  <img src="docs/screenshots/files.png" width="19%" alt="Files">
-  <img src="docs/screenshots/clock.png" width="19%" alt="Clock">
-  <img src="docs/screenshots/calendar.png" width="19%" alt="Calendar">
-  <img src="docs/screenshots/calculator.png" width="19%" alt="Calculator">
-  <img src="docs/screenshots/weather.png" width="19%" alt="Weather">
+  <img src="docs/screenshots/files.png" width="19%" align="top" alt="Files">
+  <img src="docs/screenshots/clock.png" width="19%" align="top" alt="Clock">
+  <img src="docs/screenshots/calendar.png" width="19%" align="top" alt="Calendar">
+  <img src="docs/screenshots/calculator.png" width="19%" align="top" alt="Calculator">
+  <img src="docs/screenshots/weather.png" width="19%" align="top" alt="Weather">
 </p>
 <p align="center">
-  <img src="docs/screenshots/compass.png" width="19%" alt="Compass">
-  <img src="docs/screenshots/dictate.png" width="19%" alt="Dictate">
-  <img src="docs/screenshots/settings.png" width="19%" alt="Settings">
-  <img src="docs/screenshots/wallpaper.png" width="19%" alt="Parallax wallpaper">
-  <img src="docs/screenshots/aod.png" width="19%" alt="Always-on display">
+  <img src="docs/screenshots/compass.png" width="19%" align="top" alt="Compass">
+  <img src="docs/screenshots/dictate.png" width="19%" align="top" alt="Dictate">
+  <img src="docs/screenshots/settings.png" width="19%" align="top" alt="Settings">
+  <img src="docs/screenshots/terminal.png" width="19%" align="top" alt="Terminal">
+  <img src="docs/screenshots/software.png" width="19%" align="top" alt="Software">
+</p>
+<p align="center">
+  <img src="docs/screenshots/navi.png" width="19%" align="top" alt="Navi">
+  <img src="docs/screenshots/vibe.png" width="19%" align="top" alt="Vibe">
+  <img src="docs/screenshots/look.png" width="19%" align="top" alt="Another wallpaper and icon pack">
+  <img src="docs/screenshots/wallpaper.png" width="19%" align="top" alt="Parallax wallpaper">
+  <img src="docs/screenshots/aod.png" width="19%" align="top" alt="Always-on display">
 </p>
 
 ## How it is built
