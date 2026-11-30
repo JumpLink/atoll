@@ -13,9 +13,9 @@ command -v dbus-daemon > /dev/null || skip "no dbus-daemon"
 command -v gdbus > /dev/null || skip "no gdbus"
 python3 -I -c 'from gi.repository import Gio' 2> /dev/null || skip "no python3-gi"
 
-T=$(mktemp -d "${TMPDIR:-/tmp}/ns-wired.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/ns-wired.XXXXXX") && [ -d "$T" ] || { echo "wired: no directory of its own"; exit 1; }
 PIDS=
-trap 'for p in $PIDS; do kill "$p" 2> /dev/null || true; done; rm -rf "$T"' EXIT
+trap 'for p in $PIDS; do kill "$p" 2> /dev/null || true; done; rm -rf -- "${T:?}"' EXIT
 cat > "$T/bus.conf" << EOF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">

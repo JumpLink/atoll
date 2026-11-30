@@ -58,9 +58,9 @@ fi
 # the first process of a PID namespace is 1: anything else, and off would see (and end) the machine's own sshd
 [ $$ = 1 ] || { echo "ssh-helper: not in a PID namespace of its own (pid $$)"; exit 1; }
 mount -t tmpfs -o mode=755 none /etc/ssh || skip "no tmpfs over /etc/ssh"
-T=$(mktemp -d "${TMPDIR:-/tmp}/ns-ssh.XXXXXX")
+T=$(mktemp -d "${TMPDIR:-/tmp}/ns-ssh.XXXXXX") && [ -d "$T" ] || { echo "ssh-helper: no directory of its own"; exit 1; }
 PIDS=
-trap 'for p in $PIDS; do kill "$p" 2> /dev/null || true; done; rm -rf "$T"' EXIT
+trap 'for p in $PIDS; do kill "$p" 2> /dev/null || true; done; rm -rf -- "${T:?}"' EXIT
 cat > "$T/bus.conf" << EOF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">

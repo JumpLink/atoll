@@ -16,8 +16,8 @@ if [ -z "${NS_SSHD_TEST_INSIDE:-}" ]; then
 	NS_SSHD_TEST_INSIDE=1 exec unshare $U sh "$0" "$@"
 fi
 mount -t tmpfs -o mode=755 none /run && mkdir -m 755 /run/sshd || { echo "sshd-conf: skipped: no tmpfs over /run"; exit 77; }
-T=$(mktemp -d "${TMPDIR:-/tmp}/ns-sshd.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d "${TMPDIR:-/tmp}/ns-sshd.XXXXXX") && [ -d "$T" ] || { echo "sshd-conf: no directory of its own"; exit 1; }
+trap 'rm -rf -- "${T:?}"' EXIT
 ssh-keygen -q -t ed25519 -N "" -f "$T/host" || exit 1
 mkdir "$T/d"
 cp "$CONF" "$T/d/50-vibeos.conf"
