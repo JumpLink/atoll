@@ -21,6 +21,14 @@ lines further down; 0007's file is the same in both mutters). A Debian mutter bu
 51.0-3+gp1: [`image/build-mutter.sh`](../../image/build-mutter.sh) still names its build that, though its changelog
 line now lists 0001-0007.
 
+Each build lists the patches it applied, one file name a line, beside its library: `/opt/gnome-mobile/share/vibeos/mutter-patches`
+([`image/build-mobile.sh`](../../image/build-mobile.sh)) and `/usr/share/vibeos/mutter-patches` in `libmutter-51-0`
+([`image/build-mutter.sh`](../../image/build-mutter.sh)), both from the build's own record of what applied
+([`image/mutter-patches-marker.sh`](../../image/mutter-patches-marker.sh); `image/test/mutter-patches-marker-test.sh`
+checks it on the desk). The shell's extension follows Android apps' orientation tags only when the list beside the
+libmutter it runs on has 0007: a mutter without 0007 is crashed by a tag on a toplevel without a window, and the two
+builds below have no list, so they have no tags.
+
 ## Builds that carry them
 
 **mutter 51.0-3+gp1** (`libmutter-51-0`, `gir1.2-mutter-51`, `mutter-common`, `mutter-common-bin`), in the

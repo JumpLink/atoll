@@ -7,7 +7,7 @@ same session, with `adb sideload`.
 | | |
 |---|---|
 | `build-base.sh` | the base image the system image starts from: Debian sid and Mobian staging with `mmdebstrap` (`base/`: the package list, the apt pin) |
-| `build-chroot.sh`, `build-mutter.sh`, `build-mobile.sh` | an arm64 build chroot; mutter 51.0-3+gp1 in it (`MUTTER`); GNOME Shell mobile in `/opt/gnome-mobile` (`MOBILE`) |
+| `build-chroot.sh`, `build-mutter.sh`, `build-mobile.sh`, `mutter-patches-marker.sh` | an arm64 build chroot; mutter 51.0-3+gp1 in it (`MUTTER`); GNOME Shell mobile in `/opt/gnome-mobile` (`MOBILE`); the list of mutter patches each mutter build installs (`share/vibeos/mutter-patches`) |
 | `build-system.sh` | the system image (root file system): Debian sid, GNOME Shell mobile, VibeOS's packages, the first-boot units |
 | `build-zips.sh` | the zips: `system`, or a device (`s10e`, `s5e`, `poco`, `s20`) from what `build-device.sh` made |
 | `build-device.sh` | the device half of our four devices (S10e, POCO X3 NFC, Tab S5e, S20 FE): device package, payload, boot images |
@@ -20,7 +20,7 @@ same session, with `adb sideload`.
 | `s20/` | the Galaxy S20 FE's initramfs, built into its kernel (`init`, `build-initramfs.sh`, `reboot2.c`), and its boot image: `make-boot.sh` makes it, `check-boot.py` checks what it starts |
 | `src/` | `s10e-part` (the zips' GPT tool, `vibeos-part` in the zip) and `s10e-logo` (the S10e's and S20's power-on logo): `make -C image/src` |
 | `get-update-binary.sh` | LineageOS's updater out of a LineageOS build zip (not in this repository: it is LineageOS's) |
-| `test/` | `usbnet-test.sh`: `vibeos-usb-net` against a fake configfs on the host; `zip-test.sh`: the zips run by LineageOS's real updater on fake disks; `setup-test.sh`: the first boot's device setup in a chroot; `compare-rootfs.sh`: two system images' packages, /etc and /opt side by side; `qemu-boot.sh`: a system image booted in qemu (virt) up to the session; `device-audit.sh`: what a device folder would publish of the build machine, kernels decompressed first |
+| `test/` | `usbnet-test.sh`: `vibeos-usb-net` against a fake configfs on the host; `zip-test.sh`: the zips run by LineageOS's real updater on fake disks; `setup-test.sh`: the first boot's device setup in a chroot; `compare-rootfs.sh`: two system images' packages, /etc and /opt side by side; `mutter-patches-marker-test.sh`: the list of mutter patches the mutter builds install (`mutter-patches-marker.sh`), on fake build records; `qemu-boot.sh`: a system image booted in qemu (virt) up to the session; `device-audit.sh`: what a device folder would publish of the build machine, kernels decompressed first |
 | `local.conf.example` | the settings every script reads from `image/local.conf` (git ignores it) |
 
 ## How an installation works
