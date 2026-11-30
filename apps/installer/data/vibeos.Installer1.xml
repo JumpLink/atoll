@@ -20,7 +20,20 @@
   A new package with nothing else to install goes straight to polkit's password dialog. App Installer refuses,
   without asking, to remove part of VibeOS (any vibeos-* package), the shell, the window manager or the session, or a
   package the system marks Essential or Priority: required, or to install something that would remove one; the job
-  then finishes as "refused".
+  then finishes as "refused". It also refuses an install or update that would update a package of VibeOS's System
+  update (the VibeOS archive's "system" component): those move only with SystemUpdate ("Needs the system update
+  first").
+
+  SystemUpdate is VibeOS's own update: every VibeOS package the system component has newer, the archive's keyring, the
+  device packages, in that order, worked out on the phone by App Installer's root helper (vibeos-system-update). It
+  asks for the phone's owner's confirmation (polkit: the lock screen's PIN pad or pattern), never shows a sheet, and
+  ends with the phone to be restarted (GetSystemUpdate's restart): the caller offers "Restart now". It runs in a
+  system service of its own: it goes on when App Installer, the caller or the shell stop as their packages are
+  replaced, and a SystemUpdate call while it runs follows it instead of starting another. Its job cannot be
+  cancelled once it runs (only while the password is asked). Its Progress statuses are "starting",
+  "waiting-for-auth", "checking", "downloading" and "installing"; Finished is "done", "cancelled", "refused" (the
+  battery is low, there is not enough space, or the update would remove or hold back something it must not) or
+  "failed".
 
   No other window of App Installer's opens for a job asked for here: the caller shows the progress.
 
@@ -85,6 +98,23 @@
          PackageKit can stop it (the download), not once dpkg runs. Finished follows. -->
     <method name="Cancel">
       <arg name="job" type="u" direction="in"/>
+    </method>
+    <!-- Starts the System update, or follows the one running; the job's Progress and Finished as above. -->
+    <method name="SystemUpdate">
+      <arg name="options" type="a{sv}" direction="in"/>
+      <arg name="job" type="u" direction="out"/>
+    </method>
+    <!-- Where the System update is, for any app, at any time: no job needed. `state` is "none" (none since the phone
+         started), "running" (`percent` and `status` as in Progress), "done", "refused" or "failed" (`message`, one
+         sentence, says why or what now). `version` is the vibeos version it brings, as Debian writes it
+         ("1:0.1.7"). `restart` is true once the phone should restart to finish it. -->
+    <method name="GetSystemUpdate">
+      <arg name="state" type="s" direction="out"/>
+      <arg name="percent" type="i" direction="out"/>
+      <arg name="status" type="s" direction="out"/>
+      <arg name="version" type="s" direction="out"/>
+      <arg name="restart" type="b" direction="out"/>
+      <arg name="message" type="s" direction="out"/>
     </method>
     <!-- Whether `name` is installed: "installed" (installed_version set; available_version is the newest in the
          software sources, or the installed one), "available" (not installed, in the software sources) or

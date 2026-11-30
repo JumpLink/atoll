@@ -6,5 +6,6 @@ src/inst-main.c
 src/inst-pk.c
 src/inst-service.c
 src/inst-sheet.c
+src/inst-system.c
 src/inst-view.c
 src/inst-window.c

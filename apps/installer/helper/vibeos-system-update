@@ -10,6 +10,9 @@
 #   recover   (root, vibeos-system-update-recover.service at boot) after a cut: dpkg --configure -a.
 #   plan FILE writes the plan of the apt configuration as it is (APT_CONFIG) to FILE; no root, nothing changed.
 #   preplan FILE V  the same once vibeos-archive-keyring V is in (below); check-power: exit 0 when the power allows.
+#   alive     exit 0 while the update's unit runs (no root): App Installer asks when the state stops changing.
+#   index     NAME VERSION of every package the system component has for this phone (no root, nothing changed): App
+#             Installer refuses an app's install that would update one of them ("needs the system update first").
 #   status    prints the state below.
 #
 # The system set: every installed package whose version in the VibeOS archive's system component (Origin VibeOS,
@@ -137,6 +140,15 @@ archive_versions() {
 	cat_index | awk -v k="$KEYRING" '/^Package:/ { f = ($2 == k) } f' | newest "$arch" > "$1.key"
 	LC_ALL=C sort -u -k1,1 "$1.key" "$1.sys" > "$1"
 	rm -f "${1:?}.sys" "${1:?}.key"
+}
+
+# index: NAME VERSION of every stanza of the system component for this architecture or all, sorted, each once
+index() {
+	arch=$(native_arch)
+	cat_index "Component: $COMPONENT" | awk -v arch="$arch" '
+		/^Package:/ { p = $2 } /^Version:/ { v = $2 } /^Architecture:/ { a = $2 }
+		/^$/ { if (p != "" && (a == arch || a == "all")) print p, v; p = v = a = "" }
+		END { if (p != "" && (a == arch || a == "all")) print p, v }' | LC_ALL=C sort -u
 }
 
 # installed STATUS NAME VERSION ("ii" installed, "hi" held) of every installed package
@@ -477,6 +489,8 @@ preplan)
 	trap 'cleanup_tmp' EXIT
 	preplan "$2" "$3" ;;
 check-power) power_ok ;;
+index) index ;;
+alive) systemctl is-active --quiet "$UNIT.service" ;;
 status) cat "$RUN/status" 2> /dev/null || echo "state=" ;;
-*) echo "usage: vibeos-system-update start|run [--dry-run]|recover|plan FILE [STEP]|status" >&2; exit 2 ;;
+*) echo "usage: vibeos-system-update start|run [--dry-run]|recover|plan FILE [STEP]|index|alive|status" >&2; exit 2 ;;
 esac

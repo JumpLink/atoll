@@ -127,6 +127,9 @@ const char *inst_job_get_result  (InstJob *job);
 /* Signals: "changed" () on any change; "finished" () once, when the job is finished (also READY with nothing to
  * do is not finished: the window shows it; inst-service.c ends such a job itself) */
 
+/* a new job id: InstJob's and the System update's (inst-system.h) come from the same count */
+guint       inst_job_new_id (void);
+
 /* why `package` must never be removed by App Installer (part of VibeOS, of the shell or the session, or something
  * the system needs), or NULL */
 char       *inst_job_protected_reason (const char *package);

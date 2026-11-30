@@ -10,6 +10,7 @@
 #   - refused: Navi without a 0.1.7 build (it would be removed), a removal nobody replaces, a held Debian package
 #     a dependency needs;
 #   - the steps after the keyring: system without the device package and the keyring, device alone;
+#   - index (App Installer's guard): nothing under 0.1.6's sources, the system component's packages once it is named;
 #   - the battery rule.
 set -eu
 HELPER=$(realpath "$1"); UNHOLD=$(realpath "$2")
@@ -114,7 +115,8 @@ apt-get -q update > "$t/update.log" 2>&1 || { cat "$t/update.log"; exit 1; }
 has() { grep -qx "$1" "$2"; }
 lacks() { ! grep -q "$1" "$2"; }
 
-# 1. the phone's own sources: only the keyring is new
+# 1. the phone's own sources: only the keyring is new, and no system component for the guard
+[ -z "$(sh "$HELPER" index)" ] && ok "0.1.6's sources: index empty" || no "index under 0.1.6's sources: $(sh "$HELPER" index)"
 sh "$HELPER" plan "$t/p1"
 if has 'set vibeos-archive-keyring 1:0.1.6 1:0.1.7' "$t/p1" && [ "$(grep -c '^set ' "$t/p1")" = 1 ]; then
 	ok "0.1.6's sources: the keyring alone"; else no "0.1.6's sources"; cat "$t/p1"; fi
@@ -167,6 +169,10 @@ grep -q '^inst vibeos-app ' "$t/p6" && lacks '^inst vibeos-device-x ' "$t/p6" &&
 sh "$HELPER" plan "$t/p7" device
 has 'inst vibeos-device-x 0.1.6 1:0.1.7' "$t/p7" && [ "$(grep -c '^inst ' "$t/p7")" = 1 ] && lacks '^refuse' "$t/p7" &&
 	ok "step device: the device package alone" || { no "step device"; cat "$t/p7"; }
+sh "$HELPER" index > "$t/index"
+has 'libv 1:0.1.7' "$t/index" && has 'webkit 2.0+neo6' "$t/index" && has 'vibeos-device-x 1:0.1.7' "$t/index" &&
+	lacks 'webkit 2.1' "$t/index" && lacks '1:0.1.6' "$t/index" && [ "$(wc -l < "$t/index")" = 7 ] &&
+	ok "index: the system component's 7 packages, nothing of main or Debian" || { no "index"; cat "$t/index"; }
 # the pin alone would not choose for the plan: Debian's newer webkit 2.1 is never taken
 lacks '^inst webkit [^ ]* 2.1$' "$t/p6" && ok "Debian's newer WebKit not taken" || no "Debian's WebKit taken"
 

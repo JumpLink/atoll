@@ -5,6 +5,7 @@
 #include "inst-demo.h"
 #include "inst-dpkg.h"
 #include "inst-pk.h"
+#include "inst-system.h"
 #include "inst-version.h"
 
 #include <glib/gi18n.h>
@@ -136,12 +137,18 @@ inst_job_class_init (InstJobClass *klass)
                                            NULL, G_TYPE_NONE, 0);
 }
 
-static void
-inst_job_init (InstJob *self)
+guint
+inst_job_new_id (void)
 {
   static guint next_id = 1;
 
-  self->id = next_id++;
+  return next_id++;
+}
+
+static void
+inst_job_init (InstJob *self)
+{
+  self->id = inst_job_new_id ();
   self->cancellable = g_cancellable_new ();
   self->percent = -1;
   self->status_id = "reading";
@@ -369,6 +376,33 @@ check_removals (InstJob *self)
 
       refuse (self, _("Cannot be installed"), text, NULL);
     }
+  return FALSE;
+}
+
+/* The System update's packages move only with it (inst-system.h): an install or update whose dry run would update one
+ * of the system component's packages is refused. Its own package too: VibeOS's packages are updated together. */
+static gboolean
+check_system (InstJob *self, InstPkTx *tx)
+{
+  g_autoptr (GHashTable) index = NULL;
+  const char *hit;
+  g_autofree char *text = NULL;
+
+  if (self->kind == INST_JOB_REMOVE || inst_demo_active ())
+    return TRUE;
+  index = inst_system_index ();
+  hit = inst_system_index_hit (index, inst_pk_tx_get_packages (tx));
+  if (!hit)
+    return TRUE;
+  if (!g_strcmp0 (hit, self->plan.package))
+    /* TRANSLATORS: %s is the app's name */
+    text = g_strdup_printf (_("The new version of %s comes with the system update. Install the system update in "
+                              "Software (Mine), and it is updated with it."), inst_job_get_display_name (self));
+  else
+    /* TRANSLATORS: %s is a package's name ("libvibeos-1-0") */
+    text = g_strdup_printf (_("It needs a newer %s, which comes with the system update. Install the system update in "
+                              "Software (Mine) first, then try again."), hit);
+  refuse (self, _("Needs the system update first"), text, NULL);
   return FALSE;
 }
 
@@ -898,6 +932,8 @@ on_tx_finished (InstPkTx *tx, gpointer data)
           return;
         }
       read_check (self, tx);
+      if (!check_system (self, tx))
+        return;
       if (self->kind == INST_JOB_REMOVE)
         {
           InstDpkgInfo info;

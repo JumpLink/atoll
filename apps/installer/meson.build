@@ -2,6 +2,8 @@ project('vibeos-installer', 'c', version: '1.0', meson_version: '>= 1.0',
         default_options: ['warning_level=2', 'c_std=gnu11', 'buildtype=release'])
 add_project_arguments('-Wno-unused-parameter', '-Wno-missing-field-initializers',
                       '-DGETTEXT_PACKAGE="vibeos-installer"',
+                      '-DSYSTEM_UPDATE_HELPER="@0@"'.format(get_option('prefix') / get_option('libexecdir')
+                                                            / 'vibeos-system-update'),
                       '-DLOCALEDIR="@0@"'.format(get_option('prefix') / get_option('localedir')),
                       '-DINST_VERSION="@0@"'.format(meson.project_version()), language: 'c')
 
@@ -15,7 +17,7 @@ src = include_directories('src')
 
 # the packages, their versions, PackageKit and the rules: no GTK, so the tests link them alone
 core = static_library('installer-core', 'src/inst-version.c', 'src/inst-deb.c', 'src/inst-dpkg.c',
-                      'src/inst-demo.c', 'src/inst-pk.c', 'src/inst-catalog.c', 'src/inst-job.c',
+                      'src/inst-demo.c', 'src/inst-pk.c', 'src/inst-catalog.c', 'src/inst-job.c', 'src/inst-system.c',
                       dependencies: [gio, appstream])
 
 gtk = dependency('gtk4', version: '>= 4.14')
@@ -57,3 +59,6 @@ test('system-update', find_program('sh'),
             meson.current_source_dir() / '../../archive/vibeos-unhold-builds'], timeout: 300)
 test('inst', executable('test-inst', 'tests/test-inst.c', include_directories: src, link_with: core,
                         dependencies: [gio, appstream]), timeout: 120)
+# the System update's job against a stand-in helper, its words, and the guard's match
+test('system', executable('test-system', 'tests/test-system.c', include_directories: src, link_with: core,
+                          dependencies: [gio, appstream]), timeout: 120)

@@ -6,6 +6,8 @@
  *   InstallPackage (s name, a{sv} options) -> u job
  *   InstallFile    (s path, a{sv} options) -> u job
  *   RemovePackage  (s name, a{sv} options) -> u job
+ *   SystemUpdate   (a{sv} options) -> u job          VibeOS's System update (inst-system.h)
+ *   GetSystemUpdate () -> (s state, i percent, s status, s version, b restart, s message)
  *   Cancel         (u job)
  *   GetState       (s name) -> (s state, s installed_version, s available_version)
  *   signal Progress (u job, i percent, s status)
@@ -25,7 +27,7 @@ gboolean inst_service_register   (GtkApplication *app, GDBusConnection *connecti
                                   GError **error);
 void     inst_service_unregister (void);
 
-/* the demo's api= setting: as if another app had called (install:NAME, file:PATH or remove:NAME) */
+/* the demo's api= setting: as if another app had called (install:NAME, file:PATH, remove:NAME or system) */
 void     inst_service_demo_call  (GtkApplication *app, const char *call);
 
 G_END_DECLS
