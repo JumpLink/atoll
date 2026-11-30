@@ -1,0 +1,24 @@
+#!/bin/sh
+# vibeos-swipe-migrate: run once, by vibeos-daemons' postinst, as the screen lock's Swipe becomes root's state (the
+# group vibeos-swipe, see vibeos-set-screen-lock.c). A user whose lock screen was Swipe until now keeps it: without this
+# the lock screen would ask for a PIN that user may no longer know. Until now Swipe was vibeos.Shell lock-type in the
+# user's own settings, which the user can write, so this trusts that value this once and never again.
+#
+# Each user's setting is read as that user (runuser), from the user's own dconf database, without a session bus.
+# Only users from uid 1000 who are administrators (in sudo) are looked at: only they get anything from Swipe.
+set -eu
+GROUP=vibeos-swipe
+getent group "$GROUP" > /dev/null || exit 0
+getent passwd | while IFS=: read -r name _ uid _ _ home _; do
+	[ "$uid" -ge 1000 ] 2> /dev/null && [ "$uid" -lt 60000 ] || continue
+	id -nG "$name" 2> /dev/null | tr ' ' '\n' | grep -qx sudo || continue
+	[ -f "$home/.config/dconf/user" ] || continue
+	type=$(runuser -u "$name" -- env -i PATH=/usr/bin:/bin HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+		XDG_RUNTIME_DIR=/nonexistent dconf read /vibeos/Shell/lock-type 2> /dev/null || true)
+	[ "$type" = "'swipe'" ] || continue
+	if gpasswd -a "$name" "$GROUP" > /dev/null; then
+		echo "vibeos-swipe-migrate: $name keeps the Swipe screen lock"
+	else
+		echo "vibeos-swipe-migrate: could not keep Swipe for $name" >&2
+	fi
+done

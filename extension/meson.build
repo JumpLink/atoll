@@ -72,6 +72,14 @@ if gjs.found()
   test('componentsync', find_program('tests/componentsync.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# the owner's secret (Swipe as root has it in /etc/group, how it is asked for, the count of wrong attempts kept), and the
+# admin prompts' flow against stand-ins of polkit's helper, the lock screen and the views (tests/owner-secret.sh,
+# tests/auth-flow.sh); need gjs
+if gjs.found()
+  test('owner-secret', find_program('tests/owner-secret.sh'), args: [meson.current_source_dir()], timeout: 60)
+  test('auth-flow', find_program('tests/auth-flow.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the lock screen's picture of the wallpaper at rest: made by the launcher once and taken from the cache, a launcher
 # that never ends ended after a timeout, and the first picture never held up by it (the boot splash's wait), against a
 # stand-in launcher (tests/rest-picture.sh); needs gjs. About 5 s, and nearer 50 s under emulation, where its

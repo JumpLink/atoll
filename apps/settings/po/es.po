@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-28 09:48+0100\n"
+"POT-Creation-Date: 2026-11-30 10:30+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Spanish\n"
@@ -3392,6 +3392,18 @@ msgstr ""
 "Solo la persona que usa la tablet puede cambiarlo: no se ha cambiado nada."
 
 #: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "No se ha cambiado el bloqueo de pantalla. Inténtalo de nuevo."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr "pkexec no está instalado: no se ha cambiado el bloqueo de pantalla."
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "Estableciendo Deslizar…"
+
+#: src/ns-pattern.c
 msgid "The password was not changed. Try again."
 msgstr "No se ha cambiado la contraseña. Inténtalo de nuevo."
 
@@ -3428,8 +3440,14 @@ msgstr "Estableciendo el PIN como contraseña…"
 msgid "Setting the pattern as your password…"
 msgstr "Estableciendo el patrón como contraseña…"
 
-# android: Dialer voicemail_action_set_pin (other app, several translations, short)
+# android: Settings unlock_set_unlock_none_title
 #. a page of its own that does not scroll: a scrolling page would take the stroke that draws a pattern
+#. ---- the lock type ----
+#: src/ns-pattern.c src/ns-shell.c
+msgid "Swipe"
+msgstr "Deslizar"
+
+# android: Dialer voicemail_action_set_pin (other app, several translations, short)
 #: src/ns-pattern.c
 msgid "Set PIN"
 msgstr "Configurar PIN"
@@ -3768,12 +3786,6 @@ msgstr "Teclas de rebote"
 msgid "A key pressed again at once counts once"
 msgstr "Una tecla pulsada de nuevo enseguida cuenta una sola vez"
 
-# android: Settings unlock_set_unlock_none_title
-#. ---- the lock type ----
-#: src/ns-shell.c
-msgid "Swipe"
-msgstr "Deslizar"
-
 # android: Settings unlock_set_unlock_pattern_title
 #: src/ns-shell.c
 msgid "Pattern"
@@ -3803,13 +3815,17 @@ msgstr "También es tu contraseña"
 
 #: src/ns-shell.c
 msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
 msgstr ""
-"Deslizar desbloquea sin contraseña. Patrón y PIN desbloquean con tu "
-"contraseña: el patrón o PIN que configures aquí se convierte en tu "
-"contraseña (también para sudo, SSH y la consola)."
+"Deslizar desbloquea sin contraseña, y tampoco se pide ninguna para instalar "
+"o quitar aplicaciones ni para cambiar ajustes. El patrón y el PIN "
+"desbloquean con tu contraseña: un patrón o PIN establecido aquí se convierte "
+"en tu contraseña (también para sudo, SSH y la consola), y para instalar "
+"aplicaciones o cambiar ajustes se pide igual que en la pantalla de bloqueo."
 
 #: src/ns-shell.c
 msgid "On the lock screen"

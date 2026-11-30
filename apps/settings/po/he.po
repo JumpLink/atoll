@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-28 09:48+0100\n"
+"POT-Creation-Date: 2026-11-30 10:30+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -3317,6 +3317,18 @@ msgid "Only the person using the tablet can change it: nothing changed."
 msgstr "רק מי שמשתמש בטאבלט יכול לשנות את זה: לא בוצע שינוי."
 
 #: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "נעילת המסך לא שונתה. יש לנסות שוב."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr "pkexec לא מותקן: נעילת המסך לא שונתה."
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "ההחלקה מוגדרת…"
+
+#: src/ns-pattern.c
 msgid "The password was not changed. Try again."
 msgstr "הסיסמה לא שונתה. יש לנסות שוב."
 
@@ -3353,7 +3365,13 @@ msgstr "קוד האימות מוגדר כסיסמה שלך…"
 msgid "Setting the pattern as your password…"
 msgstr "קו ביטול הנעילה מוגדר כסיסמה שלך…"
 
+# android: Settings unlock_set_unlock_none_title
 #. a page of its own that does not scroll: a scrolling page would take the stroke that draws a pattern
+#. ---- the lock type ----
+#: src/ns-pattern.c src/ns-shell.c
+msgid "Swipe"
+msgstr "החלקה"
+
 #: src/ns-pattern.c
 msgid "Set PIN"
 msgstr "הגדרת קוד אימות"
@@ -3694,12 +3712,6 @@ msgstr "סינון הקשות חוזרות"
 msgid "A key pressed again at once counts once"
 msgstr "מקש שנלחץ שוב מיד נספר פעם אחת"
 
-# android: Settings unlock_set_unlock_none_title
-#. ---- the lock type ----
-#: src/ns-shell.c
-msgid "Swipe"
-msgstr "החלקה"
-
 # android: Settings unlock_set_unlock_pattern_title
 #: src/ns-shell.c
 msgid "Pattern"
@@ -3728,13 +3740,16 @@ msgstr "זו גם הסיסמה שלך"
 
 #: src/ns-shell.c
 msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
 msgstr ""
-"החלקה מבטלת את הנעילה בלי סיסמה. קו ביטול נעילה וקוד אימות מבטלים את הנעילה "
-"עם הסיסמה שלך: קו או קוד שמוגדרים כאן הופכים לסיסמה שלך (גם ל-sudo, ל-SSH "
-"ולמסוף)."
+"החלקה פותחת את הנעילה בלי סיסמה, וגם התקנה או הסרה של אפליקציות ושינוי "
+"הגדרות לא מבקשים סיסמה. קו פתיחת נעילה וקוד אימות פותחים את הנעילה עם הסיסמה "
+"שלך: קו או קוד שמוגדרים כאן הופכים לסיסמה שלך (גם עבור sudo,‏ SSH והמסוף), "
+"והם נדרשים להתקנת אפליקציות או לשינוי הגדרות כמו במסך הנעילה."
 
 #: src/ns-shell.c
 msgid "On the lock screen"

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-28 09:48+0100\n"
+"POT-Creation-Date: 2026-11-30 10:30+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Dutch\n"
@@ -3378,6 +3378,19 @@ msgstr ""
 "gewijzigd."
 
 #: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "De schermvergrendeling is niet gewijzigd. Probeer het opnieuw."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr ""
+"pkexec is niet geïnstalleerd: de schermvergrendeling is niet gewijzigd."
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "Swipen instellen…"
+
+#: src/ns-pattern.c
 msgid "The password was not changed. Try again."
 msgstr "Het wachtwoord is niet gewijzigd. Probeer het opnieuw."
 
@@ -3414,8 +3427,14 @@ msgstr "Pincode instellen als je wachtwoord…"
 msgid "Setting the pattern as your password…"
 msgstr "Patroon instellen als je wachtwoord…"
 
-# android: Dialer voicemail_set_pin_preference_title (other app, short)
+# android: Settings unlock_set_unlock_none_title (several translations, short)
 #. a page of its own that does not scroll: a scrolling page would take the stroke that draws a pattern
+#. ---- the lock type ----
+#: src/ns-pattern.c src/ns-shell.c
+msgid "Swipe"
+msgstr "Swipen"
+
+# android: Dialer voicemail_set_pin_preference_title (other app, short)
 #: src/ns-pattern.c
 msgid "Set PIN"
 msgstr "Pincode instellen"
@@ -3754,12 +3773,6 @@ msgstr "Stuitertoetsen"
 msgid "A key pressed again at once counts once"
 msgstr "Een toets die meteen opnieuw wordt ingedrukt, telt maar één keer"
 
-# android: Settings unlock_set_unlock_none_title (several translations, short)
-#. ---- the lock type ----
-#: src/ns-shell.c
-msgid "Swipe"
-msgstr "Swipen"
-
 # android: Settings unlock_set_unlock_pattern_title
 #: src/ns-shell.c
 msgid "Pattern"
@@ -3789,13 +3802,17 @@ msgstr "Dit is ook je wachtwoord"
 
 #: src/ns-shell.c
 msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
 msgstr ""
-"Swipen ontgrendelt zonder wachtwoord. Patroon en pincode ontgrendelen met je "
-"wachtwoord: een patroon of pincode die je hier instelt, wordt je wachtwoord "
-"(ook voor sudo, SSH en de console)."
+"Swipen ontgrendelt zonder wachtwoord, en ook apps installeren of verwijderen "
+"en instellingen wijzigen vraagt er geen. Patroon en pincode ontgrendelen met "
+"je wachtwoord: een patroon of pincode die je hier instelt wordt je "
+"wachtwoord (ook voor sudo, SSH en de console), en apps installeren of "
+"instellingen wijzigen vraagt erom zoals het vergrendelscherm."
 
 #: src/ns-shell.c
 msgid "On the lock screen"

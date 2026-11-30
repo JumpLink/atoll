@@ -9,6 +9,9 @@ add_project_arguments('-DNS_REKEY="@0@"'.format(get_option('prefix') / get_optio
 # and the helper that sets the new password (through pkexec)
 add_project_arguments('-DNS_SET_PASSWORD="@0@"'.format(get_option('prefix') / get_option('libexecdir') /
                                                        'vibeos-set-own-password'), language: 'c')
+# and the one that makes the screen lock Swipe (through pkexec; vibeos-daemons has it, auth/vibeos-set-screen-lock.c)
+add_project_arguments('-DNS_SET_SCREEN_LOCK="@0@"'.format(get_option('prefix') / get_option('libexecdir') /
+                                                          'vibeos-set-screen-lock'), language: 'c')
 
 gnome = import('gnome')
 i18n = import('i18n')
@@ -62,6 +65,8 @@ fonts = static_library('fonts', 'src/ns-fonts.c', dependencies: [gio, fontconfig
 power_hold = static_library('power-hold', 'src/ns-power-hold.c', dependencies: gio)
 # when the sliders of Sound and vibration preview their values, and what with: the app's and the tests'
 preview = static_library('preview', 'src/ns-preview.c', dependencies: gio)
+# a change of the screen lock in two steps, the login keyring only once the root side said yes: the app's and the tests'
+lockstep = static_library('lockstep', 'src/ns-lockstep.c', dependencies: gio)
 
 executable('vibeos-settings',
   'src/main.c', 'src/ns-ui.c', 'src/ns-pages.c', 'src/ns-parallax.c', 'src/ns-net.c', 'src/ns-bt.c',
@@ -69,7 +74,7 @@ executable('vibeos-settings',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
   'src/ns-perms.c', 'src/ns-buttons.c',
   resources,
-  link_with: [monitors, motor, mobile_modes, ip, fonts, languages, power_hold, preview],
+  link_with: [monitors, motor, mobile_modes, ip, fonts, languages, power_hold, preview, lockstep],
   dependencies: deps,
   install: true)
 test('monitors', executable('test-monitors', 'tests/test-monitors.c', link_with: monitors, dependencies: gio,
@@ -94,6 +99,7 @@ test('languages', executable('test-languages', 'tests/test-languages.c', link_wi
 shell_schema = meson.current_source_dir() / '..' / '..' / 'vibeos-launcher' / 'data' / 'vibeos.Shell.gschema.xml'
 test('power-hold', executable('test-power-hold', 'tests/test-power-hold.c', link_with: power_hold, dependencies: gio,
                               c_args: '-DTEST_SHELL_SCHEMA="@0@"'.format(fs.exists(shell_schema) ? shell_schema : '')))
+test('lockstep', executable('test-lockstep', 'tests/test-lockstep.c', link_with: lockstep, dependencies: gio))
 i18n.merge_file(input: 'data/vibeos.Settings.desktop.in', output: 'vibeos.Settings.desktop', type: 'desktop',
                 po_dir: 'po', install: true, install_dir: get_option('datadir') / 'applications')
 install_data('data/vibeos.Settings.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')
@@ -101,8 +107,13 @@ install_data('data/vibeos-keyring-rekey', install_dir: get_option('libexecdir'),
 # Set PIN / Set pattern: the helper that changes the user's own password after checking the current one, run through
 # pkexec without a prompt for the active local session only (see src/vibeos-set-own-password.c), and its PAM service
 # (in libpam's vendor directory: an administrator's /etc/pam.d/vibeos-set-own-password comes first)
-executable('vibeos-set-own-password', 'src/vibeos-set-own-password.c', dependencies: cc.find_library('pam'),
-           install: true, install_dir: get_option('libexecdir'))
+set_own_password = executable('vibeos-set-own-password', 'src/vibeos-set-own-password.c',
+                              dependencies: cc.find_library('pam'), install: true,
+                              install_dir: get_option('libexecdir'))
+# the helper for real, in a user and mount namespace with an /etc of the test's own: a new PIN or pattern takes the user
+# out of vibeos-swipe first, and changes nothing when that fails (skipped where unshare cannot make one)
+test('set-own-password', find_program('sh'), args: [files('tests/set-own-password.sh'), set_own_password],
+     timeout: 120)
 policy = configuration_data()
 policy.set('libexecdir', get_option('prefix') / get_option('libexecdir'))
 configure_file(input: 'data/org.vibeos.set-own-password.policy.in', output: 'org.vibeos.set-own-password.policy',

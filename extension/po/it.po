@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 22:52+0100\n"
+"POT-Creation-Date: 2026-11-30 10:30+0100\n"
 "PO-Revision-Date: 2026-11-24 19:46+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Italian\n"
@@ -14,6 +14,22 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#. PAM could not run: no attempt counted
+#: authflow.js keyguard.js
+msgid "Could not check"
+msgstr "Impossibile verificare"
+
+#: authflow.js keyguard.js
+msgid "Try again"
+msgstr "Riprova"
+
+# android: SettingsLib bluetooth_pairing_decline
+#. Cancel, under the keys
+#. authorize: a device pairing without a code
+#: authprompt.js pairdialog.js
+msgid "Cancel"
+msgstr "Annulla"
 
 #: bouncer.js
 msgid "Enter PIN"
@@ -67,15 +83,6 @@ msgstr "Nessuna SIM presente"
 #: keyguard.js
 msgid "Charged"
 msgstr "Carico"
-
-#. PAM could not run: no attempt counted
-#: keyguard.js
-msgid "Could not check"
-msgstr "Impossibile verificare"
-
-#: keyguard.js
-msgid "Try again"
-msgstr "Riprova"
 
 #. TRANSLATORS: an app that failed to start; %s is its name
 #: launch.js
@@ -146,6 +153,16 @@ msgstr "Impostazioni di notifica"
 msgid "No notifications"
 msgstr "Nessuna notifica"
 
+#. TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe
+#: pairdialog.js
+msgid "Needs a screen lock"
+msgstr "Serve un blocco schermo"
+
+#. TRANSLATORS: an admin prompt that asks for another account's password
+#: pairdialog.js
+msgid "Needs an administrator"
+msgstr "Serve un amministratore"
+
 #. TRANSLATORS: an app records sound for the first time and asks for the microphone; %s is the app's name
 #: pairdialog.js
 #, javascript-format
@@ -188,12 +205,6 @@ msgid "You may also need to type this PIN on the other device."
 msgstr ""
 "Potrebbe inoltre essere necessario digitare questo PIN sull'altro "
 "dispositivo."
-
-# android: SettingsLib bluetooth_pairing_decline
-#. authorize: a device pairing without a code
-#: pairdialog.js
-msgid "Cancel"
-msgstr "Annulla"
 
 # android: SettingsLib bluetooth_pairing_accept
 #: pairdialog.js
@@ -238,6 +249,43 @@ msgstr ""
 #: pairdialog.js
 msgid "Remove"
 msgstr "Rimuovi"
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"Con lo scorrimento, il tablet non può sapere che sei tu. Imposta prima un "
+"PIN o una sequenza."
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first."
+msgstr ""
+"Con lo scorrimento, il telefono non può sapere che sei tu. Imposta prima un "
+"PIN o una sequenza."
+
+#: pairdialog.js
+msgid "Set screen lock"
+msgstr "Imposta blocco schermo"
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the tablet cannot ask for "
+"here."
+msgstr ""
+"Serve la password di un altro account, che il tablet non può chiedere qui."
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the phone cannot ask for "
+"here."
+msgstr ""
+"Serve la password di un altro account, che il telefono non può chiedere qui."
+
+#: pairdialog.js
+msgid "OK"
+msgstr "OK"
 
 #. TRANSLATORS: the lock screen's line while a Bluetooth device waits to connect; %s is its name
 #: pairdialog.js

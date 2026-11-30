@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-28 09:48+0100\n"
+"POT-Creation-Date: 2026-11-30 10:30+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: French\n"
@@ -3400,6 +3400,19 @@ msgstr ""
 "modifié."
 
 #: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "Le verrouillage de l'écran n'a pas été modifié. Réessayez."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr ""
+"pkexec n'est pas installé : le verrouillage de l'écran n'a pas été modifié."
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "Définition du balayage…"
+
+#: src/ns-pattern.c
 msgid "The password was not changed. Try again."
 msgstr "Le mot de passe n'a pas été modifié. Réessayez."
 
@@ -3436,7 +3449,13 @@ msgstr "Définition du code PIN comme mot de passe…"
 msgid "Setting the pattern as your password…"
 msgstr "Définition du schéma comme mot de passe…"
 
+# android: Settings unlock_set_unlock_none_title
 #. a page of its own that does not scroll: a scrolling page would take the stroke that draws a pattern
+#. ---- the lock type ----
+#: src/ns-pattern.c src/ns-shell.c
+msgid "Swipe"
+msgstr "Balayage"
+
 #: src/ns-pattern.c
 msgid "Set PIN"
 msgstr "Définir un code PIN"
@@ -3776,12 +3795,6 @@ msgstr "Touches filtres"
 msgid "A key pressed again at once counts once"
 msgstr "Une touche pressée deux fois de suite ne compte qu'une fois"
 
-# android: Settings unlock_set_unlock_none_title
-#. ---- the lock type ----
-#: src/ns-shell.c
-msgid "Swipe"
-msgstr "Balayage"
-
 # android: Settings unlock_set_unlock_pattern_title
 #: src/ns-shell.c
 msgid "Pattern"
@@ -3811,13 +3824,18 @@ msgstr "C'est aussi votre mot de passe"
 
 #: src/ns-shell.c
 msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
 msgstr ""
-"Le balayage déverrouille sans mot de passe. Le schéma et le code PIN "
-"déverrouillent avec votre mot de passe : un schéma ou un code PIN défini ici "
-"devient votre mot de passe (également pour sudo, SSH et la console)."
+"Le balayage déverrouille sans mot de passe, et l'installation ou la "
+"suppression d'applications et la modification des paramètres n'en demandent "
+"pas non plus. Le schéma et le code PIN déverrouillent avec votre mot de "
+"passe : un schéma ou un code PIN défini ici devient votre mot de passe "
+"(aussi pour sudo, SSH et la console), et il est demandé pour installer des "
+"applications ou modifier des paramètres comme sur l'écran de verrouillage."
 
 #: src/ns-shell.c
 msgid "On the lock screen"

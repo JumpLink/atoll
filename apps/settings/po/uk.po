@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-28 09:48+0100\n"
+"POT-Creation-Date: 2026-11-30 10:30+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -3370,6 +3370,18 @@ msgid "Only the person using the tablet can change it: nothing changed."
 msgstr "Змінити це може лише користувач планшета: нічого не змінено."
 
 #: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "Блокування екрана не змінено. Повторіть спробу."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr "pkexec не встановлено: блокування екрана не змінено."
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "Установлення розблокування проведенням…"
+
+#: src/ns-pattern.c
 msgid "The password was not changed. Try again."
 msgstr "Пароль не змінено. Повторіть спробу."
 
@@ -3406,8 +3418,14 @@ msgstr "Установлення PIN-коду як пароля…"
 msgid "Setting the pattern as your password…"
 msgstr "Установлення ключа як пароля…"
 
-# android: Dialer voicemail_set_pin_preference_title (other app, short)
+# android: Settings unlock_set_unlock_none_title
 #. a page of its own that does not scroll: a scrolling page would take the stroke that draws a pattern
+#. ---- the lock type ----
+#: src/ns-pattern.c src/ns-shell.c
+msgid "Swipe"
+msgstr "Провести по екрану"
+
+# android: Dialer voicemail_set_pin_preference_title (other app, short)
 #: src/ns-pattern.c
 msgid "Set PIN"
 msgstr "Установити PIN-код"
@@ -3752,12 +3770,6 @@ msgstr "Ігнорування повторного натискання"
 msgid "A key pressed again at once counts once"
 msgstr "Швидке повторне натискання клавіші зараховується один раз"
 
-# android: Settings unlock_set_unlock_none_title
-#. ---- the lock type ----
-#: src/ns-shell.c
-msgid "Swipe"
-msgstr "Провести по екрану"
-
 # android: Settings unlock_set_unlock_pattern_title
 #: src/ns-shell.c
 msgid "Pattern"
@@ -3787,13 +3799,17 @@ msgstr "Це також ваш пароль"
 
 #: src/ns-shell.c
 msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
 msgstr ""
-"Провести по екрану – розблокування без пароля. Ключ і PIN-код розблоковують "
-"вашим паролем: ключ або PIN-код, установлений тут, стає вашим паролем (також "
-"для sudo, SSH і консолі)."
+"Проведення по екрану розблоковує без пароля, і встановлення чи видалення "
+"застосунків і зміна налаштувань теж його не запитують. Ключ і PIN-код "
+"розблоковують вашим паролем: встановлені тут ключ або PIN-код стають вашим "
+"паролем (також для sudo, SSH і консолі), і під час встановлення застосунків "
+"або зміни налаштувань їх запитують так само, як на екрані блокування."
 
 #: src/ns-shell.c
 msgid "On the lock screen"

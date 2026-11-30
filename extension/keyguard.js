@@ -4,11 +4,11 @@
 //
 // Locked, the shell is in the 'unlock-dialog' session mode, as GNOME's own screen shield puts it: windows hidden,
 // gestures, heads-ups and keybindings off, and this view holds a modal grab. It locks when the screen goes off
-// (power.js) and when the session starts. vibeos.Shell lock-type picks the bouncer: the PIN pad, the pattern, or none
-// (swipe). The secret is the user's password, checked by vibeos-auth through PAM; wrong attempts are throttled as the
-// AOSP gatekeeper does, kept across restarts in ~/.local/state/vibeos/keyguard.json. That file also keeps the
-// length of the last PIN that unlocked, for Android 14's auto-confirm: a PIN of 6 or more digits unlocks as its last
-// digit is typed.
+// (power.js) and when the session starts. Whether it asks for a secret is root's state, Swipe or not (secret.js: the
+// group vibeos-swipe); vibeos.Shell lock-type picks how: the PIN pad or the pattern. The secret is the user's
+// password, checked by vibeos-auth through PAM; wrong attempts are throttled as the AOSP gatekeeper does, one count
+// with the shell's admin prompts (authprompt.js), kept across restarts (secret.js). The length of the last PIN that
+// unlocked is kept too, for Android 14's auto-confirm: a PIN of 6 or more digits unlocks as its last digit is typed.
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
@@ -35,14 +35,11 @@ import {notificationIcon, SystemIcons, systemEnd} from './statusbar.js';
 import {AndroidText} from './text.js';
 import {wholeFrames} from './redraws.js';
 import {lockWallpaper} from './restpicture.js';
+import {MIN_AUTO_CONFIRM, OwnerSecret} from './secret.js';
 import {DENSITY, geometry, HEIGHT, landscape, px, screenPixels, SCALE, SCREEN_SCALE, SCREEN_W, TABLET, WIDTH} from
     './units.js';
 
-Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
-Gio._promisify(Gio.File.prototype, 'replace_contents_async');
-
-const GP_AUTH = ['/usr/local/libexec/vibeos-auth', '/usr/libexec/vibeos-auth'];
 
 // --- the lock screen
 const CLOCK_SIZE = 86 * 0.98;           // dp, the small Flex clock
@@ -112,32 +109,12 @@ const SURFACE_PIVOT_Y = 0.66;
 const SWIPE_FINISH = 0.3;
 const SWIPE_RISE = 540;
 
-// auto-confirm: the shortest PIN it is offered for
-const MIN_AUTO_CONFIRM = 6;
 // frames the bouncer is painted at opacity 1/255 when it is built, so its canvases are drawn and uploaded then
 const PRERENDER_FRAMES = 3;
 
 const showBouncerProgress = f => f >= 0.9 ? 1 : f < 0.6 ? 0 : (f - 0.6) / 0.3;
 // lock screen -> bouncer: progress over f 1 -> 0.88, the lock screen gone by half of it
 const toBouncerProgress = f => 1 - clamp((f - 0.88) / 0.12);
-
-// the AOSP gatekeeper's retry timeout after n failures, s
-function lockoutSeconds(n) {
-    if (n < 5)
-        return 0;
-    if (n < 11)
-        return n === 5 || n === 10 ? 30 : 0;
-    if (n < 30)
-        return 30;
-    if (n < 140)
-        return 30 * 2 ** Math.floor((n - 30) / 10);
-    return 86400;
-}
-
-function vibeosSettings() {
-    const schema = Gio.SettingsSchemaSource.get_default()?.lookup('vibeos.Shell', true);
-    return schema ? new Gio.Settings({settings_schema: schema}) : null;
-}
 
 // One line of AndroidText placed by its ink: left at its logical start (or centred), its ink top at a y
 function placeText(text, {left, centre, inkTop}) {
@@ -266,12 +243,12 @@ async function loadCover(uri, width, height, cancellable) {
 
 export class Keyguard extends Signals.EventEmitter {
     // @state: the SystemState (carrier, battery, the status icons); @cutout: the camera hole the status icons keep
-    // clear of
-    constructor(state, cutout) {
+    // clear of; @secret: the owner's secret (secret.js), shared with the admin prompts
+    constructor(state, cutout, secret = new OwnerSecret()) {
         super();
         this._state = state;
         this._cutout = cutout;
-        this._vibeos = vibeosSettings();
+        this._secret = secret;
         // the wallpaper is the launcher's (GNOME's background, its dark picture under the dark style), as Shell 51's
         // own unlock dialog has it: Settings' Background panel no longer sets the screensaver's picture
         this._background = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
@@ -281,14 +258,11 @@ export class Keyguard extends Signals.EventEmitter {
         this.showing = false;
         this.bouncerShowing = false;
         this._bouncerActive = false;
-        this._pinLength = 0;
         this._f = 1;
         this._bouncer = null;
         this._modeLocked = false;
         this._grab = null;
         this._afterRestart = true;
-        this._failures = 0;
-        this._lockedUntil = 0;          // realtime, ms
         this._countdownId = 0;
         this._checking = false;
         // what runs once the phone is unlocked (dismissThen), and what runs when the bouncer leaves without it
@@ -305,7 +279,6 @@ export class Keyguard extends Signals.EventEmitter {
         this._wallpaperShape = '';
         this._covers = new Map();       // the launcher's picture at rest, decoded, by the screen's shape ("WxH")
         this.wallpaperLoaded = Promise.resolve();
-        this._loadThrottle();
 
         this._build();
         this._layout();
@@ -323,14 +296,16 @@ export class Keyguard extends Signals.EventEmitter {
         this._background.connectObject('changed', () => this._syncWallpaper(true), this);
         this._notificationSettings.connectObject('changed::show-in-lock-screen', () => this._syncPill(), this);
         state.connectObject('changed', () => this._syncState(), this);
-        // another lock type: the next lock builds its bouncer
-        this._vibeos?.connectObject('changed::lock-type', () => {
+        // another lock type, or Swipe on or off: the next lock builds its bouncer, and the lock icon shows it now
+        this._secretId = this._secret.connect('changed', () => {
+            if (this.showing && !this._unlockingNow)
+                this._lockIcon.unlocked = !this._secure;
             if (this._bouncerActive)
                 return;
             this._endPrerender();
             this._bouncer?.destroy();
             this._bouncer = null;
-        }, this);
+        });
         Main.messageTray.connectObject(
             'source-added', (_tray, source) => this._addSource(source),
             'source-removed', (_tray, source) => {
@@ -344,12 +319,14 @@ export class Keyguard extends Signals.EventEmitter {
         this._syncWallpaper();
     }
 
+    // 'pin', 'pattern', or 'swipe' for none
     get _lockType() {
-        return this._vibeos?.get_string('lock-type') ?? 'pin';
+        return this._secret.secure ? this._secret.kind : 'swipe';
     }
 
+    // a secret to ask for: everything that asks "is the lock secure" asks this (the power menu, ConfirmOwner)
     get _secure() {
-        return this._lockType !== 'swipe';
+        return this._secret.secure;
     }
 
     // --- the view
@@ -971,7 +948,8 @@ export class Keyguard extends Signals.EventEmitter {
     // auto-confirm on while the last PIN that unlocked was 6 digits or more, and off for the rest of this bouncer once
     // a PIN it confirmed was wrong: then the PIN may have changed, and only enter can take one of another length
     _syncAutoConfirm() {
-        const length = this._pinLength >= MIN_AUTO_CONFIRM && !this._autoSuspended ? this._pinLength : 0;
+        const pinLength = this._secret.pinLength;
+        const length = pinLength >= MIN_AUTO_CONFIRM && !this._autoSuspended ? pinLength : 0;
         if (this._bouncer)
             this._bouncer.autoConfirm = length;
     }
@@ -1089,17 +1067,14 @@ export class Keyguard extends Signals.EventEmitter {
             return;
         }
         this._checking = true;
-        const result = await this._check(secret);
+        const result = await this._secret.check(secret);
         this._checking = false;
         if (!this._bouncerActive)
             return;
         if (result === 0) {
-            this._failures = 0;
-            this._lockedUntil = 0;
-            // the length auto-confirm goes by: this PIN's, if it is digits only and long enough
-            if (this._bouncer.kind === 'pin')
-                this._pinLength = /^[0-9]+$/.test(secret) && secret.length >= MIN_AUTO_CONFIRM ? secret.length : 0;
-            this._saveThrottle();
+            // the count starts again; the length auto-confirm goes by is this PIN's, if it is digits only and long
+            // enough
+            this._secret.succeeded(secret, this._bouncer.kind);
             this._afterRestart = false;
             this._bouncer.disappear(() => this._goingAway());
             return;
@@ -1111,14 +1086,11 @@ export class Keyguard extends Signals.EventEmitter {
             this._bouncer.setEnabled(true);
             return;
         }
-        this._failures++;
+        const timeout = this._secret.failed();
         if (auto) {
             this._autoSuspended = true;
             this._syncAutoConfirm();
         }
-        const timeout = lockoutSeconds(this._failures);
-        this._lockedUntil = timeout ? Date.now() + timeout * 1000 : 0;
-        this._saveThrottle();
         this._bouncer.wrong();
         if (timeout) {
             this._syncLockout();
@@ -1128,25 +1100,8 @@ export class Keyguard extends Signals.EventEmitter {
         }
     }
 
-    async _check(secret) {
-        const helper = GP_AUTH.find(p => GLib.file_test(p, GLib.FileTest.IS_EXECUTABLE));
-        if (!helper) {
-            log('vibeos: no vibeos-auth to check the lock screen secret with');
-            return 2;
-        }
-        try {
-            const proc = Gio.Subprocess.new([helper],
-                Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
-            await proc.communicate_utf8_async(`${secret}\n`, null);
-            return proc.get_if_exited() ? proc.get_exit_status() : 2;
-        } catch (e) {
-            logError(e, 'vibeos: vibeos-auth');
-            return 2;
-        }
-    }
-
     get _lockedOut() {
-        return this._lockedUntil > Date.now();
+        return this._secret.lockedOut;
     }
 
     // a lockout counts down a second at a time, the input off meanwhile
@@ -1162,7 +1117,7 @@ export class Keyguard extends Signals.EventEmitter {
         }
         this._bouncer.setEnabled(false);
         const tick = () => {
-            const left = Math.round((this._lockedUntil - Date.now()) / 1000);
+            const left = this._secret.secondsLeft;
             if (left <= 0 || !this._bouncerActive) {
                 this._countdownId = 0;
                 this._showPrompt();
@@ -1174,37 +1129,6 @@ export class Keyguard extends Signals.EventEmitter {
         };
         tick();
         this._countdownId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, tick);
-    }
-
-    get _throttleFile() {
-        return Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_state_dir(), 'vibeos', 'keyguard.json']));
-    }
-
-    _loadThrottle() {
-        try {
-            const [, bytes] = this._throttleFile.load_contents(null);
-            const {failures, until, pinLength} = JSON.parse(new TextDecoder().decode(bytes));
-            this._failures = failures | 0;
-            this._lockedUntil = Number(until) || 0;
-            this._pinLength = pinLength | 0;
-        } catch (e) {
-        }
-    }
-
-    async _saveThrottle() {
-        const file = this._throttleFile;
-        try {
-            file.get_parent().make_directory_with_parents(null);
-        } catch (e) {
-        }
-        try {
-            const data = JSON.stringify({failures: this._failures, until: this._lockedUntil,
-                pinLength: this._pinLength});
-            await file.replace_contents_async(new TextEncoder().encode(data), null, false,
-                Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION, null);
-        } catch (e) {
-            logError(e, 'vibeos: keyguard state');
-        }
     }
 
     // --- the unlock: the keyguard goes, the screen behind comes up from 95 %
@@ -1322,7 +1246,9 @@ export class Keyguard extends Signals.EventEmitter {
         if (this._prerenderId)
             global.stage.disconnect(this._prerenderId);
         this._prerenderId = 0;
-        this._vibeos?.disconnectObject(this);
+        if (this._secretId)
+            this._secret.disconnect(this._secretId);
+        this._secretId = 0;
         if (this._countdownId)
             GLib.source_remove(this._countdownId);
         this._wallClock.disconnectObject(this);

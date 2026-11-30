@@ -11,7 +11,15 @@
 # Run as the session user. The new password is the first line on stdin; an optional second line is the current
 # one: with it gnome-keyring changes the password in place, and the copying is only the fallback (a keyring that
 # had drifted from the account password). Exit 0 = done, 2 = the login keyring is locked (unlock it first),
-# 1 = anything else.
+# 1 = anything else. Whatever fails, the keyring keeps the password it had: the change in place is one step of
+# gnome-keyring's, and the copying starts only once the old file is kept.
+#
+# The screen lock's Swipe has no secret, and the login keyring then has none either (Settings, ns-pattern.c), so the
+# phone's own apps find their secrets without a password text prompt; gnome-keyring keeps a keyring with an empty
+# password unencrypted, as an Android phone without a screen lock keeps its data unprotected by one.
+#   --new-empty      the new password is empty (Swipe): the first line on stdin is empty
+#   --current-empty  the keyring may have no password now (it was Swipe): an empty one is tried first, then the
+#                    second line's
 import os, pwd, shutil, sys, time
 
 import gi
@@ -25,10 +33,17 @@ GNOME = "org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface"
 
 
 def main():
+    flags = set(sys.argv[1:])
+    if flags - {"--new-empty", "--current-empty"}:
+        sys.exit("usage: vibeos-keyring-rekey [--new-empty] [--current-empty] < NEW\\nCURRENT")
     password = sys.stdin.readline().rstrip("\n").encode()
     old = sys.stdin.readline().rstrip("\n").encode()
-    if not password:
+    if not password and "--new-empty" not in flags:
         sys.exit("vibeos-keyring-rekey: no password on stdin")
+    if password and "--new-empty" in flags:
+        sys.exit("vibeos-keyring-rekey: --new-empty, but a password on stdin")
+    # the current passwords to try, in order
+    olds = ([b""] if "--current-empty" in flags else []) + ([old] if old else [])
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 
     def call(path, iface, method, args=None, reply=None):
@@ -41,14 +56,17 @@ def main():
     secret = lambda value, ctype: GLib.Variant("(oayays)", (session, b"", value, ctype))
 
     have_login = LOGIN in prop(SERVICE, S_SERVICE, "Collections")
-    if have_login and old:
+    for current in olds if have_login else []:
         try:
             call(SERVICE, GNOME, "ChangeWithMasterPassword",
-                 GLib.Variant.new_tuple(GLib.Variant("o", LOGIN), secret(old, "text/plain"), secret(password, "text/plain")))
-            print("vibeos-keyring-rekey: login keyring password changed")
+                 GLib.Variant.new_tuple(GLib.Variant("o", LOGIN), secret(current, "text/plain"),
+                                        secret(password, "text/plain")))
+            print("vibeos-keyring-rekey: login keyring password changed" + ("" if password else " to none"))
             return
         except GLib.Error as e:
-            print(f"vibeos-keyring-rekey: in-place change refused ({e.message}), copying instead", file=sys.stderr)
+            print(f"vibeos-keyring-rekey: in-place change refused ({e.message})", file=sys.stderr)
+    if have_login and olds:
+        print("vibeos-keyring-rekey: copying instead", file=sys.stderr)
     items = []
     if have_login:
         if prop(LOGIN, S_COLL, "Locked"):

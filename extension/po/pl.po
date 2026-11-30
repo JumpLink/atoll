@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 22:52+0100\n"
+"POT-Creation-Date: 2026-11-30 10:30+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Polish\n"
@@ -15,6 +15,23 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 "
 "|| n%100>=20) ? 1 : 2);\n"
+
+#. PAM could not run: no attempt counted
+#: authflow.js keyguard.js
+msgid "Could not check"
+msgstr "Nie udało się sprawdzić"
+
+# android: SystemUI gesture_error_title (several translations, short)
+#: authflow.js keyguard.js
+msgid "Try again"
+msgstr "Spróbuj ponownie"
+
+# android: SystemUI usb_device_dialog_cancel_button
+#. Cancel, under the keys
+#. authorize: a device pairing without a code
+#: authprompt.js pairdialog.js
+msgid "Cancel"
+msgstr "Anuluj"
 
 # android: SystemUI controls_pin_instructions (several translations, short)
 #: bouncer.js
@@ -81,16 +98,6 @@ msgstr "Brak karty SIM"
 #: keyguard.js
 msgid "Charged"
 msgstr "Naładowana"
-
-#. PAM could not run: no attempt counted
-#: keyguard.js
-msgid "Could not check"
-msgstr "Nie udało się sprawdzić"
-
-# android: SystemUI gesture_error_title (several translations, short)
-#: keyguard.js
-msgid "Try again"
-msgstr "Spróbuj ponownie"
 
 #. TRANSLATORS: an app that failed to start; %s is its name
 #: launch.js
@@ -173,6 +180,16 @@ msgstr "Ustawienia powiadomień"
 msgid "No notifications"
 msgstr "Brak powiadomień"
 
+#. TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe
+#: pairdialog.js
+msgid "Needs a screen lock"
+msgstr "Wymagana blokada ekranu"
+
+#. TRANSLATORS: an admin prompt that asks for another account's password
+#: pairdialog.js
+msgid "Needs an administrator"
+msgstr "Wymagany administrator"
+
 #. TRANSLATORS: an app records sound for the first time and asks for the microphone; %s is the app's name
 #: pairdialog.js
 #, javascript-format
@@ -214,12 +231,6 @@ msgstr "Kod PIN zawiera litery lub symbole"
 msgid "You may also need to type this PIN on the other device."
 msgstr ""
 "Może być również konieczne wpisanie tego kodu PIN na drugim urządzeniu."
-
-# android: SystemUI usb_device_dialog_cancel_button
-#. authorize: a device pairing without a code
-#: pairdialog.js
-msgid "Cancel"
-msgstr "Anuluj"
 
 # android: SettingsLib bluetooth_pairing_accept (short)
 #: pairdialog.js
@@ -263,6 +274,42 @@ msgstr ""
 #: pairdialog.js
 msgid "Remove"
 msgstr "Usuń"
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"Przy odblokowaniu przesunięciem palcem tablet nie wie, że to Ty. Najpierw "
+"ustaw kod PIN lub wzór."
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first."
+msgstr ""
+"Przy odblokowaniu przesunięciem palcem telefon nie wie, że to Ty. Najpierw "
+"ustaw kod PIN lub wzór."
+
+#: pairdialog.js
+msgid "Set screen lock"
+msgstr "Ustaw blokadę ekranu"
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the tablet cannot ask for "
+"here."
+msgstr "Potrzebne jest hasło innego konta, o które tablet nie może tu zapytać."
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the phone cannot ask for "
+"here."
+msgstr ""
+"Potrzebne jest hasło innego konta, o które telefon nie może tu zapytać."
+
+#: pairdialog.js
+msgid "OK"
+msgstr "OK"
 
 #. TRANSLATORS: the lock screen's line while a Bluetooth device waits to connect; %s is its name
 #: pairdialog.js

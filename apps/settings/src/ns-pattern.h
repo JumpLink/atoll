@@ -10,3 +10,12 @@
 typedef void (*NsPatternDone) (gboolean ok, gpointer user_data);
 
 void ns_pattern_dialog_present (GtkWidget *parent, gboolean pin, NsPatternDone callback, gpointer user_data);
+
+/* Swipe: the current PIN or pattern, and the screen lock is Swipe (ok); the password stays as it is */
+void ns_pattern_dialog_present_swipe (GtkWidget *parent, NsPatternDone callback, gpointer user_data);
+
+/* The screen lock is Swipe: 1 when the user is in the group vibeos-swipe, root's state (vibeos-set-screen-lock), 0 when
+ * not, -1 when there is no such group (a system without it: vibeos.Shell lock-type is all there is). Whether the lock
+ * screen asks for a secret follows this, never lock-type, which only says how it asks: the pattern or the PIN pad. */
+#define NS_SWIPE_GROUP "vibeos-swipe"
+int ns_screen_lock_swipe (void);

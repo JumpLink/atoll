@@ -171,12 +171,19 @@ Description: VibeOS session
 Package: vibeos-daemons
 Architecture: any
 Section: admin
-Depends: ${shlibs:Depends},
+Depends: adduser,
+         passwd,
+         dconf-cli,
+         ${shlibs:Depends},
          ${misc:Depends},
 Description: VibeOS system helpers
  Small system programs used by the VibeOS shell and apps:
   * vibeos-auth checks the lock screen's PIN or pattern through PAM (the PIN or
     pattern is the user's own password);
+  * vibeos-set-screen-lock keeps the screen lock's Swipe as root's state (the
+    group vibeos-swipe), changed by Settings only after the current PIN or
+    pattern; with Swipe, polkit asks nothing to install or uninstall software
+    or to change the system settings Settings changes;
   * vibeos-wakeup wakes the phone from suspend at the times apps ask for (alarm
     clocks, calendar reminders), over D-Bus (vibeos.Wakeup), and publishes
     the next alarm clock;
@@ -485,6 +492,7 @@ Provides: gnome-control-center (= 1:99),
 Depends: python3,
          python3-gi,
          gir1.2-glib-2.0,
+         vibeos-daemons (>= ${binary:Version}),
          ${shlibs:Depends},
          ${misc:Depends},
 Recommends: accountsservice,

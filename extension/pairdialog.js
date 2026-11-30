@@ -27,7 +27,7 @@ import {_} from './l10n.js';
 import {animate, bezier} from './motion.js';
 import {Color, cogl, font, pickedFont, rgba} from './palette.js';
 import {openSettings} from './settings.js';
-import {WIDTH, dp, sp} from './units.js';
+import {TABLET, WIDTH, dp, sp} from './units.js';
 
 // Material 3's alert dialog: 24 dp padding, 28 dp corners, 280-560 dp wide, the headline 24 sp, the text 14 sp,
 // the buttons text buttons at the end
@@ -50,6 +50,14 @@ const STANDARD = bezier(0.2, 0, 0, 1);
 const STANDARD_ACCELERATE = bezier(0.3, 0, 1, 1);
 
 function title(question) {
+    if (question.kind === 'screen-lock') {
+        /* TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe */
+        return _('Needs a screen lock');
+    }
+    if (question.kind === 'admin') {
+        /* TRANSLATORS: an admin prompt that asks for another account's password */
+        return _('Needs an administrator');
+    }
     if (question.kind === 'microphone') {
         /* TRANSLATORS: an app records sound for the first time and asks for the microphone; %s is the app's name */
         return _('Allow %s to use the microphone?').replace('%s', question.name);
@@ -163,6 +171,23 @@ export class Dialog {
             break;
         case 'microphone':
             this._buttons([[_("Don't allow"), () => 'no'], [_('Allow'), () => 'yes']]);
+            break;
+        case 'screen-lock':
+            // the action, in polkit's words, and why nothing is asked for it
+            add(text(q.message, 14, 400, Color.onSurfaceVariant, w));
+            add(text(TABLET
+                ? _('With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern first.')
+                : _('With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first.'),
+            14, 400, Color.onSurfaceVariant, w));
+            this._buttons([[_('Cancel'), null], [_('Set screen lock'), () => true]]);
+            break;
+        case 'admin':
+            add(text(q.message, 14, 400, Color.onSurfaceVariant, w));
+            add(text(TABLET
+                ? _('It needs the password of another account, which the tablet cannot ask for here.')
+                : _('It needs the password of another account, which the phone cannot ask for here.'),
+            14, 400, Color.onSurfaceVariant, w));
+            this._buttons([[_('OK'), null]]);
             break;
         default:        // authorize: a device pairing without a code
             this._buttons([[_('Cancel'), null], [_('Pair'), () => true]]);

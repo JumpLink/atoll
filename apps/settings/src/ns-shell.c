@@ -1,9 +1,12 @@
 /* Lock screen and Keyboard: what the shell itself follows.
  *
- * The lock screen is VibeOS's keyguard (extension/keyguard.js). It reads vibeos.Shell lock-type at every lock
- * to pick its bouncer: none (swipe), the pattern or the PIN pad. Pattern and PIN are both the user's own password,
- * checked by vibeos-auth through PAM; ns-pattern.c sets it. The keyguard's notification icons follow GNOME's
- * show-in-lock-screen, globally and per app (Notifications).
+ * The lock screen is VibeOS's keyguard (extension/keyguard.js). Whether it asks for a secret at all is root's state,
+ * the group vibeos-swipe (Swipe: the user is in it; ns_screen_lock_swipe ()), which polkit follows too: with Swipe it
+ * asks nothing to install or uninstall software. How it asks is vibeos.Shell lock-type, read at every lock: the
+ * pattern or the PIN pad. Pattern and PIN are both the user's own password, checked by vibeos-auth through PAM;
+ * ns-pattern.c sets it, and makes Swipe after the current one. On a system without that group, lock-type "swipe" is
+ * Swipe, as it was. The keyguard's notification icons follow GNOME's show-in-lock-screen, globally and per app
+ * (Notifications).
  *
  * The on-screen keyboard is one of two, vibeos.Shell keyboard: VibeOS's own (extension/keyboard) or GNOME Shell's;
  * the shell swaps them as the key changes. On a touchscreen either opens by itself (keyboard.js: touch mode and the
@@ -19,19 +22,22 @@ static const char *const lock_labels[] = { N_("Swipe"), N_("Pattern"), N_("PIN")
 static const char *const lock_types[] = { "swipe", "pattern", "pin" };
 
 typedef struct {
-  GSettings *vibeos;
-  GtkWidget *type, *change;
+  GSettings    *vibeos;
+  GtkWidget    *type, *change;
+  GFileMonitor *groups;         /* root's state for Swipe changes with /etc/group */
 } Lock;
 
-/* the keyguard's own reading: "swipe" and "pattern" by name, anything else is the PIN pad */
+/* the keyguard's own reading: Swipe as root has it (lock-type "swipe" only without the group vibeos-swipe), then
+ * "pattern" by name, anything else is the PIN pad */
 static guint
 lock_index (Lock *l)
 {
+  int swipe = ns_screen_lock_swipe ();
   g_autofree char *t = g_settings_get_string (l->vibeos, "lock-type");
-  for (guint i = 0; i < G_N_ELEMENTS (lock_types); i++)
-    if (!g_strcmp0 (t, lock_types[i]))
-      return i;
-  return 2;
+
+  if (swipe > 0 || (swipe < 0 && !g_strcmp0 (t, "swipe")))
+    return 0;
+  return !g_strcmp0 (t, "pattern") ? 1 : 2;
 }
 
 static void
@@ -49,12 +55,13 @@ typedef struct {
   GtkWidget *row;
 } LockSet;
 
-/* the pattern (or PIN) dialog is done: the type changes only once the new secret is the password */
+/* the pattern (or PIN) dialog is done: the type changes only once the new secret is the password. Swipe keeps the
+ * type as it is, the secret's kind (the password stays, and a PIN or pattern set again later asks for it). */
 static void
 secret_done (gboolean ok, gpointer data)
 {
   LockSet *ls = data;
-  if (ok)
+  if (ok && ls->i != 0)
     g_settings_set_string (ls->l->vibeos, "lock-type", lock_types[ls->i]);
   lock_show (ls->l);
   g_object_unref (ls->row);
@@ -68,7 +75,10 @@ secret_dialog (Lock *l, GtkWidget *row, guint i)
   ls->l = l;
   ls->i = i;
   ls->row = g_object_ref (row);
-  ns_pattern_dialog_present (row, i == 2, secret_done, ls);
+  if (i == 0)
+    ns_pattern_dialog_present_swipe (row, secret_done, ls);
+  else
+    ns_pattern_dialog_present (row, i == 2, secret_done, ls);
 }
 
 static void
@@ -77,10 +87,11 @@ lock_picked (GtkWidget *row, guint i, gpointer data)
   Lock *l = data;
   if (i == lock_index (l))
     return;
-  /* a pattern or a PIN counts once it is entered, confirmed and set as the password; swipe needs none. A PIN does
-   * not keep the password there is: the lock screen's PIN pad types digits only, and a password with a letter in it
-   * could not be typed there to unlock. */
-  if (i != 0) {
+  /* a pattern or a PIN counts once it is entered, confirmed and set as the password; Swipe once the current one is
+   * entered (root's state changes only then: vibeos-set-screen-lock). A PIN does not keep the password there is: the
+   * lock screen's PIN pad types digits only, and a password with a letter in it could not be typed there to unlock.
+   * Without the group vibeos-swipe, Swipe is lock-type alone, as it was. */
+  if (i != 0 || ns_screen_lock_swipe () >= 0) {
     ns_pop (row);
     secret_dialog (l, row, i);
     lock_show (l);
@@ -101,6 +112,10 @@ lock_free (Lock *l)
 {
   g_signal_handlers_disconnect_by_data (l->vibeos, l);
   g_object_unref (l->vibeos);
+  if (l->groups) {
+    g_signal_handlers_disconnect_by_data (l->groups, l);
+    g_object_unref (l->groups);
+  }
   g_free (l);
 }
 
@@ -147,9 +162,18 @@ ns_page_lock_screen (GtkWidget *row, gpointer data)
   l->change = ns_row (g, NULL, _("Change PIN"), _("It is also your password"));
   ns_row_on_activate (l->change, change_tapped, l);
   g_signal_connect_swapped (vibeos, "changed::lock-type", G_CALLBACK (lock_show), l);
+  {
+    g_autoptr (GFile) groups = g_file_new_for_path ("/etc/group");
+    /* gpasswd writes a new file in its place */
+    l->groups = g_file_monitor_file (groups, G_FILE_MONITOR_NONE, NULL, NULL);
+    if (l->groups)
+      g_signal_connect_swapped (l->groups, "changed", G_CALLBACK (lock_show), l);
+  }
   lock_show (l);
-  ns_note (c, _("Swipe unlocks without a password. Pattern and PIN unlock with your password: a pattern or PIN set "
-              "here becomes your password (also for sudo, SSH and the console)."));
+  ns_note (c, _("Swipe unlocks without a password, and installing or removing apps and changing settings ask for "
+              "none either. Pattern and PIN unlock with your password: a pattern or PIN set here becomes your "
+              "password (also for sudo, SSH and the console), and installing apps or changing settings asks for it "
+              "the way the lock screen does."));
 
   g = ns_group (c, _("On the lock screen"));
   GSettings *n = ns_page_settings (page, "org.gnome.desktop.notifications");
