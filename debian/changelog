@@ -152,6 +152,7 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     Android's USB debugging switch ends adb's shells. SSH is off in every
     new system image.
   * POCO X3 NFC: the Wi-Fi stays connected while the phone sleeps.
+  * POCO X3 NFC: sound is there from the start of every boot.
 
  -- pulpoff <pashkovsky@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
 
