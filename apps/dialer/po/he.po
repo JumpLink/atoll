@@ -346,6 +346,10 @@ msgid "Failed to start call recording"
 msgstr "לא ניתן היה להתחיל את הקלטת השיחה"
 
 #: src/calls.c
+msgid "Call not recorded: the announcement could not be played into the call"
+msgstr "השיחה לא הוקלטה: לא ניתן היה להשמיע את ההודעה בשיחה"
+
+#: src/calls.c
 #, c-format
 msgid "The phone is in gateway mode: calls go over SIP"
 msgstr "הטלפון במצב שער (gateway): השיחות עוברות דרך SIP"
