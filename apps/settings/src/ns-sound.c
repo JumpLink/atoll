@@ -890,20 +890,24 @@ ns_page_sound (GtkWidget *row, gpointer data)
   }
 
   /* "Other sounds and vibrations" of Android's Sound settings: the dial pad's tones (a phone's, so with a modem
-   * only), then the touch sounds (the keyboard's), then the volume's own, which the shell plays too */
+   * only), the screen locking sound (a tablet's alone: the owner wants no lock sounds on a phone), then the touch
+   * sounds (the keyboard's), then the volume's own, which the shell plays too */
   gboolean dial = ns_has_key (phone, "dtmf-tone-when-dialing");
+  gboolean locking = ns_has_key (shell, "lockscreen-sounds") && ns_is_tablet_device ();
   gboolean keys = ns_has_key (shell, "keyboard-sounds");
   gboolean steps = ns_has_key (shell, "volume-change-sound");
-  if (dial || keys || steps) {
+  if (dial || locking || keys || steps) {
     g = ns_group (c, _("System sounds"));
     if (dial)
       ns_caps_bind_visible (ns_row_switch (g, _("Dial pad tones"), NULL, phone, "dtmf-tone-when-dialing"), NS_CAP_MODEM);
+    if (locking)
+      ns_row_switch (g, _("Screen locking sound"), NULL, shell, "lockscreen-sounds");
     if (keys)
       shell_switch_row (g, _("Keyboard sounds"), shell, "keyboard-sounds");
     if (steps)
       shell_switch_row (g, _("Volume change sound"), shell, "volume-change-sound");
     /* the dial pad's tones alone: the card goes with them on a device with no modem */
-    if (dial && !keys && !steps)
+    if (dial && !locking && !keys && !steps)
       ns_caps_bind_visible (g, NS_CAP_MODEM);
   }
 

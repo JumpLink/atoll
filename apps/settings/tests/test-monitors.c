@@ -296,6 +296,30 @@ test_join_off (void)
   g_assert_cmpstr (mode_of (logical_of (c, m, "HDMI-1"), "HDMI-1"), ==, "1920x1080@60.000");
 }
 
+/* the connector's name alone tells the built-in panel as mutter's is-builtin does: the S20's DSI-1 and not its TV, and
+ * the names mutter gives the four kinds it counts (meta-connector.c) and some it does not */
+static void
+test_builtin_connector (void)
+{
+  g_autoptr (NsMonitors) m = load_s20 ();
+  g_assert_cmpuint (m->monitors->len, ==, 2);
+  for (guint i = 0; i < m->monitors->len; i++) {
+    NsMonitor *mon = m->monitors->pdata[i];
+    g_assert_cmpint (ns_connector_is_builtin (mon->connector), ==, mon->builtin);
+  }
+  g_assert_true (ns_connector_is_builtin ("DSI-1"));
+  g_assert_true (ns_connector_is_builtin ("eDP-1"));
+  g_assert_true (ns_connector_is_builtin ("LVDS-2"));
+  g_assert_true (ns_connector_is_builtin ("DPI-1"));
+  g_assert_false (ns_connector_is_builtin ("HDMI-A-1"));
+  g_assert_false (ns_connector_is_builtin ("DP-1"));
+  g_assert_false (ns_connector_is_builtin ("DSIX-1"));
+  g_assert_false (ns_connector_is_builtin ("Virtual-1"));
+  g_assert_false (ns_connector_is_builtin ("DSI"));
+  g_assert_false (ns_connector_is_builtin (""));
+  g_assert_false (ns_connector_is_builtin (NULL));
+}
+
 static void
 test_bad_state (void)
 {
@@ -382,6 +406,7 @@ main (int argc, char **argv)
   g_test_add_func ("/monitors/mirror", test_mirror);
   g_test_add_func ("/monitors/join-from-mirror", test_join_from_mirror);
   g_test_add_func ("/monitors/join-off", test_join_off);
+  g_test_add_func ("/monitors/builtin-connector", test_builtin_connector);
   g_test_add_func ("/monitors/bad-state", test_bad_state);
   g_test_add_func ("/monitors/display-size-phone", test_display_size_phone);
   g_test_add_func ("/monitors/display-size-fine", test_display_size_fine);
