@@ -69,6 +69,8 @@ S20_SHUB=				# the sensor hub's bcm4775b1-shub-r8s.patch (3b2a01e5): the C strin
 S20_SHUB_KO=				# bcm4775-shub.ko as the phone runs it (linux-r8s-gnss 45d57acf: the GNSS engine as
 					# /dev/bcm4775-gnss), built against S20_KBUILD, in place of that tree's own; checked: its vermagic and
 					# every symbol CRC. Unset, the package has the tree's module, without the GNSS device
+S20_VENDOR_IMG=				# the stock vendor image (the vendor partition of the S20's stock super; S20_DIR/stock-super/
+					# vendor.img when unset): the ABOX call firmware (calliope, speech enhancement) is read from its /firmware
 GNSS_DEBS=				# the S10e's and the S20's GNSS (0.1.6): DEBS.SHA256SUMS, vibeos-gnss and vibeos-gnss-box-s10e/-s20 at a
 					# release version, into the device zip's debs/; the stage's sleep file then runs gnss-sleep (its GNSS
 					# copy; S20_SLEEP for the S20). Unset: no GNSS
