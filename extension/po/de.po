@@ -378,6 +378,21 @@ msgstr "Flugmodus"
 msgid "Mobile data"
 msgstr "Mobile Daten"
 
+# android: SystemUI ethernet_label
+#: qs.js
+msgid "Ethernet"
+msgstr "Ethernet"
+
+# android: SystemUI quick_settings_connected
+#: qs.js
+msgid "Connected"
+msgstr "Verbunden"
+
+# android: SystemUI quick_settings_connecting
+#: qs.js
+msgid "Connecting…"
+msgstr "Verbindung wird hergestellt…"
+
 #: qs.js
 msgctxt "mobile data"
 msgid "On"

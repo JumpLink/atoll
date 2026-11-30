@@ -200,5 +200,10 @@
       <summary>Screen locking sound</summary>
       <description>On a tablet, LineageOS's lock sound as the screen locks (the power key, the screen timeout, the cover, a lock action) and its unlock sound as the lock screen is unlocked (vibeos-sounds' ui/Lock.ogg and ui/Unlock.ogg), 6 dB under the event sounds' volume, as Android's lockscreen_sounds_enabled. Neither for the lock the session starts in, nor when the screen only wakes to the lock screen. A phone plays neither, and Settings shows the switch on a tablet only (the device's own panel 600 dp or more at its smallest). Silent in feedbackd's Vibrate and Mute modes, in Do Not Disturb, during a call and while the output is muted or at zero.</description>
     </key>
+    <key name="ethernet-enabled" type="b">
+      <default>true</default>
+      <summary>Ethernet on</summary>
+      <description>The quick settings' Ethernet tile, as Wi-Fi's: off disconnects every USB Ethernet adapter (a hub's) and keeps it from connecting by itself, across a replug and a restart, until the tile turns it on again. A connection started by hand (Settings' Network and VPN) is let be.</description>
+    </key>
 </schema>
 </schemalist>

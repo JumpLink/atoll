@@ -414,6 +414,21 @@ msgstr "Tryb samolotowy"
 msgid "Mobile data"
 msgstr "Dane mobilne"
 
+# android: SystemUI ethernet_label, its wording (the pinned tree has no such language)
+#: qs.js
+msgid "Ethernet"
+msgstr "Ethernet"
+
+# android: SystemUI quick_settings_connected, its wording (the pinned tree has no such language)
+#: qs.js
+msgid "Connected"
+msgstr "Połączono"
+
+# android: SystemUI quick_settings_connecting, its wording (the pinned tree has no such language)
+#: qs.js
+msgid "Connecting…"
+msgstr "Łączę…"
+
 # android: SystemUI switch_bar_on (several translations, short)
 #: qs.js
 msgctxt "mobile data"

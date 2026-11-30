@@ -412,6 +412,21 @@ msgstr "Режим польоту"
 msgid "Mobile data"
 msgstr "Мобільний трафік"
 
+# android: SystemUI ethernet_label, its wording (the pinned tree has no such language)
+#: qs.js
+msgid "Ethernet"
+msgstr "Ethernet"
+
+# android: SystemUI quick_settings_connected, its wording (the pinned tree has no such language)
+#: qs.js
+msgid "Connected"
+msgstr "Під’єднано"
+
+# android: SystemUI quick_settings_connecting, its wording (the pinned tree has no such language)
+#: qs.js
+msgid "Connecting…"
+msgstr "Під’єднання…"
+
 # android: SystemUI zen_mode_on (several translations, short)
 #: qs.js
 msgctxt "mobile data"
