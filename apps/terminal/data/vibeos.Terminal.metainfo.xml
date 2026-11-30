@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Terminal's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Terminal</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Terminal</name>
+  <summary>A command line, made for touch</summary>
+  <description>
+    <p>VibeOS Terminal runs the user's shell in GNOME's terminal widget (VTE), made for a touchscreen: a tap brings the keyboard, which opens over the window rather than shrinking it, with a row of Esc, Tab, Ctrl, Alt and the arrow keys on it (Ctrl and Alt sticky, as Termux's); a long press selects a word with handles to widen it and a toolbar to copy or paste; a drag of one finger or two scrolls the history and flings it; and a pinch zooms the text. In less, man or vim scrolling sends the cursor keys, and to a program that takes the mouse, such as htop or mc, the mouse wheel, as a wheel would.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Terminal.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

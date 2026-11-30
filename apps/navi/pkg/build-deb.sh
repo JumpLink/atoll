@@ -54,7 +54,8 @@ i=$work/navi/usr
 lib=$(find "$work/libvibeos" -name "libvibeos-1.so.0.*" -type f | head -1)
 [ -n "$lib" ] || { echo "no libvibeos-1.so.0.* in $vibeos_build's install"; exit 1; }
 install -d "$p/usr/bin" "$p/usr/lib/vibeos-navi" "$p/usr/share/vibeos-navi" "$p/usr/share/applications" \
-           "$p/usr/share/dbus-1/services" "$p/usr/share/icons/hicolor/scalable/apps" "$p/usr/share/doc/vibeos-navi"
+           "$p/usr/share/dbus-1/services" "$p/usr/share/icons/hicolor/scalable/apps" "$p/usr/share/doc/vibeos-navi" \
+           "$p/usr/share/metainfo"
 install -m 755 "$i/bin/vibeos-navi" "$p/usr/bin/"
 install -m 644 "$i/lib/vibeos-navi/libvibeos-navi-map.so.0" "$p/usr/lib/vibeos-navi/"
 install -m 644 "$lib" "$p/usr/lib/vibeos-navi/"
@@ -62,6 +63,8 @@ ln -s "$(basename "$lib")" "$p/usr/lib/vibeos-navi/libvibeos-1.so.0"
 install -m 644 "$i"/share/vibeos-navi/style-*.json "$p/usr/share/vibeos-navi/"
 cp -R "$i/share/vibeos-navi/poi" "$p/usr/share/vibeos-navi/"
 install -m 644 "$i/share/applications/vibeos.Navi.desktop" "$p/usr/share/applications/"
+# its AppStream entry (the store's developer line, age rating and description), from the source
+install -m 644 "$srcdir/data/vibeos.Navi.metainfo.xml" "$p/usr/share/metainfo/"
 install -m 644 "$i/share/dbus-1/services/vibeos.Navi.service" "$p/usr/share/dbus-1/services/"
 install -m 644 "$i/share/icons/hicolor/scalable/apps/vibeos.Navi.svg" "$p/usr/share/icons/hicolor/scalable/apps/"
 for mo in "$i"/share/locale/*/LC_MESSAGES/vibeos-navi.mo; do

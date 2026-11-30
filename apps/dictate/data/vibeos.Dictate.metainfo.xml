@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Dictate's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Dictate</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Dictate</name>
+  <summary>Speech to text, recognised on the phone</summary>
+  <description>
+    <p>Dictate turns speech into text on the phone itself: a microphone button and a document, where what is said appears as it is said, with nothing sent anywhere. The document is plain text, edited and copied as any other. It hears English, German, Spanish, French, Italian and Russian, the language chosen in its app bar.</p>
+    <p>The recognisers are not part of VibeOS: vibeos-dictate loads Moonshine's (English, German, Spanish) and Vosk's (French, Italian, Russian) libraries from /usr/lib/vibeos-dictate and their models from /usr/share/vibeos-dictate/models. The packages vibeos-dictate-moonshine, vibeos-dictate-vosk and one per language (vibeos-dictate-en, vibeos-dictate-de, ...), made by tools/vibeos-dictate-speech in the source, install them.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Dictate.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

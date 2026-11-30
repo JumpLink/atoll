@@ -1,5 +1,6 @@
 usr/bin/vibeos-vibe
 usr/share/applications/vibeos.Agent.desktop
+apps/vibe/data/vibeos.Agent.metainfo.xml usr/share/metainfo
 usr/share/dbus-1/services/vibeos.Agent.service
 usr/share/icons/hicolor/scalable/apps/vibeos.Agent.svg
 usr/share/locale/*/LC_MESSAGES/vibeos-vibe.mo

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Weather's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Weather</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Weather</name>
+  <summary>The weather where you are</summary>
+  <description>
+    <p>VibeOS Weather shows the weather where the phone is, or in a city set from its menu: the next 24 hours, today against yesterday, the week and the details. The forecast is Open-Meteo's, the cities to set found by Open-Meteo's geocoding, the place otherwise GeoClue's (or GNOME Weather's first city), named by OpenStreetMap's Nominatim.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Weather.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

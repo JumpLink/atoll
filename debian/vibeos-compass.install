@@ -1,5 +1,6 @@
 usr/bin/vibeos-compass
 usr/share/applications/vibeos.Compass.desktop
+apps/compass/data/vibeos.Compass.metainfo.xml usr/share/metainfo
 usr/share/dbus-1/services/vibeos.Compass.service
 usr/share/icons/hicolor/scalable/apps/vibeos.Compass.svg
 usr/share/locale/*/LC_MESSAGES/vibeos-compass.mo

@@ -2,6 +2,7 @@ usr/bin/vibeos-clock
 usr/bin/vibeos-clock-alarms
 usr/lib/systemd/user/vibeos-clock-alarms.service
 usr/share/applications/vibeos.Clock.desktop
+apps/clock/data/vibeos.Clock.metainfo.xml usr/share/metainfo
 usr/share/applications/vibeos.Clock.Ringing.desktop
 usr/share/dbus-1/services/vibeos.Clock.service
 usr/share/dbus-1/services/vibeos.Clock.Alarms.service

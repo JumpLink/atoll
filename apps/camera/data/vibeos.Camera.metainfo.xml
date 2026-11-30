@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Camera's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Camera</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Camera</name>
+  <summary>Take photos and videos, scan barcodes</summary>
+  <description>
+    <p>VibeOS Camera is LineageOS's Aperture rebuilt in GTK 4 on libcamera and GStreamer: photos (JPEG with EXIF in ~/Pictures/Camera), videos (H.264 and AAC in ~/Videos/Camera) and barcode scanning, with the front and rear cameras, flash, timer, grid and level. It runs on any phone libcamera supports; the video encoder is the fastest one that works (V4L2, VA-API, openh264 or x264).</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Camera.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>
