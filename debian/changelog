@@ -135,6 +135,11 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
   * A new language from Settings reaches Vibe at once, an open Vibe
     listening and speaking in it, and the shell's password prompt is in
     the new language from the next one on.
+  * Navi's spoken directions and Vibe play on a connected car or headset,
+    and Vibe listens through its microphone; music is turned down under
+    them and back up after, as on Android. Navi's search microphone is
+    always there and listens through the car too. A web page in Browser
+    plays at its own volume, not at a level an earlier page left.
   * VibeOS's WebKitGTK comes from the VibeOS archive as an update: an apt
     pin keeps it over Debian's in place of the hold images up to 0.1.6
     put on it. On a phone upgraded from 0.1.6 the faster browser engine
