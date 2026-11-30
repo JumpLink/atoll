@@ -26,6 +26,7 @@ install -m 644 environment.d/60-spongy.conf /etc/environment.d/
 install -m 644 vibeos.Wakeup.conf /etc/dbus-1/system.d/
 install -D -m 644 logind.conf.d/vibeos-power-key.conf /etc/systemd/logind.conf.d/vibeos-power-key.conf
 install -D -m 644 wireplumber/60-vibeos-bluetooth.conf /etc/wireplumber/wireplumber.conf.d/60-vibeos-bluetooth.conf
+install -D -m 644 wireplumber/60-vibeos-web-volume.conf /etc/wireplumber/wireplumber.conf.d/60-vibeos-web-volume.conf
 install -D -m 644 wireplumber/61-vibeos-call-routing.conf /etc/wireplumber/wireplumber.conf.d/61-vibeos-call-routing.conf
 install -D -m 644 wireplumber/scripts/vibeos/call-routing.lua /usr/local/share/wireplumber/scripts/vibeos/call-routing.lua
 install -D -m 644 wireplumber/scripts/vibeos/ducking.lua /usr/local/share/wireplumber/scripts/vibeos/ducking.lua

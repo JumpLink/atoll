@@ -1,10 +1,10 @@
 #!/bin/sh
 # The car's sound, as on Android, in this machine's PipeWire, its PulseAudio server and WirePlumber, on a bus and a
-# runtime directory of their own, with no hardware: call-routing.lua and ducking.lua (wireplumber/), with the
-# sandbox's WirePlumber script beside them (../sandbox/data, when it is there). Null sinks and SPA's test sources
-# stand in for the phone's loudspeaker and microphone and for a Bluetooth device's sinks and sources as PipeWire and
-# WirePlumber make them; the apps are GStreamer pipelines the way the apps build theirs (pulsesink and pulsesrc, their
-# roles and client names):
+# runtime directory of their own, with no hardware: call-routing.lua, ducking.lua and 60-vibeos-web-volume.conf
+# (wireplumber/), with the sandbox's WirePlumber script beside them (../sandbox/data, when it is there). Null sinks
+# and SPA's test sources stand in for the phone's loudspeaker and microphone and for a Bluetooth device's sinks and
+# sources as PipeWire and WirePlumber make them; the apps are GStreamer pipelines the way the apps build theirs
+# (pulsesink and pulsesrc, their roles and client names):
 #   Vibe listening and answering (media.role "Assistant") and its hold through a conversation (vibeos.voice.hold),
 #   Dictate's typing (no role), Navi's directions (media.role "Navigation"), music (role "music"), and the browser's
 #   web process as WebKit runs it: in bubblewrap with a /.flatpak-info that names the app, autoaudiosink's pulsesink
@@ -18,7 +18,8 @@
 # and that the turned-down level is never stored; that the assistant's capture is what makes WirePlumber switch the
 # device to its hands-free profile (autoswitch's own log line: the switch itself needs a real device, so the test
 # then swaps the stand-in's sinks as PipeWire would) and that its profile is restored once Vibe is done; that a call
-# keeps Vibe on the phone and fails its hold. $1: the session project's source directory, $2 the sandbox's (default
+# keeps Vibe on the phone and fails its hold; that a web page's stream starts at its own volume, not at a level stored
+# for the browser, and leaves none stored. $1: the session project's source directory, $2 the sandbox's (default
 # $1/../sandbox). Skipped (77) without PipeWire's tools, pipewire-pulse or GStreamer's PulseAudio plugin here.
 # CAR_AUDIO_KEEP=DIR keeps the logs; CAR_AUDIO_GST_REGISTRY=FILE keeps GStreamer's registry between runs.
 set -u
@@ -51,8 +52,16 @@ trap cleanup EXIT
 fail=0
 mkdir -m 700 "$t/run" && mkdir -p "$t/config/wireplumber/wireplumber.conf.d" "$t/data/wireplumber/scripts/vibeos" \
 	"$t/config/pipewire/pipewire-pulse.conf.d" "$t/home" "$t/state" "$t/apps"
-cp "$src/wireplumber/60-vibeos-bluetooth.conf" "$src/wireplumber/61-vibeos-call-routing.conf" \
-	"$t/config/wireplumber/wireplumber.conf.d/"
+cp "$src/wireplumber/60-vibeos-bluetooth.conf" "$src/wireplumber/60-vibeos-web-volume.conf" \
+	"$src/wireplumber/61-vibeos-call-routing.conf" "$t/config/wireplumber/wireplumber.conf.d/"
+# levels WirePlumber stored before: the browser's at 5% as the S10e had it (60-vibeos-web-volume.conf: not given to
+# a page), another app's at half (given back as ever)
+mkdir -p "$t/state/wireplumber"
+cat > "$t/state/wireplumber/stream-properties" << 'EOF'
+[stream-properties]
+Output/Audio:application.name:vibeos-browser={"mute":false, "channelMap":["MONO"], "channelVolumes":[0.050002]}
+Output/Audio:application.name:Clock={"mute":false, "channelMap":["MONO"], "channelVolumes":[0.500000]}
+EOF
 cp "$src/wireplumber/scripts/vibeos/call-routing.lua" "$src/wireplumber/scripts/vibeos/ducking.lua" \
 	"$t/data/wireplumber/scripts/vibeos/"
 if [ -f "$sandbox/data/sandbox-access.lua" ]; then
@@ -258,9 +267,11 @@ if what == "links":
 else:
     for o in nodes.values():
         if called(o) == name[0]:
+            ps = ((o.get("info") or {}).get("params") or {}).get("Props") or [{}]
             if what == "volume":
-                ps = ((o.get("info") or {}).get("params") or {}).get("Props") or [{}]
                 print(round(ps[0].get("volume", 1.0), 2))
+            elif what == "level":     # the level the app and the user set: its channel volumes
+                print(round((ps[0].get("channelVolumes") or [1.0])[0], 2))
             else:
                 # the node props, else the client props (pipewire.access and the app id are on the client)
                 client = next((c for c in objs if c.get("id") == props(o).get("client.id")), {})
@@ -284,10 +295,10 @@ expect() {	# STREAM PEER WHAT
 		echo "FAIL: $3: $1 is with ${got:-nothing}, not $2"; fail=1
 	fi
 }
-expect_volume() {	# STREAM VOLUME WHAT
+expect_volume() {	# STREAM VOLUME WHAT [level]
 	i=0
-	while [ $i -lt 20 ]; do [ "$(graph volume "$1")" = "$2" ] && break; sleep 0.25; i=$((i + 1)); done
-	got=$(graph volume "$1")
+	while [ $i -lt 20 ]; do [ "$(graph "${4:-volume}" "$1")" = "$2" ] && break; sleep 0.25; i=$((i + 1)); done
+	got=$(graph "${4:-volume}" "$1")
 	if [ "$got" = "$2" ]; then echo "ok: $3 ($1 at $2)"; else echo "FAIL: $3: $1 at ${got:-?}, not $2"; fail=1; fi
 }
 count() { grep -c "$1" "$t/wireplumber.log"; }
@@ -321,6 +332,36 @@ if true; then
 		{ echo "FAIL: the browser's web process is not labelled a sandboxed app"; fail=1; }
 fi
 stop probe-navi; stop probe-vibe; stop probe-browser
+
+# a page's volume is the page's (60-vibeos-web-volume.conf): the web process's stream starts at full, not at the 5%
+# stored for the browser before (the rule wins over the stored entry, which stays as it is); the rule is the web
+# process's only: a stream of another program under the browser's name, and another app, get their stored levels as
+# ever. The volume keys (the output device's volume) and a change to the page's own stream still work, and that
+# change is not kept. The web process is a copy of python3 called WebKitWebProcess, as libpulse names a program.
+mkdir -p "$t/bin" && cp "$(readlink -f "$(command -v python3)")" "$t/bin/WebKitWebProcess"
+"$t/bin/WebKitWebProcess" -I "$t/gst.py" play vibeos-browser 'test.name=web-page,media.role=video' \
+	> "$t/web-page.log" 2>&1 & pids="$pids $!"; pid_web_page=$!
+gst browser-other play vibeos-browser 'media.role=music'
+gst other-app play Clock 'media.role=alarm'
+wait_peer web-page test-speaker; wait_peer browser-other test-speaker; wait_peer other-app test-speaker
+echo "info: the web process as PipeWire has it: $(graph prop web-page application.process.binary)"
+expect_volume web-page 1.0 "a web page's sound at its own volume, not at the browser's stored 5%" level
+expect_volume browser-other 0.05 "another program under the browser's name: its stored level given back" level
+expect_volume other-app 0.5 "another app's stored level given back" level
+# (wpctl's volume is a slider's, cubic: 0.5 sets 0.125, 0.7 sets 0.343)
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.5 > /dev/null 2>&1
+expect_volume test-speaker 0.12 "the volume keys: the output's volume set while a page plays" level
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0 > /dev/null 2>&1
+wpctl set-volume "$(graph prop web-page object.id)" 0.7 > /dev/null 2>&1
+expect_volume web-page 0.34 "the page's own stream turned down" level
+stop web-page; stop browser-other; stop other-app
+sleep 2
+if grep -q 'vibeos-browser={[^}]*0\.050002' "$t/state/wireplumber/stream-properties" &&
+		! grep -q '0\.34' "$t/state/wireplumber/stream-properties"; then
+	echo "ok: the page's level not kept, the stored entry left as it was"
+else
+	echo "FAIL: the stored levels changed:"; grep -E 'browser|0\.34' "$t/state/wireplumber/stream-properties"; fail=1
+fi
 
 hf_sink() { case $1 in car) echo bluez_output.car.1 ;; hfp-car) echo bluez_output.hfp.1 ;; headset) echo bluez_output.hs.1 ;; esac; }
 hf_loop() { case $1 in car) echo bluez_input.car ;; hfp-car) echo bluez_input.hfp ;; headset) echo bluez_input.hs ;; esac; }

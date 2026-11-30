@@ -58,9 +58,10 @@ install_data('systemd-user/obex.service.d/50-vibeos.conf', install_dir: systemd_
 test('bluetooth-dropins', find_program('tests/bluetooth-dropins.sh'), args: [meson.current_source_dir()],
      timeout: 120)  # 13-21 s in an emulated (qemu) arm64 build, more on a loaded host
 # a car's hands-free kit gets the phone's calls from ModemManager (PipeWire's HFP gateway), and an app's call
-# (call-routing.lua); a Bluetooth microphone is never the default one
+# (call-routing.lua); a Bluetooth microphone is never the default one; a web page plays at its own volume
 install_data('wireplumber/60-vibeos-bluetooth.conf', 'wireplumber/60-vibeos-no-v4l2.conf',
-             'wireplumber/61-vibeos-call-routing.conf', install_dir: datadir / 'wireplumber' / 'wireplumber.conf.d')
+             'wireplumber/60-vibeos-web-volume.conf', 'wireplumber/61-vibeos-call-routing.conf',
+             install_dir: datadir / 'wireplumber' / 'wireplumber.conf.d')
 install_data('wireplumber/scripts/vibeos/call-routing.lua', 'wireplumber/scripts/vibeos/ducking.lua',
              install_dir: datadir / 'wireplumber' / 'scripts' / 'vibeos')
 test('call-routing', find_program('tests/call-routing.sh'), args: [meson.current_source_dir()],
