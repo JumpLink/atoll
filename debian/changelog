@@ -27,6 +27,10 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
   * The vibeos metapackage recommends fonts-vibeos-sansflex, so that an
     upgrade installs the shell's font; 0.1.6 installed it only in the
     system images.
+  * Backspace with nothing to delete (the cursor at the start of the
+    field, nothing selected) no longer clicks: the app's own sound for
+    "nowhere to go" is the one sound. A field that does not tell the
+    keyboard its text clicks as before.
   * POCO X3 NFC: the boot shows the VibeOS logo, which the POCO showed
     only when shutting down or restarting. Plymouth starts there in the
     initrd on the phone's ESP, which had Debian's theme only: the device

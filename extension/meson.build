@@ -34,8 +34,9 @@ if gjs.found() and dbus_run_session.found()
   test('bt-agent', find_program('tests/bt-agent.sh'), args: [meson.current_source_dir()], timeout: 120)
 endif
 
-# the keyboard's click and the volume sound (sounds.js): the motor, the defaults, when they are silent, the throttle and
-# the calls, against stand-ins on a bus of the test's own (tests/sounds.sh); needs gjs and a D-Bus daemon
+# the keyboard's click and the volume sound (sounds.js): the motor, the defaults, when they are silent, the throttle,
+# the calls and a Backspace with nothing to delete, against stand-ins on a bus of the test's own (tests/sounds.sh);
+# needs gjs and a D-Bus daemon
 glib_compile_schemas = find_program('glib-compile-schemas', required: false)
 if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
   test('sounds', find_program('tests/sounds.sh'), args: [meson.current_source_dir()], timeout: 120)

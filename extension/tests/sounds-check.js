@@ -7,13 +7,17 @@
 //   silent     feedbackd's Vibrate and Mute profiles, a call, a muted stream, a stream at zero, the event stream's own.
 //   throttle   one volume sound in 100 ms, the first at once.
 //   sounds     Sounds with a recording Player: what is played, for which sink, and what is not.
+//   backspace  a Backspace with nothing to delete (the cursor at the start, nothing selected) does not click, so the
+//              app's own bell is the one sound; one with text before the cursor, a selection, a field that does not
+//              tell its text, and every other key click as before.
 //   calls      CallWatch against a Phone service and a ModemManager on the test's bus: a call ringing, up and over.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 
 import {
-    CallWatch, callUp, enabled, hasMotor, KEYBOARD_KEY, silence, Sounds, THROTTLE_MS, Throttle, VOLUME_KEY,
+    CallWatch, callUp, enabled, hasMotor, KEYBOARD_KEY, nothingToDelete, silence, Sounds, THROTTLE_MS, Throttle,
+    VOLUME_KEY,
 } from './sounds.js';
 
 let failures = 0;
@@ -284,6 +288,34 @@ for (const [what, setup] of [
     const r = rig({motor: false});
     await waitFor(() => r.player.cached > 0, 2000);
     check('sounds: the click is put in the server\'s cache at start', r.player.cached === 1);
+    r.sounds.destroy();
+}
+
+// ---- backspace ---------------------------------------------------------------------------------------------------------
+
+{
+    const r = rig({motor: false});
+    const plays = deleting => {
+        const n = r.player.played.length;
+        r.sounds.keyTap(deleting);
+        return r.player.played.length - n;
+    };
+    check('backspace: an empty field, the cursor at the start: no click', plays(['', 0, 0]) === 0 &&
+        r.logs.at(-1).includes('silent (nothing to delete)'), r.logs.at(-1));
+    check('backspace: text after the cursor, none before: no click', plays(['abc', 0, 0]) === 0);
+    check('backspace: no anchor given, the cursor at the start: no click', plays(['', 0, undefined]) === 0);
+    check('backspace: text before the cursor: a click', plays(['abc', 3, 3]) === 1);
+    check('backspace: a selection from the start: a click (it deletes the selection)', plays(['abc', 0, 3]) === 1);
+    check('backspace: a field that tells no text: a click, as before', plays([null, null, null]) === 1);
+    check('backspace: a text but no cursor: a click', plays(['abc', null, null]) === 1);
+    check('backspace: no surrounding text at all: a click', plays([]) === 1);
+    check('every other key: a click, as before', plays(null) === 1 && plays(undefined) === 1);
+    check('nothingToDelete: by itself', nothingToDelete(['', 0, 0]) && !nothingToDelete(['x', 1, 1]) &&
+        !nothingToDelete() && !nothingToDelete(['x', 0, 1]));
+    feedbackd.set_string('profile', 'silent');
+    check('backspace: with text before the cursor and feedbackd silent: still the silence rules',
+        plays(['ab', 2, 2]) === 0);
+    feedbackd.set_string('profile', 'full');
     r.sounds.destroy();
 }
 

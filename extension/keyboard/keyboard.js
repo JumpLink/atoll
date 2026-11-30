@@ -920,8 +920,9 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         if (!k)
             return;
         // a tick under the finger as it lands, as the shell's own keyboard gives (feedbackd's click, so its profile
-        // decides: none when silent), and the key's sound where the user wants it (sounds.js)
-        sounds().keyTap();
+        // decides: none when silent), and the key's sound where the user wants it (sounds.js), but not a Backspace's
+        // with nothing to delete: the app's bell sounds for that (_kbKeySound)
+        this._kbKeySound(k.key);
         click();
         this._kbPressed.place(this._kb.view, k);
         this._kbPreviewShow(id, k);
@@ -931,6 +932,14 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         else if (key.a?.includes('longPress') && key.m?.length > 0)
             this._kbTimer(touch, key.c === 'shift' ? SHIFT_LOCK_MS : this._kb.view.m.moreKeys.longPress,
                 () => this._kbLongPress(id));
+    }
+
+    // A key's click (sounds.js keyTap), except a Backspace's when the field says there is nothing before its cursor and
+    // nothing selected (nothingToDelete): the app sounds its own "nowhere to go" for that, and two sounds for one press
+    // were one too many (owner, 2026-11-30). A field that does not tell its text clicks as before; so does every other
+    // key.
+    _kbKeySound(key) {
+        sounds().keyTap(key?.c === 'delete' ? Main.inputMethod.getSurroundingText() : null);
     }
 
     _kbTimer(touch, ms, callback) {
@@ -951,7 +960,7 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         touch.done = true;
         if (count % 2 === 1)
             click();
-        sounds().keyTap();
+        this._kbKeySound(touch.k.key);
         this._kbActivate(touch.k.key);
         this._kbTimer(touch, REPEAT_MS, () => this._kbRepeat(id, count + 1));
     }

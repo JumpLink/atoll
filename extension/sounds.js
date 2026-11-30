@@ -127,6 +127,14 @@ export function silence({profile, inCall, streams}) {
     return null;
 }
 
+// Whether a Backspace has nothing to delete, from the input method's surrounding text ([text, cursor, anchor], as
+// Main.inputMethod.getSurroundingText() gives it, the cursor and the anchor in characters): the cursor at the start
+// with nothing selected. Its click is then left out, and the app's own "nowhere to go" bell is the one sound (owner,
+// 2026-11-30). False wherever the field does not tell its text (no text, no cursor): such a Backspace clicks as before.
+export function nothingToDelete([text, cursor, anchor] = []) {
+    return typeof text === 'string' && cursor === 0 && (anchor ?? cursor) === cursor;
+}
+
 // at most one in @ms: a call counts when none was let through in the last @ms (a leading edge, so the first step of a
 // drag is heard at once and the rest at the interval)
 export class Throttle {
@@ -404,11 +412,16 @@ export class Sounds {
         });
     }
 
-    // a key of the keyboard went down
-    keyTap() {
+    // a key of the keyboard went down; @deleting, for a Backspace, the field's surrounding text ([text, cursor,
+    // anchor])
+    keyTap(deleting = null) {
         if (this._destroyed || !this.isEnabled(KEYBOARD_KEY))
             return;
         const t0 = this._now();
+        if (deleting && nothingToDelete(deleting)) {
+            this._log(`tap t=${t0} silent (nothing to delete)`);
+            return;
+        }
         const sink = this._mixer?.get_default_sink?.() ?? null;
         const reason = this._silence(sink);
         if (reason) {
