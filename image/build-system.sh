@@ -34,7 +34,8 @@
 #      apps out (the ROM list), Showtime out, GNOME Settings out (vibeos-settings replaces it), Files and Vim
 #      hidden; the home screen and the drawer list of the POCO ROM (Showtime's place: Video Player); user's
 #      session vibeos
-#   5. checks (a release image: no developer unit in it), cleans up, labels the file system vibeos (new UUID), shrinks it.
+#   5. checks (SSH off, whatever the base had; a release image: no developer unit in it), cleans up, labels the file
+#      system vibeos (new UUID), shrinks it.
 # Logs: LOGS/system-<time>/.
 set -eu
 IMG=${1:?WORK.img}
@@ -422,6 +423,17 @@ for w in $FORBID; do find "$M" -xdev -iname "*$w*"; done > "$L/forbidden.txt"
 # skips one of the plugins its binary has (session/check-bluetooth.py)
 python3 -I "$T/../session/check-bluetooth.py" "$M" > "$L/bluetooth-check.txt" 2>&1 ||
 	{ grep -v '^ok' "$L/bluetooth-check.txt" >&2; exit 1; }
+# SSH: off on a new install, whatever the base had (build-base.sh's turns it off itself, the r7 base is a phone's root
+# and promises nothing; the 0.1.6 system image had it off, unchecked). Settings > Network and internet > SSH turns it
+# on, after the screen lock's PIN or pattern. An upgrade keeps each device's own state: apt never touches it
+# (openssh-server's scripts keep a disabled ssh.service disabled and an enabled one enabled, and no VibeOS package's
+# script names it). The host keys: none in the image (removed in step 5), each device makes its own on its first boot
+# (vibeos-ssh-keygen), or when SSH is first turned on (vibeos-ssh)
+$CH systemctl disable ssh.service ssh.socket > /dev/null 2>&1 || true
+find "$M/etc/systemd/system" -xdev \( -name ssh.service -o -name ssh.socket -o -name sshd.service \) \
+	! -path '*/ssh.service.d/*' > "$L/ssh-on.txt"
+[ ! -s "$L/ssh-on.txt" ] || { echo "SSH is on in the image, see $L/ssh-on.txt" >&2; exit 1; }
+add "SSH off (ssh.service and ssh.socket disabled: Settings turns it on); no SSH host keys (each device makes its own)"
 # a release image: none of the developer image's ways in, under any name the units or their files have
 if [ "$DEV" = 0 ]; then
 	find "$M" -xdev -name 'vibeos-usb-net*' > "$L/dev-only.txt"
