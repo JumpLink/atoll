@@ -51,11 +51,13 @@ class FakeDevice extends Fake {
     constructor({type = NM.DeviceType.ETHERNET, managed = true, state = NM.DeviceState.UNAVAILABLE, udi = ''} = {}) {
         super();
         Object.assign(this, {type, managed, state, udi, active_connection: null, current_capabilities: 0,
-            path: `/org/freedesktop/NetworkManager/Devices/${++paths}`});
+            dbusPath: `/org/freedesktop/NetworkManager/Devices/${++paths}`});
+        this.path = this.dbusPath;
     }
 
+    // NM.Device's get_path: the port's sysfs path, not the D-Bus one (NM.Object's, which it hides)
     get_path() {
-        return this.path;
+        return `platform-11110000.usb-usb-0:1.${paths}:1.0`;
     }
 
     get_device_type() {
@@ -107,6 +109,11 @@ const client = Object.assign(new Fake(), {
     // the device's Autoconnect, by its path
     autoconnect: {},
     dbus_set_property(path, iface, name, value) {
+        // GDBus asserts on a path that is not an object path, and the call never goes out
+        if (!GLib.Variant.is_object_path(path)) {
+            this.badPaths = (this.badPaths ?? 0) + 1;
+            return;
+        }
         if (iface === 'org.freedesktop.NetworkManager.Device' && name === 'Autoconnect')
             this.autoconnect[path] = value.deepUnpack();
     },
@@ -230,6 +237,8 @@ check(!s.ethernet.present, 'an adapter not managed yet: no tile');
 late.managed = true;
 late.fire('notify::managed');
 check(s.ethernet.present, 'managed now: the tile');
+
+check(!client.badPaths, `every Autoconnect at a D-Bus object path (${client.badPaths ?? 0} not)`);
 
 // --- the status bar's system icons
 

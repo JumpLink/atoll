@@ -91,8 +91,15 @@ export function stub(ns) {
 EOF
 # NetworkManager: the enums state.js reads (libnm's values) and its device classes, for instanceof
 cat > "$t/m/gi-NM.js" <<'EOF'
-class Device {}
+// NM.Object's get_path is the D-Bus object path; NM.Device's own, which hides it, the port's sysfs path
+class NMObject {
+    get_path() {
+        return this.dbusPath;
+    }
+}
+class Device extends NMObject {}
 export default {
+    Object: NMObject,
     DeviceType: {ETHERNET: 1, WIFI: 2, MODEM: 8, VETH: 20, BRIDGE: 13},
     DeviceState: {UNKNOWN: 0, UNMANAGED: 10, UNAVAILABLE: 20, DISCONNECTED: 30, PREPARE: 40, CONFIG: 50,
         NEED_AUTH: 60, IP_CONFIG: 70, IP_CHECK: 80, SECONDARIES: 90, ACTIVATED: 100, DEACTIVATING: 110, FAILED: 120},

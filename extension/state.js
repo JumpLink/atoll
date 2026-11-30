@@ -467,10 +467,20 @@ export const SystemState = GObject.registerClass({
     }
 
     _ethernetDown(device) {
-        this._client.dbus_set_property(device.get_path(), 'org.freedesktop.NetworkManager.Device', 'Autoconnect',
-            new GLib.Variant('b', false), -1, null, null);
+        this._setAutoconnect(device, false);
         if (device.state > NM.DeviceState.DISCONNECTED && device.state < NM.DeviceState.DEACTIVATING)
             device.disconnect_async(null, null);
+    }
+
+    // The device's Autoconnect on NetworkManager's bus, at its object path: NM.Object's get_path. NM.Device has a
+    // get_path of its own, the port's sysfs path ("platform-…"), and in GJS it hides NM.Object's (the S20 FE, 11-30:
+    // the call was refused, and a replugged adapter connected with the switch off).
+    _setAutoconnect(device, on) {
+        const path = NM.Object.prototype.get_path.call(device);
+        if (!path)
+            return;
+        this._client.dbus_set_property(path, 'org.freedesktop.NetworkManager.Device', 'Autoconnect',
+            new GLib.Variant('b', on), -1, null, null);
     }
 
     // On: each adapter may connect by itself again, and the one in now does, with the best of its connections
@@ -485,10 +495,8 @@ export const SystemState = GObject.registerClass({
             this._syncNetwork();
             return;
         }
-        for (const d of eths) {
-            this._client.dbus_set_property(d.get_path(), 'org.freedesktop.NetworkManager.Device', 'Autoconnect',
-                new GLib.Variant('b', true), -1, null, null);
-        }
+        for (const d of eths)
+            this._setAutoconnect(d, true);
         if (this._ethDevice)
             this._client.activate_connection_async(null, this._ethDevice, null, null, null);
         this._syncNetwork();
