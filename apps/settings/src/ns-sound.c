@@ -2,16 +2,18 @@
  * server here), connected once at start (ns_sound_init) and followed by its subscription. The sound mode and the
  * vibration strength are feedbackd's settings, which the volume panel, the Phone and the Clock all follow.
  *
- * Ringtones are the apps' own: nothing on the phone plays a sound theme's event sounds. The Phone app (its ringer,
- * apps/dialer/src/ringer.c) plays vibeos.Dialer ringtone at ring-volume, the Clock (alarm-klaxon.c) plays
- * vibeos.Clock default-alarm-ringtone at alarm-volume; both set the speaker to that volume while they ring. The
- * sounds to pick from are the ones those apps list: sounds/android/ringtones and sounds/android/alarms in the
- * system data dirs. */
+ * The sound patterns are the apps' keys: the Phone app (its ringer, apps/dialer/src/ringer.c) plays vibeos.Dialer
+ * ringtone at ring-volume, the Clock (alarm-klaxon.c) plays vibeos.Clock default-alarm-ringtone at alarm-volume
+ * (both set the speaker to that volume while they ring), and Messages and the shell play vibeos.Shell
+ * notification-sound (apps/messaging/src/sms-service.c, extension/notifysound.js). The sounds to pick from are
+ * vibeos-sounds' (LineageOS's ringtones, notification sounds and alarm sounds, in sounds/vibeos of the system data
+ * dirs), as those apps list and name them (sounds/lib/vibeos-sounds.h). */
 #include "ns-caps.h"
 #include "ns-motor.h"
 #include "ns-pages.h"
 #include "ns-sound.h"
 #include "ns-ui.h"
+#include "vibeos-sounds.h"
 
 #include <pulse/glib-mainloop.h>
 #include <pulse/pulseaudio.h>
@@ -215,69 +217,11 @@ sound_free (Sound *s)
   g_free (s);
 }
 
-/* ---- ringtones: the Phone's and the Clock's ---- */
+/* ---- sound patterns: the Phone's ringtone, the notification sound, the Clock's alarm sound ---- */
 
-/* A sound the apps can play: its file's URI, and its title, the file's name without the extension (how both apps
- * title them) */
-typedef struct {
-  char *uri, *title;
-} Tone;
-
-static void
-tone_free (Tone *t)
-{
-  g_free (t->uri);
-  g_free (t->title);
-  g_free (t);
-}
-
-static char *
-title_of (const char *uri)
-{
-  g_autofree char *path = g_filename_from_uri (uri, NULL, NULL);
-  char *base = g_path_get_basename (path ? path : uri);
-  char *dot = strrchr (base, '.');
-  if (dot && dot != base)
-    *dot = 0;
-  return base;
-}
-
-static gint
-tone_by_title (gconstpointer a, gconstpointer b)
-{
-  return g_utf8_collate ((*(Tone **) a)->title, (*(Tone **) b)->title);
-}
-
-/* every sound in `subdir` of the system data dirs, by title; a title in two dirs is the first dir's, as in the
- * Phone app's own list */
-static GPtrArray *
-tones_in (const char *subdir)
-{
-  GPtrArray *tones = g_ptr_array_new_with_free_func ((GDestroyNotify) tone_free);
-  g_autoptr (GHashTable) seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-  const char *const *dirs = g_get_system_data_dirs ();
-  for (guint i = 0; dirs[i]; i++) {
-    g_autofree char *path = g_build_filename (dirs[i], subdir, NULL);
-    g_autoptr (GDir) dir = g_dir_open (path, 0, NULL);
-    for (const char *n; dir && (n = g_dir_read_name (dir));) {
-      if (!g_str_has_suffix (n, ".ogg") && !g_str_has_suffix (n, ".wav") && !g_str_has_suffix (n, ".mp3")
-          && !g_str_has_suffix (n, ".flac"))
-        continue;
-      g_autofree char *file = g_build_filename (path, n, NULL);
-      Tone *t = g_new0 (Tone, 1);
-      t->uri = g_filename_to_uri (file, NULL, NULL);
-      t->title = title_of (t->uri ? t->uri : file);
-      if (!t->uri || g_hash_table_contains (seen, t->title)) {
-        tone_free (t);
-        continue;
-      }
-      g_hash_table_add (seen, g_strdup (t->title));
-      g_ptr_array_add (tones, t);
-    }
-  }
-  g_ptr_array_sort (tones, tone_by_title);
-  return tones;
-}
+/* A sound the apps can play, as vibeos-sounds lists it: its file's URI, and its title (the index's, from the file's
+ * TITLE tag, else the file's name without the extension) */
+typedef VibeosSound Tone;
 
 /* the preview: one sound at a time, stopped by the next one and when the picker is left */
 static GSubprocess *preview;
@@ -312,20 +256,22 @@ preview_play (const char *uri)
     preview = g_subprocess_new (G_SUBPROCESS_FLAGS_NONE, NULL, pw ? "pw-play" : "paplay", path, NULL);
 }
 
-/* One app's sound setting, a string key: '' (or "default") plays the app's default file, `none` (when the app has
- * that choice) plays nothing, anything else is a sound's URI */
+/* One app's sound setting, a string key: '' (or "default") plays the default sound of its kind, `none` (when the app
+ * has that choice) plays nothing, anything else is a sound's URI */
 typedef struct {
-  GSettings  *s;
-  const char *key;
-  const char *default_title;   /* what '' plays: "Orion", "Hassium" */
-  const char *none;            /* the key's value for no sound, or NULL */
-  GPtrArray  *tones;           /* the picker's rows after None: the list, and the current sound if not in it */
+  GSettings      *s;
+  const char     *key;
+  VibeosSoundKind kind;
+  char           *default_uri;  /* what '' plays (Orion, Argon, Hassium), or NULL when it is not installed */
+  const char     *none;         /* the key's value for no sound, or NULL */
+  GPtrArray      *tones;        /* the picker's rows after None: the list, and the current sound if not in it */
 } ToneKey;
 
 static void
 tone_key_free (ToneKey *k)
 {
   g_ptr_array_unref (k->tones);
+  g_free (k->default_uri);
   g_free (k);
 }
 
@@ -353,16 +299,17 @@ tone_index (ToneKey *k)
   if (k->none && !g_strcmp0 (cur, k->none))
     return 0;
   gboolean unset = !*cur || !g_strcmp0 (cur, "default");
-  for (guint i = 0; i < k->tones->len; i++) {
+  const char *want = unset ? k->default_uri : cur;
+  for (guint i = 0; want && i < k->tones->len; i++) {
     Tone *t = k->tones->pdata[i];
-    if (unset ? !g_strcmp0 (t->title, k->default_title) : !g_strcmp0 (t->uri, cur))
+    if (!g_strcmp0 (t->uri, want))
       return i + first;
   }
   return G_MAXUINT;
 }
 
-/* The key changed, here or in the app itself (the Phone's own ringtone list): the row shows what is set now. A
- * sound not in the list still gets its title, from its file name. */
+/* The key changed, here or in the app itself (the Phone's own ringtone list, the Clock's): the row shows what is set
+ * now. A sound not in the list still gets its title. */
 static void
 tone_changed (GSettings *s, const char *key, GtkWidget *row)
 {
@@ -371,28 +318,29 @@ tone_changed (GSettings *s, const char *key, GtkWidget *row)
   ns_row_pick_select (row, at);
   if (at == G_MAXUINT) {
     g_autofree char *cur = g_settings_get_string (s, key);
-    g_autofree char *title = !*cur || !g_strcmp0 (cur, "default") ? g_strdup (k->default_title) : title_of (cur);
+    g_autofree char *title = !*cur || !g_strcmp0 (cur, "default") ? g_strdup (vibeos_sounds_default_title (k->kind))
+                                                                   : vibeos_sounds_title (cur);
     ns_row_set_subtitle (row, title);
   }
 }
 
 static GtkWidget *
-tone_row (GtkWidget *g, const char *title, GSettings *s, const char *key, const char *subdir,
-          const char *default_title, const char *none)
+tone_row (GtkWidget *g, const char *title, GSettings *s, const char *key, VibeosSoundKind kind, const char *none)
 {
   ToneKey *k = g_new0 (ToneKey, 1);
   k->s = s;
   k->key = key;
-  k->default_title = default_title;
+  k->kind = kind;
+  k->default_uri = vibeos_sounds_default_uri (kind);
   k->none = none;
-  k->tones = tones_in (subdir);
+  k->tones = vibeos_sounds_list (kind);
 
   /* A sound picked from elsewhere (the Clock's own "Add") gets a row of its own, so the picker shows what is set */
   g_autofree char *cur = g_settings_get_string (s, key);
   if (tone_index (k) == G_MAXUINT && *cur && g_strcmp0 (cur, "default")) {
     Tone *t = g_new0 (Tone, 1);
     t->uri = g_strdup (cur);
-    t->title = title_of (cur);
+    t->title = vibeos_sounds_title (cur);
     g_ptr_array_add (k->tones, t);
   }
 
@@ -514,9 +462,6 @@ shell_switch_row (GtkWidget *group, const char *title, GSettings *s, const char 
 }
 
 /* Not on this page, and why:
- * - A notification and a chat sound (Phosh's sound theme links for message-new-sms and message-new-instant):
- *   GNOME Shell plays a notification's sound only when the notification names one (a sound-name or sound-file
- *   hint), and the Messages service sends none. It needs that hint from the app, with a key to choose it by.
  * - "Flash for notifications" (feedbackd prefer-flash): feedbackd lights an LED only for the events it is sent,
  *   and nothing sends it one: the Phone and the Clock vibrate through its Haptic interface, notifications do not
  *   go through it at all.
@@ -538,6 +483,7 @@ ns_page_sound (GtkWidget *row, gpointer data)
   GSettings *fb = ns_page_settings (page, "org.sigxcpu.feedbackd");
   GSettings *phone = ns_page_settings (page, "vibeos.Dialer");
   GSettings *clock = ns_page_settings (page, "vibeos.Clock");
+  GSettings *shell = ns_page_settings (page, "vibeos.Shell");
   GtkWidget *g;
 
   /* Android 17's order: where the sound goes, then each volume in a row of its own (Media first), then the rest */
@@ -586,19 +532,22 @@ ns_page_sound (GtkWidget *row, gpointer data)
       ns_caps_bind_visible (g, NS_CAP_MODEM);
   }
 
-  if (phone || clock) {
+  gboolean notification = ns_has_key (shell, "notification-sound");
+  if (phone || clock || notification) {
     g = ns_group (c, _("Sound patterns"));
-    /* the defaults are the apps' own (ringer.c DEFAULT_RINGTONE, alarm-klaxon.c's kinds[]) */
+    /* Android's order; the defaults are LineageOS's (vibeos-sounds' index), as the apps play them. None is each
+     * key's own value for no sound (the Clock's "silent" is its own Silent) */
     if (ns_has_key (phone, "ringtone"))
-      ns_caps_bind_visible (tone_row (g, _("Phone ringtone"), phone, "ringtone", "sounds/android/ringtones", "Orion",
-                                      "none"), NS_CAP_MODEM);
+      ns_caps_bind_visible (tone_row (g, _("Phone ringtone"), phone, "ringtone", VIBEOS_SOUND_RINGTONE, "none"),
+                            NS_CAP_MODEM);
+    if (notification)
+      tone_row (g, _("Default notification sound"), shell, "notification-sound", VIBEOS_SOUND_NOTIFICATION, "none");
     if (ns_has_key (clock, "default-alarm-ringtone"))
-      tone_row (g, _("Default alarm sound"), clock, "default-alarm-ringtone", "sounds/android/alarms", "Hassium", NULL);
+      tone_row (g, _("Default alarm sound"), clock, "default-alarm-ringtone", VIBEOS_SOUND_ALARM, "silent");
   }
 
   /* "Other sounds and vibrations" of Android's Sound settings: the dial pad's tones (a phone's, so with a modem
    * only), then the touch sounds (the keyboard's), then the volume's own, which the shell plays too */
-  GSettings *shell = ns_page_settings (page, "vibeos.Shell");
   gboolean dial = ns_has_key (phone, "dtmf-tone-when-dialing");
   gboolean keys = ns_has_key (shell, "keyboard-sounds");
   gboolean steps = ns_has_key (shell, "volume-change-sound");
