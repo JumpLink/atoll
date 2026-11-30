@@ -37,6 +37,17 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
   * The vibeos metapackage recommends fonts-vibeos-sansflex, so that an
     upgrade installs the shell's font; 0.1.6 installed it only in the
     system images.
+  * A tablet's keyboard clicks without waiting: while the keyboard is up,
+    with its clicks on and the screen on, the shell holds a stream of
+    silence open to the output (pw-cat, at 256 frames), as the Phone's
+    keypad does for its tones, so the output is no longer suspended
+    between keys and has to start again for the first key after a pause,
+    and the sound runs in 5 ms cycles instead of 21 ms ones. It goes as
+    soon as the keyboard hides or the screen goes off.
+  * Backspace with nothing to delete (the cursor at the start of the
+    field, nothing selected) no longer clicks: the app's own sound for
+    "nowhere to go" is the one sound. A field that does not tell the
+    keyboard its text clicks as before.
   * POCO X3 NFC: the boot shows the VibeOS logo, which the POCO showed
     only when shutting down or restarting. Plymouth starts there in the
     initrd on the phone's ESP, which had Debian's theme only: the device

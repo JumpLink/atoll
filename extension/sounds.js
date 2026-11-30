@@ -18,6 +18,14 @@
 // sound names its sink as the stream's target.object, which libcanberra hands on to PipeWire with the stream's other
 // properties.
 //
+// While the keyboard is shown, with its clicks on and the screen on, a stream of silence is held open to the default
+// output (ClickStream: pw-cat playing silence, at 256 frames), as the Phone's keypad holds its tone stream while it is
+// open. Without it the output is suspended 5 s after the last sound (WirePlumber's suspend-timeout), so the first key
+// after every pause waited for the sound card to start again, and the audio graph ran at its default quantum; with it
+// the output keeps running and the graph runs in 5 ms cycles while the keys are up, and a click's own stream starts in
+// one of them. It goes at once when the keyboard hides or the screen goes off: nothing is held then, and the output is
+// free to suspend and the device to sleep. tests/key-click-latency.js measures it.
+//
 // A flag file, $XDG_RUNTIME_DIR/vibeos-sound-log (or VIBEOS_SOUND_LOG=1 in the shell's environment), logs each tap and
 // volume sound with the monotonic clock (see README in the sounds directory).
 import Gio from 'gi://Gio';
@@ -125,6 +133,14 @@ export function silence({profile, inCall, streams}) {
             return 'volume 0';
     }
     return null;
+}
+
+// Whether a Backspace has nothing to delete, from the input method's surrounding text ([text, cursor, anchor], as
+// Main.inputMethod.getSurroundingText() gives it, the cursor and the anchor in characters): the cursor at the start
+// with nothing selected. Its click is then left out, and the app's own "nowhere to go" bell is the one sound (owner,
+// 2026-11-30). False wherever the field does not tell its text (no text, no cursor): such a Backspace clicks as before.
+export function nothingToDelete([text, cursor, anchor] = []) {
+    return typeof text === 'string' && cursor === 0 && (anchor ?? cursor) === cursor;
 }
 
 // at most one in @ms: a call counts when none was let through in the last @ms (a leading edge, so the first step of a
@@ -313,13 +329,80 @@ export class Player {
     }
 }
 
+// ---- the keyboard's stream --------------------------------------------------------------------------------------------
+
+// frames per cycle the held stream asks the graph for (5.3 ms at 48 kHz): Android's fast mixer works in about as much
+export const CLICK_STREAM_LATENCY = 256;
+
+// pw-cat playing silence (read from /dev/zero, so it never ends) as an event stream on the default output. setpriv
+// ends it with the shell (the parent's death signal), so a shell that crashes holds nothing.
+export const CLICK_STREAM_ARGV = ['setpriv', '--pdeathsig', 'TERM', '--', 'pw-cat', '--playback', '--raw',
+    '--format', 's16', '--rate', '48000', '--channels', '1', '--latency', String(CLICK_STREAM_LATENCY),
+    '--media-role', 'Event', '--properties',
+    '{ node.name = vibeos-keyboard media.name = "Keyboard" application.name = "VibeOS" node.description = "Keyboard" }',
+    '-'];
+
+function spawnSilence(argv) {
+    const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDOUT_SILENCE |
+        Gio.SubprocessFlags.STDERR_SILENCE});
+    launcher.set_stdin_file_path('/dev/zero');
+    return launcher.spawnv(argv);
+}
+
+// The stream of silence held while the keyboard is up: hold(true) starts it once, hold(false) ends it at once (SIGTERM
+// to the one process it started). @spawn(argv) returns a Gio.Subprocess-like object ({send_signal, wait_async,
+// get_identifier}), for the tests.
+export class ClickStream {
+    constructor({spawn = spawnSilence, argv = CLICK_STREAM_ARGV, log = () => {}} = {}) {
+        this._spawn = spawn;
+        this._argv = argv;
+        this._log = log;
+        this._process = null;
+        this._failed = false;
+    }
+
+    get held() {
+        return this._process !== null;
+    }
+
+    hold(on) {
+        if (on && !this._process && !this._failed) {
+            try {
+                const process = this._spawn(this._argv);
+                this._process = process;
+                this._log(`stream held pid=${process.get_identifier?.() ?? '?'}`);
+                // it ended on its own (no pw-cat, no sound server): let go, and try again at the next show
+                process.wait_async?.(null, () => {
+                    if (this._process === process) {
+                        this._process = null;
+                        this._log('stream ended');
+                    }
+                });
+            } catch (e) {
+                // pw-cat or setpriv not installed: the clicks play as before, without it
+                this._failed = true;
+                console.warn(`vibeos: no keyboard stream: ${e.message}`);
+            }
+        } else if (!on && this._process) {
+            const process = this._process;
+            this._process = null;
+            process.send_signal(15);
+            this._log(`stream let go pid=${process.get_identifier?.() ?? '?'}`);
+        }
+    }
+
+    destroy() {
+        this.hold(false);
+    }
+}
+
 // ---- the two sounds ---------------------------------------------------------------------------------------------------
 
 export class Sounds {
     // everything but the default one can be replaced, for the tests: @settings vibeos.Shell's, @feedbackd feedbackd's,
     // @motor whether there is a vibration motor, @calls {busy}, @player a Player, @mixer {defaultSink(), eventStream()},
-    // @clock the throttle's milliseconds, @log a function that takes a line
-    constructor({settings, feedbackd, motor, calls, player, mixer, clock, log} = {}) {
+    // @clock the throttle's milliseconds, @log a function that takes a line, @stream a ClickStream
+    constructor({settings, feedbackd, motor, calls, player, mixer, clock, log, stream} = {}) {
         const source = Gio.SettingsSchemaSource.get_default();
         const lookup = id => source?.lookup(id, true) ? new Gio.Settings({schema_id: id}) : null;
         this._settings = settings === undefined ? lookup(SCHEMA) : settings;
@@ -335,6 +418,10 @@ export class Sounds {
                 console.log(`vibeos-sound: ${line}`);
         });
         this._now = clock ? () => Math.round(clock() * 1000) : () => GLib.get_monotonic_time();
+        this._stream = stream ?? new ClickStream({log: line => this._log(line)});
+        this._shown = false;
+        // the switch turned while the keyboard is up
+        this._settingsId = this._settings?.connect?.(`changed::${KEYBOARD_KEY}`, () => this._syncStream()) ?? 0;
         this._preloadTries = 0;
         this._preloadId = 0;
         this._destroyed = false;
@@ -371,6 +458,17 @@ export class Sounds {
 
     isEnabled(key) {
         return enabled(this._settings, key, this._motor);
+    }
+
+    // The keyboard is up and the screen on (@shown), or not: the keyboard's stream is held while it is and its clicks
+    // are on (extension.js calls this on the keyboard's visibility-changed and the power's state-changed)
+    keyboardShown(shown) {
+        this._shown = shown;
+        this._syncStream();
+    }
+
+    _syncStream() {
+        this._stream.hold(this._shown && !this._destroyed && this.isEnabled(KEYBOARD_KEY));
     }
 
     _attrs() {
@@ -421,11 +519,16 @@ export class Sounds {
         });
     }
 
-    // a key of the keyboard went down
-    keyTap() {
+    // a key of the keyboard went down; @deleting, for a Backspace, the field's surrounding text ([text, cursor,
+    // anchor])
+    keyTap(deleting = null) {
         if (this._destroyed || !this.isEnabled(KEYBOARD_KEY))
             return;
         const t0 = this._now();
+        if (deleting && nothingToDelete(deleting)) {
+            this._log(`tap t=${t0} silent (nothing to delete)`);
+            return;
+        }
         const sink = this._mixer?.get_default_sink?.() ?? null;
         const reason = this._silence(sink);
         if (reason) {
@@ -472,6 +575,10 @@ export class Sounds {
 
     destroy() {
         this._destroyed = true;
+        this._stream.destroy();
+        if (this._settingsId)
+            this._settings.disconnect(this._settingsId);
+        this._settingsId = 0;
         if (this._preloadId)
             GLib.source_remove(this._preloadId);
         this._preloadId = 0;
