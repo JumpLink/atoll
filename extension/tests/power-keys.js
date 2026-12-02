@@ -2,7 +2,7 @@
 // GNOME Shell imports are stand-ins): a short press, a hold for Agent (unlocked, locked, the screen off), the switch
 // off, Agent missing, power and volume up for the power menu (together, or one held and the other pressed later, with
 // Agent listening already), power and volume down for a screenshot (only together), a volume key on its own, and the
-// double press. Agent is this test, on the test's own bus: the "hold" and "hold-cancel" actions it is sent are checked.
+// double press, and another assistant set in power-hold-app. Agent is this test, on the test's own bus: the "hold" and "hold-cancel" actions it is sent are checked.
 // Then a tablet's cover, as UPower's LidIsClosed: UPower is this test too, on the test's bus as the system bus.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -41,6 +41,8 @@ const UPOWER_IFACE = `<node>
 </node>`;
 
 const AGENT = 'vibeos.Agent.desktop';
+// another assistant, a dash in its id: GApplication's object path has an underscore there
+const OTHER = 'vibeos.test.Other-Agent.desktop';
 let holds = [];
 let oldAgent = false;            // an Agent from before "hold-cancel": it refuses that action
 // feedbackd on the test's bus too, so that none is started: the long press's ticks
@@ -85,6 +87,13 @@ const agent = Gio.DBusExportedObject.wrapJSObject(AGENT_IFACE, {
         holds.push(params.length ? `${name} ${JSON.stringify(params.map(unpack)[0])}` : name);
     },
 });
+const other = Gio.DBusExportedObject.wrapJSObject(AGENT_IFACE, {
+    Activate() {},
+    Open() {},
+    ActivateAction(name, params) {
+        holds.push(`other ${name}${params.length ? ` ${JSON.stringify(params.map(unpack)[0])}` : ''}`);
+    },
+});
 
 // under emulation every time is stretched four times: these waits, and the handlers' own (power-keys.sh)
 const SLOW = GLib.getenv('VIBEOS_TEST_EMULATED') ? 4 : 1;
@@ -115,7 +124,8 @@ function check(what, got, want) {
 
 // a Power with only what the key's handler uses (its constructor builds the screen-off layer and talks to mutter),
 // wired as extension.js wires it: the chord, the power menu, KeyLaunch
-function phone({locked = false, holdAgent = true, agentInstalled = true, asleep = false, oldAgent: old = false} = {}) {
+function phone({locked = false, holdAgent = true, agentInstalled = true, asleep = false, oldAgent: old = false,
+    holdApp = null} = {}) {
     ticks = 0;
     oldAgent = old;
     const keyguard = {showing: locked, dismissThen: then => then()};
@@ -150,12 +160,18 @@ function phone({locked = false, holdAgent = true, agentInstalled = true, asleep 
     const launch = new KeyLaunch({service, keyguard, power, shade: null});
     launch._settings.set_boolean('power-hold-agent', holdAgent);
     launch._settings.reset('power-double-press-app');
+    if (holdApp === null)
+        launch._settings.reset('power-hold-app');
+    else
+        launch._settings.set_string('power-hold-app', holdApp);
     power.doublePress = launch;
     state.apps.clear();
     if (agentInstalled)
         state.apps.set(AGENT, {get_id: () => AGENT});
+    if (holdApp)
+        state.apps.set(OTHER, {get_id: () => OTHER});
     holds = [];
-    return {power, menu, chord, service};
+    return {power, menu, chord, service, launch};
 }
 
 // a Power watching the cover as its constructor starts it, its sleeps and wakes listed with their reasons
@@ -239,6 +255,44 @@ async function main() {
     await wait(150);
     await delivered();
     check('Agent not installed: held opens the power menu', [t.menu.opened, holds], [1, []]);
+
+    t = phone({holdApp: OTHER});
+    press(t.power);
+    await wait(700);
+    await delivered();
+    check('power-hold-app another assistant: it opens and listens, Agent is not told',
+        [t.service.launched, holds], [[OTHER], ['other hold [true,false]']]);
+    t.launch._settings.reset('power-hold-app');
+    release(t.power);
+    await wait(150);
+    await delivered();
+    check('let go after the setting changed: the hold ends where it began',
+        [holds, t.menu.opened], [['other hold [true,false]', 'other hold [false,false]'], 0]);
+
+    t = phone({holdApp: OTHER, locked: true});
+    press(t.power);
+    await wait(700);
+    release(t.power);
+    await wait(150);
+    await delivered();
+    check('another assistant, locked: no window, it is told the phone is locked', [t.service.launched, holds],
+        [[], ['other hold [true,true]', 'other hold [false,true]']]);
+
+    t = phone({holdApp: ''});
+    press(t.power);
+    await wait(700);
+    release(t.power);
+    await wait(150);
+    await delivered();
+    check('power-hold-app empty: held opens the power menu', [t.menu.opened, holds], [1, []]);
+
+    t = phone({holdApp: 'vibeos.test.Missing.desktop'});
+    press(t.power);
+    await wait(700);
+    release(t.power);
+    await wait(150);
+    await delivered();
+    check('power-hold-app not installed: held opens the power menu', [t.menu.opened, holds], [1, []]);
 
     t = phone();
     press(t.power);
@@ -404,6 +458,8 @@ async function main() {
 }
 
 agent.export(Gio.DBus.session, '/vibeos/Agent');
+other.export(Gio.DBus.session, '/vibeos/test/Other_Agent');
+Gio.bus_own_name_on_connection(Gio.DBus.session, 'vibeos.test.Other-Agent', Gio.BusNameOwnerFlags.NONE, null, null);
 feedback.export(Gio.DBus.session, '/org/sigxcpu/Feedback');
 upower.export(Gio.DBus.session, '/org/freedesktop/UPower');
 Gio.bus_own_name_on_connection(Gio.DBus.session, 'org.freedesktop.UPower', Gio.BusNameOwnerFlags.NONE, null, null);
