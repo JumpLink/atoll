@@ -67,6 +67,12 @@ if gjs.found()
   test('charge-power', find_program('tests/charge-power.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# a phone's turns as the panel's transforms, on a panel portrait or landscape in its natural orientation
+# (tests/rotation-turns.sh); needs gjs
+if gjs.found()
+  test('rotation-turns', find_program('tests/rotation-turns.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the shell's components kept to the session mode, the keyring's dialog off under the lock (tests/componentsync.sh)
 if gjs.found()
   test('componentsync', find_program('tests/componentsync.sh'), args: [meson.current_source_dir()], timeout: 60)
