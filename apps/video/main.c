@@ -4,7 +4,11 @@
  * play/pause and forward 10 s in the middle, the time, the seek bar and the length at the bottom. A tap shows or hides
  * them (they hide by themselves after a few seconds of playing); a double tap on the left or right third skips 10 s.
  * A file with no film in it (sound only, a call's recording, a song, or a song with its cover) has the same controls,
- * always there: no picture to hide them for. A note stands where the picture would be, or the song's cover.
+ * always there: no picture to hide them for. A note stands where the picture would be, or the song's cover. It goes on
+ * playing behind another app and with the screen off, as a music player does: the screen goes off as it would, and
+ * while the sound plays the phone is kept from sleeping (logind's "sleep" inhibitor, of the "block" kind, which the
+ * phones' own sleep daemons, s10e-sleepd, honour too); paused, ended or closed, nothing is held. A film keeps the
+ * screen on while it plays, and pauses behind another app.
  *
  * A finger slid up or down over the picture sets the volume on its right half and the brightness on its left, as
  * tablet players do (more is up; the picture's whole height is the whole range). It starts when the finger has moved
@@ -51,11 +55,13 @@
  * there when the car or headphones it plays on go (Android's "becoming noisy"; linking/mpris-pause.lua). */
 #include <epoxy/egl.h>
 #include <epoxy/gl.h>
+#include <gio/gunixfdlist.h>
 #include <glib/gi18n.h>
 #include <gtk/gtk.h>
 #include <locale.h>
 #include <math.h>
 #include <string.h>
+#include <unistd.h>
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 #include <pulse/glib-mainloop.h>
@@ -109,6 +115,10 @@ typedef struct {
   gboolean nudged;        /* the window's minimum width raised, so that mutter fits it to the work area (fit_window) */
   guint hide_id, tap_id, events_id, shape_id;
   guint inhibit;
+  /* logind's sleep inhibitor while sound plays (sync_inhibit): its file descriptor (-1: none), a request on its way,
+   * and whether one is wanted now */
+  int sleep_fd;
+  gboolean sleep_pending, sleep_wanted;
   double tap_x;
   /* the volume and brightness drags (see on_level_update): where the finger went down, whether it is one (1), is
    * not (0) or is not decided yet (-1), which of the two it sets, the level it began from and the finger's travel at
@@ -296,18 +306,70 @@ format_time (char *buf, gsize size, double t)
 static void show_controls (Player *p, gboolean show);
 static void set_controls (Player *p, gboolean show, gboolean asked);
 
-/* the screen stays on while a video plays */
+static void hold_sleep (Player *p, gboolean hold);
+
+/* While a film plays the screen stays on; while sound plays the screen may go off, and the phone stays awake for it */
 static void
 sync_inhibit (Player *p)
 {
   gboolean playing = p->have_file && !p->paused && !p->ended;
-  if (playing && !p->inhibit)
+  gboolean film = playing && !p->audio;
+  if (film && !p->inhibit)
     p->inhibit = gtk_application_inhibit (p->app, GTK_WINDOW (p->win), GTK_APPLICATION_INHIBIT_IDLE,
                                           _("Playing a video"));
-  else if (!playing && p->inhibit) {
+  else if (!film && p->inhibit) {
     gtk_application_uninhibit (p->app, p->inhibit);
     p->inhibit = 0;
   }
+  hold_sleep (p, playing && p->audio);
+}
+
+static void
+on_sleep_inhibited (GObject *source, GAsyncResult *res, gpointer data)
+{
+  Player *p = data;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GUnixFDList) fds = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_with_unix_fd_list_finish (G_DBUS_CONNECTION (source), &fds,
+                                                                                 res, &error);
+  p->sleep_pending = FALSE;
+  if (!reply) {
+    g_warning ("the phone cannot be kept awake for the sound: %s", error->message);
+    return;
+  }
+  gint32 index;
+  g_variant_get (reply, "(h)", &index);
+  int fd = fds ? g_unix_fd_list_get (fds, index, NULL) : -1;
+  if (fd < 0)
+    return;
+  p->sleep_fd = fd;
+  /* paused or closed while it was asked for */
+  hold_sleep (p, p->sleep_wanted);
+}
+
+/* logind's "sleep" inhibitor, held while @hold: taken once, let go by closing it */
+static void
+hold_sleep (Player *p, gboolean hold)
+{
+  p->sleep_wanted = hold;
+  if (!hold && p->sleep_fd >= 0) {
+    close (p->sleep_fd);
+    p->sleep_fd = -1;
+  }
+  if (!hold || p->sleep_fd >= 0 || p->sleep_pending)
+    return;
+  GDBusConnection *bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
+  if (!bus)
+    return;
+  p->sleep_pending = TRUE;
+  /* TRANSLATORS: why the phone does not go to sleep, as the system lists it (systemd-inhibit --list) */
+  const char *why = _("Playing audio");
+  g_dbus_connection_call_with_unix_fd_list (bus, "org.freedesktop.login1", "/org/freedesktop/login1",
+                                            "org.freedesktop.login1.Manager", "Inhibit",
+                                            g_variant_new ("(ssss)", "sleep", _("Video Player"), why, "block"),
+                                            G_VARIANT_TYPE ("(h)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL,
+                                            on_sleep_inhibited, p);
+  g_object_unref (bus);
 }
 
 static void
@@ -510,6 +572,7 @@ sync_audio (Player *p)
   }
   p->audio = !film;
   gtk_widget_set_visible (p->art, p->audio && !still);
+  sync_inhibit (p);
   show_controls (p, TRUE);
 }
 
@@ -1710,11 +1773,11 @@ static const char CSS[] =
   ".video-seek slider { min-width: 16dp; min-height: 16dp; margin: -6dp; background-color: white; border-radius: 50%; box-shadow: none; border: none; }";
 
 /* Covered by another app (the compositor suspends a window nothing of it shows), the film pauses, as Android's
- * player pauses when it leaves the screen; it stays paused when it comes back */
+ * player pauses when it leaves the screen; it stays paused when it comes back. Sound plays on (see the top) */
 static void
 on_suspended (GtkWindow *win, GParamSpec *pspec, Player *p)
 {
-  if (gtk_window_is_suspended (win) && p->have_file && !p->paused) {
+  if (gtk_window_is_suspended (win) && p->have_file && !p->paused && !p->audio) {
     const char *args[] = {"set", "pause", "yes", NULL};
     command (p, args);
   }
@@ -2228,6 +2291,7 @@ on_shutdown (GApplication *app, Player *p)
   if (p->inhibit)
     gtk_application_uninhibit (p->app, p->inhibit);
   p->inhibit = 0;
+  hold_sleep (p, FALSE);
   g_clear_handle_id (&p->hide_id, g_source_remove);
   g_clear_handle_id (&p->tap_id, g_source_remove);
   g_clear_handle_id (&p->events_id, g_source_remove);
@@ -2262,7 +2326,7 @@ main (int argc, char **argv)
   bindtextdomain (GETTEXT_PACKAGE, LOCALEDIR);
   bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
   textdomain (GETTEXT_PACKAGE);
-  Player p = {.paused = FALSE, .landscape = -1, .outputs = -1};
+  Player p = {.paused = FALSE, .landscape = -1, .outputs = -1, .sleep_fd = -1};
   g_autoptr (GtkApplication) app = gtk_application_new (APP_ID, G_APPLICATION_HANDLES_OPEN);
   p.app = app;
   g_signal_connect (app, "startup", G_CALLBACK (on_startup), &p);
