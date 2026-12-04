@@ -183,6 +183,12 @@ export async function run() {
         const [w, h] = actor.get_transformed_size();
         return {x, y, w, h};
     };
+    // the row's band, its height in the keyboard's view: the row's canvas is a whole number of logical pixels high and
+    // reaches under the keys by up to one (the tablet turned: 89 pixels at 2, a 45-pixel canvas on a 44.5 band)
+    const band = () => {
+        const v = k()._kb?.view;
+        return v ? v.m.strip / v.scale : 0;
+    };
     const state = () => {
         const r = where(k()._kbExtra), keys = where(k()._kbKeys);
         return `open=${!!Main.keyboard.visible} drawn=${drawn()} row=${rowShown()} purpose=${k()._kb.purpose} ` +
@@ -231,7 +237,7 @@ export async function run() {
     const inPlace = () => {
         const r = where(k()._kbExtra), keys = where(k()._kbKeys), whole = where(k());
         const m = monitor();
-        return Math.abs(r.y + r.h - keys.y) < 0.5 && Math.abs(r.y - whole.y) < 0.5 && Math.abs(r.w - m.width) < 0.5 &&
+        return Math.abs(r.y + band() - keys.y) < 0.5 && Math.abs(r.y - whole.y) < 0.5 && Math.abs(r.w - m.width) < 0.5 &&
             Math.abs(whole.y + whole.h - (m.y + m.height)) < 0.5;
     };
 
@@ -399,7 +405,7 @@ export async function run() {
             const r = where(k()._kbExtra), keys = where(k()._kbKeys), whole = where(k());
             frames++;
             // on the keys' top edge, and at the keyboard's own: where its slide has it in this frame
-            if (Math.abs(r.y + r.h - keys.y) > 0.5 || Math.abs(r.y - whole.y) > 0.5)
+            if (Math.abs(r.y + band() - keys.y) > 0.5 || Math.abs(r.y - whole.y) > 0.5)
                 off++;
             // the row drawn exactly while the keys are
             if (k()._kbExtra.visible !== true || k()._kbExtra.mapped !== k()._kbKeys.mapped)
