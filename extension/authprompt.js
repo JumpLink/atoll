@@ -15,6 +15,7 @@
 // waits until the unlock), over the windows and under the status bar. On a phone it is upright, as the lock screen's
 // bouncer is (rotation.js holds the panel upright while it shows); a tablet's lays out as its bouncer does, either way.
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Polkit from 'gi://Polkit';
 import PolkitAgent from 'gi://PolkitAgent';
@@ -41,6 +42,9 @@ import {geometry, HEIGHT, px, TABLET, WIDTH} from './units.js';
 const BLUR_MAX = 102;
 const FADE_MS = 200;
 const CANCEL_PAD = [48, 24];        // the Cancel button's padding around its word, px of the reference
+// an agent that did not register tries again this many seconds later: after the 1st, 2nd, ... failure, the last for
+// every one after that
+const REGISTER_RETRY_S = [1, 2, 5, 10, 30];
 
 // One prompt on the screen: the lock screen's bouncer for @kind ('pin', 'pattern'), @message under its prompt
 class PromptView {
@@ -208,10 +212,14 @@ function newSession(user, cookie) {
 // polkit's agent for the session (Shell.PolkitAuthenticationAgent: one request at a time, the rest queued)
 const LockAuthAgent = GObject.registerClass(
 class LockAuthAgent extends Shell.PolkitAuthenticationAgent {
-    // flow: AuthFlow's parameters but `complete`, which is this agent's
-    constructor(flow) {
+    // flow: AuthFlow's parameters but `complete`, which is this agent's; freePath: called before each register() after
+    // a failure
+    constructor(flow, freePath = () => {}) {
         super();
         this._registered = false;
+        this._freePath = freePath;
+        this._retryId = 0;
+        this._failures = 0;
         this._flow = new AuthFlow({...flow, complete: dismissed => this.complete(dismissed)});
         this.connect('initiate', (_agent, actionId, message, iconName, cookie, userNames) =>
             this._flow.initiate(actionId, message, iconName, cookie, userNames));
@@ -227,14 +235,33 @@ class LockAuthAgent extends Shell.PolkitAuthenticationAgent {
         return this._flow;
     }
 
+    // An agent that does not register (polkit's object path still another's, polkitd not answering) tries again
+    // until it does, REGISTER_RETRY_S apart, while it is on: without it, GNOME's dialog or none at all would ask
     enable() {
-        if (this._registered)
+        if (this._registered || this._retryId)
             return;
+        this._failures = 0;
+        this._register();
+    }
+
+    _register() {
         try {
+            if (this._failures)
+                this._freePath();
             this.register();
             this._registered = true;
+            if (this._failures)
+                log(`vibeos: the lock screen's polkit agent registered after ${this._failures} failure(s)`);
         } catch (e) {
-            logError(e, "vibeos: the lock screen's polkit agent did not register");
+            const delay = REGISTER_RETRY_S[Math.min(this._failures, REGISTER_RETRY_S.length - 1)];
+            if (!this._failures)
+                logError(e, `vibeos: the lock screen's polkit agent did not register: again in ${delay} s`);
+            this._failures++;
+            this._retryId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, delay, () => {
+                this._retryId = 0;
+                this._register();
+                return GLib.SOURCE_REMOVE;
+            });
         }
     }
 
@@ -242,6 +269,9 @@ class LockAuthAgent extends Shell.PolkitAuthenticationAgent {
     // the flow lets it go first, answering polkit itself
     disable() {
         this._flow.drop();
+        if (this._retryId)
+            GLib.source_remove(this._retryId);
+        this._retryId = 0;
         if (!this._registered)
             return;
         this._registered = false;
@@ -266,13 +296,22 @@ export class AuthPrompts extends Signals.EventEmitter {
         super();
         this._manager = manager;
         this._mode = mode;
+        this._stock = null;
         this._agent = new LockAuthAgent({secret, keyguard, ui, session: newSession,
-            changed: () => this.emit('changed')});
+            changed: () => this.emit('changed')}, () => this._stock?.disable());
         this._takeOver();
     }
 
     // the shell's agent off and set aside, this one in its place; one the manager makes later is set aside too, and
     // never turned on while this one is in
+    // The shell's is turned off whatever the manager's record of the components that are on says: the record is
+    // written only once every component of the mode has loaded (ui/components.js, _sessionModeUpdated()), and the
+    // extension can start before that, with the shell's agent on already, on polkit's one object path for an agent.
+    // Turned off only when the record listed it, it stayed on there, this one's register() found the path taken
+    // ("An object is already exported for the interface org.freedesktop.PolicyKit1.AuthenticationAgent"), and GNOME's
+    // password dialog asked for every admin prompt until the shell started again (a Galaxy S10e, 0.1.7). Turning off
+    // one that is not on does nothing (its unregister() without a registration); it is turned off again before each
+    // try of this one's after a failure.
     _takeOver() {
         const all = this._manager._allComponents;
         const wanted = (this._mode.components ?? []).includes('polkitAgent');
@@ -284,10 +323,8 @@ export class AuthPrompts extends Signals.EventEmitter {
             // (an instance's own, over the class's: gone again with `delete`)
             agent.enable = () => {};
         };
-        const stock = all.polkitAgent;
-        if (stock && (this._manager._enabledComponents ?? []).includes('polkitAgent'))
-            stock.disable();
-        setAside(stock);
+        setAside(all.polkitAgent);
+        this._stock?.disable();
         Object.defineProperty(all, 'polkitAgent', {
             configurable: true,
             enumerable: true,

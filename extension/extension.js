@@ -41,6 +41,7 @@ import {Rotation} from './rotation.js';
 import {OwnerSecret} from './secret.js';
 import {Service} from './service.js';
 import {Shade} from './shade.js';
+import {LOCK_DEADLINE_S, StartCover, endSession} from './startcover.js';
 import {destroySounds, sounds} from './sounds.js';
 import {SystemState} from './state.js';
 import {StatusBar, hideShellPanel} from './statusbar.js';
@@ -55,7 +56,39 @@ import {WhenLocked} from './whenlocked.js';
 const WALLPAPER_WAIT_MS = 2000;
 
 export default class VibeosExtension extends Extension {
+    // The phone's session fails closed: from the first thing enable() does there until the lock screen has locked, a
+    // cover is over everything the shell shows and takes every touch and key (startcover.js). Whatever keeps the lock
+    // screen from coming up, a throw here, in _build() or in its lock(), or nothing coming of it for LOCK_DEADLINE_S,
+    // the cover stays and the session starts again: the phone is never shown unlocked. The docked desktop has none of
+    // this (dock.js: GNOME's own desktop on the display, which no lock screen of the phone's guards).
     enable() {
+        this._docked = isDesktopSession();
+        if (!this._docked) {
+            // The session starts on the lock screen. Until it is up the shell draws nothing and the boot splash stays
+            // on the screen, where the shell would otherwise show its overview and top panel for the seconds this
+            // takes (holdStartup() is patches/gnome-shell/0004; a shell without it shows them). The shell stops
+            // waiting after 15 s, a phone held sideways that long included: the cover is what it shows then.
+            this._startupHold = Main.layoutManager.holdStartup?.() ?? null;
+            try {
+                this._cover = new StartCover(() =>
+                    this._failClosed(`no lock screen ${LOCK_DEADLINE_S} s after the start`));
+            } catch (e) {
+                // no cover: the session ends at once, the stage held hidden meanwhile
+                this._cover = null;
+                endSession();
+                throw e;
+            }
+        }
+        try {
+            this._enable();
+        } catch (e) {
+            // the shell logs the error, and the extension is left in it
+            this._failClosed('the extension did not start');
+            throw e;
+        }
+    }
+
+    _enable() {
         // the screen's geometry first: every module lays out with it, and its monitors-changed handler runs before
         // theirs
         geometry.start();
@@ -111,13 +144,13 @@ export default class VibeosExtension extends Extension {
 
         // the phone's rules for GTK 4 apps (gtkcss.js), taken out again on the docked desktop
         try {
-            syncGtkCss(!isDesktopSession());
+            syncGtkCss(!this._docked);
         } catch (e) {
             logError(e, 'vibeos: the GTK apps\' stylesheet');
         }
 
         // docked to a display: GNOME's own desktop there, and none of the phone's UI (dock.js)
-        if (isDesktopSession()) {
+        if (this._docked) {
             this._desktop = new Desktop();
             return;
         }
@@ -131,12 +164,6 @@ export default class VibeosExtension extends Extension {
             this._keyboardSwap = null;
         }
 
-        // The session starts on the lock screen. Until it is up the shell draws nothing and the boot splash stays on
-        // the screen, where the shell would otherwise show its overview and top panel for the seconds this takes
-        // (holdStartup() is patches/gnome-shell/0004; a shell without it shows them). The shell stops waiting after
-        // 15 s, a phone held sideways that long included.
-        this._startupHold = Main.layoutManager.holdStartup?.() ?? null;
-
         // a phone's lock screen and home are portrait, the session starts locked, and everything is laid out for an
         // upright panel: a shell started sideways turns upright first. A tablet's follow the sensor and lay out
         // whichever way it is turned: built at once.
@@ -144,7 +171,11 @@ export default class VibeosExtension extends Extension {
         this._rotation.holdHome();
         this._buildId = this._rotation.whenUpright(() => {
             this._buildId = 0;
-            this._build();
+            try {
+                this._build();
+            } catch (e) {
+                this._failClosed('the phone\'s UI was not built', e);
+            }
         });
     }
 
@@ -310,15 +341,42 @@ export default class VibeosExtension extends Extension {
             this._lockId = 0;
             try {
                 this._keyguard.lock();
-            } finally {
-                // that lock made no sound; the next ones do
-                this._lockSounds?.started();
-                // ... and the first frame the shell draws is the lock screen, with its wallpaper (the keyguard decodes
-                // it in a worker thread)
-                this._releaseStartupWithWallpaper();
+            } catch (e) {
+                this._failClosed('the lock screen did not lock', e);
+                return GLib.SOURCE_REMOVE;
             }
+            if (!this._keyguard.showing) {
+                this._failClosed('the lock screen is not up after its lock()');
+                return GLib.SOURCE_REMOVE;
+            }
+            // locked: the cover goes
+            this._cover?.lockedUp();
+            this._cover = null;
+            // that lock made no sound; the next ones do
+            try {
+                this._lockSounds?.started();
+            } catch (e) {
+                logError(e, 'vibeos: the lock sounds');
+            }
+            // ... and the first frame the shell draws is the lock screen, with its wallpaper (the keyguard decodes it
+            // in a worker thread)
+            this._releaseStartupWithWallpaper();
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    // No lock screen, for @what (@error, when there is one to log): the cover stays, the session starts again
+    // (startcover.js), and the stage is shown, with the cover on it in place of the boot splash
+    _failClosed(what, error = null) {
+        if (!this._cover)
+            return;
+        const message = `vibeos: ${what}: the screen stays covered`;
+        if (error)
+            logError(error, message);
+        else
+            log(message);
+        this._cover.restart();
+        this._releaseStartup();
     }
 
     _releaseStartupWithWallpaper() {
@@ -460,6 +518,8 @@ export default class VibeosExtension extends Extension {
         this._gc = null;
         this._rotation?.destroy();
         this._rotation = null;
+        this._cover?.destroy();
+        this._cover = null;
         // every actor that held the display composited is gone by now
         restoreUnredirect();
         geometry.stop();
