@@ -44,11 +44,9 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {coveredTurn, dropCover} from './turn.js';
+import {isNaturalLandscape, LANDSCAPE, NORMAL, panelTransform, phoneTurn, SEASCAPE} from './turns.js';
 import {TABLET} from './units.js';
 
-const NORMAL = 0;               // MtkMonitorTransform
-const SEASCAPE = 1;             // 90: the phone turned right, its left side up
-const LANDSCAPE = 3;            // 270: turned left, its right side up (what an app asking for landscape gets)
 const FOLLOW = -1;              // not a transform: the panel follows the phone
 const TAG = 'vibeos-orientation:';      // a window's toplevel tag asking for an orientation: TAG + landscape|portrait
 // A tag is safe only with VibeOS's mutter patch 0007: without it a tag set on a toplevel that has no window just then
@@ -317,6 +315,8 @@ export class Rotation {
         this._followTo = null;          // the transform a turn that ended a tag is to turn the panel to
         this._turnSettleId = 0;
         this._turnQueue = Promise.resolve();    // the sensor's turns, one at a time
+        this._naturalLandscape = false;     // the panel's natural shape (turns.js), from its mode
+        this._learnPanel();
         // a shell that died holding the orientation lock: the user's own setting back first
         const saved = lockHolders.size ? null : readSavedLock();
         if (saved !== null) {
@@ -560,7 +560,8 @@ export class Rotation {
         }
         if (this._wanted === LANDSCAPE || this._wanted === SEASCAPE)
             return;
-        const turnedRight = !this._held && this._sensor.get_orientation() === Meta.Orientation.LEFT_UP;
+        const turnedRight = !this._held &&
+            phoneTurn(this._sensorTransform(), this._naturalLandscape) === SEASCAPE;
         this._want(turnedRight ? SEASCAPE : LANDSCAPE);
     }
 
@@ -762,7 +763,31 @@ export class Rotation {
         return global.get_window_actors().map(a => a.meta_window).filter(w => this._home.isHome(w));
     }
 
-    // @target: a transform, null for none, or a tablet's PORTRAIT or LANDSCAPE_ANY; @follow: the sensor's turn of a
+    // the single panel's current mode and transform, null docked or without one
+    _panelState(monitors, logical) {
+        if (logical.length !== 1)
+            return null;
+        const [, , scale, current, , specs] = logical[0];
+        const connector = specs[0][0];
+        const mode = monitors.find(([spec]) => spec[0] === connector)?.[1].find(m => m[6]['is-current']);
+        return mode ? {scale, current, connector, mode} : null;
+    }
+
+    // the panel's natural shape, before the first turn needs it (which way a landscape game is turned)
+    async _learnPanel() {
+        try {
+            const [, monitors, logical] = (await displayConfig('GetCurrentState', null, STATE_TYPE))
+                .recursiveUnpack();
+            const panel = this._panelState(monitors, logical);
+            if (panel)
+                this._naturalLandscape = isNaturalLandscape(panel.mode[1], panel.mode[2]);
+        } catch (e) {
+            logError(e, 'vibeos: reading the panel\'s mode');
+        }
+    }
+
+    // @target: a phone's turn (turns.js), a tablet's transform, or with @follow the transform the sensor's reading
+    // turns the panel to; null for none, or a tablet's PORTRAIT or LANDSCAPE_ANY; @follow: the sensor's turn of a
     // panel nothing holds
     async _turnTo(target, follow = false) {
         if (target === null) {
@@ -771,21 +796,22 @@ export class Rotation {
         }
         const [serial, monitors, logical] = (await displayConfig('GetCurrentState', null, STATE_TYPE))
             .recursiveUnpack();
-        if (logical.length !== 1 || logical[0][3] === target || this._held === follow) {
+        if (logical.length !== 1 || this._held === follow) {
             this._note(`turnTo: target ${turnName(target)}${follow ? ' (the sensor)' : ''}, no turn: ${
-                logical.length !== 1 ? `${logical.length} logical monitors` : this._held === follow
-                    ? follow ? 'held meanwhile' : 'let go meanwhile' : `at t${logical[0][3]} already`}`);
+                logical.length !== 1 ? `${logical.length} logical monitors` : follow ? 'held meanwhile'
+                    : 'let go meanwhile'}`);
             return;
         }
-        const [, , scale, current, , specs] = logical[0];
-        const connector = specs[0][0];
-        const mode = monitors.find(([spec]) => spec[0] === connector)?.[1].find(m => m[6]['is-current']);
-        if (!mode) {
-            this._note(`turnTo: target ${turnName(target)}, current t${current}, no turn: ${connector} has no ` +
+        const panel = this._panelState(monitors, logical);
+        if (!panel) {
+            this._note(`turnTo: target ${turnName(target)}, current t${logical[0][3]}, no turn: the panel has no ` +
                 'current mode');
             return;
         }
-        const transform = typeof target === 'number' ? target : this._resolve(target, mode, current);
+        const {scale, current, connector, mode} = panel;
+        this._naturalLandscape = isNaturalLandscape(mode[1], mode[2]);
+        const transform = typeof target !== 'number' ? this._resolve(target, mode, current)
+            : TABLET || follow ? target : panelTransform(target, this._naturalLandscape);
         this._note(`turnTo: target ${turnName(target)}${follow ? ' (the sensor)' : ''}, current t${current}, mode ${
             mode[1]}x${mode[2]}: ${transform === current ? 'stays' : `to t${transform}`}; sensor ${
             turnName(this._sensorTransform())}`);
