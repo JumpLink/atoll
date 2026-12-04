@@ -59,26 +59,15 @@ vibeos (1:0.1.7) unstable; urgency=medium
   * Phone: calls are recorded on every phone that can record them; the
     announcement plays where the phone can play it, and never stops a
     recording.
-  * Galaxy S10e: calls can be recorded. Its kernel gives the Phone the
-    call's own sound (Call Record, and Call Voice for the announcement),
-    so Record and Record every call work there.
-  * Galaxy S10e: a heavy load, such as Vibe answering or Navi's spoken
-    directions, no longer switches the phone off. The charger cut the
-    battery off at a short peak of current; its limit is raised to the
-    value Samsung uses for this charger on the Galaxy S10 5G.
-  * Galaxy S10e: a restart or power-off that gets stuck now ends in a
-    restart within a minute.
-  * Galaxy S20 FE: a call has sound both ways on a phone installed from
-    its zip. Its device package brings the call firmware, from the S20
-    FE's stock vendor files as LineageOS bundles them, and the call audio
-    with the in-call speaker and mute. Its kernel gives the Phone the
-    call's own sound (Call Record), so its calls can be recorded (without
-    the announcement), and the sound card takes its Voice Call profile for
-    the length of a call.
-  * Galaxy S20 FE: a heavy load no longer switches the phone off. The
-    charger cut the battery off at a short peak of current; it now
-    leaves the battery connected, as Samsung's own software for this
-    phone does.
+  * Galaxy S10e: its device package and kernel stay at 0.1.6's in this
+    release. Call recording, the fix for a heavy load switching the
+    phone off, the digital always-on clock and a stuck restart that ends
+    within a minute come with its device update after 0.1.7.
+  * Galaxy S20 FE: its device package and kernel stay at 0.1.6's in
+    this release. Call sound both ways on a phone installed from its
+    zip, call recording, the fix for a heavy load switching the phone
+    off and the always-on display on a charger only come with its
+    device update after 0.1.7.
   * POCO X3 NFC: the boot shows the VibeOS logo, which the POCO showed
     only when shutting down or restarting. Plymouth starts there in the
     initrd on the phone's ESP, which had Debian's theme only: the device
@@ -91,13 +80,8 @@ vibeos (1:0.1.7) unstable; urgency=medium
     moves the splash to the vibeos theme unless another theme was chosen,
     which it keeps; a user whose picture was the earlier default gets the
     new one, and any other picture stays. The power-off cover shows the
-    theme plymouthd.conf chooses.
-  * Galaxy S10e: the always-on display shows the time as the Galaxy S20
-    FE's does, drawn by the shell with the panel in its low power mode,
-    in place of the panel's own analog clock, whose uploads came with the
-    S10e's display stalls. Galaxy S20 FE: the always-on display shows on
-    a charger only, its time and battery level drawn afresh every 5
-    minutes, and the screen stays black on the battery.
+    theme plymouthd.conf chooses. The Galaxy S10e's and S20 FE's splash
+    changes with their device update after 0.1.7.
   * Lock screen: a lock from anywhere, another program's included, goes
     to the VibeOS lock screen, and only its PIN, pattern or swipe unlocks
     the phone.
