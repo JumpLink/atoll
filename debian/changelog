@@ -1,17 +1,42 @@
-vibeos (1:0.1.7+2) UNRELEASED; urgency=medium
+vibeos (1:0.1.8) unstable; urgency=medium
 
+  * The apps' own icons are VibeOS's. Browser, Calculator, Calendar,
+    Camera, Clock, Compass, Contacts, Phone, Dictate, Files, App
+    Installer, Messages, Settings, Software, Terminal and Weather show the
+    VibeOS icon pack's icon for them wherever the home screen's pack does
+    not draw it: in Recents, App info, Settings, notifications, Software
+    and other icon packs. Those were still the LineageOS-style icons.
+    Navi, Vibe and the Video Player keep their own.
+  * Settings: an Android app's page shows Android's details while Android
+    runs: its storage (the app, its data and its cache), version, memory
+    and package name. Nothing starts Android for them; while it is
+    stopped the page says so. The apps the user installed can be
+    uninstalled there, after a question. Permissions reads "Managed by
+    Android" and opens Android's own App info for the app. The details
+    come from the Android apps package; with an older one the page shows
+    the package name alone.
+  * Settings on a tablet: an app uninstalled from its own page, opened
+    from the home screen's App info, gives its place to the Apps list;
+    the page stayed, stuck on "Uninstalling…".
+  * Video Player: turned upright again after full screen sideways, the
+    window fits the screen. It stayed wider than the screen, with half
+    the film, the full screen button and the menu off it.
+  * Keyboard: no see-through line between the suggestion strip and the
+    keys, where the app behind showed through (the Galaxy S10e, and the
+    Galaxy Tab S5e turned).
   * System update: App Installer first. When the VibeOS archive has a
     newer App Installer that installs on its own, it is installed before
-    anything else and the update goes on in its own helper, so the
-    newest helper's checks always plan the update, whatever started it.
+    anything else and the update goes on with it, so the newest App
+    Installer's checks always plan the update, whatever started it.
   * System update: the phone is asked to restart only when what the
     update changed needs it (the kernel and device packages, firmware,
     the shell, the session, glibc, GLib, systemd, udev, D-Bus, or WebKit
     while it is loaded). An update of App Installer or of apps is simply
     done. Software says before the update whether it will restart, as
-    the store says, and follows the helper's word at the end.
-  * System update: a removal is accepted when the replacing package names
-    the removed one anywhere in its fields, not only first.
+    the store says, and follows the update's word at the end.
+  * System update: a package that replaces another is accepted when it
+    names the other anywhere in its fields; only the first name counted,
+    and such an update was refused.
   * System update: GNOME Software goes, once, at the end of an update,
     when nothing else on the phone needs it (gnome-core keeps it) and it
     is not held: Software is the store and App Installer opens .deb
@@ -22,10 +47,9 @@ vibeos (1:0.1.7+2) UNRELEASED; urgency=medium
   * Settings recommends what its Printers page runs on (cups-client,
     cups-daemon and cups-pk-helper), for the same reason; a phone that
     lost them gets them back with the update.
-  * The ROMs leave out GNOME Software and its plugins: Software is the
-    store and App Installer opens .deb files.
+  * The ROMs leave out GNOME Software and its plugins.
 
- -- pulpoff <pashkovsky@gmail.com>  Fri, 04 Dec 2026 22:22:03 +0100
+ -- pulpoff <pashkovsky@gmail.com>  Fri, 04 Dec 2026 22:47:40 +0100
 
 vibeos (1:0.1.7+1) unstable; urgency=medium
 
