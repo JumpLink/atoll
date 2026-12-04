@@ -216,32 +216,37 @@ class ScreenCanvas extends Canvas {
         this.queue_repaint();
     }
 
-    draw(cr, _w, _h) {
+    draw(cr, _w, h) {
         cr.setOperator(0);
         cr.paint();
         cr.setOperator(2);
         if (!this._view)
             return;
+        // the surface's height in screen pixels: it is a whole number of logical ones, so on a fractional height
+        // (the S10e's strip, 122 pixels at 3) it is a row or two more than the band
+        this._rows = h * this._view.scale;
         cr.scale(1 / this._view.scale, 1 / this._view.scale);
         this.paint(cr, this._view);
+    }
+
+    // the band's background over the whole surface, rows past @height too: one left clear was the line the
+    // wallpaper showed through between the strip and the keys
+    fillBand(cr, v, height) {
+        setSource(cr, v.colors.background);
+        cr.rectangle(v.m.insetLeft, 0, v.m.width, Math.max(height, this._rows ?? 0));
+        cr.fill();
     }
 
     paint(_cr, _view) {
     }
 });
 
-function fillBand(cr, v, height) {
-    setSource(cr, v.colors.background);
-    cr.rectangle(v.m.insetLeft, 0, v.m.width, height);
-    cr.fill();
-}
-
 // view: {m (geometry.measure), rows (geometry.placeKeys), colors, scale, enterIcon, language, rtl, switcher}
 
 export const KeysCanvas = GObject.registerClass(
 class KeysCanvas extends ScreenCanvas {
     paint(cr, v) {
-        fillBand(cr, v, v.m.height);
+        this.fillBand(cr, v, v.m.height);
         cr.translate(v.m.insetLeft, 0);
         for (const row of v.rows) {
             for (const k of row.keys)
@@ -336,7 +341,7 @@ class StripCanvas extends ScreenCanvas {
 
     paint(cr, v) {
         const m = v.m;
-        fillBand(cr, v, m.strip);
+        this.fillBand(cr, v, m.strip);
         cr.translate(m.insetLeft, 0);
         // mirrored for a right-to-left language
         const at = (x, w) => v.rtl ? m.width - x - w : x;
@@ -397,7 +402,7 @@ class ExtraKeysCanvas extends ScreenCanvas {
 
     paint(cr, v) {
         const m = v.m;
-        fillBand(cr, v, m.strip);
+        this.fillBand(cr, v, m.strip);
         if (!this._places)
             return;
         cr.translate(m.insetLeft, 0);
@@ -435,7 +440,7 @@ class NavCanvas extends ScreenCanvas {
     paint(cr, v) {
         const m = v.m;
         setSource(cr, v.colors.background);
-        cr.rectangle(0, 0, m.monitorWidth, m.navBar);
+        cr.rectangle(0, 0, m.monitorWidth, Math.max(m.navBar, this._rows ?? 0));
         cr.fill();
         const parts = navBarParts(m);
         const [rgb, alpha] = colourAndAlpha(v.colors.navIcon);
