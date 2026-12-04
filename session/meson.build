@@ -85,7 +85,8 @@ test('car-audio', find_program('tests/car-audio.sh'),
      is_parallel: false)
 
 # VibeOS as a session a display manager offers (gdm/): GNOME's own session with the shell in the vibeos
-# mode, whose only difference is the extension, always on
+# mode, whose differences are the extension, always on, and lockedStartup: the shell shows nothing until the
+# extension's lock screen is up (patches/gnome-shell/0006; a shell without it ignores the key)
 install_data('gdm/vibeos.json', install_dir: datadir / 'gnome-shell' / 'modes')
 install_data('gdm/vibeos.session', install_dir: datadir / 'gnome-session' / 'sessions')
 install_data('gdm/vibeos.session.conf', install_dir: systemd_user / 'gnome-session@vibeos.target.d')

@@ -3,3 +3,5 @@
 0003-keyboard-keep-a-window-moved-for-the-osk-above-it.patch
 0004-layout-let-an-extension-hold-the-stage-hidden-at-startup.patch
 0005-screenShield-connect-the-power-save-handler-only-where-mutter-exports-the-mode.patch
+0006-layout-never-show-the-stage-of-a-locked-startup-on-a-timeout.patch
+0007-brightnessManager-save-the-brightness-of-a-monitor-without-EDID.patch

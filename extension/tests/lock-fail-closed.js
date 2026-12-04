@@ -11,25 +11,32 @@
 //                 a throw in _build(), in the keyguard's lock(), in enable(): the same, at once; enable()'s leaves the
 //                 extension in ERROR
 //   docked        the docked desktop: no cover, no lock screen, GNOME's own desktop
-// Pictures go to shots/ (LOCK_SHOTS in lock-fail-closed.sh keeps them).
+//   broken        the extension does not load, so it puts up no cover: with the vibeos session mode's lockedStartup
+//                 (patches/gnome-shell/0006), the shell never shows its stage, nothing is painted, and the session is
+//                 asked to end; the startup never completes, so these checks run from init()
+// With lockedStartup the late start (slow) shows no stage before its lock screen, the stage held hidden until then;
+// without it the stage is shown after the 15 s hold, with the cover alone on it if the lock screen comes later than
+// that, or the lock screen first if sooner (as in an emulated shell whose hold is stretched).
+// The frames are recorded by lock-fail-closed-frames.js, which the extension's copy loads first. Pictures go to shots/
+// (LOCK_SHOTS in lock-fail-closed.sh keeps them).
 import Clutter from 'gi://Clutter';
-import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
-import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ExtensionState} from 'resource:///org/gnome/shell/misc/extensionUtils.js';
 
+import {
+    at, cover, coverShowing, extension, ext, frames, keyguard, lockShowing, say, shot, stageShownFirst,
+} from './lock-fail-closed-frames.js';
+
 const DIR = GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]);
 const CASE = GLib.getenv('LOCK_CASE') ?? 'normal';
 const SLOW = Number(GLib.getenv('VIBEOS_TEST_SLOW') ?? '1');
-const UUID = 'shell@vibeos';
 const LOGOUTS = `${DIR}/logout.log`;
 const FAILURES = GLib.build_filenamev([GLib.get_user_state_dir(), 'vibeos', 'start-failures']);
 
 let failures = 0;
-const say = (...a) => print('TEST', ...a);
 function check(name, ok, detail = '') {
     say(ok ? 'PASS' : 'FAIL', name, detail);
     if (!ok)
@@ -49,85 +56,26 @@ async function until(cond, ms) {
     return cond();
 }
 
-const t0 = GLib.get_monotonic_time();
-const at = () => `${((GLib.get_monotonic_time() - t0) / 1e6).toFixed(1)} s`;
-const extension = () => Main.extensionManager?.lookup(UUID) ?? null;
-const ext = () => extension()?.stateObj ?? null;
-const keyguard = () => ext()?._keyguard ?? null;
-const cover = () => global.stage.get_children().find(a => a.name === 'vibeosStartCover') ?? null;
-
-// the cover over everything: the stage's last child, mapped, opaque, over the whole stage
-function coverShowing() {
-    const c = cover();
-    return !!c && c === global.stage.get_last_child() && c.mapped && c.opacity === 255 && c.x <= 0 && c.y <= 0 &&
-        c.width >= global.stage.width && c.height >= global.stage.height;
-}
-const lockShowing = () => !!keyguard()?.showing && !!keyguard().actor.mapped && !keyguard().occludedBy;
-// the grab is the cover's or the lock screen's
-function grabbed() {
-    const grab = global.stage.get_grab_actor();
-    if (!grab)
-        return false;
-    if (grab === cover())
-        return true;
-    const k = keyguard()?.actor;
-    return !!k && (grab === k || k.contains(grab));
-}
-
-async function shot(name) {
-    const stream = Gio.File.new_for_path(`${DIR}/shots/${CASE}-${name}.png`)
-        .replace(null, false, Gio.FileCreateFlags.NONE, null);
-    await new Promise(resolve => new Shell.Screenshot().screenshot(false, stream, (o, res) => {
-        try {
-            o.screenshot_finish(res);
-        } catch (e) {
-            say('INFO', 'no picture', name, e.message);
-        }
-        stream.close(null);
-        resolve();
-    }));
-}
-
-// every frame painted, from the first: what it showed
-const frames = {all: 0, cover: 0, lock: 0, open: 0, ungrabbed: 0, first: null, firstOpen: null, coverGone: null,
-    lockFirst: null, unlocking: false};
-let lastShown = null;
-function onFrame() {
-    if (frames.unlocking)
-        return;
-    frames.all++;
-    const c = coverShowing(), l = lockShowing();
-    const shown = c ? 'cover' : l ? 'lock screen' : 'other';
-    if (frames.all === 1) {
-        frames.first = `${shown} at ${at()}`;
-        say('INFO', `first frame: ${frames.first} (the startup ${Main.layoutManager._startupHeld ? '' : 'not '}held)`);
-    }
-    if (shown !== lastShown) {
-        say('INFO', `${at()}: frame ${frames.all} shows ${shown}`);
-        const name = `frame${frames.all}-${shown.replace(' ', '-')}`;
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            shot(name);
-            return GLib.SOURCE_REMOVE;
-        });
-        lastShown = shown;
-    }
-    if (c)
-        frames.cover++;
-    else if (l)
-        frames.lock++;
-    if (l && !frames.lockFirst)
-        frames.lockFirst = at();
-    if (!c && !l) {
-        frames.open++;
-        frames.firstOpen ??= `frame ${frames.all} at ${at()}`;
-    }
-    if ((c || l) && !grabbed())
-        frames.ungrabbed++;
-}
-
 let started = false;
 export function init() {
-    global.stage.connect('after-paint', () => onFrame());
+    // The frames are recorded from the extension's load on: a shell that showed its stage sooner (15 s without the
+    // extension loaded) went unseen
+    if (stageShownFirst() && CASE !== 'docked' && CASE !== 'broken') {
+        say('FAIL', 'the stage shown before the extension loaded: its frames unseen (a busy desk; run it again)');
+        say('1 FAILED');
+        Meta.exit(Meta.ExitCode.ERROR);
+        return;
+    }
+    // A busy (emulated) shell can complete its startup before this script is imported, and the shell, which runs run()
+    // at 'startup-complete' once this script is imported, then runs nothing: run() runs from here
+    if (!Main.layoutManager._startingUp && CASE !== 'broken') {
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            run().catch(logError).finally(() => Meta.exit(Meta.ExitCode.SUCCESS));
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+    if (CASE === 'broken')
+        broken = brokenChecks();
     // a startup that never completes runs nothing of this: said, and the shell ends
     GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 300 * SLOW, () => {
         if (!started) {
@@ -227,10 +175,36 @@ function checkFrames(what) {
         `${frames.ungrabbed} without`);
 }
 
+// broken: the extension never enabled. The stage is never shown and the session is asked to end, or (a shell without
+// lockedStartup) the stage shows the shell's own UI, unlocked, maybe before this script was imported
+let broken = null;
+async function brokenChecks() {
+    const shown = () => frames.all > 0 || global.stage.visible;
+    const ended = await until(() => logouts().length > 0 || shown(), 300000);
+    await sleep(1000);
+    const state = extension()?.state;
+    say('INFO', `extension state ${state}; stage ${global.stage.visible ? 'shown' : 'hidden'}; frames ${frames.all}; ` +
+        `first ${frames.first}; ${at()}`);
+    if (shown())
+        await shot('shown');
+    check('broken: the extension not enabled (ERROR)', state === ExtensionState.ERROR, `state ${state}`);
+    check('broken: the stage never shown, nothing painted', ended && !shown(),
+        frames.first ? `first frame: ${frames.first}` : global.stage.visible ? 'the stage shown' : '');
+    check('broken: the session asked to end (Logout, mode 2: no questions)', logouts()[0] === '2',
+        `${logouts().join(',')} at ${at()}`);
+    check('broken: the startup never completed', Main.layoutManager._startingUp);
+    say(failures ? `${failures} FAILED` : 'ALL PASSED');
+    Meta.exit(failures ? Meta.ExitCode.ERROR : Meta.ExitCode.SUCCESS);
+}
+
 export async function run() {
     started = true;
     say('INFO', `case ${CASE}; startup complete at ${at()}`);
     const state = () => extension()?.state;
+    if (CASE === 'broken') {
+        await broken;
+        return;
+    }
     if (CASE === 'docked') {
         await sleep(2000);
         let asked = 'none';
@@ -246,9 +220,13 @@ export async function run() {
     } else if (CASE === 'normal' || CASE === 'slow') {
         const locked = await until(() => lockShowing() && !cover() && !!frames.lockFirst, 300000);
         check('the lock screen up and on the screen, the cover gone', locked, `from ${frames.lockFirst}`);
-        if (CASE === 'slow')
-            check('slow: the stage shown with the cover alone, before the lock screen', frames.cover > 0);
-        else
+        if (CASE === 'slow' && Main.layoutManager._lockedStartup) {
+            check('slow: the stage held hidden until the lock screen (lockedStartup)',
+                frames.first?.startsWith('lock screen'), frames.first);
+        } else if (CASE === 'slow') {
+            check('slow: the first frame the cover alone or the lock screen',
+                /^(cover|lock screen)/.test(frames.first ?? ''), frames.first);
+        } else
             check('normal: the first frame the lock screen', frames.first?.startsWith('lock screen'), frames.first);
         await shot('lock-screen');
         if (locked)
@@ -265,6 +243,9 @@ export async function run() {
         await sleep(1000);
         check('the cover still up', coverShowing());
         check('no lock screen', !lockShowing());
+        // a shell without lockedStartup can complete its startup before its first frame is painted: the frames are
+        // judged once there is one (an emulated shell's first paint can take a minute)
+        await until(() => frames.all > 0, 120000);
         checkFrames('all along');
         check('the start counted: 1 in a row', / 1$/.test(failureCount()), failureCount());
         if (CASE === 'throw-enable')

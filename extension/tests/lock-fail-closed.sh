@@ -2,14 +2,16 @@
 # lock-fail-closed.sh SOURCE_DIR CASE [SHELL [SHOTS [WxH [DENSITY]]]]: the phone's session fails closed
 # (startcover.js). A headless GNOME Shell of the test's own, in the vibeos session mode (session/gdm/vibeos.json), starts
 # the whole extension from a copy changed for CASE; lock-fail-closed.js, its automation script, checks every frame it
-# paints (what is checked is there):
+# paints (what is checked is there), as lock-fail-closed-frames.js, which the copy loads first, records them:
 #   normal        as it ships
 #   slow          the phone's UI built 30 s late (VIBEOS_TEST_SLOW_S): after the startup's 15 s hold has run out
+#                 (with the session mode's lockedStartup, patches/gnome-shell/0006, the stage stays hidden till then)
 #   never         the phone's UI never built
 #   throw-build   _build() throws after the status bar, the shade and the heads-ups, before the lock screen
 #   throw-lock    the keyguard's lock() throws once it says it is showing, before its view, session mode and grab
 #   throw-enable  enable() throws after the screen's geometry, the colours and the frame log
 #   docked        a stand-in systemd says gnome-desktop.service is active (dock.js)
+#   broken        the extension does not load (its module throws): it is never enabled
 # LOCK_DEADLINE_S is 60 for never and 900 for the others (a whole start takes minutes in an emulated shell), and
 # EXIT_AFTER_S 900 (the test ends first). A stand-in gnome-session takes Logout; vibeos-auth is a stand-in that knows
 # the PIN 1234. SHELL as in auth-prompt.sh (/opt/gnome-mobile/bin/gnome-shell with
@@ -29,7 +31,7 @@ size=${5:-1080x2280}
 density=${6:-3}
 slow_s=${VIBEOS_TEST_SLOW_S:-30}
 here=$(cd "$(dirname "$0")" && pwd)
-case $case in normal | slow | never | throw-build | throw-lock | throw-enable | docked) ;;
+case $case in normal | slow | never | throw-build | throw-lock | throw-enable | docked | broken) ;;
 *) echo "lock-fail-closed: no case $case" >&2; exit 2 ;;
 esac
 t=$(mktemp -d)
@@ -41,7 +43,8 @@ mkdir -m 700 "$t/run"
 ext=$t/share/gnome-shell/extensions/shell@vibeos
 cp -a "$src" "$ext"
 cp "$src/../session/gdm/vibeos.json" "$t/share/gnome-shell/modes/"
-cp "$here/lock-fail-closed.js" "$here/lock-fail-closed-standins.js" "$t/"
+cp "$here/lock-fail-closed.js" "$here/lock-fail-closed-frames.js" "$here/lock-fail-closed-standins.js" "$t/"
+cp "$here/lock-fail-closed-frames.js" "$ext/"
 cp "$src/../vibeos-launcher/data/vibeos.Shell.gschema.xml" "$t/schemas/"
 glib-compile-schemas "$t/schemas"
 printf '#!/bin/sh\nread -r secret\n[ "$secret" = 1234 ]\n' > "$t/vibeos-auth"
@@ -58,6 +61,12 @@ constant() {
 	sed -i -E "s/^(export const $2 = ).*;\$/\\1$3;/" "$1"
 	grep -qx "export const $2 = $3;" "$1" || { echo "lock-fail-closed: $2 not set in $1" >&2; exit 1; }
 }
+# the frames recorded before anything else the extension imports
+line="import './lock-fail-closed-frames.js';" awk '!done && /^import / { print ENVIRON["line"]; done = 1 } { print }' \
+	"$ext/extension.js" > "$ext/extension.js.new"
+mv "$ext/extension.js.new" "$ext/extension.js"
+grep -qx "import './lock-fail-closed-frames.js';" "$ext/extension.js" ||
+	{ echo "lock-fail-closed: no frame recorder" >&2; exit 1; }
 deadline=900
 case $case in
 slow)
@@ -90,6 +99,9 @@ throw-lock)
 throw-enable)
 	after "$ext/extension.js" '        this._frameLog = new FrameLog();' \
 		"        throw new Error('lock-fail-closed: enable() throws');" ;;
+broken)
+	after "$ext/extension.js" 'const WALLPAPER_WAIT_MS = 2000;' \
+		"throw new Error('lock-fail-closed: the extension does not load');" ;;
 esac
 constant "$ext/startcover.js" LOCK_DEADLINE_S $deadline
 constant "$ext/startcover.js" EXIT_AFTER_S 900
@@ -121,7 +133,7 @@ env -i PATH=/usr/bin:/bin HOME="$t/home" XDG_RUNTIME_DIR="$t/run" XDG_DATA_HOME=
 	${GI_TYPELIB_PATH:+GI_TYPELIB_PATH="$GI_TYPELIB_PATH"} ${LD_LIBRARY_PATH:+LD_LIBRARY_PATH="$LD_LIBRARY_PATH"} \
 	${VIBEOS_TEST_SLOW:+VIBEOS_TEST_SLOW="$VIBEOS_TEST_SLOW"} \
 	LANG=C.UTF-8 NO_AT_BRIDGE=1 GIO_USE_VFS=local GDK_DEBUG=no-portals VIBEOS_DENSITY="$density" LOCK_CASE="$case" \
-	DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" \
+	LOCK_SHOTS_DIR="$t/shots" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" \
 	dbus-run-session -- sh -c "$ready" sh "$t" "$case" \
 	timeout -k 10 1800 "$shell" --headless --wayland --no-x11 --mode=vibeos --virtual-monitor "$size" \
 	--automation-script "$t/lock-fail-closed.js" > "$t/shell.log" 2>&1 || echo "shell exit $?" >> "$t/shell.log"

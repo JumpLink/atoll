@@ -1,4 +1,5 @@
 {
     "parentMode": "user",
-    "enabledExtensions": ["shell@vibeos"]
+    "enabledExtensions": ["shell@vibeos"],
+    "lockedStartup": true
 }
