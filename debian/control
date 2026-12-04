@@ -456,6 +456,7 @@ Description: Contacts app for VibeOS
 Package: vibeos-dialer
 Architecture: any
 Depends: gstreamer1.0-plugins-base,
+         gstreamer1.0-plugins-good,
          sound-theme-freedesktop,
          ${shlibs:Depends},
          ${misc:Depends},
@@ -464,7 +465,6 @@ Recommends: vibeos-sounds,
             callaudiod,
             feedbackd,
             evolution-data-server,
-            gstreamer1.0-plugins-good,
             gstreamer1.0-pulseaudio,
 Description: Phone app for VibeOS
  The LineageOS Dialer rebuilt in GTK 4: favorites, recents and contacts, the
