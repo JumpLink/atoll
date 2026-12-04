@@ -74,7 +74,8 @@ image/build-zips.sh system                          # -> $VIBEOS_OUT/system/vibe
 
 `build-system.sh` installs VibeOS's packages (`VDEBS`: `dpkg-buildpackage` of this repository), mutter with
 `patches/mutter` (`MUTTER`), the speech packages (`SPEECH`: `tools/vibeos-dictate-speech/build-debs.sh`) and GNOME
-Shell mobile with `patches/gnome-shell` (`MOBILE`) in an arm64 chroot (qemu-user), removes GNOME Settings, Showtime
+Shell mobile with `patches/gnome-shell` (`MOBILE_DEB`, the `vibeos-mobile-shell` package of `build-mobile-deb.sh`, from
+0.1.8; `MOBILE`, `build-mobile.sh`'s tar, before) in an arm64 chroot (qemu-user), removes GNOME Settings, Showtime
 and the GNOME apps in `kit/ourapps-remove`, sets the home screen from `kit/`, and checks, labels (`vibeos`) and
 shrinks the image. It refuses any development version, a relaxed version pin on a VibeOS library, and any package or
 file named in `FORBID`. The third-party icon packs and parallax sets the 0.1.3 zip carries (`ART`) are not in this
