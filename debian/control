@@ -109,6 +109,7 @@ Recommends: vibeos-session (= ${source:Version}),
             modemmanager,
             callaudiod,
             mesa-vulkan-drivers,
+            loupe,
 Description: GNOME-based system for touch devices (metapackage)
  VibeOS turns GNOME into a system for touch devices, phones first, then
  tablets and touch laptops: the VibeOS launcher as the home screen,
