@@ -9,6 +9,14 @@
 //
 // org.gnome.ScreenSaver is active while asleep, as Phosh had it: s10e-sleepd suspends the phone then, and
 // gnome-settings-daemon's blank, which follows it, is refused by mutter.
+//
+// Every lock is the VibeOS keyguard's. GNOME Shell's own screen shield still runs under the extension, and each of
+// its ways in (logind's Lock signal, `loginctl lock-session`, the shell's lock action, its org.gnome.ScreenSaver, the
+// session going idle) built GNOME's own lock screen: an UnlockDialog under the keyguard, with the top modal grab, so
+// that no touch reached the keyguard any more (the S20, 11-30 20:30: woken, the lock screen took no touch; "incorrect
+// pop" from that UnlockDialog as the shell ended). holdShellLock() sends them all to the keyguard and keeps
+// org.gnome.ScreenSaver ours, from the first Power to the end of the shell: a disable and enable of the extension
+// leaves no moment where the shell's own object or shield could come back.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -72,6 +80,64 @@ function haptic() {
     Gio.DBus.session.call('org.sigxcpu.Feedback', '/org/sigxcpu/Feedback', 'org.sigxcpu.Feedback',
         'TriggerFeedback', new GLib.Variant('(ssa{sv}i)', ['vibeos.Shell', 'button-released', {}, -1]),
         null, Gio.DBusCallFlags.NONE, -1, null, null);
+}
+
+// GNOME's lock entries, held for the life of the shell (holdShellLock): the Power that answers them (null between a
+// disable and the next enable), org.gnome.ScreenSaver's object and name, the screen shield that is held
+const held = {power: null, dbus: null, nameId: 0, shield: null};
+
+// org.gnome.ScreenSaver's methods, for whichever Power is up. Between a disable and the next enable: not active, and a
+// Lock is the lock every enable starts in (extension.js)
+const screenSaver = {
+    Lock() {
+        held.power?.Lock();
+    },
+    GetActive() {
+        return held.power?.GetActive() ?? false;
+    },
+    SetActive(value) {
+        held.power?.SetActive(value);
+    },
+    GetActiveTime() {
+        return held.power?.GetActiveTime() ?? 0;
+    },
+};
+
+// GNOME Shell's screen shield (ui/screenShield.js), each way into its own lock screen sent to the keyguard: lock() (from
+// logind's Lock signal, the lock action, its D-Bus object, a restart's re-lock), activate() and showDialog(); the idle
+// lightbox (_onStatusChanged) does nothing, and no UnlockDialog of its own is ever made (_ensureUnlockDialog). logind's
+// Unlock (deactivate()) is the keyguard's to refuse: a secret or a swipe is the only way off the lock screen, as on
+// Android, where nothing unlocks the keyguard for an app. On the instance, as the shell calls them through `this`.
+function holdShield(shield) {
+    if (!shield || held.shield === shield)
+        return;
+    held.shield = shield;
+    const toKeyguard = why => () => {
+        log(`vibeos: GNOME's lock (${why}) on the VibeOS lock screen`);
+        held.power?.lockFromShell();
+    };
+    shield.lock = toKeyguard('lock');
+    shield.activate = toKeyguard('activate');
+    shield.showDialog = toKeyguard('dialog');
+    shield.deactivate = () => log("vibeos: logind's Unlock refused: only the lock screen's secret or swipe unlocks");
+    shield._onStatusChanged = () => {};
+    shield._ensureUnlockDialog = () => false;
+}
+
+// Once for the shell: the shell's org.gnome.ScreenSaver object steps aside for good (Debian's GNOME Shell exports its
+// shield's own there, shellDBus.js ScreenSaverDBus, and a second export fails), ours takes the path and the name, and
+// the shield's ways in go to the keyguard
+function holdShellLock() {
+    holdShield(Main.screenShield);
+    if (held.dbus)
+        return;
+    const shell = Main.screenShield?._screenSaverDBus?._dbusImpl ?? null;
+    if (shell?.get_object_path?.())
+        shell.unexport();
+    held.dbus = Gio.DBusExportedObject.wrapJSObject(SCREENSAVER_IFACE, screenSaver);
+    held.dbus.export(Gio.DBus.session, '/org/gnome/ScreenSaver');
+    held.nameId = Gio.bus_own_name_on_connection(Gio.DBus.session, 'org.gnome.ScreenSaver',
+        Gio.BusNameOwnerFlags.REPLACE, null, null);
 }
 
 function vibeosSettings() {
@@ -679,20 +745,18 @@ export class Power extends Signals.EventEmitter {
 
     // --- org.gnome.ScreenSaver: active while the screen is asleep
 
+    // org.gnome.ScreenSaver and GNOME's other ways into a lock screen, this Power's from now (holdShellLock: once, and
+    // kept after destroy)
     _exportScreenSaver() {
-        // Debian's GNOME Shell exports its screen shield's own object here (shellDBus.js ScreenSaverDBus), and a
-        // second export fails: the extension stopped half built, with no keyboard and its sleep half running. The
-        // phone's sleep is ours, so the shell's object steps aside while the extension runs and comes back after.
-        const shell = Main.screenShield?._screenSaverDBus?._dbusImpl ?? null;
-        if (shell?.get_object_path?.()) {
-            shell.unexport();
-            this._shellScreenSaver = shell;
-        }
-        this._dbus = Gio.DBusExportedObject.wrapJSObject(SCREENSAVER_IFACE, this);
-        this._dbus.export(Gio.DBus.session, '/org/gnome/ScreenSaver');
-        this._nameId = Gio.bus_own_name_on_connection(Gio.DBus.session, 'org.gnome.ScreenSaver',
-            Gio.BusNameOwnerFlags.REPLACE, null, null);
+        holdShellLock();
+        held.power = this;
         this._active = false;
+    }
+
+    // a lock that came through GNOME Shell (holdShield): the keyguard's, under the black layer if the screen is dark
+    lockFromShell() {
+        if (!this._destroyed)
+            this._lockNow();
     }
 
     // Black on a panel without a low power mode (the POCO's) is still a lit panel: it glowed until the phone suspended
@@ -747,11 +811,13 @@ export class Power extends Signals.EventEmitter {
         if (active === this._active)
             return;
         this._active = active;
-        this._dbus?.emit_signal('ActiveChanged', new GLib.Variant('(b)', [active]));
+        if (held.power === this)
+            held.dbus?.emit_signal('ActiveChanged', new GLib.Variant('(b)', [active]));
     }
 
     _emitScreenSaver(signal) {
-        this._dbus?.emit_signal(signal, null);
+        if (held.power === this)
+            held.dbus?.emit_signal(signal, null);
     }
 
     Lock() {
@@ -802,12 +868,9 @@ export class Power extends Signals.EventEmitter {
         this._coverCancellable?.cancel();
         this._upower?.disconnectObject(this);
         this._upower = null;
-        if (this._nameId)
-            Gio.bus_unown_name(this._nameId);
-        this._dbus?.unexport();
-        this._dbus = null;
-        this._shellScreenSaver?.export(Gio.DBus.session, '/org/gnome/ScreenSaver');
-        this._shellScreenSaver = null;
+        // org.gnome.ScreenSaver and the shield stay held (holdShellLock), answered by the next Power
+        if (held.power === this)
+            held.power = null;
         this._panel.wakeGesture(false);
         this._panel.lowPower(false);
         this._outputsOff(false);
