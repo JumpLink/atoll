@@ -684,7 +684,9 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
 
     // the strip (or the extra keys in its place), the keys and the navigation bar one under the other at their exact
     // heights: a box layout rounds them to whole logical pixels, which on the tablet's half pixels moved the
-    // navigation bar by a screen pixel
+    // navigation bar by a screen pixel. A canvas's surface is its height rounded to whole logical pixels, so each
+    // canvas is given that whole height, drawn one to one, not squeezed into its band (the S10e's strip, 122 pixels,
+    // was a 123-row surface in 122); what reaches past the band is under the next one down, or off the screen
     vfunc_allocate(box) {
         this.set_allocation(box);
         const view = this._kb?.view;
@@ -693,8 +695,10 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         for (const [actors, h] of [[[this._kbStrip, this._kbExtra], view?.m.strip], [[this._kbKeys], view?.m.height],
             [[this._kbNav], view?.m.navBar]]) {
             const height = view ? h / view.scale : 0;
-            for (const actor of actors)
-                actor?.allocate(new Clutter.ActorBox({x1: 0, y1: y, x2: width, y2: y + height}));
+            for (const actor of actors) {
+                const whole = actor === this._kbKeys ? height : Math.ceil(height - 1e-6);
+                actor?.allocate(new Clutter.ActorBox({x1: 0, y1: y, x2: width, y2: y + whole}));
+            }
             y += height;
         }
     }
