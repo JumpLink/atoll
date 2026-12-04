@@ -75,7 +75,10 @@ window.ns-window *:focus-visible:not(entry):not(text) {
 }
 
 .ns-steps-row:disabled .vibeos-list-row-title,
-.ns-steps-row:disabled .vibeos-list-row-summary {
+.ns-steps-row:disabled .vibeos-list-row-summary,
+.ns-greyable:disabled .vibeos-list-row-title,
+.ns-greyable:disabled .vibeos-list-row-summary,
+.ns-greyable:disabled .vibeos-list-row-icon {
   color: alpha(@vibeos_on_surface, 0.38);
 }
 

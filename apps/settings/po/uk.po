@@ -1314,6 +1314,34 @@ msgstr "Усього"
 msgid "Calculating…"
 msgstr "Обчислення…"
 
+#: src/ns-apps.c
+msgid "Start Android to uninstall"
+msgstr "Запустіть Android, щоб видалити додаток"
+
+#: src/ns-apps.c
+msgid "Start Android to see details"
+msgstr "Запустіть Android, щоб переглянути відомості"
+
+#: src/ns-apps.c
+msgid "Not running"
+msgstr "Не запущено"
+
+#: src/ns-apps.c
+msgid "Package name"
+msgstr "Назва пакета"
+
+#: src/ns-apps.c
+msgid "Managed by Android"
+msgstr "Керується Android"
+
+#: src/ns-apps.c
+msgid "Start Android to manage"
+msgstr "Запустіть Android, щоб керувати ними"
+
+#: src/ns-apps.c
+msgid "Do you want to uninstall this app?"
+msgstr "Видалити цей додаток?"
+
 # android: Settings launch_instant_app
 #: src/ns-apps.c
 msgid "Open"
@@ -3367,7 +3395,7 @@ msgid "Kernel"
 msgstr "Ядро"
 
 # android: Settings memory_settings_title
-#: src/ns-pages.c
+#: src/ns-apps.c src/ns-pages.c
 msgid "Memory"
 msgstr "Пам’ять"
 
