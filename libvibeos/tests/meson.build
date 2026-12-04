@@ -53,6 +53,6 @@ test('restart', find_program('python3'), args: [files('test-restart.py'), meson.
 
 # VibeosFitLabel's scale, measured in the font in libvibeos/fonts
 test_fit = executable('test-fit', 'test-fit.c',
-  dependencies: [vibeos_dep, dependency('fontconfig'), dependency('pangocairo')],
+  dependencies: [vibeos_dep, dependency('fontconfig'), dependency('pangocairo'), libm],
   c_args: ['-DFONT="@0@"'.format(meson.current_source_dir() / '..' / 'fonts' / 'VibeosRoboto.ttf')])
 test('fit', test_fit, env: test_env)
