@@ -21,9 +21,14 @@
 #     is left to the plan, a held one stays;
 #   - the restart rule (restart-check): App Installer or an app alone, no restart; the device package, a kernel, the
 #     shell extension's removal, a restart; WebKit only while a process has the replaced library loaded;
+#   - GNOME Software retired (retire-check): the installed part of the list removed when apt removes exactly that;
+#     kept when gnome-core needs it, when it is held, once stamped; stamped when not installed;
 #   - run() itself, as root of a user namespace, installing for real into a root of its own (skipped where there is no
-#     user namespace): App Installer alone newer is installed first and its helper ends the update, no restart; App
-#     Installer and the device package: App Installer first, then its helper installs the device package, a restart.
+#     user namespace): App Installer alone newer is installed first and its helper ends the update, no restart, and
+#     GNOME Software goes (a plain remove: its conffile stays; what it pulled in stays); App Installer and the device
+#     package: App Installer first, then its helper installs the device package, a restart, and GNOME Software
+#     reinstalled by hand stays; with gnome-core it stays and the update is done; a removal that fails leaves the
+#     update done.
 set -eu
 HELPER=$(realpath "$1"); UNHOLD=$(realpath "$2")
 for p in apt-get apt-ftparchive dpkg-deb dpkg-query; do
@@ -336,6 +341,41 @@ sed -i '/^Package: linux-image-7.2.15-r8s$/,/^$/d; /^Package: gnome-shell-extens
 rm -f "$rs/before"
 [ "$(rcheck)" = yes ] && ok "restart: no snapshot (an update an older helper began), yes" || no "restart without a snapshot: $(rcheck)"
 
+# 10b. GNOME Software retired (retire-check), on a copy of the phone's status with the phones' set (it, -common, the deb
+#      and fwupd plugins; gstreamer's packagekit only recommends it)
+g=$t/gs
+mkdir -p "$g/dpkg/updates" "$g/lib"
+sed "s|$t/dpkg/status|$g/dpkg/status|" "$t/apt.conf" > "$g/apt.conf"
+gsphone() {	# EXTRA-STANZAS...
+	cp "$t/dpkg/status" "$g/dpkg/status"
+	{ st gnome-software 51.0-1 install "gnome-software-common, gnome-software-plugin-deb | gnome-software-plugin"
+	  st gnome-software-common 51.0-1
+	  st gnome-software-plugin-deb 51.0-1 install gnome-software; st gnome-software-plugin-fwupd 51.0-1 install gnome-software
+	  printf 'Package: gstreamer1.0-packagekit\nStatus: install ok installed\nPriority: optional\nArchitecture: all\n'
+	  printf 'Version: 1.4.1-1\nRecommends: gnome-software\nMaintainer: t <t@example.org>\nDescription: g\n\n'
+	  for x in "$@"; do printf '%s\n\n' "$x"; done; } >> "$g/dpkg/status"
+}
+rcheck_gs() { APT_CONFIG=$g/apt.conf VIBEOS_SU_ADMINDIR=$g/dpkg VIBEOS_SU_LIB=$g/lib sh "$HELPER" retire-check "$g/out"; cat "$g/out"; }
+GS4="gnome-software gnome-software-common gnome-software-plugin-deb gnome-software-plugin-fwupd"
+gsphone
+[ "$(rcheck_gs)" = "remove $GS4" ] && ok "retire: the phones' set, all four removed" || no "retire, the phones' set: $(rcheck_gs)"
+gsphone "Package: gnome-core
+Status: install ok installed
+Priority: optional
+Architecture: all
+Version: 1:51+2
+Depends: gnome-software (>= 51)
+Maintainer: t <t@example.org>
+Description: c"
+[ "$(rcheck_gs)" = "keep needed gnome-core" ] && ok "retire: gnome-core needs it, kept (gnome-core named)" ||
+	no "retire with gnome-core: $(rcheck_gs)"
+gsphone; sed -i '/^Package: gnome-software$/,/^$/ s/^Status: install ok installed$/Status: hold ok installed/' "$g/dpkg/status"
+[ "$(rcheck_gs)" = "keep held gnome-software" ] && ok "retire: held by the owner, kept" || no "retire, held: $(rcheck_gs)"
+gsphone; : > "$g/lib/retired-gnome-software"
+[ "$(rcheck_gs)" = "keep stamped" ] && ok "retire: stamped (done once), kept" || no "retire, stamped: $(rcheck_gs)"
+rm -f "$g/lib/retired-gnome-software"; cp "$t/dpkg/status" "$g/dpkg/status"
+[ "$(rcheck_gs)" = "keep none" ] && ok "retire: not installed, nothing to do" || no "retire, none installed: $(rcheck_gs)"
+
 # 11. run() itself, end to end: root of a user namespace of its own (or root already), apt and dpkg installing into a
 #     root of the test's own (--root), a phone of 0.1.7 (main and system named). The helper is App Installer's own file
 #     in that root, each version's copy saying whose it is.
@@ -360,6 +400,22 @@ else
 		dpkg-deb --root-owner-group -b -Zgzip "$d" "$W/pool/system/vibeos-installer_$(echo "$1" | tr : _)_all.deb" > /dev/null
 	}
 	reindex() { index "$W" forky main VibeOS; index "$W" forky system VibeOS; release "$W" forky VibeOS "main system"; }
+	# gdeb NAME DEPENDS [CONFFILE] [PRERM-EXIT]: GNOME Software's kind, with a conffile or a prerm that fails
+	gdeb() {
+		d=$t/build/g-$1; mkdir -p "$d/DEBIAN"
+		printf 'Package: %s\nVersion: 51.0-1\nArchitecture: all\nMaintainer: t <t@example.org>\n%sDescription: g\n' \
+			"$1" "${2:+Depends: $2
+}" > "$d/DEBIAN/control"
+		if [ -n "${3:-}" ]; then mkdir -p "$d${3%/*}"; echo x > "$d$3"; echo "$3" > "$d/DEBIAN/conffiles"; fi
+		if [ -n "${4:-}" ]; then printf '#!/bin/sh\nexit %s\n' "$4" > "$d/DEBIAN/prerm"; chmod 0755 "$d/DEBIAN/prerm"; fi
+		dpkg-deb --root-owner-group -b -Zgzip "$d" "$W/pool/main/$1_51.0-1_all.deb" > /dev/null
+	}
+	gdeb gnome-software "gnome-software-common, gnome-software-plugin-deb | gnome-software-plugin" \
+		/etc/xdg/autostart/org.gnome.Software.desktop
+	gdeb gnome-software-common ""; gdeb apt-config-icons ""
+	gdeb gnome-software-plugin-deb "gnome-software, apt-config-icons"
+	gdeb gnome-software-plugin-flatpak gnome-software "" 1
+	gdeb gnome-core gnome-software
 	deb libv 1:0.1.7 "$W/pool/system"; deb vibeos-device-x 1:0.1.7 "$W/pool/system"; hdeb 1:0.1.7; reindex
 	printf 'Types: deb\nURIs: file:%s\nSuites: forky\nComponents: main system\nTrusted: yes\n' "$W" > "$E/etc/sources.list.d/vibeos.sources"
 	cat > "$E/apt.conf" <<CONF
@@ -378,6 +434,7 @@ CONF
 			PATH="$PATH:/usr/sbin:/sbin" "$@"
 	}
 	ver() { dpkg-query --admindir="$R/var/lib/dpkg" -W -f '${Version}' "$1" 2> /dev/null; }
+	abbrev() { dpkg-query --admindir="$R/var/lib/dpkg" -W -f '${db:Status-Abbrev}' "$1" 2> /dev/null || true; }
 	stat_of() { sed -n "s/^$1=//p" "$E/run/status"; }
 	# in this order in FILE, each a fixed string
 	ordered() {
@@ -386,7 +443,8 @@ CONF
 			k <= n && index($0, w[k]) { k++ } END { exit k <= n }' "$f" "$@"
 	}
 	if asroot apt-get -q update > "$E/setup.log" 2>&1 &&
-		asroot apt-get -q install -y libv=1:0.1.7 vibeos-installer=1:0.1.7 vibeos-device-x=1:0.1.7 >> "$E/setup.log" 2>&1 &&
+		asroot apt-get -q install -y libv=1:0.1.7 vibeos-installer=1:0.1.7 vibeos-device-x=1:0.1.7 gnome-software \
+			gnome-software-plugin-deb >> "$E/setup.log" 2>&1 && [ "$(abbrev apt-config-icons)" = "ii " ] &&
 		[ "$(ver vibeos-installer)" = 1:0.1.7 ] && [ -x "$R/usr/libexec/vibeos-system-update" ]; then
 		# a. App Installer alone newer
 		hdeb 1:0.1.7+1; reindex
@@ -394,12 +452,18 @@ CONF
 		if [ "$(stat_of state)" = done ] && [ "$(stat_of restart)" = no ] && [ "$(ver vibeos-installer)" = 1:0.1.7+1 ] &&
 			ordered "$E/a.log" "helper of App Installer 1:0.1.7" "App Installer 1:0.1.7+1 first" \
 				"helper of App Installer 1:0.1.7+1" "no restart needed" "done: nothing more to install" &&
-			! grep -q 'restart to finish' "$E/a.log" && [ ! -e "$E/lib/running" ] && [ ! -e "$E/lib/before" ]; then
-			ok "run: App Installer alone newer, installed first, its helper ends the update: done, restart=no"
+			! grep -q 'restart to finish' "$E/a.log" && [ ! -e "$E/lib/running" ] && [ ! -e "$E/lib/before" ] &&
+			ordered "$E/a.log" "removing the old GNOME Software: gnome-software gnome-software-common gnome-software-plugin-deb" \
+				"removed the old GNOME Software" &&
+			[ "$(abbrev gnome-software)" = "rc " ] && [ "$(abbrev gnome-software-plugin-deb)" != "ii " ] &&
+			[ "$(abbrev gnome-software-common)" != "ii " ] && [ "$(abbrev apt-config-icons)" = "ii " ] &&
+			[ -e "$E/lib/retired-gnome-software" ]; then
+			ok "run: App Installer alone newer, installed first, its helper ends the update: done, restart=no; GNOME Software removed (its conffile kept, what it pulled in kept), stamped"
 		else
 			no "run: App Installer alone newer"; cat "$E/a.log" "$E/run/status"
 		fi
-		# b. App Installer and the device package
+		# b. App Installer and the device package, GNOME Software reinstalled by hand before
+		asroot apt-get -q install -y gnome-software >> "$E/setup.log" 2>&1 || true
 		hdeb 1:0.1.7+2; deb vibeos-device-x 1:0.1.7+1 "$W/pool/system"; reindex
 		asroot sh "$R/usr/libexec/vibeos-system-update" run > "$E/b.log" 2>&1 || true
 		if [ "$(stat_of state)" = done ] && [ "$(stat_of restart)" = yes ] && [ "$(ver vibeos-installer)" = 1:0.1.7+2 ] &&
@@ -407,10 +471,33 @@ CONF
 			ordered "$E/b.log" "App Installer 1:0.1.7+2 first" "helper of App Installer 1:0.1.7+2" \
 				"restart for: vibeos-device-x" "restart to finish" &&
 			ordered "$E/dpkg.log" " upgrade vibeos-installer:all 1:0.1.7+1 1:0.1.7+2" " upgrade vibeos-device-x:all 1:0.1.7 1:0.1.7+1" &&
-			[ ! -e "$E/lib/running" ]; then
-			ok "run: App Installer and the device package: App Installer first, then the device package, restart=yes"
+			[ ! -e "$E/lib/running" ] && [ "$(abbrev gnome-software)" = "ii " ] && ! grep -q 'GNOME Software' "$E/b.log"; then
+			ok "run: App Installer and the device package: App Installer first, then the device package, restart=yes; GNOME Software reinstalled by hand stays"
 		else
 			no "run: App Installer and the device package"; cat "$E/b.log" "$E/run/status"; grep -E ' (upgrade|install) ' "$E/dpkg.log" || true
+		fi
+		# c. not stamped, and gnome-core needs it: kept, the update done (nothing to update)
+		rm -f "$E/lib/retired-gnome-software"
+		asroot apt-get -q install -y gnome-core >> "$E/setup.log" 2>&1 || true
+		asroot sh "$R/usr/libexec/vibeos-system-update" run > "$E/c.log" 2>&1 || true
+		if [ "$(stat_of state)" = done ] && [ "$(abbrev gnome-software)" = "ii " ] && [ "$(abbrev gnome-core)" = "ii " ] &&
+			grep -q 'GNOME Software stays: removing it would also change gnome-core' "$E/c.log" &&
+			grep -q 'nothing to update$' "$E/c.log" && [ ! -e "$E/lib/retired-gnome-software" ]; then
+			ok "run: gnome-core needs GNOME Software: it stays, said, not stamped; the run is done"
+		else
+			no "run with gnome-core"; cat "$E/c.log" "$E/run/status"
+		fi
+		# d. a removal that fails (the Flatpak plugin's prerm): the update is still done, nothing stamped
+		asroot apt-get -q remove -y gnome-core >> "$E/setup.log" 2>&1 || true
+		asroot apt-get -q install -y gnome-software-plugin-flatpak >> "$E/setup.log" 2>&1 || true
+		hdeb 1:0.1.7+3; reindex
+		asroot sh "$R/usr/libexec/vibeos-system-update" run > "$E/d.log" 2>&1 || true
+		if [ "$(stat_of state)" = done ] && [ "$(ver vibeos-installer)" = 1:0.1.7+3 ] &&
+			grep -q 'GNOME Software stays: its removal failed (the update itself is done)' "$E/d.log" &&
+			[ ! -e "$E/lib/retired-gnome-software" ] && ! grep -q 'removed the old GNOME Software' "$E/d.log"; then
+			ok "run: the removal fails: said, not stamped, the update done (App Installer 1:0.1.7+3 in)"
+		else
+			no "run with a failing removal"; cat "$E/d.log" "$E/run/status"
 		fi
 	else
 		no "run end to end: the phone's root could not be made"; tail -20 "$E/setup.log"
