@@ -8,6 +8,12 @@
 # The tile is the launcher's own squircle (icons.c superellipse (): |x|^4 + |y|^4 = 1) at TILE of the canvas, over a
 # short drop shadow; the glyph's 48-unit box is EM of the tile. Apps the pack does not draw are put on the pack's
 # backplate (a white tile of the same shape and size) by the launcher, at pack.json's scale.
+#
+# make-vibeos-pack.py --apps REPO GLYPHDIR: each VibeOS app the pack draws gets the pack's icon as its own, so Recents,
+# App info, Settings, notifications, Software and any other icon pack show it too: REPO/apps/*/data/<id>.svg for every
+# vibeos.<App>.desktop in MAP, the same tile and glyph as an SVG (see app_svg ()). An app without a line in MAP keeps
+# its own icon; the script names each.
+import glob
 import json
 import math
 import os
@@ -20,8 +26,11 @@ gi.require_version("Rsvg", "2.0")
 from gi.repository import Rsvg
 from PIL import Image, ImageFilter
 
-OUT, GLYPHS = sys.argv[1], sys.argv[2]
-FA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fontawesome")
+APPS = len(sys.argv) == 4 and sys.argv[1] == "--apps"
+if len(sys.argv) != (4 if APPS else 3):
+    sys.exit("make-vibeos-pack.py OUTDIR GLYPHDIR | --apps REPO GLYPHDIR")
+OUT, GLYPHS = sys.argv[-2], sys.argv[-1]
+FA =os.path.join(os.path.dirname(os.path.abspath(__file__)), "fontawesome")
 OWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "own")
 PX = 256          # icon size, as gnome-free's
 SS = 4            # supersampling for the tile's edge and its shadow
@@ -192,6 +201,89 @@ def icon(glyph_name, bg, fg, lens=None):
     im.alpha_composite(glyph(glyph_name, fg, lens))   # the glyph's box lies well inside the tile: nothing to clip
     return im
 
+
+def _n(v):
+    return ("%.2f" % v).rstrip("0").rstrip(".")
+
+
+def app_svg(app, drawable):
+    """the pack's icon for `drawable` as an SVG, for an app's own icon (hicolor/scalable/apps): the same tile (its
+    squircle, size and colours) and the same glyph, as icon () draws them, on the same 256-unit canvas, without the
+    tile's drop shadow. An icon with a background of its own is cropped to that background by the launcher when another
+    pack puts it on that pack's backplate (icons.c, full_bleed ()), and a shadow below the tile would come along as a
+    grey band at the foot of every such icon."""
+    g, bg, fg, *lens = ICONS[drawable]
+    c, r = PX / 2, PX * TILE / 2
+    lo, hi = c - r, c + r
+    steps = 512
+    pts = []
+    for i in range(steps):
+        t = i / steps * 2 * math.pi
+        ct, st = math.cos(t), math.sin(t)
+        pts.append("%s %s" % (_n(c + r * math.copysign(abs(ct) ** (2 / EXP), ct)),
+                              _n(c + r * math.copysign(abs(st) ** (2 / EXP), st))))
+    defs, paint = "", bg
+    if not isinstance(bg, str):
+        x1, y1, x2, y2 = (lo, lo, hi, hi) if len(bg) == 3 else (0, lo, 0, hi)
+        defs = ('<defs><linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="%s" y1="%s" x2="%s" y2="%s">'
+                '<stop offset="0" stop-color="%s"/><stop offset="1" stop-color="%s"/></linearGradient></defs>\n'
+                % (_n(x1), _n(y1), _n(x2), _n(y2), bg[0], bg[1]))
+        paint = "url(#bg)"
+    size = PX * TILE * EM
+    if g.startswith("fa/") or g.startswith("own/"):
+        folder, base = g.split("/", 1)
+        with open(os.path.join(FA if folder == "fa" else OWN, base + ".svg")) as f:
+            src = f.read().replace('fill="currentColor"', 'fill="%s"' % fg)
+        size *= FA_EM
+        what = ("Font Awesome Free's \"%s\" (CC BY 4.0)" % base if folder == "fa"
+                else "tools/iconpack-vibeos/own/%s.svg, drawn for VibeOS" % base)
+    else:
+        with open(os.path.join(GLYPHS, g + "_fill1_48px.svg")) as f:
+            src = f.read()
+        what = "Material Symbols Rounded \"%s\" (Google, Apache-2.0)" % g
+    vb = re.search(r'viewBox="([^"]+)"', src).group(1)
+    inner = re.search(r"<svg\b[^>]*>(.*)</svg>", src, re.S).group(1).strip()
+    if lens:
+        # in the glyph's own units, which the nested svg maps as render_document () does: fitted, centred
+        lc, cx, cy, lr = lens[0]
+        inner += '<circle cx="%s" cy="%s" r="%s" fill="%s"/>' % (_n(cx), _n(cy), _n(lr), lc)
+    # the nested svg places the glyph's view box as render_document () does (fitted, centred) and, as it, does not
+    # clip to it (overflow visible: Font Awesome's bag-shopping reaches above its own view box)
+    off = (PX - size) / 2
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d">\n'
+            '<!-- %s: the VibeOS icon pack\'s "%s" icon, made by tools/iconpack-vibeos/make-vibeos-pack.py (apps mode);\n'
+            '     the glyph: %s -->\n'
+            '%s<path fill="%s" d="M%sZ"/>\n'
+            '<svg x="%s" y="%s" width="%s" height="%s" viewBox="%s" fill="%s" overflow="visible">%s</svg>\n'
+            '</svg>\n'
+            % (PX, PX, app, drawable, what, defs, paint, "L".join(pts), _n(off), _n(off), _n(size), _n(size), vb,
+               fg, inner))
+
+
+def make_apps(repo):
+    done = []
+    for desktop, drawable in sorted(MAP.items()):
+        if not desktop.startswith("vibeos."):
+            continue
+        app = desktop[:-len(".desktop")]
+        found = sorted(glob.glob(os.path.join(repo, "apps", "*", "data", app + ".svg")))
+        if len(found) != 1:
+            print("%s: %d icon files under apps/*/data (not an app in this tree): skipped" % (app, len(found)))
+            continue
+        with open(found[0], "w") as f:
+            f.write(app_svg(app, drawable))
+        done.append(app)
+        print("%s <- %s" % (os.path.relpath(found[0], repo), drawable))
+    for path in sorted(glob.glob(os.path.join(repo, "apps", "*", "data", "vibeos.*.svg"))):
+        app = os.path.basename(path)[:-len(".svg")]
+        if app not in done and app + ".desktop" not in MAP:
+            print("%s: the pack has no icon for %s.desktop: it keeps its own" % (os.path.relpath(path, repo), app))
+    print(len(done), "app icons")
+
+
+if APPS:
+    make_apps(OUT)
+    sys.exit(0)
 
 os.makedirs(os.path.join(OUT, "icons"), exist_ok=True)
 for name, (g, bg, fg, *lens) in ICONS.items():
