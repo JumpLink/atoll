@@ -1,3 +1,17 @@
+vibeos (1:0.1.7+1) unstable; urgency=medium
+
+  * System update: a phone with no build hold to lift (Debian's WebKit,
+    as on the Galaxy Tab S5e) was told it was up to date and stayed
+    where it was; it now gets the whole update. Another entry on the
+    phone for the VibeOS archive (an opt-in such as the mutter one) no
+    longer stops the update with a network error before anything is
+    changed: it is read with the new keyring's key, as the keyring's
+    own entry is.
+  * Only vibeos-installer is published from this version, into the
+    system component, on 0.1.7's own libraries.
+
+ -- pulpoff <pashkovsky@gmail.com>  Fri, 04 Dec 2026 19:36:09 +0100
+
 vibeos (1:0.1.7) unstable; urgency=medium
 
   * Vibe is an app of its own: the vibeos-vibe package, with its own
