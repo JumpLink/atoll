@@ -5,6 +5,7 @@
 #include "../src/call-recorder.h"
 
 #include <glib/gstdio.h>
+#include <gst/gst.h>
 
 #define SOURCE "audiotestsrc is-live=true wave=sine freq=440"
 
@@ -132,6 +133,10 @@ int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
+  /* GStreamer and its registry before any test: the registry is made on the first use, which under arm64 emulation
+   * (a package build) takes up to a minute, and made inside a test it ran in that test's time, which ended before
+   * anything was recorded */
+  gst_init (NULL, NULL);
   /* the recorder warns of each failure these tests make: criticals stay fatal, warnings are logged */
   g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
   g_test_add_func ("/call-recorder/announced", test_announced);
