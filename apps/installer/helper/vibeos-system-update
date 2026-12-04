@@ -286,7 +286,19 @@ preplan() {
 		SU_L Dir::State::lists/d 2> /dev/null)"
 	parts=${SU_P:-${SU_E:-/etc/apt/}sources.list.d/}
 	prefs=${SU_R:-${SU_E:-/etc/apt/}preferences.d/} lists=${SU_L:-/var/lib/apt/lists/}
-	for f in "$parts"*; do [ -f "$f" ] && cp "$f" "$t/sources.d/"; done
+	# the phone's other entries for the archive (an opt-in such as vibeos-mutter.sources: the S20, 12-04) name the
+	# keyring's key as its own sources do, and apt refuses one source with two Signed-By values: every key path the new
+	# keyring ships is its unpacked copy in all of them. Entries with other keys (Debian's) are read as they are
+	: > "$t/keys.sed"
+	for k in "$t/k/usr/share/keyrings/"*; do
+		[ -f "$k" ] || continue
+		n=$(printf '%s\n' "${k##*/}" | sed 's/[].[*^$\\]/\\&/g')
+		printf 's#/usr/share/keyrings/%s\\([^A-Za-z0-9._+-]\\|$\\)#%s\\1#g\n' "$n" "$k" >> "$t/keys.sed"
+	done
+	for f in "$parts"*; do [ -f "$f" ] && sed -f "$t/keys.sed" "$f" > "$t/sources.d/${f##*/}"; done
+	SU_S=
+	eval "$(apt-config shell SU_S Dir::Etc::sourcelist/f 2> /dev/null)"
+	if [ -f "$SU_S" ]; then sed -f "$t/keys.sed" "$SU_S" > "$t/sources.list"; else : > "$t/sources.list"; fi
 	for f in "$t/k/etc/apt/sources.list.d/"*; do
 		[ -f "$f" ] || continue
 		# its Signed-By names where the key will be: the new key is in the unpacked copy until then
@@ -304,10 +316,13 @@ preplan() {
 		PATH="$t/stub:$PATH" VIBEOS_BUILDS_PREF="$t/k/etc/apt/preferences.d/vibeos-builds.pref" VIBEOS_UNHOLD_TRIES=1 \
 			sh "$t/k/usr/libexec/vibeos-archive-keyring/vibeos-unhold-builds" > /dev/null 2>&1 || true
 	fi
-	awk 'NR == FNR { u[$1] = 1; next }
+	# the list by its name, not NR == FNR: with no hold to lift it is empty, and NR == FNR would take the whole status
+	# for the list and print nothing (an empty status, an empty plan: "nothing to update" on the S5e, 12-04)
+	awk 'FILENAME == ARGV[1] { u[$1] = 1; next }
 		/^Package:/ { p = $2 } /^Status: hold ok installed$/ && (p in u) { $0 = "Status: install ok installed" }
 		{ print }' "$t/unhold" "$ADMINDIR/status" > "$t/dpkg/status"
 	cat > "$t/apt.conf" <<-CONF
+	Dir::Etc::sourcelist "$t/sources.list";
 	Dir::Etc::sourceparts "$t/sources.d/";
 	Dir::Etc::preferencesparts "$t/prefs.d/";
 	Dir::State::lists "$t/lists/";

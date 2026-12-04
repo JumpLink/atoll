@@ -654,7 +654,7 @@ Package: vibeos-installer
 Architecture: any
 Depends: packagekit,
          pkexec,
-         vibeos-sandbox (>= ${source:Version}),
+         vibeos-sandbox (>= 1:0.1.7),
          ${shlibs:Depends},
          ${misc:Depends},
 Recommends: appstream,
