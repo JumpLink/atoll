@@ -1,3 +1,24 @@
+vibeos (1:0.1.7+2) UNRELEASED; urgency=medium
+
+  * System update: App Installer first. When the VibeOS archive has a
+    newer App Installer that installs on its own, it is installed before
+    anything else and the update goes on in its own helper, so the
+    newest helper's checks always plan the update, whatever started it.
+  * System update: the phone is asked to restart only when what the
+    update changed needs it (the kernel and device packages, firmware,
+    the shell, the session, glibc, GLib, systemd, udev, D-Bus, or WebKit
+    while it is loaded). An update of App Installer or of apps is simply
+    done. Software says before the update whether it will restart, as
+    the store says, and follows the helper's word at the end.
+  * System update: a removal is accepted when the replacing package names
+    the removed one anywhere in its fields, not only first.
+  * System update: GNOME Software goes, once, at the end of an update,
+    when nothing else on the phone needs it (gnome-core keeps it) and it
+    is not held: Software is the store and App Installer opens .deb
+    files. Reinstalled by hand afterwards, it stays.
+
+ -- pulpoff <pashkovsky@gmail.com>  Fri, 04 Dec 2026 22:22:03 +0100
+
 vibeos (1:0.1.7+1) unstable; urgency=medium
 
   * System update: a phone with no build hold to lift (Debian's WebKit,
