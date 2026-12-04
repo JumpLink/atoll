@@ -9,6 +9,18 @@ symbols/web/<name>/materialsymbolsrounded/<name>_fill1_48px.svg). Everything els
 python3-gi with Rsvg 2.0, python3-cairo and python3-pil. Its output is byte-for-byte reproducible. To add an app, add
 a line in ICONS (glyph, background, glyph colour) and its desktop id in MAP.
 
+The VibeOS apps' own icons (apps/*/data/vibeos.<App>.svg, installed in hicolor/scalable/apps and shown in Recents,
+App info, Settings, notifications, Software and by any other icon pack) are the pack's icons for them, as SVG, made
+by the same script from the same table:
+
+    python3 -I make-vibeos-pack.py --apps ../.. ../iconpack-gnome-free/glyphs
+
+It writes the icon of every vibeos.<App>.desktop in MAP whose app has its icon file in the tree; an app MAP has no
+line for keeps its own (Navi, Vibe and Video Player), and the script names each. An app's SVG is the pack icon's
+squircle, colours and glyph on the same 256-unit canvas, without the tile's drop shadow: the launcher crops an icon
+with a background of its own to that background when another pack puts it on its backplate, and a shadow would come
+along as a grey band at its foot. Run it again whenever ICONS or MAP changes.
+
 Provenance: the tile is the launcher's own squircle (icons.c superellipse (), exponent 4). Its size in the canvas
 (0.891), its drop shadow, the glyph's size against the tile (the glyph's 48-unit box at 0.73 of the tile) and each
 app's colours were measured from the H2O icon pack. H2O is a third-party pack that may not be redistributed. No H2O
