@@ -16,6 +16,7 @@
 #include "presentation-time-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
+#include "cursor-shape-v1-client-protocol.h"
 
 #define POINTER_ID 1000
 /* the self-heal's wait after a configure before it acts: the shell fits the window first (home.js _fitWindow) */
@@ -57,6 +58,8 @@ struct Wl {
   struct wp_presentation *presentation;
   struct zwp_text_input_manager_v3 *ti_manager;
   guint32            ti_version;
+  struct wp_cursor_shape_manager_v1 *cursor_mgr;
+  struct wp_cursor_shape_device_v1  *cursor_dev;
   int                output_scale;             /* the outputs' integer scale: a guess until the surface is shown */
   bool               frac_known;
 
@@ -94,6 +97,10 @@ struct Wl {
   /* the pointer, as a touch */
   double             px, py;
   bool               pressed;
+  /* a TV's desktop (wl_set_desktop): a mouse's pointer, and the wheel's events of one frame */
+  bool               desktop;
+  double             axis_dy;
+  int                axis_v120;
 
   /* keys: the compositor's keymap and its state (the modifiers) */
   struct xkb_context *xkb;
@@ -543,7 +550,17 @@ pointer_enter (void *data, struct wl_pointer *p, uint32_t serial, struct wl_surf
   Wl *wl = data;
   wl->px = wl_fixed_to_double (x) * wl->scale;
   wl->py = wl_fixed_to_double (y) * wl->scale;
-  wl_pointer_set_cursor (p, serial, NULL, 0, 0);
+  if (!wl->desktop) {
+    wl_pointer_set_cursor (p, serial, NULL, 0, 0);
+    return;
+  }
+  /* a TV's: the arrow (the compositor's own where it has no cursor shapes) */
+  if (wl->cursor_mgr && !wl->cursor_dev)
+    wl->cursor_dev = wp_cursor_shape_manager_v1_get_pointer (wl->cursor_mgr, p);
+  if (wl->cursor_dev)
+    wp_cursor_shape_device_v1_set_shape (wl->cursor_dev, serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+  if (wl->cb->hover)
+    wl->cb->hover (wl->data, wl->px, wl->py, true);
 }
 
 static void
@@ -554,6 +571,8 @@ pointer_leave (void *data, struct wl_pointer *p, uint32_t serial, struct wl_surf
     wl->pressed = false;
     wl->cb->touch (wl->data, WL_TOUCH_CANCEL, -1, 0, 0, 0);
   }
+  if (wl->desktop && wl->cb->hover)
+    wl->cb->hover (wl->data, -1, -1, false);
 }
 
 static void
@@ -564,24 +583,57 @@ pointer_motion (void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, w
   wl->py = wl_fixed_to_double (y) * wl->scale;
   if (wl->pressed)
     wl->cb->touch (wl->data, WL_TOUCH_MOTION, POINTER_ID, wl->px, wl->py, time);
+  else if (wl->desktop && wl->cb->hover)
+    wl->cb->hover (wl->data, wl->px, wl->py, true);
 }
 
 static void
 pointer_button (void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state)
 {
   Wl *wl = data;
+  if (wl->desktop && button == BTN_RIGHT && state == WL_POINTER_BUTTON_STATE_PRESSED && !wl->pressed &&
+      wl->cb->secondary) {
+    wl->cb->secondary (wl->data, wl->px, wl->py, time);
+    return;
+  }
   if (button != BTN_LEFT)
     return;
   wl->pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
   wl->cb->touch (wl->data, wl->pressed ? WL_TOUCH_DOWN : WL_TOUCH_UP, POINTER_ID, wl->px, wl->py, time);
 }
 
-static void pointer_axis (void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t v) {}
-static void pointer_frame (void *data, struct wl_pointer *p) {}
+/* the wheel (a TV's desktop only): the vertical axis's pixels and notches of one pointer frame, told at its end */
+static void
+pointer_axis (void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t v)
+{
+  Wl *wl = data;
+  if (wl->desktop && axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
+    wl->axis_dy += wl_fixed_to_double (v) * wl->scale;
+}
+
+static void
+pointer_frame (void *data, struct wl_pointer *p)
+{
+  Wl *wl = data;
+  double dy = wl->axis_dy;
+  int steps = wl->axis_v120 / 120;
+  wl->axis_dy = 0;
+  wl->axis_v120 -= steps * 120;      /* a high-resolution wheel's part of a notch waits for the rest */
+  if (wl->desktop && wl->cb->scroll && (dy != 0 || steps != 0))
+    wl->cb->scroll (wl->data, dy, steps);
+}
+
 static void pointer_axis_source (void *data, struct wl_pointer *p, uint32_t s) {}
 static void pointer_axis_stop (void *data, struct wl_pointer *p, uint32_t time, uint32_t axis) {}
 static void pointer_axis_discrete (void *data, struct wl_pointer *p, uint32_t axis, int32_t d) {}
-static void pointer_axis_value120 (void *data, struct wl_pointer *p, uint32_t axis, int32_t v) {}
+
+static void
+pointer_axis_value120 (void *data, struct wl_pointer *p, uint32_t axis, int32_t v)
+{
+  Wl *wl = data;
+  if (wl->desktop && axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
+    wl->axis_v120 += v;
+}
 static void pointer_axis_relative_direction (void *data, struct wl_pointer *p, uint32_t axis, uint32_t d) {}
 
 static const struct wl_pointer_listener pointer_listener = {
@@ -779,8 +831,18 @@ ti_apply (Wl *wl)
 }
 
 void
+wl_set_desktop (Wl *wl)
+{
+  wl->desktop = true;
+}
+
+void
 wl_text_input (Wl *wl, bool on, const char *text, int cursor, float x, float y, float w, float h)
 {
+  /* a TV's desktop asks for no input method: its typing is a hardware keyboard's (wl_keyboard), and the on-screen
+   * keyboard is the phone's */
+  if (wl->desktop)
+    on = false;
   g_free (wl->ti_text);
   wl->ti_text = g_strdup (text);
   wl->ti_cursor = cursor;
@@ -915,6 +977,8 @@ registry_global (void *data, struct wl_registry *r, uint32_t name, const char *i
     /* version 2 (show_input_panel, the submit action) where both sides have it */
     wl->ti_version = MIN (version, (guint32) zwp_text_input_v3_interface.version);
     wl->ti_manager = wl_registry_bind (r, name, &zwp_text_input_manager_v3_interface, wl->ti_version);
+  } else if (!strcmp (iface, wp_cursor_shape_manager_v1_interface.name)) {
+    wl->cursor_mgr = wl_registry_bind (r, name, &wp_cursor_shape_manager_v1_interface, 1);
   }
 }
 

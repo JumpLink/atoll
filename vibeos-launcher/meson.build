@@ -24,15 +24,18 @@ deps = [
 ]
 
 # Wayland protocols: xdg-shell for the window, viewporter + fractional scale for the exact pixel size, presentation
-# time for the frame clock, text input for the drawer's search (the on-screen keyboard)
+# time for the frame clock, text input for the drawer's search (the on-screen keyboard), cursor shape for a TV's
+# mouse pointer (its requests name tablet-v2's tool, whose code comes along)
 scanner = find_program('wayland-scanner')
-wp = dependency('wayland-protocols').get_variable(pkgconfig: 'pkgdatadir')
+wp = dependency('wayland-protocols', version: '>= 1.32').get_variable(pkgconfig: 'pkgdatadir')   # cursor-shape-v1
 protocols = [
   wp / 'stable/xdg-shell/xdg-shell.xml',
   wp / 'stable/viewporter/viewporter.xml',
   wp / 'stable/presentation-time/presentation-time.xml',
   wp / 'staging/fractional-scale/fractional-scale-v1.xml',
   wp / 'unstable/text-input/text-input-unstable-v3.xml',
+  wp / 'stable/tablet/tablet-v2.xml',
+  wp / 'staging/cursor-shape/cursor-shape-v1.xml',
 ]
 proto_src = []
 foreach p : protocols

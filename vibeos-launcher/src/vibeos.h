@@ -41,6 +41,11 @@
  * fixed pitch apart from a first row at a fixed height, the dock and the page dots a fixed height above the bottom.
  * Landscape and portrait each have their own. */
 #define TABLET_SW_DP             600
+/* a TV's home screen (vibeos-launcher --external) is the landscape grid below at the Tab S5e's height in dp: on a
+ * 1080p TV a dp is 1.35 px, on a 4K one 2.7 */
+#define TV_HEIGHT_DP             800.0
+#define TV_SIDE_DP               48            /* the grid's least room at a TV's sides */
+#define TV_DOTS_GAP_DP           8             /* and between its last row's labels and the page dots */
 #define TAB_STATUS_BAR_DP        28
 #define TAB_COLS                 6
 #define TAB_ROWS                 5
@@ -142,6 +147,13 @@ typedef struct {
   /* launch: the content shrinks to 0.97 while the window grows out of an icon */
   double       launch_t0;         /* 0: none */
   bool         launch_from_drawer;
+
+  /* vibeos-launcher --external: the home screen on a TV plugged into the phone (the shell's tvhome.js). The phone's
+   * home and dock as they are, never written (the phone's launcher is their only editor), on a tablet's landscape
+   * grid; a mouse (hover, right click for the menu, the wheel) and a keyboard (type to search, arrows, Enter, Esc);
+   * no swipes from the shell, no haptics, no on-screen keyboard, no wallpaper following the phone's tilt */
+  bool         external;
+  Tile        *hover;             /* the icon under the mouse, drawn a little larger */
 } Vibeos;
 
 extern Vibeos N;
@@ -150,6 +162,7 @@ static inline float dp (double v) { return (float) (v * N.dp); }
 
 /* tiles.c */
 void   tiles_load        (int cols, int rows);         /* the apps, their labels, the home layout, the icon thread */
+void   tiles_reload_layout (int cols, int rows);       /* the home layout read again (a TV's, as the phone changes it) */
 bool   tiles_sync        (void);                       /* the apps again: installed, removed, changed */
 void   tiles_reload_icons (void);                      /* every icon again, for new icon settings */
 void   tiles_relabel     (void);                       /* every label again, for another grid */
@@ -160,6 +173,8 @@ Tile  *tiles_get         (const char *id);
 GHashTable *tiles_apps   (void);                       /* id -> GAppInfo, as model_reconcile takes them */
 void   tile_draw_icon    (Tile *t, float x, float y, float size, float alpha);
 float  press_scale       (Tile *t);                    /* this tile's press scale now */
+/* a TV's mouse over a tile (N.hover): the box behind it, its icon and label inside x, y, w, h */
+void   tile_hover_draw   (float x, float y, float w, float h);
 bool   press_animating   (void);
 void   press_down        (Tile *t);
 void   press_up          (void);
@@ -210,6 +225,11 @@ int    home_cell_nearest (int page, float x, float y);   /* never the clock's ro
 bool   home_in_dock      (float sx, float sy);
 int    home_dock_nearest (float sx);
 void   home_tidy_pages   (void);
+/* a TV's keyboard on the home screen: the arrows move a focus over the current page's cells and the dock (and on
+ * to the next page at a side), Enter opens the app in focus, Page Up and Page Down turn the pages (true: the key was
+ * taken); the mouse moving takes the focus away */
+bool   home_focus_key    (guint32 keysym);
+void   home_focus_off    (void);
 
 /* nav.c: gesture navigation, the launcher's half (the shell drives it over D-Bus) */
 void   nav_init          (void);
@@ -223,6 +243,7 @@ float  nav_scrim_alpha   (void);                         /* back's scrim over it
 float  nav_scrim_blur    (void);                         /* … over a blur of this radius (px) */
 void   nav_drawer        (bool open);                    /* tell the shell the drawer opened or closed */
 void   nav_icons_changed (void);                         /* the page or the dock's icons moved */
+void   nav_shell_call    (const char *method, GVariant *args);   /* vibeos.Shell's method, not waited for */
 void   nav_shown         (guint64 frame);                /* that frame is on screen (wl's shown) */
 
 /* drawer.c */
@@ -256,6 +277,11 @@ void   drawer_search_text (const char *utf8);
 void   drawer_search_erase (int before, int after);
 void   drawer_search_submit (void);                       /* Enter: the first app found opens */
 bool   drawer_search_back (void);                         /* back leaves a search first: true when it did */
+/* a TV's: a character typed anywhere opens the drawer with it in the search (false: not a character); the wheel
+ * over the open drawer's list (px down); the tile under the mouse in the open drawer, NULL for none */
+bool   drawer_type       (const char *utf8);
+void   drawer_scroll     (float dy);
+Tile  *drawer_tile_at    (float x, float y, float *ix, float *iy);
 /* the swipe up from the bar while the drawer is open: home (false from down: not the drawer's) */
 bool   drawer_home_down  (float x, float y, double t);
 void   drawer_home_move  (float x, float y, double t);
