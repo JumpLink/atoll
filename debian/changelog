@@ -135,6 +135,7 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     still picture of itself, which swings to the new way up and fades
     once the app in front is laid out for it, instead of showing the
     app at its old size for a moment.
+  * A Display size change no longer breaks the notification shade.
   * Tablet: the launcher stays full screen when the shade is pulled down
     at home; it could stay in part of the screen until the next turn.
   * Tablet: the first turn after the launcher starts has the parallax
