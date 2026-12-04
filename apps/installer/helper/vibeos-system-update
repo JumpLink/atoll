@@ -17,6 +17,11 @@
 #   alive     exit 0 while the update's unit runs (no root): App Installer asks when the state stops changing.
 #   index     NAME VERSION of every package the system component has for this phone (no root, nothing changed): App
 #             Installer refuses an app's install that would update one of them ("needs the system update first").
+#   selfplan  the App Installer version step 0 would install first (below), or nothing; no root, nothing changed.
+#   snapshot  dpkg's packages as the restart rule compares them (below); restart-check FILE: that rule for what
+#             changed since the snapshot FILE, "yes NAMES" or "no"; no root, nothing changed.
+#   retire-check FILE  what the end of a run would do with GNOME Software (below), into FILE: "remove NAMES" or
+#             "keep WHY [NAMES]"; no root, nothing changed.
 #   status    prints the state below.
 #
 # The system set: every installed package whose version in the VibeOS archive's system component (Origin VibeOS,
@@ -29,6 +34,12 @@
 # The order, each its own apt transaction, a dry run before each:
 #   0  dpkg --configure -a when dpkg says something was left unfinished (what it cannot configure, the update's own
 #      install below configures: apt's --fix-broken); the battery (at least 30 %, or a charger); apt-get update.
+#      Then App Installer first: when the VibeOS archive has a newer vibeos-installer than the phone's (a hotfix of
+#      it in main, or the release's in the system component), the newest one that installs ALONE (its dry run
+#      installs nothing else and removes nothing) is installed, and the update goes on in ITS helper (exec, the same
+#      unit, lock and inhibitor; apt's lists are not read again). So the plan, its refusals and the steps are always
+#      the newest helper's, whatever started the update: Software of any version, App Installer, the shell. One that
+#      needs the next release's libraries is not installed alone: the plan moves it with them.
 #   -  the plan: when the keyring moves, made under a temporary apt configuration with the NEW keyring's sources and
 #      pin (downloaded and unpacked aside) and the holds its vibeos-unhold-builds would lift, so that a refusal comes
 #      before anything changed. Refused: a removal no package of the transaction replaces (Replaces together with
@@ -51,14 +62,29 @@
 #   more, says so (failed, network) and starts complete, which fetches it once the network is up and does the same,
 #   with no one at the phone. A cut before the install, or between its steps, installs nothing at boot: interrupted,
 #   and the next System update goes on. An update with nothing left to install is closed wherever it is found (done,
-#   restart). The mark goes only when dpkg has nothing unfinished.
+#   and a restart if it needs one). The mark goes only when dpkg has nothing unfinished.
+#   4  GNOME Software retired, at the end of a run that is done (also one with nothing to update): Debian's GNOME
+#      Software beside VibeOS's Software (the store) and App Installer (.deb files) is a second "Software" and a
+#      second app for .deb files. The installed part of RETIRE (it, -common, every plugin of it in Debian) is removed
+#      once, and only when apt removes exactly that: a plain remove, no purge, nothing autoremoved, nothing installed.
+#      When another package needs them (gnome-core, gnome) or apt cannot, they stay, and the log says why; the
+#      update is done either way, and the step is tried again at the next run. Once removed, or found not
+#      installed, /var/lib/vibeos-system-update/retired-gnome-software keeps an owner's reinstall. No package
+#      relation does this, so that Software stays installable beside GNOME Software on any Mobian phone, and no
+#      helper's plan ever meets the removal.
+#
+# The restart: an update that is over asks for one only when what it changed needs it (restart_names below: the kernel
+# and device packages, firmware, the shell, the session, glibc/GLib/systemd/udev/D-Bus, WebKit while it is loaded).
+# What changed is dpkg's list at the end against the list when the update began (kept with the mark across a cut).
+# Anything else (apps, App Installer itself, icons, libraries only apps load) is new at the next start of what uses it.
 #
 # The state, /run/vibeos-system-update/status (readable by all, replaced whole), one key=value a line:
 #   state    starting checking downloading installing done refused failed interrupted planned
-#   percent  0-100   phase  plan keyring download system device   detail  the package apt is on
+#   percent  0-100   phase  plan installer keyring download system device retire   detail  the package apt is on
 #   reason   (refused, failed) battery space network removal missing held resolve dpkg busy
 #   names    the packages the reason is about     version  the vibeos version the update brings
-#   restart  yes once the phone should restart    size  the download, bytes
+#   restart  yes once the update is over and needs the phone restarted (the rule above), else no
+#   size     the download, bytes
 # The journal (journalctl -u vibeos-system-update) has apt's own output.
 set -u
 umask 022
@@ -69,7 +95,11 @@ POWER=${VIBEOS_SU_POWER:-/sys/class/power_supply}
 ORIGIN=${VIBEOS_SU_ORIGIN:-VibeOS}
 COMPONENT=${VIBEOS_SU_COMPONENT:-system}
 KEYRING=vibeos-archive-keyring
+INSTALLER=vibeos-installer
 UNHOLD=/usr/libexec/vibeos-archive-keyring/vibeos-unhold-builds
+# where run, recover and complete keep their temporary files; the processes' maps the WebKit rule reads
+TMPBASE=${VIBEOS_SU_TMP:-/var/tmp}
+PROC=${VIBEOS_SU_PROC:-/proc}
 MIN_BATTERY=${VIBEOS_SU_MIN_BATTERY:-30}
 UNIT=vibeos-system-update
 SELF=$(command -v "$0" 2> /dev/null || echo "$0")
@@ -104,7 +134,7 @@ stop() {
 
 TMPD= MARKED=
 # the update's marks gone: it is over (done), or it left nothing half done
-unmark() { rm -f "${LIB:?}/running" "${LIB:?}/auto-before" "${LIB:?}/cut"; }
+unmark() { rm -f "${LIB:?}/running" "${LIB:?}/auto-before" "${LIB:?}/cut" "${LIB:?}/before"; }
 cleanup_tmp() { [ -z "$TMPD" ] || rm -rf "${TMPD:?}"; TMPD=; }
 
 # ---- what the VibeOS archive has -----------------------------------------------------------------------------------
@@ -209,8 +239,9 @@ plan() {
 	rm -f "${out:?}.arch" "${out:?}.inst"
 }
 
-# the names a stanza field lists, one a line, without versions or architectures
-field_names() { tr ',|' '\n\n' | sed -e 's/[ (].*//' -e 's/:.*//' -e 's/^ *//' | grep -v '^$' || true; }
+# the names a stanza field lists, one a line, without versions or architectures (the blank after a comma goes first:
+# in 0.1.7+1 and before it went last, and every name but a field's first came out empty)
+field_names() { tr ',|' '\n\n' | sed -e 's/^[[:space:]]*//' -e 's/[ (].*//' -e 's/:.*//' | grep -v '^$' || true; }
 
 # check_sim OUT SIM NAMES: the dry run's lines into OUT, and the refusals
 check_sim() {
@@ -433,7 +464,133 @@ restore_marks() {
 mark_running() {
 	[ -e "$LIB/running" ] && [ -f "$LIB/auto-before" ] ||
 		apt-mark showauto > "$LIB/auto-before" 2> /dev/null || : > "$LIB/auto-before"
+	# and dpkg's list, for the restart (restart_decide): an earlier try's is kept; an update an older helper began has
+	# none, and asks for a restart
+	[ -e "$LIB/running" ] || snapshot > "$LIB/before"
 	touch "$LIB/running"; MARKED=1
+}
+
+# ---- whether the phone restarts ------------------------------------------------------------------------------------
+# snapshot: NAME VERSION STATUS of every package dpkg knows, sorted; a package configured, unpacked or removed since
+# is a line that differs
+snapshot() {
+	dpkg-query --admindir="$ADMINDIR" -W -f '${Package} ${Version} ${db:Status-Abbrev}\n' 2> /dev/null | LC_ALL=C sort -u
+}
+
+# restart_names NAME...: those of NAMES whose change needs the phone restarted, what only a new boot or a new session
+# loads:
+#   the kernel and the device layer (its modules, firmware and settings), firmware;
+#   the shell: GNOME Shell, Mutter, the VibeOS extension, the JavaScript engine they run on;
+#   the session: VibeOS's session, home screen and helpers, GNOME's session and settings daemons, the display manager;
+#   what every process of the session has loaded: glibc, GLib, systemd, udev, D-Bus;
+#   WebKit while a process still has the replaced library loaded (the browser or an app with a web view open): the
+#   web processes it starts from the new files would not fit it. Closed, the next start loads the new one.
+# The store's System update entry says the same of the packages it moves ("restart", docs/api.md 12.2, the store's
+# SystemUpdate::RESTART): the two lists change together.
+restart_names() {
+	for n; do
+		case $n in
+		vibeos-device-* | linux-image-* | linux-modules-* | firmware-* | *-firmware | linux-firmware) echo "$n" ;;
+		gnome-shell | gnome-shell-common | gnome-shell-extension-* | mutter | mutter-common | mutter-common-bin | \
+		libmutter-* | gir1.2-mutter-* | gjs | libgjs0* | libmozjs-*) echo "$n" ;;
+		vibeos-session | vibeos-launcher | vibeos-daemons | gnome-session | gnome-session-* | gnome-settings-daemon | \
+		gnome-settings-daemon-* | gdm3 | libgdm1) echo "$n" ;;
+		libc6 | libglib2.0-0 | libglib2.0-0t64 | systemd | libsystemd0 | libsystemd-shared | udev | libudev1 | dbus | \
+		dbus-bin | dbus-daemon | dbus-broker | dbus-system-bus-common | dbus-session-bus-common | dbus-user-session | \
+		libdbus-1-3) echo "$n" ;;
+		libwebkitgtk-* | libjavascriptcoregtk-* | libwebkit2gtk-*) ! webkit_in_use || echo "$n" ;;
+		esac
+	done
+}
+
+# a process has a WebKit library loaded that dpkg has replaced: its maps name the old file "(deleted)"
+webkit_in_use() {
+	grep -qsE '/lib(webkit|javascriptcore)[^/ ]*\.so[^/ ]* \(deleted\)$' "$PROC"/[0-9]*/maps
+}
+
+# restart_check BEFORE: "yes NAMES" when what changed since the snapshot BEFORE needs a restart, else "no"; no
+# snapshot (an update an older helper began): "yes", what changed is not known
+restart_check() {
+	[ -f "$1" ] || { echo yes; return 0; }
+	# the lines in only one of the two lists: each list is sorted -u, so a line both have comes twice
+	# shellcheck disable=SC2046
+	why=$(restart_names $({ snapshot; LC_ALL=C sort -u "$1"; } | LC_ALL=C sort | uniq -u | awk '{ print $1 }' |
+		LC_ALL=C sort -u) | tr '\n' ' ' | sed 's/ $//')
+	if [ -n "$why" ]; then echo "yes $why"; else echo no; fi
+}
+
+# S_RESTART for the update now over (before unmark: the snapshot goes with the mark)
+restart_decide() {
+	r=$(restart_check "$LIB/before")
+	S_RESTART=${r%% *}
+	case $r in
+	no) say "no restart needed" ;;
+	yes) say "restart: what the update changed is not known" ;;
+	*) say "restart for: ${r#yes }" ;;
+	esac
+}
+restart_note() { [ "$S_RESTART" != yes ] || echo "; restart to finish"; }
+
+# ---- GNOME Software retired (step 4) -------------------------------------------------------------------------------
+RETIRE="gnome-software gnome-software-common gnome-software-plugin-deb gnome-software-plugin-flatpak
+	gnome-software-plugin-fwupd gnome-software-plugin-snap"
+RETIRE_OPTS="-o APT::Get::AutomaticRemove=false -o APT::Get::Purge=false"
+RETIRE_NOTE=
+# the installed part of RETIRE, sorted, on one line
+retire_installed() {
+	# shellcheck disable=SC2086
+	dpkg-query --admindir="$ADMINDIR" -W -f '${db:Status-Abbrev}|${Package}\n' $RETIRE 2> /dev/null |
+		awk -F'|' 'substr($1, 2, 1) == "i" { print $2 }' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//'
+}
+# retire_check OUT: "remove NAMES"; "keep stamped" (done before), "keep none" (nothing installed), "keep held NAMES"
+# (held by someone), "keep needed NAMES" (apt would also remove or install these), "keep apt MESSAGE" (apt cannot).
+# No root, nothing changed.
+retire_check() {
+	out=$1
+	if [ -e "$LIB/retired-gnome-software" ]; then echo "keep stamped" > "$out"; return 0; fi
+	names=$(retire_installed)
+	if [ -z "$names" ]; then echo "keep none" > "$out"; return 0; fi
+	# shellcheck disable=SC2086
+	held=$(dpkg-query --admindir="$ADMINDIR" -W -f '${db:Status-Abbrev}|${Package}\n' $names 2> /dev/null |
+		awk -F'|' 'substr($1, 1, 1) == "h" { print $2 }' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')
+	if [ -n "$held" ]; then echo "keep held $held" > "$out"; return 0; fi
+	# shellcheck disable=SC2086
+	if ! LANG=C $APTGET -s -o Debug::NoLocking=1 $RETIRE_OPTS remove $names > "$out.sim" 2>&1; then
+		echo "keep apt $(grep -E '^E: ' "$out.sim" | head -1)" > "$out"
+		rm -f "${out:?}.sim"; return 0
+	fi
+	gone=$(sed -n 's/^Remv \([^ :]*\).*/\1/p' "$out.sim" | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')
+	if [ "$gone" = "$names" ] && ! grep -q '^Inst ' "$out.sim"; then
+		echo "remove $names" > "$out"
+	else
+		# what apt would take or bring besides them
+		more=$({ sed -n -e 's/^Remv \([^ :]*\).*/\1/p' -e 's/^Inst \([^ :]*\).*/\1/p' "$out.sim"
+			printf '%s\n' $names $names; } | LC_ALL=C sort | uniq -u | tr '\n' ' ' | sed 's/ $//')
+		echo "keep needed ${more:-$names}" > "$out"
+	fi
+	rm -f "${out:?}.sim"
+}
+# step 4, under the run's lock and inhibitor; never stops the run: the update's own result stays done
+retire() {
+	retire_check "$TMPD/retire"
+	read -r what why < "$TMPD/retire" || return 0
+	case "$what $why" in
+	"keep stamped") ;;
+	"keep none") : > "$LIB/retired-gnome-software" ;;
+	"keep needed "*) say "GNOME Software stays: removing it would also change ${why#needed }" ;;
+	"keep held "*) say "GNOME Software stays: held (${why#held })" ;;
+	"keep "*) say "GNOME Software stays: ${why#apt }" ;;
+	remove*)
+		say "removing the old GNOME Software: $why"
+		state installing 99 retire
+		# shellcheck disable=SC2086
+		if apt_run 99 100 retire $RETIRE_OPTS remove -y $why; then
+			: > "$LIB/retired-gnome-software"
+			RETIRE_NOTE="; removed the old GNOME Software"
+		else
+			say "GNOME Software stays: its removal failed (the update itself is done)"
+		fi ;;
+	esac
 }
 
 # steps 2 and 3, installed (EXTRA: recover's --no-download); the mark goes when dpkg has nothing left unfinished
@@ -452,6 +609,7 @@ install_steps() {
 	fi
 	! unfinished || stop failed dpkg "$(audit_names)"
 	restore_marks
+	restart_decide
 	unmark
 }
 
@@ -530,8 +688,9 @@ repair() {
 
 # finish_rest cache|net|none: the rest of an update cut inside its install, from a new plan (dpkg whole by now). cache:
 # from apt's cache alone (--no-download); net: downloaded first; none: nothing installed. An update with nothing left
-# is closed: the marks as before, the mark gone, done, restart. Returns 1, nothing touched, FINISH_WHY saying why:
-# refused (the plan refuses), download (FINISH_NAMES are not in the cache, or their download failed), install (none).
+# is closed: the marks as before, the mark gone, done, a restart if it needs one. Returns 1, nothing touched,
+# FINISH_WHY saying why: refused (the plan refuses), download (FINISH_NAMES are not in the cache, or their download
+# failed), install (none).
 FINISH_WHY= FINISH_NAMES=
 # all_in: every package the update's plan sets ($LIB/plan, made under the new keyring) is installed at its version. A
 # plan with nothing to set is not proof of that: apt's lists may still be the old sources' (a cut in the keyring step)
@@ -571,14 +730,61 @@ finish_rest() {
 		# nothing to set, and all of the plan in: over. Otherwise apt's lists lack the update: the network first
 		all_in || { FINISH_WHY=download FINISH_NAMES=; return 1; }
 		restore_marks
+		restart_decide
 		unmark
 	fi
 	# the version the update brought, also when what was left named neither vibeos nor the keyring
 	[ -n "$S_VERSION" ] || S_VERSION=$(dpkg-query -W -f '${Version}' vibeos 2> /dev/null || true)
-	S_RESTART=yes
 	state done 100 ""
 	cp "$RUN/status" "$LIB/last" 2> /dev/null || true
-	say "finished the interrupted update: VibeOS $S_VERSION; restart to finish"
+	say "finished the interrupted update: VibeOS $S_VERSION$(restart_note)"
+}
+
+# ---- App Installer first (step 0) --------------------------------------------------------------------------------
+# self_alone V: App Installer V installs alone: its dry run installs it and nothing else, and removes nothing
+self_alone() {
+	# shellcheck disable=SC2086
+	LANG=C $APTGET -s -o Debug::NoLocking=1 -o APT::Get::Show-Versions=0 $INSTALL "$INSTALLER=$1" \
+		> "$TMPD/self.sim" 2>&1 &&
+		[ "$(grep -c '^Inst ' "$TMPD/self.sim")" = 1 ] && grep -q "^Inst $INSTALLER " "$TMPD/self.sim" &&
+		! grep -q '^Remv ' "$TMPD/self.sim"
+}
+
+# self_version: the newest version of App Installer the VibeOS archive has (any component the phone's sources name)
+# that is newer than the installed one and installs alone; nothing when there is none, or it is held
+self_version() {
+	have=$(installed | awk -v n="$INSTALLER" '$1 == "ii" && $2 == n { print $3 }')
+	[ -n "$have" ] || return 0
+	arch=$(native_arch) best=
+	for v in $(cat_index | awk -v n="$INSTALLER" -v arch="$arch" '
+			/^Package:/ { p = $2 } /^Version:/ { v = $2 } /^Architecture:/ { a = $2 }
+			/^$/ { if (p == n && (a == arch || a == "all")) print v; p = v = a = "" }
+			END { if (p == n && (a == arch || a == "all")) print v }' | LC_ALL=C sort -u); do
+		dpkg --compare-versions "$v" gt "$have" || continue
+		[ -z "$best" ] || dpkg --compare-versions "$v" gt "$best" || continue
+		self_alone "$v" && best=$v
+	done
+	rm -f "${TMPD:?}/self.sim"
+	echo "$best"
+}
+
+# self_update: that version installed, and the update goes on in its helper; once a run (VIBEOS_SU_SELF: the helper
+# it execs knows it is the newest)
+self_update() {
+	[ -z "${VIBEOS_SU_SELF:-}" ] || return 0
+	v=$(self_version)
+	[ -n "$v" ] || return 0
+	say "App Installer $v first: the update goes on in its helper"
+	mark_running
+	# by name, apt marks it installed by hand: as it was, also when the plan below is refused
+	auto=$(apt-mark showauto "$INSTALLER" 2> /dev/null || true)
+	state installing 2 installer
+	apt_run 2 4 installer $INSTALL "$INSTALLER=$v" || stop failed dpkg "$INSTALLER"
+	[ -z "$auto" ] || apt-mark auto "$INSTALLER" > /dev/null 2>&1 || true
+	cleanup_tmp
+	VIBEOS_SU_SELF=$v
+	export VIBEOS_SU_SELF
+	exec "$SELF" run
 }
 
 names_of() { awk -v w="$2" -v k="$KEYRING" '$1 == "set" {
@@ -593,12 +799,18 @@ run() {
 	mkdir -p "$RUN" "$LIB" && chmod 0755 "$RUN"
 	exec 9> "$RUN/lock"
 	flock -n 9 || { say "already running"; exit 0; }
-	TMPD=$(mktemp -d /var/tmp/vibeos-system-update.XXXXXX) || exit 1
+	TMPD=$(mktemp -d "$TMPBASE/vibeos-system-update.XXXXXX") || exit 1
 	trap 'cleanup_tmp' EXIT
-	state checking 1 plan
+	# the helper App Installer first brought (step 0) goes on where that left off: apt's lists are as fresh
+	if [ -n "${VIBEOS_SU_SELF:-}" ]; then
+		say "App Installer $VIBEOS_SU_SELF's helper goes on with the update"
+		state checking 4 plan
+	else
+		state checking 1 plan
+	fi
 	power_ok || stop refused battery
 	recover_dpkg || say "dpkg left packages unconfigured: repaired below"
-	$APTGET update || stop failed network
+	[ -n "${VIBEOS_SU_SELF:-}" ] || $APTGET update || stop failed network
 	if unfinished; then
 		# an update cut short inside its install: repaired first, and the plan made from what that leaves
 		if [ -n "$dry" ]; then
@@ -610,6 +822,7 @@ run() {
 		mark_running
 		repair online
 	fi
+	[ -n "$dry" ] || self_update
 	state checking 4 plan
 	plan "$TMPD/plan" all
 	kver=$(awk -v k="$KEYRING" '$1 == "set" && $2 == k { print $4 }' "$TMPD/plan")
@@ -621,12 +834,17 @@ run() {
 	r=$(refusal "$TMPD/plan")
 	[ -z "$r" ] || stop refused "${r%% *}" "$(printf '%s' "$r" | cut -s -d' ' -f2-)"
 	if ! grep -q '^set ' "$TMPD/plan"; then
-		if [ -n "$MARKED" ] || [ -e "$LIB/running" ]; then	# the repair, or an earlier try, was the whole of it
-			MARKED=1; restore_marks; unmark
+		# App Installer first was the whole of it (its helper finds nothing more), or the repair, or an earlier try
+		if [ -n "$MARKED" ] || [ -e "$LIB/running" ]; then
+			MARKED=1; restore_marks; restart_decide; unmark
 			S_VERSION=$(dpkg-query -W -f '${Version}' vibeos 2> /dev/null || true)
-			S_RESTART=yes; state done 100 ""; say "done: the interrupted update is complete; restart to finish"; exit 0
+			[ -n "$dry" ] || retire
+			state done 100 ""
+			cp "$RUN/status" "$LIB/last" 2> /dev/null || true
+			say "done: nothing more to install$(restart_note)$RETIRE_NOTE"; exit 0
 		fi
-		S_PERCENT=100; state done 100 ""; say "nothing to update"; exit 0
+		[ -n "$dry" ] || retire
+		S_PERCENT=100; state done 100 ""; say "nothing to update$RETIRE_NOTE"; exit 0
 	fi
 	if [ -n "$dry" ]; then state planned 5; exit 0; fi
 
@@ -652,10 +870,10 @@ run() {
 		apt_run 10 45 download $INSTALL --download-only $dl || stop failed network
 	fi
 	install_steps
-	S_RESTART=yes
+	retire
 	state done 100 ""
 	cp "$RUN/status" "$LIB/last" 2> /dev/null || true
-	say "done: VibeOS $S_VERSION; restart to finish"
+	say "done: VibeOS $S_VERSION$(restart_note)$RETIRE_NOTE"
 }
 
 start() {
@@ -679,7 +897,7 @@ recover() {
 	mkdir -p "$RUN" && chmod 0755 "$RUN"
 	exec 9> "$RUN/lock"
 	flock -n 9 || { say "already running"; exit 0; }
-	TMPD=$(mktemp -d /var/tmp/vibeos-system-update.XXXXXX) || exit 1
+	TMPD=$(mktemp -d "$TMPBASE/vibeos-system-update.XXXXXX") || exit 1
 	trap 'cleanup_tmp' EXIT
 	MARKED=1
 	state checking 1 plan
@@ -723,7 +941,7 @@ complete() {
 	mkdir -p "$RUN" && chmod 0755 "$RUN"
 	exec 9> "$RUN/lock"
 	flock -n 9 || { say "already running"; exit 0; }
-	TMPD=$(mktemp -d /var/tmp/vibeos-system-update.XXXXXX) || exit 1
+	TMPD=$(mktemp -d "$TMPBASE/vibeos-system-update.XXXXXX") || exit 1
 	trap 'cleanup_tmp' EXIT
 	MARKED=1
 	! unfinished || : > "$LIB/cut"
@@ -763,9 +981,16 @@ preplan)
 	preplan "$2" "$3" ;;
 check-power) power_ok ;;
 index) index ;;
+selfplan)
+	TMPD=$(mktemp -d "${TMPDIR:-/var/tmp}/vibeos-system-update.XXXXXX") || exit 1
+	trap 'cleanup_tmp' EXIT
+	self_version ;;
+snapshot) snapshot ;;
+restart-check) [ -n "${2:-}" ] || { echo "restart-check FILE" >&2; exit 2; }; restart_check "$2" ;;
+retire-check) [ -n "${2:-}" ] || { echo "retire-check FILE" >&2; exit 2; }; retire_check "$2" ;;
 alive) systemctl is-active --quiet "$UNIT.service" ;;
 status) cat "$RUN/status" 2> /dev/null || echo "state=" ;;
 *) echo "usage: vibeos-system-update start|run [--dry-run]|recover|complete|plan FILE [STEP]|fixplan FILE|\
-index|alive|status" >&2
+index|selfplan|snapshot|restart-check FILE|retire-check FILE|alive|status" >&2
 	exit 2 ;;
 esac

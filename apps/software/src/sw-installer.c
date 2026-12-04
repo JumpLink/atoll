@@ -612,8 +612,13 @@ system_end (SwInstaller *self, const char *result, const char *message)
   g_clear_pointer (&self->system.status, g_free);
   if (!strcmp (result, "done"))
     {
-      /* a restart until App Installer says otherwise (nothing was to be done) */
-      self->system.restart = TRUE;
+      g_autofree char *state = NULL, *version = NULL;
+      gboolean restart;
+
+      /* whether what it changed needs a restart: the helper's state says so once it is done (one before 0.1.7+2
+       * always said yes); without it, a restart until App Installer says otherwise */
+      system_file (&state, &version, &restart);
+      self->system.restart = !strcmp (state, "done") ? restart : TRUE;
       system_set (self, SW_SYSTEM_DONE, message);
       /* whether the phone should restart, and the version: App Installer's GetSystemUpdate */
       ask_system_state (self);
