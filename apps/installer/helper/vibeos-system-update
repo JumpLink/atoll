@@ -347,13 +347,15 @@ space_ok() {
 # ---- doing it ------------------------------------------------------------------------------------------------------
 # apt_run LOW HIGH PHASE ARGS...: apt-get ARGS, its progress mapped into LOW..HIGH percent; its exit status.
 # apt's status lines: "dlstatus:ITEM:PERCENT:TEXT", "pmstatus:PACKAGE[:ARCH]:PERCENT:TEXT"; PERCENT has a decimal point.
+# The download phase follows dlstatus alone, the others pmstatus alone: an install of debs already downloaded still
+# reports them as downloaded at 100 % first, which put the bar at HIGH and then back at LOW.
 apt_run() {
 	low=$1 high=$2 phase=$3; shift 3
 	S_PHASE=$phase
 	rcf=$RUN/apt-rc
 	{ { VIBEOS_SYSTEM_UPDATE=1 DEBIAN_FRONTEND=noninteractive $APTGET -o APT::Status-Fd=3 "$@" 3>&1 1>&4 2>&4
 	    echo $? > "$rcf"; } |
-	  awk -F: '$1 == "dlstatus" || $1 == "pmstatus" {
+	  awk -F: -v want="$([ "$phase" = download ] && echo dlstatus || echo pmstatus)" '$1 == want {
 			for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+$/) break
 			if (i > NF) next
 			print int($i), ($1 == "pmstatus" ? $2 : "-"); fflush() }' |

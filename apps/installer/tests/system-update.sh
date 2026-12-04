@@ -11,7 +11,8 @@
 #     a dependency needs;
 #   - the steps after the keyring: system without the device package and the keyring, device alone;
 #   - index (App Installer's guard): nothing under 0.1.6's sources, the system component's packages once it is named;
-#   - the battery rule.
+#   - the battery rule;
+#   - the progress: an install step follows dpkg alone, never the "downloaded" lines of debs it already has.
 set -eu
 HELPER=$(realpath "$1"); UNHOLD=$(realpath "$2")
 for p in apt-get apt-ftparchive dpkg-deb dpkg-query; do
@@ -187,6 +188,18 @@ VIBEOS_SU_POWER=$pw sh "$HELPER" check-power && ok "20 % on a charger: allowed" 
 echo 0 > "$pw/usb/online"; echo 50 > "$pw/battery/capacity"
 VIBEOS_SU_POWER=$pw sh "$HELPER" check-power && ok "50 %: allowed" || no "50 % refused"
 VIBEOS_SU_POWER=$t/nothing sh "$HELPER" check-power && ok "no battery: allowed" || no "no battery refused"
+
+# the progress: apt_run itself (cut out of the helper) over a made-up apt-get that reports its debs downloaded at
+# 100 %, as apt does for debs it has, and then dpkg's progress. Every percent it writes, in order.
+printf '%s\n' 'printf "dlstatus:1:0.0:Retrieving file 1\ndlstatus:1:100.0:Downloaded\npmstatus:a:0.0:Preparing\npmstatus:a:50.0:Unpacking a\npmstatus:a:100.0:Installed a\n" >&3' > "$t/fake-apt"
+{
+	echo 'RUN=$1; S_PERCENT=0 S_DETAIL=; status_write() { printf "%s " "$S_PERCENT"; }'
+	sed -n '/^apt_run() {/,/^}/p' "$HELPER"
+	echo 'APTGET="sh $2"; apt_run 45 90 system install a; echo; S_PERCENT=0; apt_run 10 45 download install a; echo'
+} > "$t/apt-run.sh"
+grep -q '^apt_run() {' "$t/apt-run.sh" || no "apt_run not found in the helper"
+prog=$(sh "$t/apt-run.sh" "$t" "$t/fake-apt" 2>&1 | tr '\n' '/')
+[ "$prog" = "45 67 90 /10 45 /" ] && ok "progress: install 45 67 90, download 10 45" || no "progress: $prog"
 
 [ "$fail" = 0 ] && echo "ALL PASSED" || echo "FAILED"
 exit "$fail"
