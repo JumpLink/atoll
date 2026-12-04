@@ -1,0 +1,15 @@
+[Unit]
+Description=VibeOS: the first start on the POCO's new device trees has its sound card, or the previous ones go back
+Documentation=file:///usr/libexec/vibeos-device/vibeos-esp-dtb
+ConditionPathExists=/var/lib/vibeos/device/esp-dtb-pending
+After=local-fs.target
+
+[Service]
+# simple, not oneshot: it waits up to 180 s after the start for the card, and nothing waits for it
+Type=simple
+ExecStart=/usr/libexec/vibeos-device/vibeos-esp-dtb --boot-check
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

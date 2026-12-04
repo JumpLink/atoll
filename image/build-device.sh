@@ -626,7 +626,7 @@ poco)
 	# The ESP's two dtbs: 7.2.15-23surya's (POCO_ESP_DTBS, a folder with both), over the k22 ROM's 22surya pair, each
 	# checked against poco/kernel-23surya.sha256 and read back; U-Boot loads the panel's one. The kernel and the
 	# initrd stay the k22 ROM's (case A: 23surya's Image is 22surya's, and none of the changed modules is in the
-	# initrd). An upgraded POCO keeps the dtbs it has: no ESP writer for upgrades in 0.1.7 (U39)
+	# initrd). An upgraded POCO gets them from the package (below: vibeos-esp-dtb), as 0.1.7 itself did not
 	ED=${POCO_ESP_DTBS:?set POCO_ESP_DTBS: a folder with the 23surya sm7150-xiaomi-surya-huaxing.dtb and -tianma.dtb}
 	for d in sm7150-xiaomi-surya-huaxing.dtb sm7150-xiaomi-surya-tianma.dtb; do
 		[ "$(sha256sum < "$ED/$d" | cut -d' ' -f1)" = "$(sed -n "s/^\([0-9a-f]\{64\}\)  $d\$/\1/p" "$T/poco/kernel-23surya.sha256")" ] ||
@@ -636,6 +636,28 @@ poco)
 		mcopy -i "$W/boot/esp.img" "::/dtb/qcom/$d" - | cmp -s - "$ED/$d" || { echo "ESP: $d not written" >&2; exit 1; }
 		log "ESP dtb/qcom/$d <- 23surya's ($(sha256sum < "$ED/$d" | cut -c1-16); was $was)"
 	done
+	# The same two in the package, for a POCO that is upgraded (its ESP keeps the device trees its zip wrote: 0.1.3
+	# to 0.1.6 had 22surya's, without the call's record and music links): vibeos-esp-dtb puts them on the ESP where
+	# it has one of poco/esp-dtb-replaces, keeping the old ones beside them; vibeos-esp-dtb-check.service, on the
+	# first start with them, puts the old ones back if no sound card comes up
+	DD=$P/usr/lib/vibeos-device/dtb
+	install -d -m 755 "$DD/qcom"
+	: > "$DD/SHA256SUMS"
+	for d in sm7150-xiaomi-surya-huaxing.dtb sm7150-xiaomi-surya-tianma.dtb; do
+		install -m 644 "$ED/$d" "$DD/qcom/$d"
+		echo "$(sha256sum < "$DD/qcom/$d" | cut -d' ' -f1)  $d" >> "$DD/SHA256SUMS"
+		mcopy -i "$W/boot/esp.img" "::/dtb/qcom/$d" - | cmp -s - "$DD/qcom/$d" || { echo "$DD/qcom/$d: not the ESP's" >&2; exit 1; }
+	done
+	echo "$KVER" > "$DD/kernel"		# the kernel they go with: the tool leaves a phone running another alone
+	grep -v '^#' "$T/poco/esp-dtb-replaces" | grep . > "$DD/replaces"
+	[ "$(cut -c1-64 "$DD/replaces" | sort -u | wc -l)" = "$(wc -l < "$DD/replaces")" ] &&
+		[ -z "$(cut -c1-64 "$DD/replaces" "$DD/SHA256SUMS" | sort | uniq -d)" ] ||
+		{ echo "poco/esp-dtb-replaces: a sum twice, or one of the new device trees" >&2; exit 1; }
+	chmod 644 "$DD/SHA256SUMS" "$DD/replaces" "$DD/kernel"
+	install -D -m 755 "$T/poco/vibeos-esp-dtb" "$P/usr/libexec/vibeos-device/vibeos-esp-dtb"
+	install -D -m 644 "$T/poco/vibeos-esp-dtb-check.service" "$P/usr/lib/systemd/system/vibeos-esp-dtb-check.service"
+	POSTINST_EXTRA="$POSTINST_EXTRA vibeos-esp-dtb-check.service"
+	log "/usr/lib/vibeos-device/dtb: the ESP's two device trees and what they replace ($(wc -l < "$DD/replaces") sums), for vibeos-esp-dtb"
 	# POCO_ESP_KERNEL: the same kernel built again (7.2.15-surya, its EFI zboot vmlinuz.efi), e.g. with a neutral
 	# banner, on the ESP instead of the k22 ROM's. Written over the old file's own clusters, so the FAT, the
 	# directory entry and FSInfo stay as they were: it must be the same size, in one run of clusters
@@ -675,8 +697,13 @@ poco)
 		/usr/libexec/vibeos-device/vibeos-esp-splash || echo "vibeos-device-poco: the boot splash in the ESP'"'"'s initrd is unchanged" >&2
 	fi'
 	POSTINST_TRIGGERED=$POSTINST_LATE
+	POSTINST_LATE=$POSTINST_LATE'
+	# the device trees on the ESP: this package'"'"'s, where it has older ones (vibeos-esp-dtb), from the next start
+	if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+		/usr/libexec/vibeos-device/vibeos-esp-dtb || echo "vibeos-device-poco: the device trees on the ESP are unchanged" >&2
+	fi'
 	TRIGGERS='interest-noawait /usr/share/plymouth/themes'
-	DESC="POCO X3 NFC (surya): kernel 7.2.15-23surya modules (the kernel, initramfs and device trees are on the ESP), the POCO's firmware, hexagonrpcd, sensors, UCM, sleep, cameras and tuning"
+	DESC="POCO X3 NFC (surya): kernel 7.2.15-23surya modules (the kernel, initramfs and device trees are on the ESP; an upgrade puts these device trees there), the POCO's firmware, hexagonrpcd, sensors, UCM, sleep, cameras and tuning"
 	;;
 s5e)
 	# The Tab S5e: device stage device-20261111-dual (device.sh, read from the tablet 11-11; its firmware from

@@ -1,0 +1,231 @@
+#!/bin/sh
+# vibeos-esp-dtb [--apply | --restore | --boot-check] [ESP]: the POCO's device trees on its ESP. U-Boot loads the
+# panel's dtb/qcom/sm7150-xiaomi-surya-*.dtb from the ESP (its built-in one when the file is not there), and the
+# device package cannot ship them as files of the root: the zip writes the ESP, and an upgrade did not, so a POCO
+# updated from 0.1.6 kept 0.1.6's device trees, without the call's record and music links the call recording needs
+# (and the QUP1 interconnect fix). vibeos-device-poco's postinst runs this; the kernel, the initrd, the boot loader
+# and its entries stay as they are (the kernel is the same build: only the device trees and sound modules changed).
+#
+#   (none)        Each device tree of the package's (/usr/lib/vibeos-device/dtb: qcom/*.dtb, SHA256SUMS) goes on the
+#                 ESP where the ESP's file is one this package replaces (dtb/replaces: the 0.1.3-0.1.6 zips' and a
+#                 test's); an ESP file that is already the package's, or any other file, stays as it is. Nothing
+#                 changes while --restore holds this package's device trees back, or on a phone that runs another
+#                 kernel than theirs (dtb/kernel). The old file is kept beside the
+#                 new as NAME.vibeos-prev (replacing an earlier copy), the first ones ever replaced on the root too
+#                 (/var/lib/vibeos/device/esp-dtb-original/). Order: both old files copied and compared, both new ones
+#                 written beside them (NAME.new) and compared, then each renamed over its old one, then read back:
+#                 at every point each NAME is a whole device tree. They take effect at the next start, whose
+#                 --boot-check (vibeos-esp-dtb-check.service) looks at them.
+#   --restore     Each NAME.vibeos-prev back over NAME, the same way, and these device trees held back: an upgrade
+#                 or a later run leaves the ESP so, until --apply (or a package with other device trees).
+#   --apply       The hold let go, then as with no option.
+#   --boot-check  The first start on new device trees (the mark the swap left, from an earlier start): when no sound
+#                 card has come up 180 s after the start (the ADSP restarted by neo-audio-heal included), --restore,
+#                 and the reason in the journal; with a card, the mark goes. It never restarts the phone.
+#
+# The ESP: ESP, a mounted folder (the tests), or else the FAT partition labelled pmOS_boot beside the root (the
+# initramfs maps the "linux" partition's two with losetup -P), mounted for this run only, in a mount namespace of
+# its own, one run at a time with vibeos-esp-splash (the same lock). Exit 0: done, or nothing to do (no ESP beside
+# the root: not a POCO's root). Exit 1: not done (the message says why), the ESP's device trees as they were.
+set -u
+DATA=${VIBEOS_ESP_DTB_DIR:-/usr/lib/vibeos-device/dtb}
+ROOTMNT=${VIBEOS_ESP_ROOTMNT:-/}		# the tests: a root mounted elsewhere, beside its ESP
+STATE=${VIBEOS_ESP_STATE:-/var/lib/vibeos/device}
+LOCK=${VIBEOS_ESP_LOCK:-/run/vibeos-esp-splash.lock}
+MNTDIR=${VIBEOS_ESP_MNTDIR:-/run}
+ASOUND=${VIBEOS_ESP_ASOUND:-/proc/asound}
+WAIT=${VIBEOS_ESP_DTB_WAIT:-180}		# seconds after the start
+BOOT_ID=${VIBEOS_ESP_BOOT_ID:-$(cat /proc/sys/kernel/random/boot_id 2> /dev/null)}
+PENDING=$STATE/esp-dtb-pending
+HELD=$STATE/esp-dtb-held
+ORIGINAL=$STATE/esp-dtb-original
+SUMS=$DATA/SHA256SUMS
+REPLACES=$DATA/replaces
+KERNEL=${VIBEOS_ESP_KERNEL:-$(uname -r)}	# the running kernel: these device trees are for the one in $DATA/kernel
+say() { echo "vibeos-esp-dtb: $*"; }
+fail() { say "not changed: $*" >&2; exit 1; }
+sha() { sha256sum < "$1" | cut -d' ' -f1; }
+short() { echo "$1" | cut -c1-16; }
+
+MODE=update
+case ${1:-} in
+--apply | --restore | --boot-check | --update) MODE=${1#--}; shift ;;	# --update: no option (the re-run below)
+-*) echo "usage: vibeos-esp-dtb [--apply | --restore | --boot-check] [ESP]" >&2; exit 2 ;;
+esac
+
+# --boot-check: the waiting, before the lock and the ESP
+if [ $MODE = boot-check ]; then
+	[ -f "$PENDING" ] || exit 0
+	swap_boot=$(sed -n 's/^boot=//p' "$PENDING")
+	if [ "$swap_boot" = "$BOOT_ID" ]; then
+		say "the device trees changed in this start: the next one checks them"
+		exit 0
+	fi
+	card() { ls -d "$ASOUND"/card[0-9]* > /dev/null 2>&1; }
+	while ! card; do
+		up=$(cut -d. -f1 /proc/uptime)
+		[ "$up" -lt "$WAIT" ] || break
+		sleep 2
+	done
+	if card; then
+		swapped=$(sed -n 's/^swapped=//p' "$PENDING")
+		rm -f "$PENDING"
+		say "the first start on the new device trees ($swapped) has its sound card: they stay"
+		exit 0
+	fi
+	say "no sound card ${WAIT} s after the first start on the new device trees: the previous ones go back (a restart starts on them)" >&2
+	MODE=restore
+fi
+
+if [ -z "${1:-}" ] && [ -z "${VIBEOS_ESP_INNER:-}" ]; then
+	exec env VIBEOS_ESP_INNER=1 flock "$LOCK" unshare --mount --propagation private "$0" "--$MODE"
+fi
+MNT=
+cleanup() {
+	[ -z "$MNT" ] || { umount "$MNT" 2> /dev/null; rmdir "$MNT" 2> /dev/null; }
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
+[ $MODE != apply ] || { rm -f "$HELD" || fail "cannot let go of the hold ($HELD)"; MODE=update; }
+if [ $MODE = update ]; then
+	[ -f "$SUMS" ] && [ -f "$REPLACES" ] || fail "no $SUMS or $REPLACES"
+	want=$(cat "$DATA/kernel" 2> /dev/null)
+	if [ "$KERNEL" != "$want" ]; then
+		say "these device trees are for kernel ${want:-?}, this phone runs $KERNEL: the ESP's stay"
+		exit 0
+	fi
+	if [ -f "$HELD" ] && cmp -s "$HELD" "$SUMS"; then
+		say "this package's device trees are held back (vibeos-esp-dtb --restore, $(date -r "$HELD" '+%F %R')): the ESP's stay; vibeos-esp-dtb --apply puts them on it"
+		exit 0
+	fi
+	# the package's own files first
+	while read -r s n; do
+		[ -n "$s" ] || continue
+		[ -f "$DATA/qcom/$n" ] && [ "$(sha "$DATA/qcom/$n")" = "$s" ] || fail "the package's $n is not the one SHA256SUMS names"
+	done < "$SUMS"
+fi
+
+# the ESP
+if [ -n "${1:-}" ]; then
+	ESP=$1
+	[ -d "$ESP" ] || fail "$ESP is not a folder"
+else
+	src=$(findmnt -n -o SOURCE "$ROOTMNT" 2> /dev/null)
+	parent=$(lsblk -n -o PKNAME "$src" 2> /dev/null | head -n 1)
+	dev=
+	# probed here (blkid -p), not from udev's records: a FAT partition labelled pmOS_boot or typed as an ESP
+	for p in $([ -z "$parent" ] || lsblk -n -p -l -o NAME "/dev/$parent" 2> /dev/null | tail -n +2); do
+		v=$(blkid -p -o export "$p" 2> /dev/null)
+		echo "$v" | grep -qx 'TYPE=vfat' || continue
+		echo "$v" | grep -qix -e 'LABEL=pmOS_boot' -e 'PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b' || continue
+		dev=$p
+		break
+	done
+	[ -n "$dev" ] || { say "no ESP (pmOS_boot) beside the root ${src:-?}: nothing to do"; exit 0; }
+	MNT=$(mktemp -d "$MNTDIR/vibeos-esp.XXXXXX") || fail "no mount point"
+	mount -t vfat -o rw,noatime "$dev" "$MNT" || { rmdir "$MNT"; MNT=; fail "cannot mount $dev"; }
+	ESP=$MNT
+fi
+Q=$ESP/dtb/qcom
+[ -d "$Q" ] || { say "no dtb/qcom on the ESP: nothing to do (U-Boot uses its own device tree)"; exit 0; }
+# tidy: half-written files of a run that did not end (they are never what U-Boot loads)
+rm -f "$Q"/*.dtb.new "$Q"/*.dtb.vibeos-prev.tmp 2> /dev/null
+
+# src_of FROM NAME: the file that goes over $Q/NAME: the package's (FROM "data") or $Q/NAME.FROM
+src_of() { case $1 in data) echo "$DATA/qcom/$2" ;; *) echo "$Q/$2.$1" ;; esac; }
+# stage FROM NAMES: each source written beside its NAME as NAME.new, and compared; on a failure none is left, and
+# nothing U-Boot loads has changed
+stage() {
+	from=$1
+	shift
+	for n; do
+		s=$(src_of "$from" "$n")
+		cp "$s" "$Q/$n.new" && cmp -s "$s" "$Q/$n.new" || { rm -f "$Q"/*.dtb.new; fail "cannot write $n.new on the ESP"; }
+	done
+	sync
+}
+# commit FROM NAMES: each NAME.new renamed over NAME, then read back against its source
+commit() {
+	from=$1
+	shift
+	done_=
+	for n; do
+		mv -f "$Q/$n.new" "$Q/$n" || {
+			sync
+			say "PARTLY CHANGED: cannot rename $n.new over $n (renamed before it:${done_:- none})" >&2
+			exit 1
+		}
+		done_="$done_ $n"
+	done
+	sync
+	for n; do
+		cmp -s "$(src_of "$from" "$n")" "$Q/$n" || { say "CHECK FAILED: $n is not the file it was given, after the rename" >&2; exit 1; }
+	done
+}
+
+if [ $MODE = restore ]; then
+	todo= any=
+	for f in "$Q"/*.dtb.vibeos-prev; do
+		[ -f "$f" ] || continue
+		n=$(basename "$f" .vibeos-prev)
+		any=1
+		cmp -s "$f" "$Q/$n" || todo="$todo $n"
+	done
+	[ -n "$any" ] || { say "no NAME.vibeos-prev on the ESP: nothing to restore"; exit 0; }
+	[ -z "$todo" ] || { stage vibeos-prev $todo; commit vibeos-prev $todo; }
+	if [ -f "$SUMS" ]; then
+		mkdir -p "$STATE" && cp "$SUMS" "$HELD.tmp" && mv -f "$HELD.tmp" "$HELD" || say "cannot note the hold in $HELD" >&2
+	fi
+	rm -f "$PENDING"
+	if [ -n "$todo" ]; then
+		say "restored:$todo (the device trees they replaced), from the next start; held: an upgrade leaves them; vibeos-esp-dtb --apply puts this package's back"
+	else
+		say "the ESP has the previous device trees already; held: an upgrade leaves them; vibeos-esp-dtb --apply puts this package's back"
+	fi
+	exit 0
+fi
+
+# update: which of the ESP's files go
+todo= old=0 new=0 prev=0
+while read -r s n; do
+	[ -n "$s" ] || continue
+	f=$Q/$n
+	if [ ! -f "$f" ]; then
+		say "$n: not on the ESP, left so"
+		continue
+	fi
+	cur=$(sha "$f")
+	[ "$cur" != "$s" ] || continue
+	if grep -q "^$cur  $n " "$REPLACES"; then
+		todo="$todo $n"
+		old=$((old + $(stat -c %s "$f"))); new=$((new + $(stat -c %s "$DATA/qcom/$n")))
+		[ ! -f "$f.vibeos-prev" ] || prev=$((prev + $(stat -c %s "$f.vibeos-prev")))
+	else
+		say "$n on the ESP is not one this package replaces ($(short "$cur")): left as it is"
+	fi
+done < "$SUMS"
+[ -n "$todo" ] || { say "the ESP's device trees stay (this package's already, or left as they are)"; exit 0; }
+free=$(df -P -B1 "$ESP" | awk 'NR == 2 {print $4}')
+need=$((old + new + 4194304))
+[ -n "$free" ] && [ $((free + prev)) -ge $need ] ||
+	fail "the ESP has ${free:-?} bytes free (and $prev in earlier copies), $need needed (the new files, copies of the old, 4 MiB)"
+# the first ones ever replaced, on the root
+for n in $todo; do
+	[ ! -e "$ORIGINAL/$n" ] || continue
+	mkdir -p "$ORIGINAL" && cp "$Q/$n" "$ORIGINAL/$n.tmp" && cmp -s "$Q/$n" "$ORIGINAL/$n.tmp" &&
+		mv "$ORIGINAL/$n.tmp" "$ORIGINAL/$n" || fail "cannot keep a copy of $n in $ORIGINAL"
+done
+# the old ones' copies on the ESP
+for n in $todo; do
+	f=$Q/$n
+	cp "$f" "$f.vibeos-prev.tmp" && cmp -s "$f" "$f.vibeos-prev.tmp" && mv -f "$f.vibeos-prev.tmp" "$f.vibeos-prev" ||
+		{ rm -f "$f.vibeos-prev.tmp"; fail "cannot copy the old $n on the ESP"; }
+done
+stage data $todo
+# the mark for the next start's check, before anything that start loads changes
+mkdir -p "$STATE" && printf 'boot=%s\nswapped=%s\ndate=%s\n' "$BOOT_ID" "${todo# }" "$(date '+%F %T')" > "$PENDING.tmp" &&
+	mv -f "$PENDING.tmp" "$PENDING" || { rm -f "$Q"/*.dtb.new "$PENDING.tmp"; fail "cannot write $PENDING"; }
+commit data $todo
+say "on the ESP now:$todo (this package's; the old ones as NAME.vibeos-prev), from the next start"
+exit 0
