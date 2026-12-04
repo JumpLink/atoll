@@ -687,8 +687,8 @@ on_sounds (DialerSettings *self)
  * "Record every call" and "Announce recording" (both sides hear "This call is now being recorded"), and "Storage
  * location", the folder picker. What the phone's sound card can do decides what the switches may do
  * (call-audio-ucm.h): with no way to record a call both are dimmed and say so; with no way to play the announcement
- * to the other person, calls are recorded only with Announce recording off, as the service records them. A dimmed
- * switch shows what happens, off. */
+ * to the other person, Announce recording is dimmed and says so, and calls are recorded without it, as the service
+ * records them. A dimmed switch shows what happens, off. */
 
 typedef struct
 {
@@ -717,7 +717,7 @@ sync_recording (DialerSettings *self, RecordingPage *rp, gboolean animate)
   void (*set_active) (SettingsSwitch *, gboolean) = animate ? settings_switch_set_active : settings_switch_jump;
   gboolean can_record = rp->ucm.capture_pcm != NULL, can_announce = rp->ucm.playback_pcm != NULL;
   gboolean announce = g_settings_get_boolean (self->settings, "announce-recording");
-  gboolean allowed = can_record && (can_announce || !announce);
+  gboolean allowed = can_record;
   g_autofree char *folder = call_recording_folder (self->settings);
   g_autofree char *shown = call_recording_folder_display (folder);
 
@@ -726,13 +726,11 @@ sync_recording (DialerSettings *self, RecordingPage *rp, gboolean animate)
               allowed && g_settings_get_boolean (self->settings, "record-calls"));
   if (!can_record)
     set_summary (rp->record_summary, _("This device can't record calls"));
-  else if (!allowed)
-    set_summary (rp->record_summary, _("To record calls on this device, turn off Announce recording"));
   else
     set_summary (rp->record_summary, NULL);
 
-  gtk_widget_set_sensitive (rp->announce, can_record);
-  set_active (g_object_get_data (G_OBJECT (rp->announce), "switch"), announce);
+  gtk_widget_set_sensitive (rp->announce, can_record && can_announce);
+  set_active (g_object_get_data (G_OBJECT (rp->announce), "switch"), announce && can_record && can_announce);
   set_summary (rp->announce_summary, can_record && !can_announce
                                        ? _("This device can't play it to the other person")
                                        : _("Both sides hear “This call is now being recorded” when recording starts"));
@@ -745,9 +743,6 @@ on_recording_setting (GSettings *settings, const char *key, GtkWidget *page)
   DialerSettings *self = g_object_get_data (G_OBJECT (page), "settings");
   RecordingPage *rp = g_object_get_data (G_OBJECT (page), "recording");
 
-  /* turning the announcement on where it cannot be played stops the recording, visibly */
-  if (!g_strcmp0 (key, "announce-recording") && g_settings_get_boolean (settings, key) && !rp->ucm.playback_pcm)
-    g_settings_set_boolean (settings, "record-calls", FALSE);
   sync_recording (self, rp, TRUE);
 }
 

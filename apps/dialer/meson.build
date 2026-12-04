@@ -106,7 +106,7 @@ test('call-speaker', executable('test-call-speaker', 'tests/test-call-speaker.c'
 test('call-recorder', executable('test-call-recorder', 'tests/test-call-recorder.c', 'src/call-recorder.c',
                                  'src/call-recording.c', 'src/gst-start.c',
                                  dependencies: [gio, dependency('gstreamer-1.0'), pulse]),
-     timeout: 60, env: test_env + ['G_TEST_SRCDIR=' + meson.current_source_dir(),
+     timeout: 180, env: test_env + ['G_TEST_SRCDIR=' + meson.current_source_dir(),
                                    'GST_REGISTRY_1_0=' + meson.current_build_dir() / 'test-call-recorder-registry.bin'])
 
 # the call flows end to end, against a mock modem, shell and notification server on buses of their own; GStreamer's

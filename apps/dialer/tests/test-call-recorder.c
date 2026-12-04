@@ -1,10 +1,11 @@
-/* call-recorder: a recording with the announcement, and one whose announcement cannot be played into the call (an
- * error, or a sink that never takes it), which ends as not announced with its file gone. GStreamer's test elements
+/* call-recorder: a recording with the announcement, and ones whose announcement cannot be played into the call (an
+ * error, or a sink that never takes it), which go on being recorded with their file kept. GStreamer's test elements
  * stand in for the sound server's source and sinks (call_recorder_set_test_elements); G_TEST_SRCDIR: the source, for
  * the English announcement */
 #include "../src/call-recorder.h"
 
 #include <glib/gstdio.h>
+#include <gst/gst.h>
 
 #define SOURCE "audiotestsrc is-live=true wave=sine freq=440"
 
@@ -97,8 +98,8 @@ test_announced (void)
   clean (path);
 }
 
-/* a sink that takes one buffer and no more (as a node whose PCM something else holds): no error, no end, so the
- * time runs out: not recorded, the file gone */
+/* a sink that takes one buffer and no more (as a node whose PCM something else holds): no error, so the time for
+ * the announcement runs out: it is given up, and the call goes on being recorded, its file kept */
 static void
 test_never_played (void)
 {
@@ -106,25 +107,21 @@ test_never_played (void)
   g_autofree char *path = NULL;
 
   record ("appsink max-buffers=1 drop=false sync=false", 1500, 8000, &run, &path);
-  g_assert_true (run.stopped);
-  g_assert_cmpint (run.end, ==, CALL_RECORDER_NOT_ANNOUNCED);
-  g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
+  g_assert_false (run.stopped);
+  g_assert_true (file_with_audio (path));
   clean (path);
 }
 
-/* a sink that fails: not recorded, the file gone, at once */
+/* a sink that fails: the announcement given up at once, the call goes on being recorded, its file kept */
 static void
 test_sink_fails (void)
 {
   Run run;
   g_autofree char *path = NULL;
-  gint64 start = g_get_monotonic_time ();
 
   record ("filesink location=/nonexistent/announcement", 0, 8000, &run, &path);
-  g_assert_true (run.stopped);
-  g_assert_cmpint (run.end, ==, CALL_RECORDER_NOT_ANNOUNCED);
-  g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
-  g_assert_cmpint (g_get_monotonic_time () - start, <, CALL_RECORDER_ANNOUNCE_MS * 1000);
+  g_assert_false (run.stopped);
+  g_assert_true (file_with_audio (path));
   clean (path);
 }
 
@@ -132,6 +129,10 @@ int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
+  /* GStreamer and its registry before any test: the registry is made on the first use, which under arm64 emulation
+   * (a package build) takes up to a minute, and made inside a test it ran in that test's time, which ended before
+   * anything was recorded */
+  gst_init (NULL, NULL);
   /* the recorder warns of each failure these tests make: criticals stay fatal, warnings are logged */
   g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
   g_test_add_func ("/call-recorder/announced", test_announced);

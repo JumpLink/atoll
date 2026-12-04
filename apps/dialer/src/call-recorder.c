@@ -109,6 +109,16 @@ finish (CallRecorder *self, CallRecorderEnd end, gboolean report)
 
 /* --- the announcement */
 
+/* the announcement given up (@why: a warning's text): its pipelines go, the recording goes on */
+static void
+announcement_lost (CallRecorder *self, const char *why)
+{
+  g_warning ("recorder: %s; the call is recorded without it", why);
+  g_clear_handle_id (&self->announce_id, g_source_remove);
+  drop_pipeline (&self->uplink);
+  drop_pipeline (&self->local);
+}
+
 static gboolean
 on_uplink_message (GstBus *bus, GstMessage *message, gpointer data)
 {
@@ -122,10 +132,14 @@ on_uplink_message (GstBus *bus, GstMessage *message, gpointer data)
       drop_pipeline (&self->uplink);
       return G_SOURCE_REMOVE;
     case GST_MESSAGE_ERROR:
-      /* the other side did not hear it: no recording */
-      gst_message_parse_error (message, &error, NULL);
-      g_warning ("recorder: cannot play the announcement into the call: %s", error->message);
-      finish (self, CALL_RECORDER_NOT_ANNOUNCED, TRUE);
+      /* the other side did not hear it: the recording goes on */
+      {
+        g_autofree char *why = NULL;
+
+        gst_message_parse_error (message, &error, NULL);
+        why = g_strdup_printf ("cannot play the announcement into the call: %s", error->message);
+        announcement_lost (self, why);
+      }
       return G_SOURCE_REMOVE;
     default:
       return G_SOURCE_CONTINUE;
@@ -153,15 +167,16 @@ on_local_message (GstBus *bus, GstMessage *message, gpointer data)
 }
 
 /* the announcement not played to its end in time: a sink that does not take it (its PCM held by something else, a
- * node that never starts) gives no error, so the other side would not hear it while the call is recorded */
+ * node that never starts) gives no error; it is given up, and the call goes on being recorded */
 static gboolean
 on_announce_over (gpointer data)
 {
   CallRecorder *self = data;
+  g_autofree char *why = g_strdup_printf ("the announcement was not played into the call in %u ms",
+                                          self->announce_ms);
 
   self->announce_id = 0;
-  g_warning ("recorder: the announcement was not played into the call in %u ms", self->announce_ms);
-  finish (self, CALL_RECORDER_NOT_ANNOUNCED, TRUE);
+  announcement_lost (self, why);
   return G_SOURCE_REMOVE;
 }
 
@@ -206,8 +221,7 @@ announce (CallRecorder *self)
   self->uplink = announce_pipeline (self, self->sink, on_uplink_message, &error);
   if (!self->uplink)
     {
-      g_warning ("recorder: no announcement: %s", error->message);
-      finish (self, CALL_RECORDER_NOT_ANNOUNCED, TRUE);
+      g_warning ("recorder: no announcement: %s; the call is recorded without it", error->message);
       return;
     }
   g_clear_error (&error);

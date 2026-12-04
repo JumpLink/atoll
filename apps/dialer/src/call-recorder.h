@@ -7,10 +7,10 @@
  * own) switches to as the call comes up: the recorder waits for them, up to CALL_RECORDER_WAIT_MS.
  *
  * A recording is Ogg Opus, mono (the two sides mixed), written as it goes, so one cut short still plays. Its folder is
- * made 0700 and the file 0600: only the user reads their recordings. With an announcement asked for, a call is
- * recorded only as announced: when it cannot be played to the other side (an error, or not played to its end within
- * CALL_RECORDER_ANNOUNCE_MS: a sink that never takes it, a PCM something else holds), the recording ends and its
- * file goes.
+ * made 0700 and the file 0600: only the user reads their recordings. The announcement never stands in the way of a
+ * recording: when it cannot be played to the other side (an error, or not played to its end within
+ * CALL_RECORDER_ANNOUNCE_MS: a sink that never takes it, a PCM something else holds), it stops and the call goes on
+ * being recorded.
  *
  * One recording at a time. */
 #pragma once
@@ -26,7 +26,6 @@ typedef struct _CallRecorder CallRecorder;
 typedef enum {
   CALL_RECORDER_ENDED,          /* it had recorded, and its source went (the call's profile left) */
   CALL_RECORDER_FAILED,         /* it never recorded: no source in time, the file could not be written */
-  CALL_RECORDER_NOT_ANNOUNCED,  /* the announcement could not be played into the call: not recorded, its file gone */
 } CallRecorderEnd;
 
 typedef void (*CallRecorderStopped) (CallRecorderEnd end, gpointer data);
