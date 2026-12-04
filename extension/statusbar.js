@@ -461,14 +461,15 @@ class SystemIcons extends Canvas {
         this.queue_repaint();
     }
 
-    // where the icons end, screen px of the area; without a span the canvas runs from 0 to there
+    // where the icons end, screen px of the area; without a span the canvas runs from 0 to there (a phone's, made the
+    // screen's width, only grows: past it when a Display size step widens the screen)
     setEnd(end) {
         this._end = end;
         if (this._span) {
             this._left = Math.max(0, end - this._span);
             this.set_position(px(this._left), 0);
             this.set_width(px(end + ICONS_TAIL - this._left));
-        } else if (TABLET) {
+        } else if (TABLET || px(end + ICONS_TAIL) > this.width) {
             this.set_width(px(end + ICONS_TAIL));
         }
         this.queue_repaint();

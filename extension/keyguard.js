@@ -507,7 +507,9 @@ export class Keyguard extends Signals.EventEmitter {
     // --- laying out for the screen as it is now
 
     // Everything over the whole screen, and on a tablet the lock screen's parts where Android has them for the way
-    // it is turned. The phone's are where it was built with them (the phone's lock screen is always upright).
+    // it is turned. The phone's are where it was built with them (the phone's lock screen is always upright), the
+    // system icons at the screen's end and the lock icon and the charging line centred across it: a Display size step
+    // changes its width.
     _layout() {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor)
@@ -521,6 +523,10 @@ export class Keyguard extends Signals.EventEmitter {
         this._syncWallpaper();
         if (!TABLET) {
             this._L = null;
+            this._systemIcons.setEnd(this._systemEnd());
+            this._lockIcon.place(SCREEN_W / 2, LOCK_ICON.cy);
+            this._indicationAt = {centre: SCREEN_W / 2, inkTop: INDICATION_INK_TOP};
+            placeText(this._indication, this._indicationAt);
             return;
         }
         const W = WIDTH, H = HEIGHT;
@@ -574,7 +580,7 @@ export class Keyguard extends Signals.EventEmitter {
             this._indicationText = indication;
             this._indication.setText(indication);
             this._indication.visible = !!indication;
-            placeText(this._indication, this._indicationAt ?? {centre: 540, inkTop: INDICATION_INK_TOP});
+            placeText(this._indication, this._indicationAt ?? {centre: SCREEN_W / 2, inkTop: INDICATION_INK_TOP});
         }
     }
 
