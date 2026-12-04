@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dialer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-12-04 23:29+0100\n"
 "PO-Revision-Date: 2026-11-24 20:16+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Spanish\n"
@@ -235,7 +235,7 @@ msgid "Back"
 msgstr "Atrás"
 
 # android: Dialer toolbar_close
-#: src/call-details.c src/call-stats.c
+#: src/call-details.c src/call-stats.c src/recording-player.c
 msgid "Close"
 msgstr "Cerrar"
 
@@ -357,10 +357,6 @@ msgstr "Inicio"
 #: src/calls.c
 msgid "Failed to start call recording"
 msgstr "No se ha podido iniciar la grabación de la llamada"
-
-#: src/calls.c
-msgid "Call not recorded: the announcement could not be played into the call"
-msgstr "Llamada no grabada: no se ha podido reproducir el aviso en la llamada"
 
 #: src/calls.c
 #, c-format
@@ -681,10 +677,6 @@ msgstr "Sonido y vibración"
 #: src/dialer-settings.c
 msgid "This device can't record calls"
 msgstr "Este dispositivo no puede grabar llamadas"
-
-#: src/dialer-settings.c
-msgid "To record calls on this device, turn off Announce recording"
-msgstr "Para grabar llamadas en este dispositivo, desactiva Anunciar grabación"
 
 #: src/dialer-settings.c
 msgid "This device can't play it to the other person"
@@ -1089,6 +1081,11 @@ msgstr "Detalles de la llamada de %s"
 msgid "Call %s"
 msgstr "Llamar a %s"
 
+#: src/recents-page.c
+#, c-format
+msgid "Play the recording of the call with %s"
+msgstr "Reproducir la grabación de la llamada con %s"
+
 # android: Dialer block_number_failed_toast
 #: src/recents-page.c
 msgid "Problem blocking this number"
@@ -1129,6 +1126,22 @@ msgstr "No tienes llamadas perdidas."
 #: src/recents-page.c
 msgid "Make a call"
 msgstr "Hacer una llamada"
+
+#: src/recording-player.c
+msgid "Pause"
+msgstr "Pausar"
+
+#: src/recording-player.c
+msgid "Play"
+msgstr "Reproducir"
+
+#: src/recording-player.c
+msgid "Playback position"
+msgstr "Posición de reproducción"
+
+#: src/recording-player.c
+msgid "Can't play this recording"
+msgstr "No se puede reproducir esta grabación"
 
 # android: Dialer dialer_hint_find_contact
 #: src/search-bar.c

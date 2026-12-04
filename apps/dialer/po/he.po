@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dialer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-12-04 23:29+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -226,7 +226,7 @@ msgid "Back"
 msgstr "חזרה"
 
 # android: Dialer toolbar_close
-#: src/call-details.c src/call-stats.c
+#: src/call-details.c src/call-stats.c src/recording-player.c
 msgid "Close"
 msgstr "סגירה"
 
@@ -344,10 +344,6 @@ msgstr "בית"
 #: src/calls.c
 msgid "Failed to start call recording"
 msgstr "לא ניתן היה להתחיל את הקלטת השיחה"
-
-#: src/calls.c
-msgid "Call not recorded: the announcement could not be played into the call"
-msgstr "השיחה לא הוקלטה: לא ניתן היה להשמיע את ההודעה בשיחה"
 
 #: src/calls.c
 #, c-format
@@ -671,10 +667,6 @@ msgstr "צלילים ורטט"
 #: src/dialer-settings.c
 msgid "This device can't record calls"
 msgstr "המכשיר הזה לא יכול להקליט שיחות"
-
-#: src/dialer-settings.c
-msgid "To record calls on this device, turn off Announce recording"
-msgstr "כדי להקליט שיחות במכשיר הזה, יש להשבית את \"הודעה על הקלטה\""
 
 #: src/dialer-settings.c
 msgid "This device can't play it to the other person"
@@ -1062,6 +1054,11 @@ msgstr "פרטי שיחה עבור %s"
 msgid "Call %s"
 msgstr "התקשרות אל %s"
 
+#: src/recents-page.c
+#, c-format
+msgid "Play the recording of the call with %s"
+msgstr "הפעלת ההקלטה של השיחה עם %s"
+
 # android: Dialer block_number_failed_toast
 #: src/recents-page.c
 msgid "Problem blocking this number"
@@ -1100,6 +1097,22 @@ msgstr "אין שיחות שלא נענו."
 #: src/recents-page.c
 msgid "Make a call"
 msgstr "התקשרות"
+
+#: src/recording-player.c
+msgid "Pause"
+msgstr "השהיה"
+
+#: src/recording-player.c
+msgid "Play"
+msgstr "הפעלה"
+
+#: src/recording-player.c
+msgid "Playback position"
+msgstr "מיקום ההפעלה"
+
+#: src/recording-player.c
+msgid "Can't play this recording"
+msgstr "לא ניתן להפעיל את ההקלטה הזו"
 
 # android: Contacts searchHint (several translations, short)
 #: src/search-bar.c

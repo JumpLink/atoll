@@ -15,7 +15,7 @@
 
 #define STOP_MS 2000            /* for the recording's end to go through the encoder into the file */
 #define BITRATE 24000           /* Opus for voice; Lineage records AMR-WB, 23.85 kbit/s */
-#define RECORDED_BYTES 4096     /* a file bigger than this has audio in it, past the Ogg Opus headers */
+#define RECORDED_BYTES 4096     /* a file bigger than this has audio in it, past the Ogg Opus headers: about 1.3 s */
 #define CLIENT_NAME "Phone call recorder"
 
 typedef enum {
@@ -32,6 +32,7 @@ struct _CallRecorder {
   char *source, *sink;          /* their names in the sound server, once found */
   gboolean file_made;           /* the file is ours: it goes if the recording fails */
   guint wait_id;
+  guint lost;                   /* times its source went before it recorded anything, waited for again each time */
 
   pa_glib_mainloop *pa_loop;
   pa_context *pa;
@@ -45,9 +46,12 @@ struct _CallRecorder {
   guint announce_id, announce_ms; /* the announcement played into the call to its end in time, or no recording */
 
   char *test_source, *test_sink;
+  gboolean test_gone;           /* the test source went, as the sound server's would, until set_test_source_back () */
 };
 
 static void lookup (CallRecorder *self);
+static void begin (CallRecorder *self);
+static gboolean on_wait_over (gpointer data);
 
 /* --- the end */
 
@@ -96,6 +100,7 @@ finish (CallRecorder *self, CallRecorderEnd end, gboolean report)
     g_warning ("recorder: cannot remove %s", self->path);
   self->file_made = FALSE;
   self->announced = FALSE;
+  self->lost = 0;
   self->state = IDLE;
   g_clear_pointer (&self->path, g_free);
   g_clear_pointer (&self->capture, g_free);
@@ -244,6 +249,39 @@ recorded (CallRecorder *self)
   return self->path && g_stat (self->path, &st) == 0 && st.st_size > RECORDED_BYTES;
 }
 
+/* the source went before the recording had anything in it: the card's call profile going off and back as the call
+ * starts (the S10e's goes off while the call's firmware boots, which it does only with the card's PCMs closed, after
+ * WirePlumber has switched the card to it for the call), not the call ending. The recording waits for its source (and
+ * sink) again as it did at the start, CALL_RECORDER_WAIT_MS, and starts anew in a new file of the same name, its
+ * announcement played again: FALSE when it has waited CALL_RECORDER_LOST times already */
+static gboolean
+wait_again (CallRecorder *self)
+{
+  if (self->lost >= CALL_RECORDER_LOST)
+    return FALSE;
+  self->lost++;
+  g_message ("recorder: the source went before anything was recorded: waiting for it again (%u of %d)",
+             self->lost, CALL_RECORDER_LOST);
+  g_clear_handle_id (&self->announce_id, g_source_remove);
+  drop_pipeline (&self->uplink);
+  drop_pipeline (&self->local);
+  drop_pipeline (&self->recording);
+  if (self->file_made && g_unlink (self->path) < 0)
+    g_warning ("recorder: cannot remove %s", self->path);
+  self->file_made = FALSE;
+  self->announced = FALSE;
+  g_clear_pointer (&self->source, g_free);
+  g_clear_pointer (&self->sink, g_free);
+  self->state = WAITING;
+  self->wait_id = g_timeout_add (CALL_RECORDER_WAIT_MS, on_wait_over, self);
+  /* the test source counts as gone until the test brings it back */
+  if (self->test_source)
+    self->test_gone = TRUE;
+  else
+    lookup (self);
+  return TRUE;
+}
+
 static gboolean
 on_recording_message (GstBus *bus, GstMessage *message, gpointer data)
 {
@@ -264,10 +302,13 @@ on_recording_message (GstBus *bus, GstMessage *message, gpointer data)
       /* the source gone (the call's profile left before the call ended here), or the file not written */
       gst_message_parse_error (message, &error, NULL);
       g_warning ("recorder: the recording stopped: %s", error->message);
-      finish (self, recorded (self) ? CALL_RECORDER_ENDED : CALL_RECORDER_FAILED, TRUE);
-      return G_SOURCE_REMOVE;
+      G_GNUC_FALLTHROUGH;
     case GST_MESSAGE_EOS:
-      finish (self, recorded (self) ? CALL_RECORDER_ENDED : CALL_RECORDER_FAILED, TRUE);
+      /* (the EOS of a recording stopped is drained with no watch: this one is the source's own end) */
+      if (recorded (self))
+        finish (self, CALL_RECORDER_ENDED, TRUE);
+      else if (!wait_again (self))
+        finish (self, CALL_RECORDER_FAILED, TRUE);
       return G_SOURCE_REMOVE;
     default:
       return G_SOURCE_CONTINUE;
@@ -328,13 +369,15 @@ record_pipeline (CallRecorder *self, GError **error)
     }
   g_object_set (encoder, "bitrate", BITRATE, NULL);
   gst_util_set_object_arg (G_OBJECT (encoder), "audio-type", "voice");
+  /* each Ogg page into the file as it comes (oggmux's, every half second or so): written as it goes, so one cut short
+   * plays, and recorded () sees what it has. filesink's own buffer held 64 KiB, the first 20 s of a call, and a
+   * recording whose source went in those was taken for one that had never recorded */
+  gst_util_set_object_arg (G_OBJECT (file), "buffer-mode", "unbuffered");
   g_object_set (file, "location", self->path, NULL);
   bus = gst_element_get_bus (pipeline);
   gst_bus_add_watch (bus, on_recording_message, self);
   return pipeline;
 }
-
-static void begin (CallRecorder *self);
 
 static void
 on_gst_ready (gboolean ready, gpointer data)
@@ -572,8 +615,10 @@ call_recorder_start (CallRecorder *self, const char *path, const char *capture_p
   self->playback = announcement ? g_strdup (playback_pcm) : NULL;
   self->announcement = g_strdup (announcement);
   self->state = WAITING;
+  self->lost = 0;
   if (self->test_source)
     {
+      self->test_gone = FALSE;
       self->wait_id = g_idle_add (on_test_begin, self);
       return TRUE;
     }
@@ -615,4 +660,14 @@ void
 call_recorder_set_test_announce_ms (CallRecorder *self, guint ms)
 {
   self->announce_ms = ms;
+}
+
+void
+call_recorder_set_test_source_back (CallRecorder *self)
+{
+  gboolean waited = self->test_gone && self->state == WAITING;
+
+  self->test_gone = FALSE;
+  if (waited)
+    begin (self);
 }

@@ -75,6 +75,7 @@ typedef struct {
   AnswerAfter answer_after;     /* answered, the other calls going first */
   gboolean up_seen;             /* up, and "Record every call" has had its say for this time it is up */
   gboolean record_ended;        /* its recording was ended by the user, or by itself: not started again unasked */
+  GPtrArray *recordings;        /* its recordings' files, as each started (Record tapped again makes another) */
   guint remove_id;              /* an ended call stays a moment */
 } Call;
 
@@ -136,6 +137,7 @@ call_free (Call *call)
   g_free (call->path);
   g_free (call->number);
   g_free (call->post_dial);
+  g_ptr_array_unref (call->recordings);
   g_free (call);
 }
 
@@ -170,6 +172,7 @@ new_call (Calls *self, CallDirection direction, const char *number)
   call->state = CALL_STATE_CONNECTING;
   call->created = g_get_real_time () / 1000;
   call->cancellable = g_cancellable_new ();
+  call->recordings = g_ptr_array_new_with_free_func (g_free);
   /* the sound card's UCM read again with the first call, before the call audio changes the card's profile */
   if (self->calls->len == 0)
     probe_ucm (self);
@@ -361,6 +364,7 @@ start_recording (Calls *self, Call *call, GError **error)
       return FALSE;
     }
   g_message ("calls: call %u recorded%s", call->id, announce ? ", announced" : "");
+  g_ptr_array_add (call->recordings, g_steal_pointer (&path));
   self->recording_call = call->id;
   self->recording_since = g_date_time_to_unix (now) * 1000 + g_date_time_get_microsecond (now) / 1000;
   return TRUE;
@@ -657,6 +661,9 @@ log_call (Calls *self, Call *call)
   const char *country = calls_get_country (self);
   /* the number as it was dialled, its pauses and tones too */
   g_autofree char *dialled = call->post_dial ? g_strconcat (call->number, call->post_dial, NULL) : NULL;
+  /* its recording, stopped by now (the call is over): the one the app's Recents plays */
+  g_autofree char *recording = call_recording_longest ((const char * const *) call->recordings->pdata,
+                                                       call->recordings->len);
   CallLogEntry entry = {
     .number = dialled ? dialled : call->number,
     .date = call->created,
@@ -664,6 +671,7 @@ log_call (Calls *self, Call *call)
     .presentation = call->presentation,
     .country_iso = *country ? (char *) country : NULL,
     .is_read = TRUE,
+    .recording = recording,
   };
   gint64 id;
 

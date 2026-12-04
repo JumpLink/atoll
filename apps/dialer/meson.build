@@ -42,9 +42,11 @@ executable('vibeos-dialer', 'src/dialer-main.c', 'src/dialer-window.c', 'src/dia
            'src/contacts-page.c', 'src/contacts-app.c', 'src/app-action.c', 'src/call-history.c',
            'src/call-details.c', 'src/call-stats.c', 'src/dialer-settings.c', 'src/popup-menu.c', 'src/empty-view.c',
            'src/call-dates.c', 'src/text.c', 'src/incall-window.c', 'src/incall-view.c', 'src/incall-button.c',
-           'src/answer-view.c', 'src/avatar.c', 'src/caller.c', 'src/calls-client.c', 'src/phone.c', resources,
+           'src/answer-view.c', 'src/avatar.c', 'src/caller.c', 'src/calls-client.c', 'src/phone.c',
+           'src/recording-player.c', resources,
            link_with: [common, call_audio_ucm, sounds], include_directories: sounds_inc, install: true,
-           dependencies: [gio, ebook, m, gtk, dependency('vibeos-1'), dependency('spongy-gtk-1')])
+           dependencies: [gio, ebook, m, gtk, dependency('vibeos-1'), dependency('spongy-gtk-1'),
+                          dependency('gstreamer-1.0')])
 
 unit = configuration_data({'bindir': bindir})
 configure_file(input: 'data/vibeos-dialer-calls.service.in', output: 'vibeos-dialer-calls.service',
@@ -102,11 +104,13 @@ test('call-speaker', executable('test-call-speaker', 'tests/test-call-speaker.c'
                                 dependencies: [gio, pulse]),
      env: test_env)
 # the recorder, GStreamer's test elements for the sound server's source and sinks: an announcement played, and one a
-# sink never takes and one a sink fails on, neither of them recorded
+# sink never takes and one a sink fails on, the call recorded all the same; a source gone before anything was recorded
+# and back 2 s later (one recording), one never back (a failure after CALL_RECORDER_WAIT_MS), one gone after it recorded
+# (its file kept)
 test('call-recorder', executable('test-call-recorder', 'tests/test-call-recorder.c', 'src/call-recorder.c',
                                  'src/call-recording.c', 'src/gst-start.c',
                                  dependencies: [gio, dependency('gstreamer-1.0'), pulse]),
-     timeout: 180, env: test_env + ['G_TEST_SRCDIR=' + meson.current_source_dir(),
+     timeout: 240, env: test_env + ['G_TEST_SRCDIR=' + meson.current_source_dir(),
                                    'GST_REGISTRY_1_0=' + meson.current_build_dir() / 'test-call-recorder-registry.bin'])
 
 # the call flows end to end, against a mock modem, shell and notification server on buses of their own; GStreamer's

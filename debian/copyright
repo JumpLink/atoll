@@ -215,6 +215,15 @@ Comment:
  tools/iconpack-vibeos/make-vibeos-pack.py (its apps mode).
  docs/icons/software.png, for the README, is the pack's store icon.
 
+Files: apps/dialer/data/icons/dialer-call-recording-symbolic.svg
+Copyright: 2025 Fonticons, Inc. (Font Awesome Free 7.0.0)
+License: CC-BY-4.0
+Comment:
+ Font Awesome Free by Fonticons, Inc., CC BY 4.0. The Phone's recorded-call
+ button in Recents is Font Awesome Free's solid "voicemail" glyph (svgs/solid
+ of the npm package @fortawesome/fontawesome-free 7.0.0), its path unchanged,
+ centred in a square symbolic icon (https://fontawesome.com/license/free).
+
 Files: apps/terminal/data/vibeos.Terminal.svg
        docs/icons/terminal.png
 Copyright: 2026 pulpoff <pashkovsky@gmail.com>

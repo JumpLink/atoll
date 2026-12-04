@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dialer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-12-04 23:29+0100\n"
 "PO-Revision-Date: 2026-11-24 20:16+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Dutch\n"
@@ -229,7 +229,7 @@ msgid "Back"
 msgstr "Terug"
 
 # android: Dialer toolbar_close
-#: src/call-details.c src/call-stats.c
+#: src/call-details.c src/call-stats.c src/recording-player.c
 msgid "Close"
 msgstr "Sluiten"
 
@@ -351,10 +351,6 @@ msgstr "Start"
 #: src/calls.c
 msgid "Failed to start call recording"
 msgstr "Het opnemen van het gesprek kon niet worden gestart"
-
-#: src/calls.c
-msgid "Call not recorded: the announcement could not be played into the call"
-msgstr "Gesprek niet opgenomen: de aankondiging kon niet in het gesprek worden afgespeeld"
 
 #: src/calls.c
 #, c-format
@@ -677,10 +673,6 @@ msgstr "Geluiden en trillingen"
 #: src/dialer-settings.c
 msgid "This device can't record calls"
 msgstr "Dit apparaat kan geen gesprekken opnemen"
-
-#: src/dialer-settings.c
-msgid "To record calls on this device, turn off Announce recording"
-msgstr "Zet Opname aankondigen uit om gesprekken op dit apparaat op te nemen"
 
 #: src/dialer-settings.c
 msgid "This device can't play it to the other person"
@@ -1083,6 +1075,11 @@ msgstr "Gespreksgegevens voor %s"
 msgid "Call %s"
 msgstr "%s bellen"
 
+#: src/recents-page.c
+#, c-format
+msgid "Play the recording of the call with %s"
+msgstr "Opname van het gesprek met %s afspelen"
+
 # android: Dialer block_number_failed_toast
 #: src/recents-page.c
 msgid "Problem blocking this number"
@@ -1125,6 +1122,22 @@ msgstr "Je hebt geen gemiste oproepen."
 #: src/recents-page.c
 msgid "Make a call"
 msgstr "Bellen"
+
+#: src/recording-player.c
+msgid "Pause"
+msgstr "Pauzeren"
+
+#: src/recording-player.c
+msgid "Play"
+msgstr "Afspelen"
+
+#: src/recording-player.c
+msgid "Playback position"
+msgstr "Afspeelpositie"
+
+#: src/recording-player.c
+msgid "Can't play this recording"
+msgstr "Deze opname kan niet worden afgespeeld"
 
 # android: Dialer dialer_hint_find_contact
 #: src/search-bar.c

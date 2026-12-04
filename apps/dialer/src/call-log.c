@@ -4,7 +4,7 @@
 #include <glib/gstdio.h>
 #include <sqlite3.h>
 
-#define SCHEMA_VERSION 1
+#define SCHEMA_VERSION 2      /* 2: the recording column */
 
 struct _CallLog {
   sqlite3 *db;
@@ -27,7 +27,8 @@ static const char schema[] =
   "  is_read INTEGER NOT NULL DEFAULT 0,"
   "  new INTEGER NOT NULL DEFAULT 1,"
   "  post_dial_digits TEXT NOT NULL DEFAULT '',"
-  "  via_number TEXT NOT NULL DEFAULT ''"
+  "  via_number TEXT NOT NULL DEFAULT '',"
+  "  recording TEXT"
   ");"
   "CREATE INDEX IF NOT EXISTS calls_date ON calls (date DESC);";
 
@@ -38,6 +39,7 @@ call_log_entry_free (CallLogEntry *entry)
     return;
   g_free (entry->number);
   g_free (entry->country_iso);
+  g_free (entry->recording);
   g_free (entry);
 }
 
@@ -51,6 +53,21 @@ exec (CallLog *self, const char *sql, GError **error)
   g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "call log: %s", message);
   sqlite3_free (message);
   return FALSE;
+}
+
+/* a column of the calls table, which a log made by an older version may lack */
+static gboolean
+has_column (CallLog *self, const char *column)
+{
+  sqlite3_stmt *info = NULL;
+  gboolean found = FALSE;
+
+  if (sqlite3_prepare_v2 (self->db, "PRAGMA table_info(calls)", -1, &info, NULL) != SQLITE_OK)
+    return FALSE;
+  while (!found && sqlite3_step (info) == SQLITE_ROW)
+    found = g_strcmp0 ((const char *) sqlite3_column_text (info, 1), column) == 0;
+  sqlite3_finalize (info);
+  return found;
 }
 
 /* --- GNOME Calls' history, once */
@@ -130,18 +147,20 @@ call_log_open (const char *path, const char *import_path, GError **error)
     user_version = sqlite3_column_int (version, 0);
   sqlite3_finalize (version);
 
-  if (!exec (self, schema, error))
+  if (!exec (self, schema, error)
+      /* a log of version 1 gets the recording column, empty in its rows */
+      || (!has_column (self, "recording") && !exec (self, "ALTER TABLE calls ADD COLUMN recording TEXT", error)))
     {
       call_log_free (self);
       return NULL;
     }
-  if (user_version == 0)
+  /* new: the history GNOME Calls kept until now comes along */
+  if (user_version == 0 && import_path && g_file_test (import_path, G_FILE_TEST_IS_REGULAR))
+    import_gnome_calls (self, import_path);
+  if (user_version < SCHEMA_VERSION)
     {
       g_autofree char *set = g_strdup_printf ("PRAGMA user_version=%d", SCHEMA_VERSION);
 
-      /* new: the history GNOME Calls kept until now comes along */
-      if (import_path && g_file_test (import_path, G_FILE_TEST_IS_REGULAR))
-        import_gnome_calls (self, import_path);
       exec (self, set, NULL);
     }
   return self;
@@ -163,8 +182,8 @@ call_log_add (CallLog *self, const CallLogEntry *entry)
   gint64 id = 0;
 
   if (sqlite3_prepare_v2 (self->db,
-                          "INSERT INTO calls (number, date, duration, type, presentation, country_iso, is_read, new)"
-                          " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", -1, &insert, NULL) != SQLITE_OK)
+                          "INSERT INTO calls (number, date, duration, type, presentation, country_iso, is_read, new,"
+                          " recording) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", -1, &insert, NULL) != SQLITE_OK)
     {
       g_warning ("call log: %s", sqlite3_errmsg (self->db));
       return 0;
@@ -181,6 +200,10 @@ call_log_add (CallLog *self, const CallLogEntry *entry)
   sqlite3_bind_int (insert, 7, entry->is_read);
   /* only a missed call is news (type = MISSED and new = 1) */
   sqlite3_bind_int (insert, 8, !entry->is_read);
+  if (entry->recording)
+    sqlite3_bind_text (insert, 9, entry->recording, -1, SQLITE_TRANSIENT);
+  else
+    sqlite3_bind_null (insert, 9);
   if (sqlite3_step (insert) == SQLITE_DONE)
     id = sqlite3_last_insert_rowid (self->db);
   else
@@ -196,8 +219,9 @@ call_log_list (CallLog *self, guint limit)
   sqlite3_stmt *select = NULL;
 
   if (sqlite3_prepare_v2 (self->db,
-                          "SELECT _id, number, date, duration, type, presentation, country_iso, is_read, new"
-                          " FROM calls ORDER BY date DESC, _id DESC LIMIT ?", -1, &select, NULL) != SQLITE_OK)
+                          "SELECT _id, number, date, duration, type, presentation, country_iso, is_read, new,"
+                          " recording FROM calls ORDER BY date DESC, _id DESC LIMIT ?", -1, &select, NULL)
+      != SQLITE_OK)
     {
       g_warning ("call log: %s", sqlite3_errmsg (self->db));
       return entries;
@@ -217,6 +241,7 @@ call_log_list (CallLog *self, guint limit)
       entry->country_iso = g_strdup (country);
       entry->is_read = sqlite3_column_int (select, 7);
       entry->is_new = sqlite3_column_int (select, 8);
+      entry->recording = g_strdup ((const char *) sqlite3_column_text (select, 9));
       g_ptr_array_add (entries, entry);
     }
   sqlite3_finalize (select);
@@ -301,6 +326,8 @@ call_log_entry_to_variant (const CallLogEntry *entry)
     g_variant_builder_add (&dict, "{sv}", "country_iso", g_variant_new_string (entry->country_iso));
   g_variant_builder_add (&dict, "{sv}", "is_read", g_variant_new_boolean (entry->is_read));
   g_variant_builder_add (&dict, "{sv}", "new", g_variant_new_boolean (entry->is_new));
+  if (entry->recording)
+    g_variant_builder_add (&dict, "{sv}", "recording", g_variant_new_bytestring (entry->recording));
   return g_variant_builder_end (&dict);
 }
 
@@ -320,6 +347,7 @@ call_log_entry_from_variant (GVariant *dict)
   g_variant_lookup (dict, "country_iso", "s", &entry->country_iso);
   g_variant_lookup (dict, "is_read", "b", &entry->is_read);
   g_variant_lookup (dict, "new", "b", &entry->is_new);
+  g_variant_lookup (dict, "recording", "^ay", &entry->recording);
   entry->type = type;
   entry->presentation = presentation;
   return entry;

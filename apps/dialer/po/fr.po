@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dialer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-12-04 23:29+0100\n"
 "PO-Revision-Date: 2026-11-24 20:16+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: French\n"
@@ -233,7 +233,7 @@ msgid "Back"
 msgstr "Retour"
 
 # android: Dialer toolbar_close
-#: src/call-details.c src/call-stats.c
+#: src/call-details.c src/call-stats.c src/recording-player.c
 msgid "Close"
 msgstr "Fermer"
 
@@ -355,10 +355,6 @@ msgstr "Accueil"
 #: src/calls.c
 msgid "Failed to start call recording"
 msgstr "Impossible de lancer l'enregistrement de l'appel"
-
-#: src/calls.c
-msgid "Call not recorded: the announcement could not be played into the call"
-msgstr "Appel non enregistré : l’annonce n’a pas pu être diffusée dans l’appel"
 
 #: src/calls.c
 #, c-format
@@ -680,12 +676,6 @@ msgstr "Sons et vibreur"
 #: src/dialer-settings.c
 msgid "This device can't record calls"
 msgstr "Cet appareil ne peut pas enregistrer les appels"
-
-#: src/dialer-settings.c
-msgid "To record calls on this device, turn off Announce recording"
-msgstr ""
-"Pour enregistrer les appels sur cet appareil, désactivez Annoncer "
-"l'enregistrement"
 
 #: src/dialer-settings.c
 msgid "This device can't play it to the other person"
@@ -1089,6 +1079,11 @@ msgstr "Détails de l'appel pour %s"
 msgid "Call %s"
 msgstr "Appeler %s"
 
+#: src/recents-page.c
+#, c-format
+msgid "Play the recording of the call with %s"
+msgstr "Écouter l'enregistrement de l'appel avec %s"
+
 # android: Dialer block_number_failed_toast
 #: src/recents-page.c
 msgid "Problem blocking this number"
@@ -1129,6 +1124,22 @@ msgstr "Vous n'avez aucun appel manqué."
 #: src/recents-page.c
 msgid "Make a call"
 msgstr "Passer un appel"
+
+#: src/recording-player.c
+msgid "Pause"
+msgstr "Mettre en pause"
+
+#: src/recording-player.c
+msgid "Play"
+msgstr "Lire"
+
+#: src/recording-player.c
+msgid "Playback position"
+msgstr "Position de lecture"
+
+#: src/recording-player.c
+msgid "Can't play this recording"
+msgstr "Impossible de lire cet enregistrement"
 
 # android: Dialer dialer_hint_find_contact (several translations, short)
 #: src/search-bar.c
