@@ -3,6 +3,12 @@
  * GtkGLArea; the controls over it are an Android player's: a back arrow, the title and ⋮ at the top, replay 10 s,
  * play/pause and forward 10 s in the middle, the time, the seek bar and the length at the bottom. A tap shows or hides
  * them (they hide by themselves after a few seconds of playing); a double tap on the left or right third skips 10 s.
+ * A file with no film in it (sound only, a call's recording, a song, or a song with its cover) has the same controls,
+ * always there: no picture to hide them for. A note stands where the picture would be, or the song's cover. It goes on
+ * playing behind another app and with the screen off, as a music player does: the screen goes off as it would, and
+ * while the sound plays the phone is kept from sleeping (logind's "sleep" inhibitor, of the "block" kind, which the
+ * phones' own sleep daemons, s10e-sleepd, honour too); paused, ended or closed, nothing is held. A film keeps the
+ * screen on while it plays, and pauses behind another app.
  *
  * A finger slid up or down over the picture sets the volume on its right half and the brightness on its left, as
  * tablet players do (more is up; the picture's whole height is the whole range). It starts when the finger has moved
@@ -49,11 +55,13 @@
  * there when the car or headphones it plays on go (Android's "becoming noisy"; linking/mpris-pause.lua). */
 #include <epoxy/egl.h>
 #include <epoxy/gl.h>
+#include <gio/gunixfdlist.h>
 #include <glib/gi18n.h>
 #include <gtk/gtk.h>
 #include <locale.h>
 #include <math.h>
 #include <string.h>
+#include <unistd.h>
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 #include <pulse/glib-mainloop.h>
@@ -84,6 +92,9 @@ typedef enum { ICON_BACK, ICON_PLAY, ICON_PAUSE, ICON_REPLAY, ICON_FORWARD, ICON
 typedef struct {
   GtkApplication *app;
   GtkWidget *win, *area, *controls, *title, *notice, *full, *more, *play, *position, *length, *seek, *spinner, *message;
+  /* the file has no film: sound only, or a still with it (a song's cover); the note drawn where a picture would be */
+  gboolean audio;
+  GtkWidget *art;
   mpv_handle *mpv;
   mpv_render_context *render;
   gboolean paused, buffering, seeking, ended, have_file, dragging, setting_seek, named, fullscreen, cropped;
@@ -104,6 +115,10 @@ typedef struct {
   gboolean nudged;        /* the window's minimum width raised, so that mutter fits it to the work area (fit_window) */
   guint hide_id, tap_id, events_id, shape_id;
   guint inhibit;
+  /* logind's sleep inhibitor while sound plays (sync_inhibit): its file descriptor (-1: none), a request on its way,
+   * and whether one is wanted now */
+  int sleep_fd;
+  gboolean sleep_pending, sleep_wanted;
   double tap_x;
   /* the volume and brightness drags (see on_level_update): where the finger went down, whether it is one (1), is
    * not (0) or is not decided yet (-1), which of the two it sets, the level it began from and the finger's travel at
@@ -244,6 +259,31 @@ icon_button (Player *p, Icon icon, int dp, const char *tooltip, GCallback clicke
   return button;
 }
 
+/* Where a film's picture would be, over sound only: Material's music note on a faint disc, white, between the top bar
+ * and the middle row (above play/pause), as large as fits there and no wider than two fifths of the screen */
+static void
+draw_art (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data)
+{
+  double top = TOP_BUTTON_DP + 16, bottom = h / 2.0 - CENTER_BUTTON_DP / 2.0 - 16;
+  double r = MIN ((bottom - top) / 2, w * 0.2);
+  if (r < 16)
+    return;
+  double cx = w / 2.0, cy = (top + bottom) / 2;
+  cairo_set_source_rgba (cr, 1, 1, 1, 0.08);
+  cairo_arc (cr, cx, cy, r, 0, 2 * G_PI);
+  cairo_fill (cr);
+  /* the note on the 24-unit grid, a little over half the disc high: its head (a circle), stem and flag */
+  double u = r * 1.1 / 24;
+  cairo_translate (cr, cx - 12 * u, cy - 12 * u);
+  cairo_scale (cr, u, u);
+  cairo_set_source_rgba (cr, 1, 1, 1, 0.7);
+  cairo_arc (cr, 10, 17, 4, 0, 2 * G_PI);
+  cairo_rectangle (cr, 12, 3, 2, 14);
+  cairo_rectangle (cr, 12, 3, 6, 4);
+  cairo_set_fill_rule (cr, CAIRO_FILL_RULE_WINDING);
+  cairo_fill (cr);
+}
+
 /* ---- mpv ---- */
 
 static void
@@ -266,18 +306,70 @@ format_time (char *buf, gsize size, double t)
 static void show_controls (Player *p, gboolean show);
 static void set_controls (Player *p, gboolean show, gboolean asked);
 
-/* the screen stays on while a video plays */
+static void hold_sleep (Player *p, gboolean hold);
+
+/* While a film plays the screen stays on; while sound plays the screen may go off, and the phone stays awake for it */
 static void
 sync_inhibit (Player *p)
 {
   gboolean playing = p->have_file && !p->paused && !p->ended;
-  if (playing && !p->inhibit)
+  gboolean film = playing && !p->audio;
+  if (film && !p->inhibit)
     p->inhibit = gtk_application_inhibit (p->app, GTK_WINDOW (p->win), GTK_APPLICATION_INHIBIT_IDLE,
                                           _("Playing a video"));
-  else if (!playing && p->inhibit) {
+  else if (!film && p->inhibit) {
     gtk_application_uninhibit (p->app, p->inhibit);
     p->inhibit = 0;
   }
+  hold_sleep (p, playing && p->audio);
+}
+
+static void
+on_sleep_inhibited (GObject *source, GAsyncResult *res, gpointer data)
+{
+  Player *p = data;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GUnixFDList) fds = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_with_unix_fd_list_finish (G_DBUS_CONNECTION (source), &fds,
+                                                                                 res, &error);
+  p->sleep_pending = FALSE;
+  if (!reply) {
+    g_warning ("the phone cannot be kept awake for the sound: %s", error->message);
+    return;
+  }
+  gint32 index;
+  g_variant_get (reply, "(h)", &index);
+  int fd = fds ? g_unix_fd_list_get (fds, index, NULL) : -1;
+  if (fd < 0)
+    return;
+  p->sleep_fd = fd;
+  /* paused or closed while it was asked for */
+  hold_sleep (p, p->sleep_wanted);
+}
+
+/* logind's "sleep" inhibitor, held while @hold: taken once, let go by closing it */
+static void
+hold_sleep (Player *p, gboolean hold)
+{
+  p->sleep_wanted = hold;
+  if (!hold && p->sleep_fd >= 0) {
+    close (p->sleep_fd);
+    p->sleep_fd = -1;
+  }
+  if (!hold || p->sleep_fd >= 0 || p->sleep_pending)
+    return;
+  GDBusConnection *bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
+  if (!bus)
+    return;
+  p->sleep_pending = TRUE;
+  /* TRANSLATORS: why the phone does not go to sleep, as the system lists it (systemd-inhibit --list) */
+  const char *why = _("Playing audio");
+  g_dbus_connection_call_with_unix_fd_list (bus, "org.freedesktop.login1", "/org/freedesktop/login1",
+                                            "org.freedesktop.login1.Manager", "Inhibit",
+                                            g_variant_new ("(ssss)", "sleep", _("Video Player"), why, "block"),
+                                            G_VARIANT_TYPE ("(h)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL,
+                                            on_sleep_inhibited, p);
+  g_object_unref (bus);
 }
 
 static void
@@ -314,6 +406,7 @@ sync_crop (Player *p, gboolean again)
 /* ---- the sound ---- */
 
 static const char *node_string (const mpv_node *map, const char *key);
+static gboolean node_flag (const mpv_node *map, const char *key);
 static GArray *tracks_of (Player *p, const char *type);
 
 /* The film plays without sound (the output mpv opened is closed, and ao "null" takes the sound at the film's pace), or
@@ -461,6 +554,28 @@ on_property (Player *p, mpv_event_property *prop)
   }
 }
 
+/* Once a file is loaded: whether it has a film, or only sound (with no picture, or a still one: mpv shows a song's
+ * cover as a picture that does not move). Sound only, the controls stay, and with nothing to show the note does */
+static void
+sync_audio (Player *p)
+{
+  gboolean film = FALSE, still = FALSE;
+  mpv_node track;
+  if (p->mpv && mpv_get_property (p->mpv, "current-tracks/video", MPV_FORMAT_NODE, &track) >= 0) {
+    if (track.format == MPV_FORMAT_NODE_MAP) {
+      if (node_flag (&track, "image") || node_flag (&track, "albumart"))
+        still = TRUE;
+      else
+        film = TRUE;
+    }
+    mpv_free_node_contents (&track);
+  }
+  p->audio = !film;
+  gtk_widget_set_visible (p->art, p->audio && !still);
+  sync_inhibit (p);
+  show_controls (p, TRUE);
+}
+
 static gboolean
 drain_events (gpointer data)
 {
@@ -480,6 +595,7 @@ drain_events (gpointer data)
       watch_stall (p);
       /* the crop is the player's, whatever a film's watch-later file says */
       sync_crop (p, TRUE);
+      sync_audio (p);
       break;
     case MPV_EVENT_PLAYBACK_RESTART:
       check_output (p);
@@ -501,6 +617,8 @@ drain_events (gpointer data)
         g_warning ("mpv: %s", mpv_error_string (end->error));
         /* nothing plays: the controls stay */
         p->have_file = FALSE;
+        p->audio = FALSE;
+        gtk_widget_set_visible (p->art, FALSE);
         sync_inhibit (p);
         gtk_label_set_text (GTK_LABEL (p->message), _("Can’t play this video"));
         gtk_widget_set_visible (p->message, TRUE);
@@ -708,19 +826,19 @@ hide_later (gpointer data)
 }
 
 /* Shown, they go by themselves after a few seconds of playing (not while paused, at the end or with nothing open);
- * a tap (@asked) shows or hides them whenever */
+ * a tap (@asked) shows or hides them whenever. Over sound only they stay, whatever comes */
 static void
 set_controls (Player *p, gboolean show, gboolean asked)
 {
   g_clear_handle_id (&p->hide_id, g_source_remove);
-  if (!show && !asked && (p->paused || p->ended || !p->have_file || p->dragging))
+  if (!show && (p->audio || (!asked && (p->paused || p->ended || !p->have_file || p->dragging))))
     show = TRUE;
   if (show)
     gtk_widget_remove_css_class (p->controls, "hidden");
   else
     gtk_widget_add_css_class (p->controls, "hidden");
   gtk_widget_set_can_target (p->controls, show);
-  if (show && !p->paused && !p->ended && p->have_file)
+  if (show && !p->paused && !p->ended && p->have_file && !p->audio)
     p->hide_id = g_timeout_add (CONTROLS_HIDE_MS, hide_later, p);
 }
 
@@ -1655,11 +1773,11 @@ static const char CSS[] =
   ".video-seek slider { min-width: 16dp; min-height: 16dp; margin: -6dp; background-color: white; border-radius: 50%; box-shadow: none; border: none; }";
 
 /* Covered by another app (the compositor suspends a window nothing of it shows), the film pauses, as Android's
- * player pauses when it leaves the screen; it stays paused when it comes back */
+ * player pauses when it leaves the screen; it stays paused when it comes back. Sound plays on (see the top) */
 static void
 on_suspended (GtkWindow *win, GParamSpec *pspec, Player *p)
 {
-  if (gtk_window_is_suspended (win) && p->have_file && !p->paused) {
+  if (gtk_window_is_suspended (win) && p->have_file && !p->paused && !p->audio) {
     const char *args[] = {"set", "pause", "yes", NULL};
     command (p, args);
   }
@@ -1707,6 +1825,13 @@ build (Player *p)
   gtk_widget_add_css_class (p->level, "hidden");
   gtk_widget_set_can_target (p->level, FALSE);
   gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (p->level), draw_level, p, NULL);
+
+  /* the note over a file with nothing to show, under the controls, never taking a touch */
+  p->art = gtk_drawing_area_new ();
+  gtk_widget_set_can_target (p->art, FALSE);
+  gtk_widget_set_visible (p->art, FALSE);
+  gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (p->art), draw_art, p, NULL);
+  gtk_overlay_add_overlay (GTK_OVERLAY (overlay), p->art);
 
   /* the controls: a column of the top bar, the middle row and the bottom bar */
   p->controls = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
@@ -1841,6 +1966,9 @@ play_file (Player *p, GFile *file, gboolean mounted)
   }
   p->have_file = TRUE;
   p->ended = FALSE;
+  /* a film until the file says otherwise (sync_audio) */
+  p->audio = FALSE;
+  gtk_widget_set_visible (p->art, FALSE);
   g_autofree char *name = g_file_get_basename (file);
   p->named = !web;
   gtk_label_set_text (GTK_LABEL (p->title), name);
@@ -2163,6 +2291,7 @@ on_shutdown (GApplication *app, Player *p)
   if (p->inhibit)
     gtk_application_uninhibit (p->app, p->inhibit);
   p->inhibit = 0;
+  hold_sleep (p, FALSE);
   g_clear_handle_id (&p->hide_id, g_source_remove);
   g_clear_handle_id (&p->tap_id, g_source_remove);
   g_clear_handle_id (&p->events_id, g_source_remove);
@@ -2197,7 +2326,7 @@ main (int argc, char **argv)
   bindtextdomain (GETTEXT_PACKAGE, LOCALEDIR);
   bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
   textdomain (GETTEXT_PACKAGE);
-  Player p = {.paused = FALSE, .landscape = -1, .outputs = -1};
+  Player p = {.paused = FALSE, .landscape = -1, .outputs = -1, .sleep_fd = -1};
   g_autoptr (GtkApplication) app = gtk_application_new (APP_ID, G_APPLICATION_HANDLES_OPEN);
   p.app = app;
   g_signal_connect (app, "startup", G_CALLBACK (on_startup), &p);
