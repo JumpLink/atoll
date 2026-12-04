@@ -447,8 +447,9 @@ poco)
 	! grep -q 'SectionDevice."Earpiece"' "$P/usr/share/alsa/ucm2/Xiaomi/surya/HiFi.conf" || { echo "HiFi.conf: the stage has an Earpiece already" >&2; exit 1; }
 	cat "$T/poco/ucm-hifi-earpiece.conf" >> "$P/usr/share/alsa/ucm2/Xiaomi/surya/HiFi.conf"
 	# Call recording: the Voice Call verb gets "Capture Voice" (hw:0,8, both sides of the call) and "Play Voice"
-	# (hw:0,9, into the call's uplink), and the card's fixed boot sequence their routes, in a kernel with the q6voice
-	# in-call record and music ports (23surya); with the 0.1.6 kernel both files read as before
+	# (hw:0,9, into the call's uplink), and the card's fixed boot sequence their routes, in a kernel and device tree
+	# with the q6voice in-call record and music ports and their PCMs (23surya, 0.1.7's device tree); with the 0.1.6
+	# kernel, or 23surya on 0.1.6's device tree (a POCO updated from 0.1.6), both files read as before
 	# (test/ucm-record-poco-test.sh). The Phone app records the call with them
 	U=$P/usr/share/alsa/ucm2
 	[ "$(sha256sum < "$U/Xiaomi/surya/VoiceCall.conf" | cut -c1-16)" = 44658f28200b5fc1 ] &&
