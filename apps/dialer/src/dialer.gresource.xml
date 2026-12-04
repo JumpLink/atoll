@@ -16,6 +16,7 @@
     <file alias="icons/scalable/actions/dialer-call-made-symbolic.svg">icons/dialer-call-made-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-call-missed-symbolic.svg">icons/dialer-call-missed-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-call-received-symbolic.svg">icons/dialer-call-received-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dialer-call-recording-symbolic.svg">icons/dialer-call-recording-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-call-symbolic.svg">icons/dialer-call-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-check-mark-symbolic.svg">icons/dialer-check-mark-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-clock-filled-symbolic.svg">icons/dialer-clock-filled-symbolic.svg</file>
@@ -34,6 +35,7 @@
     <file alias="icons/scalable/actions/dialer-mic-off-symbolic.svg">icons/dialer-mic-off-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-mic-symbolic.svg">icons/dialer-mic-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-more-symbolic.svg">icons/dialer-more-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dialer-pause-filled-symbolic.svg">icons/dialer-pause-filled-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-pause-symbolic.svg">icons/dialer-pause-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-people-outline-symbolic.svg">icons/dialer-people-outline-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-people-symbolic.svg">icons/dialer-people-symbolic.svg</file>
@@ -42,6 +44,7 @@
     <file alias="icons/scalable/actions/dialer-phone-paused-symbolic.svg">icons/dialer-phone-paused-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-record-symbolic.svg">icons/dialer-record-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-phone-symbolic.svg">icons/dialer-phone-symbolic.svg</file>
+    <file alias="icons/scalable/actions/dialer-play-filled-symbolic.svg">icons/dialer-play-filled-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-search-symbolic.svg">icons/dialer-search-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-star-outline-symbolic.svg">icons/dialer-star-outline-symbolic.svg</file>
     <file alias="icons/scalable/actions/dialer-star-symbolic.svg">icons/dialer-star-symbolic.svg</file>

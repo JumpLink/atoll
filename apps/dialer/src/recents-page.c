@@ -4,6 +4,7 @@
 #include "blocked-numbers.h"
 #include "call-dates.h"
 #include "call-log.h"
+#include "call-recording.h"
 #include "call-types.h"
 #include "calls-client.h"
 #include "contacts-app.h"
@@ -11,6 +12,7 @@
 #include "phone.h"
 #include "phone-number.h"
 #include "popup-menu.h"
+#include "recording-player.h"
 #include "text.h"
 
 #include <glib/gi18n.h>
@@ -30,7 +32,7 @@
 #define NAME_GAP        2       /* under the name */
 #define ICON_MARGIN     2       /* after each call-type arrow */
 #define TYPE_ICON       12
-#define BUTTON          48      /* the call button */
+#define BUTTON          48      /* the call button, and the recording's before it */
 #define ACTION_HEIGHT   48      /* a row of the expanded actions */
 #define ACTION_ICON     24
 #define ACTION_ICON_START 16
@@ -73,6 +75,9 @@ typedef struct
   gboolean is_contact;
   GBytes *photo;
   gboolean callable;
+  /* the newest of its calls that has a recording: its file, and when that call was */
+  char *recording;
+  gint64 recording_date;
 } Group;
 
 static void
@@ -87,6 +92,7 @@ group_free (Group *group)
   g_free (group->uid);
   g_free (group->identifier);
   g_clear_pointer (&group->photo, g_bytes_unref);
+  g_free (group->recording);
   g_free (group);
 }
 
@@ -185,6 +191,11 @@ make_groups (GPtrArray *entries, Contacts *contacts, const char *country)
           first = entry;
         }
       g_array_append_val (group->ids, entry->id);
+      if (!group->recording && entry->recording)
+        {
+          group->recording = g_strdup (entry->recording);
+          group->recording_date = entry->date;
+        }
       if (group->n_types < MAX_TYPE_ICONS)
         group->types[group->n_types++] = entry->type;
       group->count++;
@@ -233,6 +244,7 @@ struct _RecentsContent
   GtkWidget parent;
   const Group *group;           /* the row's */
   GtkWidget *call;              /* the call-back button, or NULL for a withheld number */
+  GtkWidget *play;              /* the recording's button, before it, or NULL for a call not recorded */
   PangoLayout *name, *date;
   double laid_out;              /* the width the layouts are for; 0: to be made */
   double text_height, row_height;
@@ -247,11 +259,11 @@ icons_width (const Group *group)
   return group->n_types * (TYPE_ICON + ICON_MARGIN);
 }
 
-/* the text column: from the picture to the button (or the end, without one) */
+/* the text column: from the picture to the buttons (or the end, without them) */
 static double
 text_column (RecentsContent *self, double width)
 {
-  return width - ROW_PAD - (PHOTO + INFO_START) - ROW_PAD - (self->call ? BUTTON : 0);
+  return width - ROW_PAD - (PHOTO + INFO_START) - ROW_PAD - (self->call ? BUTTON : 0) - (self->play ? BUTTON : 0);
 }
 
 static void
@@ -286,8 +298,8 @@ lay_out (RecentsContent *self, double width)
 static double
 content_height (RecentsContent *self)
 {
-  /* the picture, the text and the button side by side, ROW_PAD around them */
-  return ROW_PAD + MAX (MAX (PHOTO, self->text_height), self->call ? BUTTON : 0) + ROW_PAD;
+  /* the picture, the text and the buttons side by side, ROW_PAD around them */
+  return ROW_PAD + MAX (MAX (PHOTO, self->text_height), self->call || self->play ? BUTTON : 0) + ROW_PAD;
 }
 
 static GtkSizeRequestMode
@@ -320,6 +332,12 @@ recents_content_size_allocate (GtkWidget *widget, int width, int height, int bas
   if (self->call)
     gtk_widget_allocate (self->call, BUTTON, BUTTON, -1,
                          gsk_transform_translate (NULL, &GRAPHENE_POINT_INIT (width - ROW_PAD - BUTTON,
+                                                                              (height - BUTTON) / 2.0)));
+  /* the recording's at the end, or before the call button */
+  if (self->play)
+    gtk_widget_allocate (self->play, BUTTON, BUTTON, -1,
+                         gsk_transform_translate (NULL, &GRAPHENE_POINT_INIT (width - ROW_PAD - BUTTON
+                                                                              - (self->call ? BUTTON : 0),
                                                                               (height - BUTTON) / 2.0)));
 }
 
@@ -356,6 +374,8 @@ recents_content_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
     }
   text_draw (snapshot, self->date, DATE_STYLE (group->unread), x + icons_width (group) + ICON_MARGIN,
              row_y + (self->row_height - text_box_height (self->date, DATE_STYLE (group->unread))) / 2, &date);
+  if (self->play)
+    gtk_widget_snapshot_child (widget, self->play, snapshot);
   if (self->call)
     gtk_widget_snapshot_child (widget, self->call, snapshot);
 }
@@ -366,6 +386,7 @@ recents_content_dispose (GObject *object)
   RecentsContent *self = RECENTS_CONTENT (object);
 
   g_clear_pointer (&self->call, gtk_widget_unparent);
+  g_clear_pointer (&self->play, gtk_widget_unparent);
   g_clear_object (&self->name);
   g_clear_object (&self->date);
   G_OBJECT_CLASS (recents_content_parent_class)->dispose (object);
@@ -416,6 +437,7 @@ static void page_row_menu (RecentsPage *page, RecentsRow *row);
 static void page_call (RecentsPage *page, const char *number);
 static void page_block (RecentsPage *page, RecentsRow *row, gboolean block);
 static void page_show_details (RecentsPage *page, RecentsRow *row);
+static void page_play (RecentsPage *page, RecentsRow *row);
 static gboolean page_is_blocked (RecentsPage *page, const char *number);
 
 static double
@@ -698,6 +720,12 @@ on_call_clicked (RecentsRow *self)
 }
 
 static void
+on_play_clicked (RecentsRow *self)
+{
+  page_play (self->page, self);
+}
+
+static void
 on_primary_long_pressed (RecentsRow *self)
 {
   page_row_menu (self->page, self);
@@ -738,6 +766,26 @@ recents_row_set_group (RecentsRow *self, Group *group)
       g_autofree char *description = g_strdup_printf (_("Call %s"), group->name);
 
       gtk_accessible_update_property (GTK_ACCESSIBLE (content->call), GTK_ACCESSIBLE_PROPERTY_LABEL, description,
+                                      -1);
+    }
+  /* a recorded call's button, which plays the recording; the row's own tap stays as it is. Before the call button, so
+   * that the call button stays where it is on every row */
+  if (group->recording && !content->play)
+    {
+      content->play = vibeos_icon_button_new ("dialer-call-recording-symbolic");
+      gtk_widget_add_css_class (content->play, "dialer-icon");
+      gtk_widget_set_parent (content->play, GTK_WIDGET (content));
+      if (content->call)
+        gtk_widget_insert_before (content->play, GTK_WIDGET (content), content->call);
+      g_signal_connect_swapped (content->play, "clicked", G_CALLBACK (on_play_clicked), self);
+    }
+  else if (!group->recording && content->play)
+    g_clear_pointer (&content->play, gtk_widget_unparent);
+  if (content->play)
+    {
+      g_autofree char *description = g_strdup_printf (_("Play the recording of the call with %s"), group->name);
+
+      gtk_accessible_update_property (GTK_ACCESSIBLE (content->play), GTK_ACCESSIBLE_PROPERTY_LABEL, description,
                                       -1);
     }
   /* the actions depend on the number, and on whether it is a contact or blocked: made again (an open entry's at
@@ -817,6 +865,7 @@ struct _RecentsPage
   GCancellable *loading;
   gboolean reload;              /* the log changed while it loaded */
   gint64 expanded_id;           /* the open entry's newest call, or 0 */
+  GSettings *settings;          /* the Phone's: where the call recordings are */
   gboolean missed_only;         /* Call history's Missed page */
   gboolean has_calls;           /* the log had calls at the last load, missed or not */
 };
@@ -907,7 +956,12 @@ on_loaded (GObject *source, GAsyncResult *result, gpointer data)
     g_warning ("recents: %s", error->message);
   else
     {
+      g_autofree char *folder = call_recording_folder (self->settings);
+
       self->has_calls = entries->len > 0;
+      /* the calls' recordings that are there, the whole log at hand (a call's recording is found by when the calls
+       * after it began) */
+      call_recording_match (entries, folder);
       /* the missed calls alone, grouped among themselves */
       for (guint i = entries->len; self->missed_only && i-- > 0;)
         if (((CallLogEntry *) entries->pdata[i])->type != CALL_TYPE_MISSED)
@@ -1120,6 +1174,21 @@ page_show_details (RecentsPage *self, RecentsRow *row)
   g_signal_emit (self, signals[SHOW_DETAILS], 0, row->group->number, (int) row->group->presentation, row->group->ids);
 }
 
+/* the recording's button: its player over the window, playing. A file deleted since the log was read is not played:
+ * the log is read again, and the button goes */
+static void
+page_play (RecentsPage *self, RecentsRow *row)
+{
+  const Group *group = row->group;
+
+  if (!group->recording || !g_file_test (group->recording, G_FILE_TEST_IS_REGULAR))
+    {
+      load (self);
+      return;
+    }
+  recording_player_present (GTK_WIDGET (self), group->name, group->recording_date, group->recording);
+}
+
 /* the number as a header, then Copy number, Edit number before call, Block or Unblock number and Delete */
 static void
 page_row_menu (RecentsPage *self, RecentsRow *row)
@@ -1211,6 +1280,7 @@ recents_page_dispose (GObject *object)
   if (self->contacts)
     g_signal_handlers_disconnect_by_data (self->contacts, self);
   g_clear_object (&self->contacts);
+  g_clear_object (&self->settings);
   g_clear_pointer (&self->groups, g_ptr_array_unref);
   g_clear_pointer (&self->stack, gtk_widget_unparent);
   G_OBJECT_CLASS (recents_page_parent_class)->dispose (object);
@@ -1239,6 +1309,7 @@ recents_page_init (RecentsPage *self)
 {
   self->stack = gtk_stack_new ();
   gtk_widget_set_parent (self->stack, GTK_WIDGET (self));
+  self->settings = g_settings_new (DIALER_APP_ID);
 
   /* the list: in from the sides, room at the foot, no scroll bar */
   self->list = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
