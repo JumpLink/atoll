@@ -447,8 +447,9 @@ poco)
 	! grep -q 'SectionDevice."Earpiece"' "$P/usr/share/alsa/ucm2/Xiaomi/surya/HiFi.conf" || { echo "HiFi.conf: the stage has an Earpiece already" >&2; exit 1; }
 	cat "$T/poco/ucm-hifi-earpiece.conf" >> "$P/usr/share/alsa/ucm2/Xiaomi/surya/HiFi.conf"
 	# Call recording: the Voice Call verb gets "Capture Voice" (hw:0,8, both sides of the call) and "Play Voice"
-	# (hw:0,9, into the call's uplink), and the card's fixed boot sequence their routes, in a kernel with the q6voice
-	# in-call record and music ports (23surya); with the 0.1.6 kernel both files read as before
+	# (hw:0,9, into the call's uplink), and the card's fixed boot sequence their routes, in a kernel and device tree
+	# with the q6voice in-call record and music ports and their PCMs (23surya, 0.1.7's device tree); with the 0.1.6
+	# kernel, or 23surya on 0.1.6's device tree (a POCO updated from 0.1.6), both files read as before
 	# (test/ucm-record-poco-test.sh). The Phone app records the call with them
 	U=$P/usr/share/alsa/ucm2
 	[ "$(sha256sum < "$U/Xiaomi/surya/VoiceCall.conf" | cut -c1-16)" = 44658f28200b5fc1 ] &&
@@ -489,7 +490,29 @@ poco)
 		chown -R fastrpc:fastrpc $S
 	fi'
 	KVER=7.2.15-surya
-	rm -rf "$P/usr/lib/modules"; modules $KVER "$KR/usr/lib/modules"
+	# The modules: 7.2.15-23surya's (POCO_MODULES, the build's lib/modules), not the k22 root's 22surya. Case A: the
+	# same Image, .config and vermagic as 22surya (the ESP's kernel and initrd stay), so they must be the k22 root's
+	# modules by name and vermagic, with the same built-in list, and exactly the K1 build's files
+	# (poco/kernel-23surya.sha256)
+	KM=${POCO_MODULES:?set POCO_MODULES: the lib/modules folder of the 23surya build, holding $KVER}
+	[ -d "$KM/$KVER/kernel" ] || { echo "POCO_MODULES: no $KVER/kernel in $KM" >&2; exit 1; }
+	(cd "$KM/$KVER" && find . -name '*.ko*' -type f | LC_ALL=C sort) > "$W/modules-23surya.txt"
+	(cd "$KR/usr/lib/modules/$KVER" && find . -name '*.ko*' -type f | LC_ALL=C sort) > "$W/modules-22surya.txt"
+	cmp -s "$W/modules-23surya.txt" "$W/modules-22surya.txt" ||
+		{ echo "POCO_MODULES: not the k22 root's module names ($(wc -l < "$W/modules-23surya.txt") vs $(wc -l < "$W/modules-22surya.txt"))" >&2; exit 1; }
+	cmp -s "$KM/$KVER/modules.builtin" "$KR/usr/lib/modules/$KVER/modules.builtin" ||
+		{ echo "POCO_MODULES: modules.builtin is not the k22 root's (a different built-in set)" >&2; exit 1; }
+	[ "$(cd "$KM/$KVER" && xargs sha256sum < "$W/modules-23surya.txt" | sha256sum | cut -d' ' -f1)" = \
+		"$(sed -n 's/^\([0-9a-f]\{64\}\)  modules$/\1/p' "$T/poco/kernel-23surya.sha256")" ] ||
+		{ echo "POCO_MODULES: not the K1 build's modules (poco/kernel-23surya.sha256)" >&2; exit 1; }
+	vm() { case $1 in *.zst) zstd -qdc "$1" ;; *.xz) xz -dc "$1" ;; *) cat "$1" ;; esac | tr '\0' '\n' | sed -n 's/^vermagic=//p' | head -n 1; }
+	VM=$(vm "$KR/usr/lib/modules/$KVER/$(head -n 1 "$W/modules-22surya.txt")")
+	[ -n "$VM" ] || { echo "no vermagic in the k22 root's modules" >&2; exit 1; }
+	while IFS= read -r m; do
+		[ "$(vm "$KM/$KVER/$m")" = "$VM" ] || { echo "POCO_MODULES: $m's vermagic is not '$VM'" >&2; exit 1; }
+	done < "$W/modules-23surya.txt"
+	rm -rf "$P/usr/lib/modules"; modules $KVER "$KM"
+	log "modules $KVER: 23surya's, $(wc -l < "$W/modules-23surya.txt") (the k22 root's names, built-in list and vermagic '$VM'; K1's files)"
 	# the files the k22 root's packages do not own under the stage's firmware are the stage's own (PAYLOAD);
 	# Debian's firmware-atheros/-qcom-soc/-qcom-dsp come as their packages (debs/), at the k22 versions
 	(cd "$P/usr/lib/firmware" && find . -type f | sed 's|^\./||') > "$L/stage-firmware.txt"
@@ -596,6 +619,19 @@ poco)
 	mcopy -o -i "$W/boot/esp.img" "$ME/new.conf" ::/loader/entries/mobian.conf
 	mcopy -i "$W/boot/esp.img" ::/loader/entries/mobian.conf - | diff "$ME/mobian.conf" - > "$L/esp-entry.diff" || true
 	rm -rf "${ME:?}"
+	# The ESP's two dtbs: 7.2.15-23surya's (POCO_ESP_DTBS, a folder with both), over the k22 ROM's 22surya pair, each
+	# checked against poco/kernel-23surya.sha256 and read back; U-Boot loads the panel's one. The kernel and the
+	# initrd stay the k22 ROM's (case A: 23surya's Image is 22surya's, and none of the changed modules is in the
+	# initrd). An upgraded POCO keeps the dtbs it has: no ESP writer for upgrades in 0.1.7 (U39)
+	ED=${POCO_ESP_DTBS:?set POCO_ESP_DTBS: a folder with the 23surya sm7150-xiaomi-surya-huaxing.dtb and -tianma.dtb}
+	for d in sm7150-xiaomi-surya-huaxing.dtb sm7150-xiaomi-surya-tianma.dtb; do
+		[ "$(sha256sum < "$ED/$d" | cut -d' ' -f1)" = "$(sed -n "s/^\([0-9a-f]\{64\}\)  $d\$/\1/p" "$T/poco/kernel-23surya.sha256")" ] ||
+			{ echo "POCO_ESP_DTBS: $d is not the K1 build's (poco/kernel-23surya.sha256)" >&2; exit 1; }
+		was=$(mcopy -i "$W/boot/esp.img" "::/dtb/qcom/$d" - | sha256sum | cut -c1-16)
+		mcopy -o -i "$W/boot/esp.img" "$ED/$d" "::/dtb/qcom/$d"
+		mcopy -i "$W/boot/esp.img" "::/dtb/qcom/$d" - | cmp -s - "$ED/$d" || { echo "ESP: $d not written" >&2; exit 1; }
+		log "ESP dtb/qcom/$d <- 23surya's ($(sha256sum < "$ED/$d" | cut -c1-16); was $was)"
+	done
 	# POCO_ESP_KERNEL: the same kernel built again (7.2.15-surya, its EFI zboot vmlinuz.efi), e.g. with a neutral
 	# banner, on the ESP instead of the k22 ROM's. Written over the old file's own clusters, so the FAT, the
 	# directory entry and FSInfo stay as they were: it must be the same size, in one run of clusters
@@ -636,7 +672,7 @@ poco)
 	fi'
 	POSTINST_TRIGGERED=$POSTINST_LATE
 	TRIGGERS='interest-noawait /usr/share/plymouth/themes'
-	DESC="POCO X3 NFC (surya): kernel 7.2.15-22surya modules (the kernel and initramfs are on the ESP), the POCO's firmware, hexagonrpcd, sensors, UCM, sleep, cameras and tuning"
+	DESC="POCO X3 NFC (surya): kernel 7.2.15-23surya modules (the kernel, initramfs and device trees are on the ESP), the POCO's firmware, hexagonrpcd, sensors, UCM, sleep, cameras and tuning"
 	;;
 s5e)
 	# The Tab S5e: device stage device-20261111-dual (device.sh, read from the tablet 11-11; its firmware from

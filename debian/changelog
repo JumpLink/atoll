@@ -174,7 +174,9 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     new system image.
   * POCO X3 NFC: the Wi-Fi stays connected while the phone sleeps.
   * POCO X3 NFC: sound is there from the start of every boot.
-  * POCO X3 NFC: calls can be recorded.
+  * POCO X3 NFC: calls can be recorded on a phone installed from the
+    0.1.7 zip; a POCO updated from 0.1.6 keeps its device tree, and gets
+    call recording with the next update.
   * POCO X3 NFC: a modem that hangs at shutdown no longer delays a
     restart by minutes.
   * A session restart comes back to your home screen, not the login
