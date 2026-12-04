@@ -10,16 +10,26 @@ import {dismissKeyboard, keyboardOverlays} from './keyboard/keyboard.js';
 import {LaunchTransition} from './launch.js';
 import {Navigation} from './navigation.js';
 import {ORIENTATION_TAGS} from './rotation.js';
-import {setExpectWindow} from './settings.js';
+import {openAppInfo, setExpectWindow, settingsApp} from './settings.js';
 
 const IFACE = `<node>
   <interface name="vibeos.Shell">
     <!-- start an app; from = the icon's rectangle on screen, in pixels, the window grows out of it; icon = the
-         launcher's picture of the icon (a PNG, for the splash), or '' for the app's themed icon -->
+         launcher's picture of the icon (a PNG, for the splash), or '' for the app's themed icon. Asked by the
+         launcher on a TV (tvhome.js), the app opens on the TV instead, maximized, without growing from the icon -->
     <method name="Launch">
       <arg type="s" name="app_id" direction="in"/>
       <arg type="(dddd)" name="from" direction="in"/>
       <arg type="s" name="icon" direction="in"/>
+    </method>
+    <!-- "App info" from the launcher on a TV (tvhome.js): Settings on the app's page, on the TV -->
+    <method name="AppInfo">
+      <arg type="s" name="app_id" direction="in"/>
+    </method>
+    <!-- an app's own shortcut (its desktop file's action) from the launcher on a TV: it opens on the TV -->
+    <method name="LaunchAction">
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="action" direction="in"/>
     </method>
     <!-- open a file in an app as a launch out of the file's box: an app opening one of its files (Files). uri: the
          file; app_id: the app for it (a desktop file id); from: the file's box in the caller's window, in its
@@ -109,6 +119,7 @@ export class Service {
             dismissKeyboard();
         };
         setExpectWindow(app => this._launch.expect(app));
+        this.external = null;           // tvhome.js's ExternalHome, while there is one
         this._volumeKeys = new Map();   // app id -> {sender, watch}: who took the volume keys
         this._confirming = false;       // an app's ConfirmOwner waits for the bouncer
         this._overlap = 0;
@@ -125,13 +136,44 @@ export class Service {
             Gio.BusNameOwnerFlags.REPLACE, null, null, null);
     }
 
-    Launch(appId, from, icon) {
+    LaunchAsync([appId, from, icon], invocation) {
+        invocation.return_value(null);
         const app = Shell.AppSystem.get_default().lookup_app(appId);
         if (!app) {
             console.warn(`vibeos: no app ${appId}`);
             return;
         }
-        this._launch.launch(app, from, icon);
+        // the caller is the TV's launcher only by its bus name, which tvhome.js checked is that launcher's process
+        const monitor = this.external?.monitorFor(invocation.get_sender()) ?? null;
+        if (monitor !== null)
+            this._launch.launchOn(app, monitor);
+        else
+            this._launch.launch(app, from, icon);
+    }
+
+    AppInfoAsync([appId], invocation) {
+        invocation.return_value(null);
+        const monitor = this.external?.monitorFor(invocation.get_sender()) ?? null;
+        const settings = settingsApp();
+        if (monitor !== null && settings)
+            this._launch.launchOn(settings, monitor, () => openAppInfo(appId));
+        else
+            openAppInfo(appId);
+    }
+
+    LaunchActionAsync([appId, action], invocation) {
+        invocation.return_value(null);
+        const app = Shell.AppSystem.get_default().lookup_app(appId);
+        if (!app) {
+            console.warn(`vibeos: no app ${appId}`);
+            return;
+        }
+        const start = () => app.launch_action(action, global.get_current_time(), -1);
+        const monitor = this.external?.monitorFor(invocation.get_sender()) ?? null;
+        if (monitor !== null)
+            this._launch.launchOn(app, monitor, start);
+        else
+            start();
     }
 
     // The caller is known by its bus name's process: its window holds the box, at the window's surface. No window

@@ -36,6 +36,19 @@ const SPLASH_RGB = [47, 47, 47];        // the splash's flat background
 const FAIL_FADE_MS = 150;               // the splash of an app that cannot start
 
 
+// A window to a monitor: moved there and maximized (a TV's apps, launchOn), out of recents first
+function toMonitor(win, monitor) {
+    if (win.minimized)
+        win.unminimize();
+    if (win.is_fullscreen() && win.get_monitor() !== monitor)
+        win.unmake_fullscreen();
+    if (win.get_monitor() !== monitor)
+        win.move_to_monitor(monitor);
+    if (!win.is_maximized() && !win.fullscreen && win.can_maximize())
+        win.maximize();
+}
+
+
 // ---- curves -------------------------------------------------------------------------------------------------------
 
 // an easing curve given as a path of cubic segments ("M0,0 C… …"), y as a function of x
@@ -221,6 +234,73 @@ export class LaunchTransition {
         this._launched = app;
         this._launchedAt = GLib.get_monotonic_time();
         this._cold(app, box, '', [uri], opener);
+    }
+
+    // An app started from the launcher on a TV (tvhome.js): its window on that monitor, maximized, and no grow from an
+    // icon (the phone's icons are not on the TV). A window the app has comes there; else the app starts, and its first
+    // window is taken there as it comes, kept out of sight until it is. Games and players make themselves
+    // fullscreen as they would anywhere. @start: what starts it instead of activating the app (Settings on an app's
+    // page, an app's shortcut): a window the app has comes to the TV, and a new one it opens goes there too.
+    launchOn(app, monitor, start = null) {
+        this._finish();
+        this._launched = app;
+        this._launchedAt = GLib.get_monotonic_time();
+        const win = this._lastWindow(app);
+        if (win) {
+            toMonitor(win, monitor);
+            Main.activateWindow(win);
+            if (!start)
+                return;
+        }
+        const tracker = Shell.WindowTracker.get_default();
+        const run = {app, monitor, window: null, external: true};
+        this._running = run;
+        global.display.connectObject('window-created', (_d, w) => {
+            if (run.window || w.get_window_type() !== Meta.WindowType.NORMAL)
+                return;
+            const owner = tracker.get_window_app(w);
+            if (owner && owner !== app)
+                return;
+            run.window = w;
+            const actor = w.get_compositor_private();
+            if (actor) {
+                Main.wm.skipNextEffect(actor);
+                actor.opacity = 0;
+            }
+            toMonitor(w, monitor);
+            // mutter places a new window as it first shows: on the TV again if it went elsewhere, then seen
+            w.connectObject('shown', () => {
+                toMonitor(w, monitor);
+                global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+                    toMonitor(w, monitor);
+                    if (actor)
+                        actor.opacity = 255;
+                    if (this._running === run)
+                        this._finish();
+                    return GLib.SOURCE_REMOVE;
+                });
+            }, run);
+        }, run);
+        run.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SPLASH_TIMEOUT_MS, () => {
+            run.timeoutId = 0;
+            if (this._running === run)
+                this._finish();
+            return GLib.SOURCE_REMOVE;
+        });
+        run.finish = () => {
+            if (run.timeoutId)
+                GLib.source_remove(run.timeoutId);
+            run.timeoutId = 0;
+            global.display.disconnectObject(run);
+            run.window?.disconnectObject(run);
+            const actor = run.window?.get_compositor_private();
+            if (actor)
+                actor.opacity = 255;
+        };
+        if (start)
+            start();
+        else
+            this._activate(app, run);
     }
 
     // a window of app's the shell opened without a launch to animate (Settings from a recents card's menu): raised
@@ -474,12 +554,17 @@ export class LaunchTransition {
         run.timeline = null;
         run.exiting = true;
         const {actor: splash} = run;
-        run.timeline = this._timeline(splash, FAIL_FADE_MS, t => {
-            splash.opacity = Math.round(255 * (1 - clamp(t / FAIL_FADE_MS, 0, 1)));
-        }, () => {
-            run.timeline = null;
+        if (splash) {
+            run.timeline = this._timeline(splash, FAIL_FADE_MS, t => {
+                splash.opacity = Math.round(255 * (1 - clamp(t / FAIL_FADE_MS, 0, 1)));
+            }, () => {
+                run.timeline = null;
+                this._finish();
+            });
+        } else {
+            // a start on the TV has no splash
             this._finish();
-        });
+        }
         // from the app itself, with its icon
         const source = new MessageTray.Source({title: app.get_name(), icon: app.get_icon()});
         Main.messageTray.add(source);

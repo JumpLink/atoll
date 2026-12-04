@@ -22,6 +22,7 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {TouchClaim} from './claim.js';
+import {phoneFront} from './screens.js';
 import {NAV_GESTURE_H} from './task.js';
 import {TABLET} from './units.js';
 
@@ -95,7 +96,7 @@ export class SidewaysGestures {
             return false;
         // a focused dialog's swipes are its app's, as upright (navigation.js _appWindow); back's Escape still goes to
         // the dialog, which has the focus
-        const win = global.display.focus_window?.find_root_ancestor();
+        const win = phoneFront()?.find_root_ancestor();
         if (!win || win.minimized || !nav.isTask(win))
             return false;
         const s = this._scale();
