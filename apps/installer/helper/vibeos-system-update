@@ -7,8 +7,12 @@
 #             goes on when App Installer, Software or the shell stop, as their own packages are replaced. Started
 #             already: nothing.
 #   run       (root, in that unit) the update. --dry-run stops once the plan is made, nothing changed.
-#   recover   (root, vibeos-system-update-recover.service at boot) after a cut: dpkg --configure -a.
+#   recover   (root, vibeos-system-update-recover.service at boot, before the display manager and any session) after
+#             a cut: dpkg --configure -a, then the repair (below) and the rest of the update, from apt's cache.
+#   complete  (root, vibeos-system-update-complete.service, once the network is up; recover starts it) the repair and
+#             the rest of the update when apt's cache lacked packages for them: fetched first. No user or session.
 #   plan FILE writes the plan of the apt configuration as it is (APT_CONFIG) to FILE; no root, nothing changed.
+#   fixplan FILE  the same for the repair of an install a cut left half done (apt --fix-broken alone).
 #   preplan FILE V  the same once vibeos-archive-keyring V is in (below); check-power: exit 0 when the power allows.
 #   alive     exit 0 while the update's unit runs (no root): App Installer asks when the state stops changing.
 #   index     NAME VERSION of every package the system component has for this phone (no root, nothing changed): App
@@ -23,8 +27,8 @@
 # vibeos-unhold-builds lifts the holds VibeOS's images put on VibeOS's own builds, and nothing else).
 #
 # The order, each its own apt transaction, a dry run before each:
-#   0  dpkg --configure -a when dpkg says something was left unfinished; the battery (at least 30 %, or a charger);
-#      apt-get update.
+#   0  dpkg --configure -a when dpkg says something was left unfinished (what it cannot configure, the update's own
+#      install below configures: apt's --fix-broken); the battery (at least 30 %, or a charger); apt-get update.
 #   -  the plan: when the keyring moves, made under a temporary apt configuration with the NEW keyring's sources and
 #      pin (downloaded and unpacked aside) and the holds its vibeos-unhold-builds would lift, so that a refusal comes
 #      before anything changed. Refused: a removal no package of the transaction replaces (Replaces together with
@@ -38,8 +42,13 @@
 #   3  the device packages (vibeos-device-*: the kernel's modules, firmware, the device's settings), alone. What one
 #      writes beyond its own files (0.1.7's POCO package: the boot splash in its ESP's initrd), its postinst does;
 #      this helper expects nothing of the boot partition.
-#   From step 1 to the end /var/lib/vibeos-system-update/running is there: a cut leaves it, and the next boot finishes
-#   dpkg's work (recover); the next update starts from a new plan.
+#   From step 1 to the end /var/lib/vibeos-system-update/running is there: a cut leaves it. At the next boot, before
+#   the display manager starts, recover finishes dpkg's own work. A cut inside an install leaves packages unpacked
+#   before their dependencies, which dpkg cannot configure: the REPAIR is apt's --fix-broken alone (its dry run first,
+#   refused like the plan), which installs what they need; then a new plan and steps 2 and 3, all from the packages
+#   the download step left in apt's cache (--no-download). A package not in the cache (cleaned, or the cut came while
+#   downloading): recover touches nothing, says so (failed, network) and starts complete, which fetches it once the
+#   network is up and does the same, with no one at the phone. The mark goes only when dpkg has nothing unfinished.
 #
 # The state, /run/vibeos-system-update/status (readable by all, replaced whole), one key=value a line:
 #   state    starting checking downloading installing done refused failed interrupted planned
@@ -80,8 +89,10 @@ state() { S_STATE=$1; S_PERCENT=${2:-$S_PERCENT}; S_PHASE=${3:-$S_PHASE}; S_DETA
 # ends the run: refused or failed, with the reason and the names
 stop() {
 	S_STATE=$1 S_REASON=$2 S_NAMES=$(printf '%s' "${3:-}" | tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//') S_DETAIL=
-	# dpkg's work cut short stays marked for the next boot (recover); anything else left nothing half done
-	[ "$2" = dpkg ] || [ -z "$MARKED" ] || rm -f "${LIB:?}/running"
+	# dpkg's work cut short stays marked for the next boot (recover); anything else left nothing half done, unless
+	# dpkg says otherwise
+	[ "$2" = dpkg ] || [ -z "$MARKED" ] || [ -n "$(dpkg --audit 2> /dev/null)" ] ||
+		rm -f "${LIB:?}/running" "${LIB:?}/auto-before"
 	status_write
 	say "$1 ($2): ${3:-}"
 	cleanup_tmp
@@ -153,10 +164,12 @@ index() {
 		END { if (p != "" && (a == arch || a == "all")) print p, v }' | LC_ALL=C sort -u
 }
 
-# installed STATUS NAME VERSION ("ii" installed, "hi" held) of every installed package
+# installed STATUS NAME VERSION ("hi" held, "ii" any other) of every package dpkg has files of: installed, and also
+# unpacked, half-configured, half-installed or waiting on triggers (an update cut short leaves them). One already at
+# its new version is not in the set (apt's --fix-broken configures it); one at its old version moves like the others.
 installed() {
 	dpkg-query --admindir="$ADMINDIR" -W -f '${db:Status-Abbrev}|${Package}|${Version}\n' 2> /dev/null |
-		awk -F'|' '$1 ~ /^[ih]i/ { print substr($1, 1, 2), $2, $3 }'
+		awk -F'|' '$1 ~ /^[ih][iUFHWt]/ { print (substr($1, 1, 1) == "h" ? "hi" : "ii"), $2, $3 }'
 }
 
 # ---- the plan ------------------------------------------------------------------------------------------------------
@@ -374,11 +387,153 @@ apt_run() {
 	return "$rc"
 }
 
+# true while dpkg has work left unfinished: a package unpacked and not configured, half installed, ...
+unfinished() { [ -n "$(dpkg --admindir="$ADMINDIR" --audit 2> /dev/null)" ]; }
+# the packages dpkg --audit names
+audit_names() { dpkg --admindir="$ADMINDIR" --audit 2> /dev/null | awk '/^ [^ ]/ { print $1 }' | head -20; }
+
 recover_dpkg() {
-	if [ -n "$(dpkg --audit 2> /dev/null)" ]; then
+	if unfinished; then
 		say "dpkg left work unfinished: dpkg --configure -a"
 		DEBIAN_FRONTEND=noninteractive dpkg --configure -a --force-confdef --force-confold
 	fi
+}
+
+# the automatic/manual marks as they were before the update: apt marks what it is asked for by name as installed by
+# hand, also in an install a cut left half done
+restore_marks() {
+	[ -f "$LIB/auto-before" ] || return 0
+	apt-mark showmanual > "$TMPD/manual" 2> /dev/null || return 0
+	auto=$(grep -xF -f "$LIB/auto-before" "$TMPD/manual" || true)
+	# shellcheck disable=SC2086
+	[ -z "$auto" ] || apt-mark auto $auto > /dev/null || true
+}
+
+# the mark of an update under way; an update cut short before keeps the marks from before it began
+mark_running() {
+	[ -e "$LIB/running" ] && [ -f "$LIB/auto-before" ] ||
+		apt-mark showauto > "$LIB/auto-before" 2> /dev/null || : > "$LIB/auto-before"
+	touch "$LIB/running"; MARKED=1
+}
+
+# steps 2 and 3, installed (EXTRA: recover's --no-download); the mark goes when dpkg has nothing left unfinished
+install_steps() {
+	sys=$(names_of "$TMPD/plan" system)
+	if [ -n "$sys" ]; then
+		state installing 45 system
+		# shellcheck disable=SC2086
+		apt_run 45 90 system $INSTALL "$@" $sys || stop failed dpkg
+	fi
+	dev=$(names_of "$TMPD/plan" device)
+	if [ -n "$dev" ]; then
+		state installing 90 device
+		# shellcheck disable=SC2086
+		apt_run 90 99 device $INSTALL "$@" $dev || stop failed dpkg "$(printf '%s' "$dev" | sed 's/=[^ ]*//g')"
+	fi
+	! unfinished || stop failed dpkg "$(audit_names)"
+	restore_marks
+	rm -f "${LIB:?}/running" "${LIB:?}/auto-before"
+}
+
+# ---- an install a cut left half done -----------------------------------------------------------------------------
+# A cut inside an install leaves packages unpacked before their dependencies (VibeOS's libraries pinned exactly):
+# dpkg --configure -a cannot configure them, and apt's solver gives up on that state when packages are named. apt's
+# --fix-broken ALONE installs what they need and configures them; the plan and steps 2 and 3 follow from the state it
+# leaves. fixplan OUT: its dry run in the plan's form (inst, remv, refuse, rc), refused as the plan is; no root,
+# nothing changed.
+fixplan() {
+	out=$1
+	LANG=C $APTGET -s -o Debug::NoLocking=1 -o APT::Get::Show-Versions=0 $INSTALL > "$out.sim" 2>&1
+	echo "rc $?" > "$out"
+	check_sim "$out" "$out.sim" ""
+}
+
+# the packages an install of NAMES would still download: apt's --print-uris leaves out what its cache has
+to_download() {
+	# shellcheck disable=SC2086
+	LANG=C $APTGET -qq --print-uris $INSTALL "$@" 2> /dev/null |
+		awk '{ f = $2; sub(/_.*/, "", f); if (f != "") print f }' | LC_ALL=C sort -u
+}
+
+# a package half installed (the cut came while dpkg unpacked it) is still at its old version, and apt's --fix-broken
+# would remove it: its candidate, which the cut install was unpacking, is unpacked first, from apt's cache (offline)
+# or fetched (online); never older than what dpkg has. check: prints those whose package the cache lacks, nothing done.
+unpack_half() {
+	mode=$1 ca=/var/cache/apt/archives/
+	eval "$(apt-config shell ca Dir::Cache::archives/d)"
+	for n in $(dpkg-query --admindir="$ADMINDIR" -W -f '${db:Status-Abbrev}|${binary:Package}\n' 2> /dev/null |
+			awk -F'|' '$1 ~ /^[ih]H/ { print $2 }'); do
+		cur=$(dpkg-query --admindir="$ADMINDIR" -W -f '${Version}' "$n")
+		cand=$(LANG=C apt-cache policy "$n" 2> /dev/null | awk '$1 == "Candidate:" { print $2; exit }')
+		[ -n "$cand" ] && [ "$cand" != "(none)" ] && dpkg --compare-versions "$cand" ge "$cur" || continue
+		arch=$(apt-cache show "$n=$cand" 2> /dev/null | awk '$1 == "Architecture:" { print $2; exit }')
+		deb=${n%%:*}_$(printf '%s' "$cand" | sed 's/:/%3a/g')_$arch.deb
+		d=${ca%/}
+		if [ ! -f "$d/$deb" ]; then
+			case $mode in
+			check) echo "${n%%:*}"; continue ;;
+			offline) return 1 ;;
+			esac
+			(cd "$TMPD" && $APTGET download "$n=$cand") || return 1
+			d=$TMPD
+		fi
+		[ "$mode" != check ] || continue
+		say "half installed: $n $cur, its $cand unpacked"
+		DEBIAN_FRONTEND=noninteractive dpkg --unpack --force-confdef --force-confold "$d/$deb" || return 1
+	done
+}
+
+# recover found packages missing from apt's cache: nothing is touched, and the network unit (complete) fetches them
+# once the network is up, with no one at the phone
+need_network() {
+	systemctl start --no-block "$UNIT-complete.service" > /dev/null 2>&1 || true
+	stop failed network "$1"
+}
+
+# repair offline|online: what a cut left half done, made whole: the half-installed packages unpacked at their
+# candidates, then --fix-broken alone after its dry run. dpkg has nothing left unfinished after it, or the update failed
+repair() {
+	unpack_half "$1" || stop failed dpkg "$(audit_names)"
+	if [ "$1" = offline ]; then
+		miss=$(to_download)
+		[ -z "$miss" ] || need_network "$miss"
+	fi
+	fixplan "$TMPD/fix"
+	r=$(refusal "$TMPD/fix")
+	[ -z "$r" ] || stop failed "${r%% *}" "$(printf '%s' "$r" | cut -s -d' ' -f2-)"
+	say "packages a cut left unconfigured: apt --fix-broken installs what they need"
+	state installing 45 system
+	# shellcheck disable=SC2046
+	apt_run 45 60 system $INSTALL $([ "$1" != offline ] || echo --no-download) || stop failed dpkg "$(audit_names)"
+	! unfinished || stop failed dpkg "$(audit_names)"
+}
+
+# finish_rest EXTRA: after the repair, the rest of the update from a new plan (EXTRA --no-download: from apt's cache
+# alone). Returns 1 with nothing touched when the plan refuses or a package is not in the cache: dpkg's state is whole
+# then, and the next System update completes the update.
+finish_rest() {
+	plan "$TMPD/plan" all
+	S_VERSION=$(plan_version "$TMPD/plan")
+	if grep -q '^set ' "$TMPD/plan"; then
+		[ -z "$(refusal "$TMPD/plan")" ] || return 1
+		dl=$(names_of "$TMPD/plan" download)
+		if [ "${1:-}" = --no-download ]; then
+			# shellcheck disable=SC2086
+			[ -z "$(to_download $dl)" ] || return 1
+		elif [ -n "$dl" ]; then
+			state downloading 60 download
+			# shellcheck disable=SC2086
+			apt_run 60 70 download $INSTALL --download-only $dl || return 1
+		fi
+		install_steps "$@"
+	else
+		restore_marks
+		rm -f "${LIB:?}/running" "${LIB:?}/auto-before"
+	fi
+	S_RESTART=yes
+	state done 100 ""
+	cp "$RUN/status" "$LIB/last" 2> /dev/null || true
+	say "finished the interrupted update: VibeOS $S_VERSION; restart to finish"
 }
 
 names_of() { awk -v w="$2" -v k="$KEYRING" '$1 == "set" {
@@ -397,8 +552,19 @@ run() {
 	trap 'cleanup_tmp' EXIT
 	state checking 1 plan
 	power_ok || stop refused battery
-	recover_dpkg || stop failed dpkg
+	recover_dpkg || say "dpkg left packages unconfigured: repaired below"
 	$APTGET update || stop failed network
+	if unfinished; then
+		# an update cut short inside its install: repaired first, and the plan made from what that leaves
+		if [ -n "$dry" ]; then
+			fixplan "$TMPD/fix"
+			r=$(refusal "$TMPD/fix")
+			[ -z "$r" ] || stop refused "${r%% *}" "$(printf '%s' "$r" | cut -s -d' ' -f2-)"
+			state planned 5; exit 0
+		fi
+		mark_running
+		repair online
+	fi
 	state checking 4 plan
 	plan "$TMPD/plan" all
 	kver=$(awk -v k="$KEYRING" '$1 == "set" && $2 == k { print $4 }' "$TMPD/plan")
@@ -410,12 +576,15 @@ run() {
 	r=$(refusal "$TMPD/plan")
 	[ -z "$r" ] || stop refused "${r%% *}" "$(printf '%s' "$r" | cut -s -d' ' -f2-)"
 	if ! grep -q '^set ' "$TMPD/plan"; then
+		if [ -n "$MARKED" ]; then	# the repair was the whole of it
+			restore_marks; rm -f "${LIB:?}/running" "${LIB:?}/auto-before"
+			S_RESTART=yes; state done 100 ""; say "done: the interrupted update is complete; restart to finish"; exit 0
+		fi
 		S_PERCENT=100; state done 100 ""; say "nothing to update"; exit 0
 	fi
 	if [ -n "$dry" ]; then state planned 5; exit 0; fi
 
-	touch "$LIB/running"; MARKED=1
-	apt-mark showauto > "$LIB/auto-before" 2> /dev/null || : > "$LIB/auto-before"
+	mark_running
 	if [ -n "$kver" ]; then
 		state installing 6 keyring
 		# shellcheck disable=SC2046
@@ -436,23 +605,7 @@ run() {
 		# shellcheck disable=SC2086
 		apt_run 10 45 download $INSTALL --download-only $dl || stop failed network
 	fi
-	sys=$(names_of "$TMPD/plan" system)
-	if [ -n "$sys" ]; then
-		state installing 45 system
-		# shellcheck disable=SC2086
-		apt_run 45 90 system $INSTALL $sys || stop failed dpkg
-	fi
-	dev=$(names_of "$TMPD/plan" device)
-	if [ -n "$dev" ]; then
-		state installing 90 device
-		# shellcheck disable=SC2086
-		apt_run 90 99 device $INSTALL $dev || stop failed dpkg "$(printf '%s' "$dev" | sed 's/=[^ ]*//g')"
-	fi
-	# the marks as they were: apt marks what it was asked for by name as installed by hand
-	auto=$(awk '$1 == "set" { print $2 }' "$TMPD/plan" | grep -xF -f "$LIB/auto-before" || true)
-	# shellcheck disable=SC2086
-	[ -z "$auto" ] || apt-mark auto $auto > /dev/null || true
-	rm -f "${LIB:?}/running" "${LIB:?}/auto-before"
+	install_steps
 	S_RESTART=yes
 	state done 100 ""
 	cp "$RUN/status" "$LIB/last" 2> /dev/null || true
@@ -476,17 +629,77 @@ start() {
 
 recover() {
 	[ -e "$LIB/running" ] || exit 0
-	S_STATE=checking; status_write
+	[ "$(id -u)" = 0 ] || { say "recover: not root"; exit 1; }
+	mkdir -p "$RUN" && chmod 0755 "$RUN"
+	exec 9> "$RUN/lock"
+	flock -n 9 || { say "already running"; exit 0; }
+	TMPD=$(mktemp -d /var/tmp/vibeos-system-update.XXXXXX) || exit 1
+	trap 'cleanup_tmp' EXIT
+	MARKED=1
+	state checking 1 plan
 	recover_dpkg || true
-	S_STATE=interrupted S_REASON=interrupted; status_write
+	if unfinished; then
+		# the cut came inside the install: repaired from apt's lists and cache (no network here, no session yet). A
+		# package not in the cache: nothing is touched, and the network unit fetches it, with no one at the phone
+		miss=$(unpack_half check)
+		[ -z "$miss" ] || need_network "$miss"
+		repair offline
+		# and the rest of the update with it when the download step left all of it in the cache
+		finish_rest --no-download && exit 0
+	fi
+	S_STATE=interrupted S_REASON=interrupted S_DETAIL=; status_write
 	say "an update was interrupted: dpkg's work is finished; the next System update completes it"
+}
+
+# complete (root, vibeos-system-update-complete.service, after network-online.target; recover starts it): an install a
+# cut left half done whose packages are not all in apt's cache, finished with the network and no one at the phone:
+# apt-get update and the repair's download, the repair, the rest of the update. While the network fails:
+# COMPLETE_TRIES tries, COMPLETE_WAIT seconds before the second, doubling. Every boot's recover starts it again.
+COMPLETE_TRIES=${VIBEOS_SU_COMPLETE_TRIES:-6}
+COMPLETE_WAIT=${VIBEOS_SU_COMPLETE_WAIT:-60}
+complete_fetch() {
+	state checking 1 plan
+	$APTGET update || return 1
+	state downloading 10 download
+	apt_run 10 40 download $INSTALL --download-only
+}
+complete() {
+	[ -e "$LIB/running" ] || exit 0
+	[ "$(id -u)" = 0 ] || { say "complete: not root"; exit 1; }
+	mkdir -p "$RUN" && chmod 0755 "$RUN"
+	exec 9> "$RUN/lock"
+	flock -n 9 || { say "already running"; exit 0; }
+	TMPD=$(mktemp -d /var/tmp/vibeos-system-update.XXXXXX) || exit 1
+	trap 'cleanup_tmp' EXIT
+	MARKED=1
+	recover_dpkg || true
+	if ! unfinished; then
+		S_STATE=interrupted S_REASON=interrupted S_DETAIL=; status_write
+		say "an update was interrupted: dpkg's work is finished; the next System update completes it"
+		exit 0
+	fi
+	n=1 wait=$COMPLETE_WAIT
+	until complete_fetch; do
+		[ "$n" -lt "$COMPLETE_TRIES" ] || stop failed network
+		S_STATE=failed S_REASON=network S_DETAIL=; status_write
+		say "the network failed (try $n of $COMPLETE_TRIES): again in $wait s"
+		sleep "$wait"
+		n=$((n + 1)) wait=$((wait * 2))
+	done
+	S_REASON=
+	repair online
+	finish_rest && exit 0
+	S_STATE=interrupted S_REASON=interrupted S_DETAIL=; status_write
+	say "the interrupted install is repaired; the next System update completes the update"
 }
 
 case ${1:-} in
 start) start ;;
 run) shift; run "$@" ;;
 recover) recover ;;
+complete) complete ;;
 plan) [ -n "${2:-}" ] || { echo "plan FILE" >&2; exit 2; }; plan "$2" "${3:-all}" ;;
+fixplan) [ -n "${2:-}" ] || { echo "fixplan FILE" >&2; exit 2; }; fixplan "$2" ;;
 preplan)
 	[ -n "${3:-}" ] || { echo "preplan FILE KEYRING-VERSION" >&2; exit 2; }
 	TMPD=$(mktemp -d "${TMPDIR:-/var/tmp}/vibeos-system-update.XXXXXX") || exit 1
@@ -496,5 +709,7 @@ check-power) power_ok ;;
 index) index ;;
 alive) systemctl is-active --quiet "$UNIT.service" ;;
 status) cat "$RUN/status" 2> /dev/null || echo "state=" ;;
-*) echo "usage: vibeos-system-update start|run [--dry-run]|recover|plan FILE [STEP]|index|alive|status" >&2; exit 2 ;;
+*) echo "usage: vibeos-system-update start|run [--dry-run]|recover|complete|plan FILE [STEP]|fixplan FILE|\
+index|alive|status" >&2
+	exit 2 ;;
 esac

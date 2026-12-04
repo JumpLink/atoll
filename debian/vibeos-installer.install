@@ -8,3 +8,4 @@ usr/share/locale/*/LC_MESSAGES/vibeos-installer.mo
 usr/libexec/vibeos-system-update
 usr/share/polkit-1/actions/org.vibeos.system-update.policy
 usr/lib/systemd/system/vibeos-system-update-recover.service
+usr/lib/systemd/system/vibeos-system-update-complete.service

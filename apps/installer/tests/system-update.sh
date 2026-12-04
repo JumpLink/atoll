@@ -10,6 +10,9 @@
 #   - refused: Navi without a 0.1.7 build (it would be removed), a removal nobody replaces, a held Debian package
 #     a dependency needs;
 #   - the steps after the keyring: system without the device package and the keyring, device alone;
+#   - an install cut short: the named plan refuses; a half-installed package's removal is refused; the repair
+#     (--fix-broken alone, the half-installed package unpacked first) removes nothing; the plan after it moves the rest;
+#     a repair only a removal makes is refused;
 #   - index (App Installer's guard): nothing under 0.1.6's sources, the system component's packages once it is named;
 #   - the battery rule;
 #   - the progress: an install step follows dpkg alone, never the "downloaded" lines of debs it already has.
@@ -176,6 +179,41 @@ has 'libv 1:0.1.7' "$t/index" && has 'webkit 2.0+neo6' "$t/index" && has 'vibeos
 	ok "index: the system component's 7 packages, nothing of main or Debian" || { no "index"; cat "$t/index"; }
 # the pin alone would not choose for the plan: Debian's newer webkit 2.1 is never taken
 lacks '^inst webkit [^ ]* 2.1$' "$t/p6" && ok "Debian's newer WebKit not taken" || no "Debian's WebKit taken"
+
+# 8. an install cut short (T3's kill): vibeos-app unpacked at 1:0.1.7 before its exact libv and Debian's libdeb 1.1,
+# vibeos-navi half installed (dpkg keeps the old version until an unpack ends). With packages named, apt's solver gives
+# up on that state: the plan refuses, nothing runs. --fix-broken alone would remove the half-installed Navi: refused,
+# which is why the repair first unpacks Navi's candidate from apt's cache (dpkg, not testable here: below, the state it
+# leaves). Then --fix-broken alone installs what vibeos-app and Navi need and configures them, removing nothing, and
+# the plan moves the rest. A repair apt can only make by removing (a version no archive has) is refused.
+cp "$t/dpkg/status" "$t/status-6"
+sed -i -e '/^Package: vibeos-app$/,/^$/ { s/^Status: .*/Status: install ok unpacked/; s/^Version: .*/Version: 1:0.1.7/; s/^Depends: .*/Depends: libv (= 1:0.1.7), libdeb (>= 1.1)/ }' \
+	-e '/^Package: vibeos-navi$/,/^$/ s/^Status: .*/Status: install ok half-installed/' "$t/dpkg/status"
+sh "$HELPER" plan "$t/p8" > /dev/null 2>&1 || true
+grep -q '^refuse' "$t/p8" && ok "cut inside the install: the named plan refuses (nothing would run)" ||
+	{ no "the named plan on a cut install did not refuse"; cat "$t/p8"; }
+sh "$HELPER" fixplan "$t/f8" > /dev/null 2>&1 || true
+has 'refuse removal vibeos-navi' "$t/f8" && ok "--fix-broken alone with Navi half installed: its removal refused" ||
+	{ no "a half-installed package's removal"; cat "$t/f8"; }
+# what unpack_half leaves: Navi's candidate unpacked
+sed -i -e '/^Package: vibeos-navi$/,/^$/ { s/^Status: .*/Status: install ok unpacked/; s/^Version: .*/Version: 1:0.1.7/; s/(= 1:0.1.6)/(= 1:0.1.7)/ }' "$t/dpkg/status"
+sh "$HELPER" fixplan "$t/f9" > /dev/null 2>&1 || true
+has 'inst libv 1:0.1.6 1:0.1.7' "$t/f9" && has 'inst libdeb 1.0 1.1' "$t/f9" && has 'rc 0' "$t/f9" &&
+	lacks '^refuse' "$t/f9" && lacks '^remv' "$t/f9" && grep -q '^Conf vibeos-app ' "$t/f9.sim" && grep -q '^Conf vibeos-navi ' "$t/f9.sim" &&
+	ok "the repair: libv and libdeb in, vibeos-app and Navi configured, nothing removed" || { no "the repair"; cat "$t/f9" "$t/f9.sim"; }
+# the repair done
+sed -i -e '/^Package: \(libv\|vibeos-navi\|vibeos-app\)$/,/^$/ { s/^Status: .*/Status: install ok installed/; s/^Version: 1:0.1.6$/Version: 1:0.1.7/ }' \
+	-e '/^Package: libdeb$/,/^$/ s/^Version: .*/Version: 1.1/' "$t/dpkg/status"
+sh "$HELPER" plan "$t/p9" > /dev/null 2>&1 || true
+has 'set vibeos 1:0.1.6 1:0.1.7' "$t/p9" && has 'set vibeos-device-x 0.1.6 1:0.1.7' "$t/p9" && lacks '^set libv ' "$t/p9" &&
+	lacks '^set vibeos-app ' "$t/p9" && has 'rc 0' "$t/p9" && lacks '^refuse' "$t/p9" &&
+	ok "after the repair: the plan moves the rest" || { no "the plan after the repair"; cat "$t/p9"; }
+cp "$t/status-6" "$t/dpkg/status"
+sed -i -e '/^Package: vibeos-app$/,/^$/ { s/^Status: .*/Status: install ok unpacked/; s/^Version: .*/Version: 1:0.1.8/; s/^Depends: .*/Depends: libv (= 1:0.1.7), nowhere-lib/ }' "$t/dpkg/status"
+sh "$HELPER" fixplan "$t/f10" > /dev/null 2>&1 || true
+grep -q '^refuse removal' "$t/f10" && ok "a repair only a removal makes: refused ($(grep '^refuse' "$t/f10" | head -1 | cut -c1-50))" ||
+	{ no "the repair's refusal"; cat "$t/f10" "$t/f10.sim"; }
+cp "$t/status-6" "$t/dpkg/status"
 
 # 7. the battery: 20 % on battery refused, 20 % on a charger, 50 %, no battery at all
 pw=$t/power

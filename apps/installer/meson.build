@@ -40,13 +40,15 @@ install_data('data/vibeos.Installer1.xml', install_dir: datadir / 'dbus-1/interf
 gnome.post_install(gtk_update_icon_cache: true, update_desktop_database: true)
 
 # the system update: the root helper (helper/vibeos-system-update), the polkit action pkexec checks for it, and the
-# unit that finishes an update cut short at the next boot
+# units that finish an update cut short: at the next boot, and once the network is up
 libexecdir = get_option('prefix') / get_option('libexecdir')
 install_data('helper/vibeos-system-update', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 helper_paths = configuration_data({'libexecdir': libexecdir})
 configure_file(input: 'data/org.vibeos.system-update.policy.in', output: 'org.vibeos.system-update.policy',
                configuration: helper_paths, install_dir: datadir / 'polkit-1/actions')
 configure_file(input: 'data/vibeos-system-update-recover.service.in', output: 'vibeos-system-update-recover.service',
+               configuration: helper_paths, install_dir: get_option('prefix') / 'lib/systemd/system')
+configure_file(input: 'data/vibeos-system-update-complete.service.in', output: 'vibeos-system-update-complete.service',
                configuration: helper_paths, install_dir: get_option('prefix') / 'lib/systemd/system')
 
 # the translations, and their checks

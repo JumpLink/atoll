@@ -195,10 +195,12 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     component, takes the archive's new key first, and installs exactly
     the versions that component lists. A refusal says why in one
     sentence (battery, space, network, a package it would remove, one
-    kept at its version), and a phone that lost power halfway finishes
-    what it can at the next start. An app's install or update that would
-    pull a package of the System update is refused with "Needs the
-    system update first".
+    kept at its version). A phone that lost power halfway finishes the
+    update at its next start, before the lock screen, from what it had
+    downloaded; what it lacks it fetches by itself once it is online,
+    with no one at the phone. An app's install or update that would pull
+    a package of the System update is refused with "Needs the system
+    update first".
 
  -- pulpoff <pashkovsky@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
 
