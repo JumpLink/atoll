@@ -1,0 +1,69 @@
+#!/bin/sh
+# Run as GDM starts (systemd-system/gdm.service.d/50-vibeos.conf): GDM's timed login for the user it logs in by itself,
+# so that a session which ends while GDM keeps running (GNOME Shell crashed or failed to start, a logout) comes back
+# as the user's own session instead of stopping at GDM's login screen.
+#
+# GDM's automatic login happens once per start of GDM (did_automatic_login): any later display on the seat is its
+# login screen, and the phone waits there for a password typed on a login screen it was never meant to show. Timed
+# login is GDM's own way back: that login screen logs the TimedLogin user in after TimedLoginDelay seconds. Every
+# VibeOS session starts locked (the extension's keyguard), so it lets in no more than the boot's automatic login does.
+#
+# It sets TimedLoginEnable=true, TimedLogin=<AutomaticLogin's user> and TimedLoginDelay=1 in GDM's runtime
+# configuration (/run/gdm3/custom.conf, through GDM's gdm-runtime-config, which keeps what is there; GDM reads it
+# before daemon.conf, key by key), and only when daemon.conf turns the automatic login on and says nothing of a timed
+# login itself. daemon.conf, a conffile of gdm3, stays as it is; /run is empty again at the next boot, and this runs
+# at every start of GDM.
+#
+# VIBEOS_GDM_CONF (/etc/gdm3/daemon.conf) and VIBEOS_GDM_RUNTIME_CONFIG (/usr/libexec/gdm-runtime-config) are for its
+# test.
+set -eu
+conf=${VIBEOS_GDM_CONF:-/etc/gdm3/daemon.conf}
+tool=${VIBEOS_GDM_RUNTIME_CONFIG:-/usr/libexec/gdm-runtime-config}
+
+# KEY's value in the [daemon] group of daemon.conf (the last one given, as GLib's key files have it), else nothing
+daemon_key() {
+	awk -v key="$1" '
+		/^[ \t]*\[/ {
+			group = $0
+			sub(/^[ \t]*\[/, "", group)
+			sub(/\].*$/, "", group)
+			next
+		}
+		group == "daemon" && /^[ \t]*[^#; \t]/ {
+			eq = index($0, "=")
+			if (!eq)
+				next
+			k = substr($0, 1, eq - 1)
+			v = substr($0, eq + 1)
+			gsub(/^[ \t]+|[ \t]+$/, "", k)
+			gsub(/^[ \t]+|[ \t]+$/, "", v)
+			if (k == key)
+				value = v
+		}
+		END { print value }' "$conf"
+}
+
+if [ ! -r "$conf" ]; then
+	echo "vibeos-gdm-timed-login: no $conf: GDM's timed login left as it is"
+	exit 0
+fi
+case $(daemon_key AutomaticLoginEnable) in
+true | 1) ;;
+*)
+	echo "vibeos-gdm-timed-login: no automatic login in $conf: GDM's timed login left as it is"
+	exit 0
+	;;
+esac
+user=$(daemon_key AutomaticLogin)
+if [ -z "$user" ]; then
+	echo "vibeos-gdm-timed-login: an automatic login without a user in $conf: GDM's timed login left as it is"
+	exit 0
+fi
+if [ -n "$(daemon_key TimedLoginEnable)" ]; then
+	echo "vibeos-gdm-timed-login: $conf sets the timed login itself: left as it is"
+	exit 0
+fi
+"$tool" set daemon TimedLoginEnable true
+"$tool" set daemon TimedLogin "$user"
+"$tool" set daemon TimedLoginDelay 1
+echo "vibeos-gdm-timed-login: a session of $user that ends comes back through GDM's timed login (1 s)"

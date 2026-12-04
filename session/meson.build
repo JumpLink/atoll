@@ -35,6 +35,10 @@ configure_file(input: 'systemd-system/gdm.service.d/50-vibeos.conf', output: '50
                capture: true, install_dir: systemd_system / 'gdm.service.d')
 test('wait-session-end', find_program('tests/wait-session-end.sh'),
      args: [meson.current_source_dir(), meson.current_build_dir()])
+# and a session that ends while GDM runs comes back through GDM's timed login (see vibeos-gdm-timed-login)
+install_data('vibeos-gdm-timed-login', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
+test('gdm-timed-login', find_program('tests/gdm-timed-login.sh'),
+     args: [meson.current_source_dir(), meson.current_build_dir()])
 # GNOME's apps that a VibeOS app replaces, hidden from the app lists (see the file; run by the package's trigger)
 install_data('vibeos-hide-replaced-apps', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 # /usr/share/vibeos first in XDG_DATA_DIRS, where the copies are (see the file)

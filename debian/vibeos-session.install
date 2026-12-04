@@ -5,6 +5,7 @@ usr/sbin/vibeos-dock
 usr/libexec/vibeos-session-language
 usr/libexec/vibeos-logind-user-refresh
 usr/libexec/vibeos-wait-session-end
+usr/libexec/vibeos-gdm-timed-login
 usr/libexec/vibeos-hide-replaced-apps
 etc/profile.d/vibeos-data-dirs.sh
 etc/geoclue/conf.d/50-vibeos-location.conf
