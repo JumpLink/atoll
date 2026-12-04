@@ -35,7 +35,9 @@
 #      A new plan, refused as above.
 #   2  everything of the set but the device packages: downloaded first (a cut network changes nothing then), then
 #      installed. The automatic/manual marks stay as they were.
-#   3  the device packages (vibeos-device-*: kernel, firmware, the boot partition), alone.
+#   3  the device packages (vibeos-device-*: the kernel's modules, firmware, the device's settings), alone. What one
+#      writes beyond its own files (0.1.7's POCO package: the boot splash in its ESP's initrd), its postinst does;
+#      this helper expects nothing of the boot partition.
 #   From step 1 to the end /var/lib/vibeos-system-update/running is there: a cut leaves it, and the next boot finishes
 #   dpkg's work (recover); the next update starts from a new plan.
 #
