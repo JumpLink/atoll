@@ -6,6 +6,12 @@
  * this side. Those are nodes of the card's "Voice Call" profile, which the call audio daemon (callaudiod, or a phone's
  * own) switches to as the call comes up: the recorder waits for them, up to CALL_RECORDER_WAIT_MS.
  *
+ * A source that goes before anything is recorded is the card's profile going off and back as the call starts (the
+ * S10e's, whose call firmware boots only with the card's PCMs closed, after WirePlumber has switched it to the Voice
+ * Call profile for the call), not the call's end: the recorder waits for it again the same way, up to
+ * CALL_RECORDER_LOST times, and the recording starts anew, its announcement played again. One that goes later ends the
+ * recording, its file kept.
+ *
  * A recording is Ogg Opus, mono (the two sides mixed), written as it goes, so one cut short still plays. Its folder is
  * made 0700 and the file 0600: only the user reads their recordings. The announcement never stands in the way of a
  * recording: when it cannot be played to the other side (an error, or not played to its end within
@@ -18,6 +24,7 @@
 #include <glib.h>
 
 #define CALL_RECORDER_WAIT_MS 10000
+#define CALL_RECORDER_LOST 3                /* times a source gone before anything was recorded is waited for again */
 #define CALL_RECORDER_ANNOUNCE_MS 10000     /* the announcements are 2.3 to 3.1 s */
 
 typedef struct _CallRecorder CallRecorder;
@@ -25,7 +32,8 @@ typedef struct _CallRecorder CallRecorder;
 /* how a recording ended by itself */
 typedef enum {
   CALL_RECORDER_ENDED,          /* it had recorded, and its source went (the call's profile left) */
-  CALL_RECORDER_FAILED,         /* it never recorded: no source in time, the file could not be written */
+  CALL_RECORDER_FAILED,         /* it never recorded: no source in time, at the start or after its source went (more
+                                 * than CALL_RECORDER_LOST times), or the file could not be written */
 } CallRecorderEnd;
 
 typedef void (*CallRecorderStopped) (CallRecorderEnd end, gpointer data);
@@ -51,3 +59,7 @@ char         *call_recorder_announcement (void);
 void          call_recorder_set_test_elements (CallRecorder *self, const char *source, const char *sink);
 /* for the tests: how long the announcement may take to be played into the call, CALL_RECORDER_ANNOUNCE_MS otherwise */
 void          call_recorder_set_test_announce_ms (CallRecorder *self, guint ms);
+/* for the tests: the test source, gone since it ended or failed before anything was recorded, is there again (as the
+ * sound server's source comes back), as call_recorder_set_test_elements () has it now: the recording waiting for it
+ * begins */
+void          call_recorder_set_test_source_back (CallRecorder *self);

@@ -102,11 +102,13 @@ test('call-speaker', executable('test-call-speaker', 'tests/test-call-speaker.c'
                                 dependencies: [gio, pulse]),
      env: test_env)
 # the recorder, GStreamer's test elements for the sound server's source and sinks: an announcement played, and one a
-# sink never takes and one a sink fails on, neither of them recorded
+# sink never takes and one a sink fails on, the call recorded all the same; a source gone before anything was recorded
+# and back 2 s later (one recording), one never back (a failure after CALL_RECORDER_WAIT_MS), one gone after it recorded
+# (its file kept)
 test('call-recorder', executable('test-call-recorder', 'tests/test-call-recorder.c', 'src/call-recorder.c',
                                  'src/call-recording.c', 'src/gst-start.c',
                                  dependencies: [gio, dependency('gstreamer-1.0'), pulse]),
-     timeout: 180, env: test_env + ['G_TEST_SRCDIR=' + meson.current_source_dir(),
+     timeout: 240, env: test_env + ['G_TEST_SRCDIR=' + meson.current_source_dir(),
                                    'GST_REGISTRY_1_0=' + meson.current_build_dir() / 'test-call-recorder-registry.bin'])
 
 # the call flows end to end, against a mock modem, shell and notification server on buses of their own; GStreamer's
