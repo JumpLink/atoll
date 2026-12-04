@@ -1,6 +1,8 @@
-# build-system.sh: GNOME's apps removed from our POCO's ROM (2026-11-12: "only our apps"; kept: Software, Image
-# Viewer, Document Viewer, Video Player). gnome-snapshot goes too: vibeos-camera replaces it; and since 0.1.4.1
-# gnome-console: Terminal (vibeos-terminal) replaces it (2026-11-24). apt-get remove must take exactly these and
+# build-system.sh: GNOME's apps removed from our POCO's ROM (2026-11-12: "only our apps"; kept: Image Viewer,
+# Document Viewer, Video Player). gnome-snapshot goes too: vibeos-camera replaces it; and since 0.1.4.1
+# gnome-console: Terminal (vibeos-terminal) replaces it (2026-11-24). Since 0.1.7+1 GNOME Software, with every plugin
+# of it in Debian: VibeOS's Software is the store and App Installer opens .deb files (the System update's helper
+# removes the same list from a phone, once, when nothing else needs it). apt-get remove must take exactly these and
 # nothing else (their dependencies are marked manual first, from ourapps-manual).
 gnome-core
 baobab
@@ -28,3 +30,9 @@ yelp
 nm-connection-editor
 im-config
 gnome-snapshot
+gnome-software
+gnome-software-common
+gnome-software-plugin-deb
+gnome-software-plugin-flatpak
+gnome-software-plugin-fwupd
+gnome-software-plugin-snap

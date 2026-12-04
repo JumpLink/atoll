@@ -16,6 +16,14 @@ vibeos (1:0.1.7+2) UNRELEASED; urgency=medium
     when nothing else on the phone needs it (gnome-core keeps it) and it
     is not held: Software is the store and App Installer opens .deb
     files. Reinstalled by hand afterwards, it stays.
+  * Loupe, the image viewer on the home screen, is recommended by the
+    vibeos metapackage, so that nothing takes it away: an apt autoremove
+    would have, on a phone whose GNOME apps were removed on the phone.
+  * Settings recommends what its Printers page runs on (cups-client,
+    cups-daemon and cups-pk-helper), for the same reason; a phone that
+    lost them gets them back with the update.
+  * The ROMs leave out GNOME Software and its plugins: Software is the
+    store and App Installer opens .deb files.
 
  -- pulpoff <pashkovsky@gmail.com>  Fri, 04 Dec 2026 22:22:03 +0100
 
