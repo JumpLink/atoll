@@ -1,0 +1,7 @@
+# The POCO's 0.1.7 kernel, 7.2.15-23surya (poco-23surya-017 76b57b6dbeef: callrec-poco's q6 ports and DT links, S6's
+# QUP1 interconnect fix in sm7150.dtsi), as the release's K1 proof built it (case A: its Image, .config and vermagic
+# are 22surya's; only the dtbs and 13 sound modules differ). build-device.sh checks POCO_ESP_DTBS's two files and
+# POCO_MODULES's .ko files against these: dtbs by name, modules by the sha256 of their sorted 'sha256  ./path' list.
+12775072893e0d73f1270735048da2786c98104e7ffb6b6b5592729f233b0743  sm7150-xiaomi-surya-huaxing.dtb
+26aa0d72a3714c0faa1ade59d0fdbf4fdab871c0930baa61af83471a6d90601d  sm7150-xiaomi-surya-tianma.dtb
+a05fa30372723025945027a1d1eb8c6f394b4516d085ccd24cc319562ee72033  modules
