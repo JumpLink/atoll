@@ -1,0 +1,13 @@
+{
+  "uuid": "shell@atoll",
+  "name": "Atoll",
+  "description": "Atoll's phone functions for GNOME Shell Mobile, taken from VibeOS's extension without its look.",
+  "shell-version": [
+    "51"
+  ],
+  "url": "https://github.com/JumpLink/atoll",
+  "session-modes": [
+    "user",
+    "unlock-dialog"
+  ]
+}
