@@ -1,6 +1,7 @@
 // The keyguard's bouncers, as the reference phone shows them: the PIN pad
 // and the 3x3 pattern. Each is a full-screen
-// actor in screen px of the 1080x2280 reference that takes the touches on its keys or grid, shows the messages, and
+// actor in screen px of the 1080x2280 reference (its column centred on a phone of another width: a Display size
+// step) that takes the touches on its keys or grid, shows the messages, and
 // emits 'submit' with the secret: the PIN's digits, or the pattern's dots 1-9 in the order they were joined (what
 // vibeos-auth checks, as Phosh's pattern lock had it). keyguard.js checks it and calls back wrong(), lockout() or the
 // disappear animation. The shell's admin prompts (authprompt.js) are the same bouncers, with the action's message in
@@ -20,7 +21,7 @@ import {Animator, animate, bezier, clamp, FAST_OUT_LINEAR_IN, FAST_OUT_SLOW_IN, 
     LINEAR_OUT_SLOW_IN} from './motion.js';
 import {Color, fontFamily, fonted, pickedFont, setSource, SurfaceEffect, themed} from './palette.js';
 import {AndroidText} from './text.js';
-import {HEIGHT, landscape, px, SCALE, screenPixels, TABLET, WIDTH} from './units.js';
+import {HEIGHT, landscape, px, SCALE, SCREEN_W, screenPixels, TABLET, WIDTH} from './units.js';
 
 const STANDARD = bezier(0.2, 0, 0, 1);
 const STANDARD_DECELERATE = bezier(0, 0, 0, 1);
@@ -41,10 +42,12 @@ const TABLET_LAST_ROW_ABOVE_BOTTOM = {land: 354, port: 420};
 const PHONE_COLUMN = 540;
 
 // how far the phone's layout moves on this screen, as it is turned now: dx, and dy of the messages, the field and the
-// keys (the pattern's grid: dy of the keys' middle)
+// keys (the pattern's grid: dy of the keys' middle). A phone's column is centred on the panel's width, upright, and
+// stays at the reference's heights: none of it moves at a phone's own Display size (1080 px across, 360 dp), and a
+// smaller one (the Galaxy S20 FE at 250 %: 432 dp, 1296 px) no longer leaves it in the left of the screen.
 export function bouncerOffsets() {
     if (!TABLET)
-        return {dx: 0, message: 0, field: 0, keys: 0};
+        return {dx: SCREEN_W / 2 - PHONE_COLUMN, message: 0, field: 0, keys: 0};
     const land = landscape();
     const o = land ? 'land' : 'port';
     return {
@@ -840,7 +843,8 @@ export const PatternView = GObject.registerClass({
         this._segments = [];        // {bar, done (ms) or null}
         this._clearId = 0;
 
-        // the grid, so it can rise as one; laid out as on the phone, and moved as one on a tablet
+        // the grid, so it can rise as one; laid out as on the phone, and moved as one: across a phone of another width,
+        // and on a tablet
         this._grid = new St.Widget();
         this.add_child(this._grid);
         this._lines = new St.Widget();
@@ -874,7 +878,7 @@ export const PatternView = GObject.registerClass({
         this.set_size(px(WIDTH), px(HEIGHT));
         this._messages.moveBy(o.dx, o.message);
         const dy = (KEY_ROWS[0] + KEY_ROWS[3]) / 2 + o.keys - CELL_Y[1];
-        this._gridOffset = TABLET ? [o.dx, dy] : [0, 0];
+        this._gridOffset = TABLET ? [o.dx, dy] : [o.dx, 0];
         this._grid.set_position(px(this._gridOffset[0]), px(this._gridOffset[1]));
         for (const actor of [this._grid, this._lines])
             actor.set_size(px(WIDTH), px(HEIGHT));

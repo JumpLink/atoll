@@ -3,10 +3,13 @@
 // PAM, nothing authorized. Touches come from a virtual touchscreen of this shell's; pictures go to shots/.
 //
 //   A  a PIN: the lock screen's PIN pad over the screen blurred and shaded, "Enter PIN", the action's message under it,
-//      Cancel under the keys; 1 4 7 8 and enter tapped go to the helper as "1478"; a wrong one shakes the keys,
+//      Cancel under the keys, all centred across the screen (a phone's column on a phone of any width: the Galaxy S20
+//      FE at 250 % is 1296x2880 at density 3; a tablet's on the left half turned sideways); 1 4 7 8 and enter tapped go
+//      to the helper as "1478"; a wrong one shakes the keys,
 //      "Wrong PIN. Try again."; the fifth wrong in a row (four left by the lock screen) counts the lockout down
 //   B  Cancel tapped: dismissed, the prompt gone; Escape: the same
-//   C  the pattern: the grid, "Draw pattern"; a pattern drawn goes to the helper as its dots
+//   C  the pattern: the grid, "Draw pattern", its middle dot where the PIN pad's middle key is across the screen; a
+//      pattern drawn goes to the helper as its dots
 //   D  Swipe: "Needs a screen lock", polkit's message, Cancel and "Set screen lock"
 //   E  another account: "Needs an administrator"
 //   F  locked with a prompt up: gone while locked, back after
@@ -111,6 +114,14 @@ const promptLayer = () => Main.layoutManager.modalDialogGroup.get_children()
     .find(a => a.name === 'vibeosAuthPrompt' && a.visible) ?? null;
 const dialogLayer = () => Main.layoutManager.modalDialogGroup.get_children()
     .find(a => a.visible && a.name !== 'vibeosAuthPrompt') ?? null;
+// where the bouncer's column is centred across the screen, stage px: the middle of a phone's screen whatever its width,
+// a tablet's upright, and the middle of a tablet's left half turned sideways
+function columnCentre(units) {
+    const m = Main.layoutManager.primaryMonitor;
+    return m.x + (units.TABLET && m.width > m.height ? m.width / 4 : m.width / 2);
+}
+// @actor's centre across, within a pixel of @x
+const centredAt = (actor, x) => !!actor && Math.abs(centre(actor)[0] - x) <= 1;
 
 class Keyguard extends Signals.EventEmitter {
     constructor() {
@@ -194,6 +205,13 @@ export async function run() {
     check('A polkit\'s message under it', said.some(t => MESSAGE.startsWith(t) && t.length > 10) &&
         said.join(' ').includes('untrusted'), said.join(' | '));
     check('A Cancel under the keys', !!button(layer, 'Cancel'));
+    const middle = columnCentre(units);
+    const prompt = [...actors(layer)].find(a => a.visible && a.shown === 'Enter PIN');
+    check('A the keys, "Enter PIN" and Cancel centred across the screen',
+        ['2', '5', '8', '0'].every(k => centredAt(named(layer, k), middle)) && centredAt(prompt, middle) &&
+        centredAt(button(layer, 'Cancel'), middle),
+        `the middle ${middle}: 5 at ${centre(named(layer, '5'))[0]}, "Enter PIN" at ${prompt && centre(prompt)[0]}, ` +
+        `Cancel at ${centre(button(layer, 'Cancel'))[0]}`);
     await shot('pin');
     for (const digit of ['1', '4', '7', '8'])
         await tap(named(layer, digit));
@@ -254,12 +272,15 @@ export async function run() {
     layer = promptLayer();
     said = texts(layer ?? new St.Widget());
     check('C the pattern: "Draw pattern"', said.includes('Draw pattern'), said.join(' | '));
+    const dot = [...actors(layer)].find(a => a.kind === 'pattern')?._cells[4].cell;
+    check('C its middle dot centred across the screen', centredAt(dot, columnCentre(units)),
+        `the middle ${columnCentre(units)}, the dot at ${dot && centre(dot)[0]}`);
     await shot('pattern');
     // 1 4 7 8: down the left column, then right along the bottom (reference px of the phone's grid)
     const [x0, y0] = layer.get_transformed_position();
     const grid = (cx, cy) => [x0 + units.px(cx), y0 + units.px(cy)];
     const o = (await import(`file://${DIR}/ext/bouncer.js`)).bouncerOffsets();
-    const dy = units.TABLET ? (852 + 1716) / 2 + o.keys - 1320 : 0, dx = units.TABLET ? o.dx : 0;
+    const dy = units.TABLET ? (852 + 1716) / 2 + o.keys - 1320 : 0, dx = o.dx;
     const path = [];
     for (const [ax, ay, bx, by] of [[192, 972, 192, 1668], [192, 1668, 540, 1668]]) {
         for (let t = 0; t <= 1.0001; t += 0.1)
