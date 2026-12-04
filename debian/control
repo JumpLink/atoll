@@ -160,6 +160,11 @@ Replaces: vibeos-installer (<< 1:0.1.3+audit3~)
 Depends: gnome-session (>= 51~),
          gnome-shell-extension-vibeos (= ${source:Version}),
          ${misc:Depends},
+# the phone's GNOME Shell mobile (/opt/gnome-mobile, image/build-mobile-deb.sh), which the session runs on a phone: a
+# Recommends, as it is built for arm64 alone and the session stays installable elsewhere. apt installs a Recommends
+# that an upgrade adds, never one the installed version had already: an image installed --no-install-recommends has
+# to name the package itself
+Recommends: vibeos-mobile-shell (>= 51.1.mobile.22-1+vibeos1),
 Suggests: gdm3,
 Description: VibeOS session
  A "VibeOS" session for display managers: GNOME's own session with GNOME
