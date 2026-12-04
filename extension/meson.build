@@ -28,6 +28,14 @@ if gjs.found() and dbus_run_session.found()
     is_parallel: false)
 endif
 
+# every lock that comes through GNOME Shell (logind's Lock, its lock action, its dialog, its idle path,
+# org.gnome.ScreenSaver) goes to the VibeOS keyguard, never to GNOME's own lock screen, and org.gnome.ScreenSaver stays
+# the extension's across a disable and enable (tests/lock-route.sh); needs gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found()
+  test('lock-route', find_program('tests/lock-route.sh'), args: [meson.current_source_dir(), meson.current_build_dir()],
+    timeout: 60)
+endif
+
 # the Bluetooth agent, trust after pairing and reconnection against a BlueZ stand-in (tests/bt-agent.sh); needs gjs and a
 # D-Bus daemon
 if gjs.found() and dbus_run_session.found()
