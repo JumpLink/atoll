@@ -100,6 +100,8 @@ typedef struct {
   gint64 rotate;          /* and the turn it is shown at (a phone's video filmed upright: 90) */
   int width, height;      /* the window's size */
   int landscape;          /* the screen the window is on is wider than tall: 1, or 0; -1 not known yet */
+  int work_width, work_height; /* the work area mutter bounds the window to (the screen less the status bar) */
+  gboolean nudged;        /* the window's minimum width raised, so that mutter fits it to the work area (fit_window) */
   guint hide_id, tap_id, events_id, shape_id;
   guint inhibit;
   double tap_x;
@@ -813,15 +815,49 @@ screen_landscape (Player *p)
   return r.width > r.height;
 }
 
-/* The screen turned (or the window went to another): sideways the player goes full screen, upright it comes out */
+/* Out of full screen after a turn, a maximized window must fit the work area as it is now. mutter 51 without VibeOS's
+ * patch 0006 (the phones' window manager until it is built again) puts a window leaving full screen back at the size it
+ * had as it went full screen, and fits it to the work area only when something else has it constrained again: on the
+ * stock mobile shell the home bar's strut, back with the window, but VibeOS takes the home bar out. So turned upright
+ * again the window stayed maximized at 760x328 on the S10e's upright 360x760: half the film on the screen, and the top
+ * bar's full screen button and ⋮ off it (and the other way, out of full screen by the button sideways; opened
+ * sideways and turned upright, the window kept its first size, 360x760 under the status bar, the seek bar's line off
+ * the screen). Maximizing it again does nothing, as it is maximized, and the shell does not let an app unmaximize
+ * itself. A change of the window's size limits has mutter constrain it, and a maximized window gets the work area: so
+ * a maximized window not the work area's size has its minimum width raised a pixel (to 2 at the least: mutter takes
+ * the 0 GTK sends as 1, and 1 would be no change), and the picture is drawn again: the limits go to mutter with the
+ * next frame, and a window with nothing new to draw sends none. Once it fits, its own again (which only constrains it
+ * once more). */
+static void
+fit_window (Player *p)
+{
+  GtkWindow *win = GTK_WINDOW (p->win);
+  gboolean misfit = gtk_window_is_maximized (win) && !gtk_window_is_fullscreen (win) && p->work_width > 0 &&
+                    (p->width != p->work_width || p->height != p->work_height);
+  if (misfit == p->nudged)
+    return;
+  p->nudged = misfit;
+  int min = 0;
+  if (misfit)
+    gtk_widget_measure (p->win, GTK_ORIENTATION_HORIZONTAL, -1, &min, NULL, NULL, NULL);
+  g_message ("the window is %dx%d in a %dx%d work area: its minimum width %s", p->width, p->height, p->work_width,
+             p->work_height, misfit ? "a pixel more" : "its own again");
+  gtk_widget_set_size_request (p->win, misfit ? MAX (min, 1) + 1 : -1, -1);
+  gtk_gl_area_queue_render (GTK_GL_AREA (p->area));
+}
+
+/* The screen turned (or the window went to another): sideways the player goes full screen, upright it comes out; and
+ * out of it, the window fits the work area */
 static gboolean
 check_shape (gpointer data)
 {
   Player *p = data;
   p->shape_id = 0;
   int landscape = screen_landscape (p);
-  if (landscape < 0 || landscape == p->landscape)
+  if (landscape < 0 || landscape == p->landscape) {
+    fit_window (p);
     return G_SOURCE_REMOVE;
+  }
   p->landscape = landscape;
   if (landscape)
     gtk_window_fullscreen (GTK_WINDOW (p->win));
@@ -849,10 +885,25 @@ on_layout (GdkSurface *surface, int width, int height, Player *p)
   queue_shape (p);
 }
 
+/* The work area mutter bounds the window to, with each size it gives the window (xdg_toplevel's configure bounds): it
+ * can come after the size, which then does not change */
+static void
+on_compute_size (GdkToplevel *toplevel, GdkToplevelSize *size, Player *p)
+{
+  int width, height;
+  gdk_toplevel_size_get_bounds (size, &width, &height);
+  if (width == p->work_width && height == p->work_height)
+    return;
+  p->work_width = width;
+  p->work_height = height;
+  queue_shape (p);
+}
+
 static void
 on_window_realize (GtkWidget *win, Player *p)
 {
   GdkSurface *surface = gtk_native_get_surface (GTK_NATIVE (win));
+  g_signal_connect (surface, "compute-size", G_CALLBACK (on_compute_size), p);
   g_signal_connect (surface, "layout", G_CALLBACK (on_layout), p);
   g_signal_connect_swapped (surface, "enter-monitor", G_CALLBACK (queue_shape), p);
 }
