@@ -142,6 +142,15 @@ lacks '^refuse' "$t/p2" || no "preplan refused: $(grep '^refuse' "$t/p2")"
 grep -q '^Status: hold ok installed' "$t/dpkg/status" && grep -q 'Components: main$' "$t/etc/sources.list.d/vibeos.sources" &&
 	ok "preplan changed nothing" || no "preplan changed the phone's files"
 
+# 2b. no build hold to lift (the S5e 12-04: Debian's WebKit, unheld): the unhold list is empty, and the plan is still the
+#     whole update. An empty list once emptied the plan's copy of the status: an empty plan, "nothing to update"
+sed -i '/^Package: webkit$/,/^$/ s/^Status: hold/Status: install/' "$t/dpkg/status"
+sh "$HELPER" preplan "$t/p2b" 1:0.1.7 > "$t/p2b.log" 2>&1 || { no "preplan with no build hold failed"; cat "$t/p2b.log"; }
+has 'set vibeos-archive-keyring 1:0.1.6 1:0.1.7' "$t/p2b" && has 'set vibeos 1:0.1.6 1:0.1.7' "$t/p2b" &&
+	has 'set webkit 2.0+neo1 2.0+neo6' "$t/p2b" && has 'rc 0' "$t/p2b" && lacks '^refuse' "$t/p2b" &&
+	ok "no build hold to lift: the whole update all the same" || { no "no build hold to lift"; cat "$t/p2b"; }
+sed -i '/^Package: webkit$/,/^$/ s/^Status: install/Status: hold/' "$t/dpkg/status"
+
 # 3. no 0.1.7 Navi: refused, nothing removed
 mksystem no "" ""
 sh "$HELPER" preplan "$t/p3" 1:0.1.7 > /dev/null 2>&1 || true

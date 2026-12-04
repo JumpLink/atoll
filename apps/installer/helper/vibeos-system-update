@@ -304,7 +304,9 @@ preplan() {
 		PATH="$t/stub:$PATH" VIBEOS_BUILDS_PREF="$t/k/etc/apt/preferences.d/vibeos-builds.pref" VIBEOS_UNHOLD_TRIES=1 \
 			sh "$t/k/usr/libexec/vibeos-archive-keyring/vibeos-unhold-builds" > /dev/null 2>&1 || true
 	fi
-	awk 'NR == FNR { u[$1] = 1; next }
+	# the list by its name, not NR == FNR: with no hold to lift it is empty, and NR == FNR would take the whole status
+	# for the list and print nothing (an empty status, an empty plan: "nothing to update" on the S5e, 12-04)
+	awk 'FILENAME == ARGV[1] { u[$1] = 1; next }
 		/^Package:/ { p = $2 } /^Status: hold ok installed$/ && (p in u) { $0 = "Status: install ok installed" }
 		{ print }' "$t/unhold" "$ADMINDIR/status" > "$t/dpkg/status"
 	cat > "$t/apt.conf" <<-CONF
