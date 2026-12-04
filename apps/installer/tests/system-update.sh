@@ -16,7 +16,14 @@
 #     a repair only a removal makes is refused;
 #   - index (App Installer's guard): nothing under 0.1.6's sources, the system component's packages once it is named;
 #   - the battery rule;
-#   - the progress: an install step follows dpkg alone, never the "downloaded" lines of debs it already has.
+#   - the progress: an install step follows dpkg alone, never the "downloaded" lines of debs it already has;
+#   - App Installer first (selfplan): main's hotfix of it is taken, a newer one that needs the next release's libraries
+#     is left to the plan, a held one stays;
+#   - the restart rule (restart-check): App Installer or an app alone, no restart; the device package, a kernel, the
+#     shell extension's removal, a restart; WebKit only while a process has the replaced library loaded;
+#   - run() itself, as root of a user namespace, installing for real into a root of its own (skipped where there is no
+#     user namespace): App Installer alone newer is installed first and its helper ends the update, no restart; App
+#     Installer and the device package: App Installer first, then its helper installs the device package, a restart.
 set -eu
 HELPER=$(realpath "$1"); UNHOLD=$(realpath "$2")
 for p in apt-get apt-ftparchive dpkg-deb dpkg-query; do
@@ -80,6 +87,9 @@ deb vibeos-navi 1:0.1.6 "$V/pool/main" "Depends: libv (= 1:0.1.6)"
 deb vibeos 1:0.1.6 "$V/pool/main" "Depends: vibeos-app"
 deb vibeos-device-x 0.1.6 "$V/pool/main"
 deb webkit 2.0+neo1 "$V/pool/main"
+# App Installer: 0.1.6's bootstrap and its hotfix in main, each on 0.1.6's libraries as the real one is
+deb vibeos-installer 1:0.1.6+3 "$V/pool/main" "Depends: libv (= 1:0.1.6)"
+deb vibeos-installer 1:0.1.6+4 "$V/pool/main" "Depends: libv (= 1:0.1.6)"
 # VibeOS system: 0.1.7
 mksystem() {	# NAVI (yes/no) EXTRA-APP-CONTROL HELDLIB-DEP
 	rm -rf "${V:?}/pool/system"
@@ -92,6 +102,7 @@ mksystem() {	# NAVI (yes/no) EXTRA-APP-CONTROL HELDLIB-DEP
 		"Conflicts: neo-iconpack-gone, neo-iconpack-old"
 	deb vibeos-device-x 1:0.1.7 "$V/pool/system"
 	deb webkit 2.0+neo6 "$V/pool/system"
+	deb vibeos-installer 1:0.1.7 "$V/pool/system" "Depends: libv (= 1:0.1.7)"
 	index "$V" forky main VibeOS; index "$V" forky system VibeOS; release "$V" forky VibeOS "main system"
 }
 mksystem yes "" ""
@@ -107,7 +118,8 @@ st() {	# NAME VERSION [STATUS] [DEPENDS]
 { st vibeos-archive-keyring 1:0.1.6; st libv 1:0.1.6
   st vibeos-app 1:0.1.6 install "libv (= 1:0.1.6)"; st vibeos-navi 1:0.1.6 install "libv (= 1:0.1.6)"
   st vibeos 1:0.1.6 install vibeos-app; st vibeos-device-x 0.1.6; st webkit 2.0+neo1 hold
-  st heldlib 1.0 hold; st libdeb 1.0; st other 1.0; st neo-iconpack-old 0.1.4; } > "$t/dpkg/status"
+  st heldlib 1.0 hold; st libdeb 1.0; st other 1.0; st neo-iconpack-old 0.1.4
+  st vibeos-installer 1:0.1.6+3 install "libv (= 1:0.1.6)"; } > "$t/dpkg/status"
 printf 'Types: deb\nURIs: file:%s\nSuites: sid\nComponents: main\nTrusted: yes\n' "$D" > "$t/etc/sources.list.d/debian.sources"
 printf 'Types: deb\nURIs: file:%s\nSuites: forky\nComponents: main\nTrusted: yes\n' "$V" > "$t/etc/sources.list.d/vibeos.sources"
 cat > "$t/apt.conf" <<CONF
@@ -117,7 +129,10 @@ Dir::Etc::sourcelist "/dev/null"; Dir::Etc::sourceparts "$t/etc/sources.list.d/"
 Dir::Etc::preferencesparts "$t/etc/preferences.d/"; Dir::Etc::parts "$t/etc/apt.conf.d/"; Dir::Log "$t/";
 APT::Architecture "arm64"; APT::Architectures { "arm64"; }; Acquire::Languages "none";
 Debug::NoLocking "true"; APT::Sandbox::User "$(id -un)";
+Dir::Cache::pkgcache ""; Dir::Cache::srcpkgcache "";
 CONF
+# (no binary cache: apt takes it for current while the status file keeps its size and second, which an edit below
+# can do: the repair's "unpacked" -> "installed" twice and App Installer's "1:0.1.6+3" -> "1:0.1.7")
 export APT_CONFIG="$t/apt.conf" VIBEOS_SU_ADMINDIR="$t/dpkg" TMPDIR="$t"
 apt-get -q update > "$t/update.log" 2>&1 || { cat "$t/update.log"; exit 1; }
 
@@ -129,6 +144,10 @@ lacks() { ! grep -q "$1" "$2"; }
 sh "$HELPER" plan "$t/p1"
 if has 'set vibeos-archive-keyring 1:0.1.6 1:0.1.7' "$t/p1" && [ "$(grep -c '^set ' "$t/p1")" = 1 ]; then
 	ok "0.1.6's sources: the keyring alone"; else no "0.1.6's sources"; cat "$t/p1"; fi
+
+# 1b. App Installer first: main's hotfix of it installs alone, and is the one taken
+sp=$(sh "$HELPER" selfplan 2>&1)
+[ "$sp" = 1:0.1.6+4 ] && ok "App Installer first, 0.1.6's sources: main's hotfix 1:0.1.6+4" || no "selfplan under 0.1.6's sources: '$sp'"
 
 # 2. under the new keyring's configuration: the whole update, before anything changed
 sh "$HELPER" preplan "$t/p2" 1:0.1.7 > "$t/p2.log" 2>&1 || { no "preplan failed"; cat "$t/p2.log"; }
@@ -203,10 +222,26 @@ has 'inst vibeos-device-x 0.1.6 1:0.1.7' "$t/p7" && [ "$(grep -c '^inst ' "$t/p7
 	ok "step device: the device package alone" || { no "step device"; cat "$t/p7"; }
 sh "$HELPER" index > "$t/index"
 has 'libv 1:0.1.7' "$t/index" && has 'webkit 2.0+neo6' "$t/index" && has 'vibeos-device-x 1:0.1.7' "$t/index" &&
-	lacks 'webkit 2.1' "$t/index" && lacks '1:0.1.6' "$t/index" && [ "$(wc -l < "$t/index")" = 7 ] &&
-	ok "index: the system component's 7 packages, nothing of main or Debian" || { no "index"; cat "$t/index"; }
+	lacks 'webkit 2.1' "$t/index" && lacks '1:0.1.6' "$t/index" && [ "$(wc -l < "$t/index")" = 8 ] &&
+	ok "index: the system component's 8 packages, nothing of main or Debian" || { no "index"; cat "$t/index"; }
 # the pin alone would not choose for the plan: Debian's newer webkit 2.1 is never taken
 lacks '^inst webkit [^ ]* 2.1$' "$t/p6" && ok "Debian's newer WebKit not taken" || no "Debian's WebKit taken"
+
+# 6b. App Installer first under the keyring's sources: the system component's 1:0.1.7 is newer but needs 0.1.7's libv,
+#     which the apps pin: not alone, left to the plan; main's hotfix still installs alone. Held: nothing.
+sp=$(sh "$HELPER" selfplan 2>&1)
+[ "$sp" = 1:0.1.6+4 ] && has 'set vibeos-installer 1:0.1.6+3 1:0.1.7' "$t/p6" &&
+	ok "App Installer first: 1:0.1.7 needs the release's libraries (the plan moves it), main's 1:0.1.6+4 alone" ||
+	{ no "selfplan under the keyring's sources: '$sp'"; grep installer "$t/p6"; }
+cp "$t/dpkg/status" "$t/status-6b"
+sed -i '/^Package: vibeos-installer$/,/^$/ s/^Status: install/Status: hold/' "$t/dpkg/status"
+sp=$(sh "$HELPER" selfplan 2>&1)
+[ -z "$sp" ] && ok "App Installer first: held, it stays" || no "selfplan with App Installer held: '$sp'"
+sed -i '/^Package: vibeos-installer$/,/^$/ s/^Version: .*/Version: 1:0.1.6+4/' "$t/status-6b"
+cp "$t/status-6b" "$t/dpkg/status"
+sp=$(sh "$HELPER" selfplan 2>&1)
+[ -z "$sp" ] && ok "App Installer first: at main's newest, nothing" || no "selfplan at 1:0.1.6+4: '$sp'"
+sed -i '/^Package: vibeos-installer$/,/^$/ s/^Version: .*/Version: 1:0.1.6+3/' "$t/dpkg/status"
 
 # 8. an install cut short (T3's kill): vibeos-app unpacked at 1:0.1.7 before its exact libv and Debian's libdeb 1.1,
 # vibeos-navi half installed (dpkg keeps the old version until an unpack ends). With packages named, apt's solver gives
@@ -227,10 +262,13 @@ has 'refuse removal vibeos-navi' "$t/f8" && ok "--fix-broken alone with Navi hal
 sed -i -e '/^Package: vibeos-navi$/,/^$/ { s/^Status: .*/Status: install ok unpacked/; s/^Version: .*/Version: 1:0.1.7/; s/(= 1:0.1.6)/(= 1:0.1.7)/ }' "$t/dpkg/status"
 sh "$HELPER" fixplan "$t/f9" > /dev/null 2>&1 || true
 has 'inst libv 1:0.1.6 1:0.1.7' "$t/f9" && has 'inst libdeb 1.0 1.1' "$t/f9" && has 'rc 0' "$t/f9" &&
+	has 'inst vibeos-installer 1:0.1.6+3 1:0.1.7' "$t/f9" &&
 	lacks '^refuse' "$t/f9" && lacks '^remv' "$t/f9" && grep -q '^Conf vibeos-app ' "$t/f9.sim" && grep -q '^Conf vibeos-navi ' "$t/f9.sim" &&
-	ok "the repair: libv and libdeb in, vibeos-app and Navi configured, nothing removed" || { no "the repair"; cat "$t/f9" "$t/f9.sim"; }
+	ok "the repair: libv and libdeb in (App Installer with libv), vibeos-app and Navi configured, nothing removed" ||
+	{ no "the repair"; cat "$t/f9" "$t/f9.sim"; }
 # the repair done
 sed -i -e '/^Package: \(libv\|vibeos-navi\|vibeos-app\)$/,/^$/ { s/^Status: .*/Status: install ok installed/; s/^Version: 1:0.1.6$/Version: 1:0.1.7/ }' \
+	-e '/^Package: vibeos-installer$/,/^$/ { s/^Version: .*/Version: 1:0.1.7/; s/(= 1:0.1.6)/(= 1:0.1.7)/ }' \
 	-e '/^Package: libdeb$/,/^$/ s/^Version: .*/Version: 1.1/' "$t/dpkg/status"
 sh "$HELPER" plan "$t/p9" > /dev/null 2>&1 || true
 has 'set vibeos 1:0.1.6 1:0.1.7' "$t/p9" && has 'set vibeos-device-x 0.1.6 1:0.1.7' "$t/p9" && lacks '^set libv ' "$t/p9" &&
@@ -266,6 +304,118 @@ printf '%s\n' 'printf "dlstatus:1:0.0:Retrieving file 1\ndlstatus:1:100.0:Downlo
 grep -q '^apt_run() {' "$t/apt-run.sh" || no "apt_run not found in the helper"
 prog=$(sh "$t/apt-run.sh" "$t" "$t/fake-apt" 2>&1 | tr '\n' '/')
 [ "$prog" = "45 67 90 /10 45 /" ] && ok "progress: install 45 67 90, download 10 45" || no "progress: $prog"
+
+# 10. the restart rule: dpkg's list against a snapshot (restart-check), on a copy of the phone's status
+rs=$t/rs
+mkdir -p "$rs/dpkg/updates" "$rs/proc/41"
+cp "$t/dpkg/status" "$rs/dpkg/status"
+{ st libwebkitgtk-6.0-4 2.50.0-1+neo1; st gnome-shell-extension-vibeos 1:0.1.6; } >> "$rs/dpkg/status"
+rcheck() { VIBEOS_SU_ADMINDIR=$rs/dpkg VIBEOS_SU_PROC=$rs/proc sh "$HELPER" restart-check "$rs/before"; }
+setver() { sed -i "/^Package: $1\$/,/^\$/ s/^Version: .*/Version: $2/" "$rs/dpkg/status"; }
+VIBEOS_SU_ADMINDIR=$rs/dpkg sh "$HELPER" snapshot > "$rs/before"
+[ "$(rcheck)" = no ] && ok "restart: nothing changed, none" || no "restart with nothing changed: $(rcheck)"
+setver vibeos-installer 1:0.1.6+4; setver vibeos-app 1:0.1.7
+[ "$(rcheck)" = no ] && ok "restart: App Installer and an app, none" || no "restart for App Installer and an app: $(rcheck)"
+# WebKit replaced: a restart only while a process has the old library loaded
+setver libwebkitgtk-6.0-4 2.50.0-1+neo6
+printf '%s
+' '7f00-7f10 r-xp 00000000 fe:01 12 /usr/lib/aarch64-linux-gnu/libwebkitgtk-6.0.so.4.13.5' > "$rs/proc/41/maps"
+[ "$(rcheck)" = no ] && ok "restart: WebKit replaced, loaded only as the new file, none" || no "restart for WebKit not in use: $(rcheck)"
+printf '%s
+' '7f00-7f10 r-xp 00000000 fe:01 11 /usr/lib/aarch64-linux-gnu/libwebkitgtk-6.0.so.4.13.4 (deleted)' > "$rs/proc/41/maps"
+[ "$(rcheck)" = "yes libwebkitgtk-6.0-4" ] && ok "restart: WebKit replaced while loaded, yes" || no "restart for WebKit in use: $(rcheck)"
+: > "$rs/proc/41/maps"
+setver vibeos-device-x 1:0.1.7
+[ "$(rcheck)" = "yes vibeos-device-x" ] && ok "restart: the device package, yes" || no "restart for the device package: $(rcheck)"
+setver vibeos-device-x 0.1.6
+st linux-image-7.2.15-r8s 7.2.15-1 >> "$rs/dpkg/status"
+[ "$(rcheck)" = "yes linux-image-7.2.15-r8s" ] && ok "restart: a kernel installed, yes" || no "restart for a kernel: $(rcheck)"
+sed -i '/^Package: linux-image-7.2.15-r8s$/,/^$/d; /^Package: gnome-shell-extension-vibeos$/,/^$/d' "$rs/dpkg/status"
+[ "$(rcheck)" = "yes gnome-shell-extension-vibeos" ] && ok "restart: the shell extension removed, yes" ||
+	no "restart for the extension's removal: $(rcheck)"
+rm -f "$rs/before"
+[ "$(rcheck)" = yes ] && ok "restart: no snapshot (an update an older helper began), yes" || no "restart without a snapshot: $(rcheck)"
+
+# 11. run() itself, end to end: root of a user namespace of its own (or root already), apt and dpkg installing into a
+#     root of the test's own (--root), a phone of 0.1.7 (main and system named). The helper is App Installer's own file
+#     in that root, each version's copy saying whose it is.
+E=$t/e2e
+ns=unshare\ -r
+[ "$(id -u)" != 0 ] || ns=
+if [ -n "$ns" ] && ! unshare -r true 2> /dev/null; then
+	echo "skip: run() end to end (no user namespace here)"
+else
+	R=$E/root W=$E/vibeos
+	mkdir -p "$R/var/lib/dpkg/info" "$R/var/lib/dpkg/updates" "$R/var/lib/dpkg/triggers" "$E/etc/sources.list.d" "$E/etc/preferences.d" \
+		"$E/etc/apt.conf.d" "$E/lists/partial" "$E/cache/archives/partial" "$E/run" "$E/lib" "$E/tmp" "$E/proc" \
+		"$W/pool/main" "$W/pool/system"
+	: > "$R/var/lib/dpkg/status"
+	# hdeb VERSION: App Installer with the helper, its copy saying "helper of App Installer VERSION" when it starts
+	hdeb() {
+		d=$t/build/installer-$1; mkdir -p "$d/DEBIAN" "$d/usr/libexec"
+		sed "/^set -u\$/a echo \"vibeos-system-update: helper of App Installer $1\"" "$HELPER" > "$d/usr/libexec/vibeos-system-update"
+		chmod 0755 "$d/usr/libexec/vibeos-system-update"
+		printf 'Package: vibeos-installer\nVersion: %s\nArchitecture: all\nMaintainer: t <t@example.org>\nDepends: libv (= 1:0.1.7)\nDescription: i\n' \
+			"$1" > "$d/DEBIAN/control"
+		dpkg-deb --root-owner-group -b -Zgzip "$d" "$W/pool/system/vibeos-installer_$(echo "$1" | tr : _)_all.deb" > /dev/null
+	}
+	reindex() { index "$W" forky main VibeOS; index "$W" forky system VibeOS; release "$W" forky VibeOS "main system"; }
+	deb libv 1:0.1.7 "$W/pool/system"; deb vibeos-device-x 1:0.1.7 "$W/pool/system"; hdeb 1:0.1.7; reindex
+	printf 'Types: deb\nURIs: file:%s\nSuites: forky\nComponents: main system\nTrusted: yes\n' "$W" > "$E/etc/sources.list.d/vibeos.sources"
+	cat > "$E/apt.conf" <<CONF
+Dir "$E/"; Dir::State "$E/"; Dir::State::lists "$E/lists/"; Dir::State::status "$R/var/lib/dpkg/status";
+Dir::Cache "$E/cache/"; Dir::Cache::archives "$E/cache/archives/"; Dir::Etc "$E/etc/";
+Dir::Etc::sourcelist "/dev/null"; Dir::Etc::sourceparts "$E/etc/sources.list.d/";
+Dir::Etc::preferencesparts "$E/etc/preferences.d/"; Dir::Etc::parts "$E/etc/apt.conf.d/"; Dir::Log "$E/";
+APT::Architecture "arm64"; APT::Architectures { "arm64"; }; Acquire::Languages "none";
+Debug::NoLocking "true"; APT::Sandbox::User "root"; Dir::Cache::pkgcache ""; Dir::Cache::srcpkgcache "";
+DPkg::Options { "--root=$R"; "--log=$E/dpkg.log"; "--force-bad-path"; "--force-script-chrootless"; };
+CONF
+	# as root of the namespace, with the helper's places the test's own
+	asroot() {
+		$ns env APT_CONFIG="$E/apt.conf" VIBEOS_SU_ADMINDIR="$R/var/lib/dpkg" VIBEOS_SU_RUN="$E/run" \
+			VIBEOS_SU_LIB="$E/lib" VIBEOS_SU_TMP="$E/tmp" VIBEOS_SU_POWER="$t/nothing" VIBEOS_SU_PROC="$E/proc" \
+			PATH="$PATH:/usr/sbin:/sbin" "$@"
+	}
+	ver() { dpkg-query --admindir="$R/var/lib/dpkg" -W -f '${Version}' "$1" 2> /dev/null; }
+	stat_of() { sed -n "s/^$1=//p" "$E/run/status"; }
+	# in this order in FILE, each a fixed string
+	ordered() {
+		f=$1; shift
+		awk 'BEGIN { for (i = 2; i < ARGC; i++) w[i - 1] = ARGV[i]; n = ARGC - 2; ARGC = 2; k = 1 }
+			k <= n && index($0, w[k]) { k++ } END { exit k <= n }' "$f" "$@"
+	}
+	if asroot apt-get -q update > "$E/setup.log" 2>&1 &&
+		asroot apt-get -q install -y libv=1:0.1.7 vibeos-installer=1:0.1.7 vibeos-device-x=1:0.1.7 >> "$E/setup.log" 2>&1 &&
+		[ "$(ver vibeos-installer)" = 1:0.1.7 ] && [ -x "$R/usr/libexec/vibeos-system-update" ]; then
+		# a. App Installer alone newer
+		hdeb 1:0.1.7+1; reindex
+		asroot sh "$R/usr/libexec/vibeos-system-update" run > "$E/a.log" 2>&1 || true
+		if [ "$(stat_of state)" = done ] && [ "$(stat_of restart)" = no ] && [ "$(ver vibeos-installer)" = 1:0.1.7+1 ] &&
+			ordered "$E/a.log" "helper of App Installer 1:0.1.7" "App Installer 1:0.1.7+1 first" \
+				"helper of App Installer 1:0.1.7+1" "no restart needed" "done: nothing more to install" &&
+			! grep -q 'restart to finish' "$E/a.log" && [ ! -e "$E/lib/running" ] && [ ! -e "$E/lib/before" ]; then
+			ok "run: App Installer alone newer, installed first, its helper ends the update: done, restart=no"
+		else
+			no "run: App Installer alone newer"; cat "$E/a.log" "$E/run/status"
+		fi
+		# b. App Installer and the device package
+		hdeb 1:0.1.7+2; deb vibeos-device-x 1:0.1.7+1 "$W/pool/system"; reindex
+		asroot sh "$R/usr/libexec/vibeos-system-update" run > "$E/b.log" 2>&1 || true
+		if [ "$(stat_of state)" = done ] && [ "$(stat_of restart)" = yes ] && [ "$(ver vibeos-installer)" = 1:0.1.7+2 ] &&
+			[ "$(ver vibeos-device-x)" = 1:0.1.7+1 ] &&
+			ordered "$E/b.log" "App Installer 1:0.1.7+2 first" "helper of App Installer 1:0.1.7+2" \
+				"restart for: vibeos-device-x" "restart to finish" &&
+			ordered "$E/dpkg.log" " upgrade vibeos-installer:all 1:0.1.7+1 1:0.1.7+2" " upgrade vibeos-device-x:all 1:0.1.7 1:0.1.7+1" &&
+			[ ! -e "$E/lib/running" ]; then
+			ok "run: App Installer and the device package: App Installer first, then the device package, restart=yes"
+		else
+			no "run: App Installer and the device package"; cat "$E/b.log" "$E/run/status"; grep -E ' (upgrade|install) ' "$E/dpkg.log" || true
+		fi
+	else
+		no "run end to end: the phone's root could not be made"; tail -20 "$E/setup.log"
+	fi
+fi
 
 [ "$fail" = 0 ] && echo "ALL PASSED" || echo "FAILED"
 exit "$fail"
