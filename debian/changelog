@@ -136,6 +136,8 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     once the app in front is laid out for it, instead of showing the
     app at its old size for a moment.
   * A Display size change no longer breaks the notification shade.
+  * At a smaller Display size the PIN and pattern pad and the lock
+    screen stay centred on a phone's screen.
   * Tablet: the launcher stays full screen when the shade is pulled down
     at home; it could stay in part of the screen until the next turn.
   * Tablet: the first turn after the launcher starts has the parallax
