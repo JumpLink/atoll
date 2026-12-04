@@ -83,6 +83,27 @@ sw_check_system_has (JsonObject *system, const char *package)
   return FALSE;
 }
 
+gboolean
+sw_check_system_restarts (JsonObject *system)
+{
+  return sw_json_bool (system, "restart", TRUE);
+}
+
+gboolean
+sw_check_system_moved (JsonObject *system, const char *package, const char *now)
+{
+  JsonArray *packages = sw_json_array (system, "packages");
+
+  for (guint i = 0; package && packages && i < json_array_get_length (packages); i++)
+    {
+      JsonObject *moved = sw_json_array_object (packages, i);
+
+      if (!g_strcmp0 (sw_json_string (moved, "package"), package))
+        return g_strcmp0 (sw_json_string (moved, "installed_version"), now) != 0;
+    }
+  return FALSE;
+}
+
 static const char *
 entry_package (JsonObject *entry)
 {

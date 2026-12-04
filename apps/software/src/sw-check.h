@@ -41,6 +41,13 @@ GPtrArray  *sw_check_entries        (JsonNode *data);
 gboolean    sw_check_is_system      (JsonObject *entry);
 /* whether `package` is one of the packages the System update `system` moves */
 gboolean    sw_check_system_has     (JsonObject *system, const char *package);
+/* whether the System update `system` restarts the phone at the end: its "restart" (the store says so only when it
+ * moves what needs one: the kernel and device packages, the shell, the session, core libraries); TRUE when it does not
+ * say, as a store before 0.1.7+1 always restarted */
+gboolean    sw_check_system_restarts (JsonObject *system);
+/* whether `package`, now at `now` (NULL: removed), is one the System update `system` moves and no longer at the
+ * version the entry was made for: the entry is out of date (installed, or the phone changed under it) */
+gboolean    sw_check_system_moved   (JsonObject *system, const char *package, const char *now);
 
 /* Asks the store for updates of `installed`. `callback` gets the entries (sw_check_entries), or the error. */
 typedef void (*SwCheckCallback) (GPtrArray *entries, const SwApiError *error, gpointer data);

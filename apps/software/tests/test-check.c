@@ -175,6 +175,27 @@ test_entries (void)
     g_assert_true (sw_check_system_has (system, "libvibeos-1-0"));
     g_assert_false (sw_check_system_has (system, "vibeos-clock"));
     g_assert_false (sw_check_system_has (NULL, "vibeos-dialer"));
+
+    /* the restart: as the entry says; a store before 0.1.7+1 never said, and always restarted */
+    g_assert_true (sw_check_system_restarts (system));
+    g_assert_true (sw_check_system_restarts (NULL));
+
+    /* out of date once a package it moves is no longer at the version it was made for: installed, or removed */
+    g_assert_false (sw_check_system_moved (system, "vibeos-dialer", "1:0.1.6"));
+    g_assert_true (sw_check_system_moved (system, "vibeos-dialer", "1:0.1.7"));
+    g_assert_true (sw_check_system_moved (system, "libvibeos-1-0", NULL));
+    g_assert_false (sw_check_system_moved (system, "vibeos-clock", "1:0.1.7"));
+    g_assert_false (sw_check_system_moved (NULL, "vibeos-dialer", "1:0.1.7"));
+    g_assert_false (sw_check_system_moved (system, NULL, "1:0.1.7"));
+  }
+  {
+    g_autoptr (JsonNode) no_restart = parse ("{\"kind\":\"system\",\"packages\":[],\"restart\":false}");
+    g_autoptr (JsonNode) unsaid = parse ("{\"kind\":\"system\",\"packages\":[]}");
+    g_autoptr (JsonNode) wrong = parse ("{\"kind\":\"system\",\"restart\":\"no\"}");
+
+    g_assert_false (sw_check_system_restarts (json_node_get_object (no_restart)));
+    g_assert_true (sw_check_system_restarts (json_node_get_object (unsaid)));
+    g_assert_true (sw_check_system_restarts (json_node_get_object (wrong)));
   }
 }
 

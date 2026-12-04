@@ -251,6 +251,28 @@ on_package_changed (SwInstaller *installer, const char *package, const char *old
       g_hash_table_remove (self->entries, package);
       g_signal_emit (self, changed_signal, 0);
     }
+  /* the same for the System update, when one of its packages moved without it (while it runs, it ends first) */
+  if (self->system && !sw_installer_system_busy (installer) && sw_check_system_moved (self->system, package, now))
+    {
+      g_clear_pointer (&self->system, json_object_unref);
+      g_signal_emit (self, changed_signal, 0);
+    }
+}
+
+/* whether the System update's entry was made for versions the phone no longer has */
+static gboolean
+system_stale (SwUpdates *self, SwInstaller *installer)
+{
+  JsonArray *packages = sw_json_array (self->system, "packages");
+
+  for (guint i = 0; packages && i < json_array_get_length (packages); i++)
+    {
+      const char *package = sw_json_string (sw_json_array_object (packages, i), "package");
+
+      if (sw_check_system_moved (self->system, package, sw_installer_get_installed (installer, package)))
+        return TRUE;
+    }
+  return FALSE;
 }
 
 /* the System update ended (or was learnt at start, ended already): what is left to update now */
@@ -264,6 +286,13 @@ on_system_changed (SwInstaller *installer, SwUpdates *self)
       if (self->system_ended)
         return;
       self->system_ended = TRUE;
+      /* installed: its entry goes now, not at the next answer (with no restart to offer, it would show Update
+       * again until then); one the store made after it stays */
+      if (system->phase == SW_SYSTEM_DONE && self->system && system_stale (self, installer))
+        {
+          g_clear_pointer (&self->system, json_object_unref);
+          g_signal_emit (self, changed_signal, 0);
+        }
       g_clear_handle_id (&self->recheck, g_source_remove);
       self->recheck = g_timeout_add (RECHECK_MS, on_recheck, self);
     }
