@@ -161,7 +161,9 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     pin keeps it over Debian's in place of the hold images up to 0.1.6
     put on it. Software's System update from 0.1.6 brings the faster
     browser engine (2.54.3-1+neo6) in the same update; after a plain
-    apt full-upgrade it comes with a second run.
+    apt full-upgrade it comes with a second run. A phone that already
+    took Debian's newer WebKitGTK gets VibeOS's back at its next apt
+    upgrade.
   * Ethernet over a USB-C hub: in Settings › Network and VPN a tap on a
     wired network opens its details: its state and addresses, IPv4 by
     DHCP or static, IPv6, the proxy, and the MAC address under Advanced.
