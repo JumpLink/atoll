@@ -8,6 +8,7 @@
 #include "ns-ui.h"
 
 #include <gio/gdesktopappinfo.h>
+#include <gio/gunixsocketaddress.h>
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/wayland/gdkwayland.h>
 #endif
@@ -671,11 +672,409 @@ storage_row (GtkWidget *g, GAppInfo *app, GtkWidget *owner)
   measure (G_OBJECT (owner));
 }
 
+/* ---- an Android app: one Waydroid made a desktop file for (~/.local/share/applications/waydroid.<package>.desktop).
+ * Its details are Android's own: vibeos-android-apps' root helper reads them ("app-info PACKAGE": the sizes, the
+ * memory, the version name) from the Android that runs, and only once it has started; nothing here starts Android
+ * for them. An older helper, without that request, gives none: the page shows the package name alone. Uninstall is
+ * Waydroid's own (`waydroid app remove`, as the user), and only while Android runs; Waydroid then deletes the desktop
+ * file, and the page goes. The Android apps of Android's image get no button, as system apps on Android. ---- */
+
+#define ANDROID_HELPER "/run/vibeos-android-apps/helper.sock"
+
+/* the apps of Android's image: those the launcher hides behind VibeOS's own (vibeos-launcher's src/apps.c), Android's
+ * Settings, the apps Waydroid treats as system apps, and the Play Store */
+static const char *const android_builtin[] = {
+  "com.android.calculator2", "com.android.camera2", "com.android.contacts", "com.android.deskclock",
+  "com.android.documentsui", "com.android.email", "com.android.gallery3d", "com.android.inputmethod.latin",
+  "com.android.settings", "com.android.vending", "com.google.android.apps.messaging", "com.google.android.contacts",
+  "com.google.android.dialer", "com.google.android.gms", "org.lineageos.aperture", "org.lineageos.eleven",
+  "org.lineageos.etar", "org.lineageos.jelly", "org.lineageos.recorder", "org.lineageos.updater",
+};
+
+/* a package name as the helper takes one: two or more parts between dots, each a letter, then letters, digits, _ */
+static gboolean
+android_package_name (const char *s)
+{
+  guint parts = 0;
+  for (const char *p = s; *p;) {
+    if (!g_ascii_isalpha (*p))
+      return FALSE;
+    while (g_ascii_isalnum (*p) || *p == '_')
+      p++;
+    parts++;
+    if (*p == '.' && p[1])
+      p++;
+    else if (*p)
+      return FALSE;
+  }
+  return parts >= 2 && strlen (s) <= 255;
+}
+
+/* the Android package of an app Waydroid made a desktop file for, or NULL */
+static char *
+android_package (GAppInfo *app)
+{
+  const char *id = g_app_info_get_id (app);
+  const char *file = G_IS_DESKTOP_APP_INFO (app) ? g_desktop_app_info_get_filename (G_DESKTOP_APP_INFO (app)) : NULL;
+  g_autofree char *apps = g_build_filename (g_get_user_data_dir (), "applications", NULL);
+  if (!id || !file || !g_str_has_prefix (id, "waydroid.") || !g_str_has_suffix (id, ".desktop") ||
+      !g_str_has_prefix (file, apps) || file[strlen (apps)] != '/')
+    return NULL;
+  g_autofree char *pkg = g_strndup (id + strlen ("waydroid."), strlen (id) - strlen ("waydroid.") - strlen (".desktop"));
+  return android_package_name (pkg) ? g_steal_pointer (&pkg) : NULL;
+}
+
+typedef struct {
+  char      *pkg;
+  char      *file;               /* its desktop file */
+  gboolean   asking, again;      /* the helper is being asked; something changed meanwhile: ask once more */
+  gboolean   known;              /* the sizes below are Android's */
+  guint64    app, data, cache;   /* bytes; data without the cache */
+  GtkWidget *storage, *memory, *version;   /* the app page's rows (weak) */
+  GtkWidget *rows[4];            /* the open storage page's App size, User data, Cache, Total (weak) */
+  GtkWidget *uninstall;          /* the app page's button (weak) */
+  gboolean   removing;
+  guint      waited;             /* times the desktop file was looked for after `waydroid app remove` */
+} AndroidApp;
+
+static void
+android_app_free (AndroidApp *an)
+{
+  track (&an->storage, NULL);
+  track (&an->memory, NULL);
+  track (&an->version, NULL);
+  for (guint i = 0; i < G_N_ELEMENTS (an->rows); i++)
+    track (&an->rows[i], NULL);
+  track (&an->uninstall, NULL);
+  g_free (an->pkg);
+  g_free (an->file);
+  g_free (an);
+}
+
+/* one request to the helper, in the background: its one-line answer, or NULL (no helper, no answer in a minute) */
+typedef void (*AndroidAnswer) (GObject *owner, const char *answer);
+
+typedef struct {
+  GObject           *owner;
+  char              *request;
+  AndroidAnswer      done;
+  GSocketConnection *conn;
+  GDataInputStream  *in;
+} HelperAsk;
+
+static void
+helper_end (HelperAsk *a, const char *answer)
+{
+  a->done (a->owner, answer);
+  g_clear_object (&a->in);
+  g_clear_object (&a->conn);
+  g_object_unref (a->owner);
+  g_free (a->request);
+  g_free (a);
+}
+
+static void
+helper_read (GObject *src, GAsyncResult *res, gpointer data)
+{
+  g_autofree char *line = g_data_input_stream_read_line_finish_utf8 (G_DATA_INPUT_STREAM (src), res, NULL, NULL);
+  helper_end (data, line);
+}
+
+static void
+helper_written (GObject *src, GAsyncResult *res, gpointer data)
+{
+  HelperAsk *a = data;
+  if (!g_output_stream_write_all_finish (G_OUTPUT_STREAM (src), res, NULL, NULL)) {
+    helper_end (a, NULL);
+    return;
+  }
+  a->in = g_data_input_stream_new (g_io_stream_get_input_stream (G_IO_STREAM (a->conn)));
+  g_data_input_stream_read_line_async (a->in, G_PRIORITY_DEFAULT, NULL, helper_read, a);
+}
+
+static void
+helper_connected (GObject *src, GAsyncResult *res, gpointer data)
+{
+  HelperAsk *a = data;
+  a->conn = g_socket_client_connect_finish (G_SOCKET_CLIENT (src), res, NULL);
+  if (!a->conn) {
+    helper_end (a, NULL);
+    return;
+  }
+  g_output_stream_write_all_async (g_io_stream_get_output_stream (G_IO_STREAM (a->conn)), a->request,
+                                   strlen (a->request), G_PRIORITY_DEFAULT, NULL, helper_written, a);
+}
+
+static void
+helper_ask (GObject *owner, const char *request, AndroidAnswer done)
+{
+  HelperAsk *a = g_new0 (HelperAsk, 1);
+  a->owner = g_object_ref (owner);
+  a->request = g_strconcat (request, "\n", NULL);
+  a->done = done;
+  g_autoptr (GSocketClient) client = g_socket_client_new ();
+  /* the helper answers within its own timeouts (Android asked twice, 15 s at most each) */
+  g_socket_client_set_timeout (client, 60);
+  g_autoptr (GSocketAddress) address = g_unix_socket_address_new (ANDROID_HELPER);
+  g_socket_client_connect_async (client, G_SOCKET_CONNECTABLE (address), NULL, helper_connected, a);
+}
+
+/* the Uninstall button: Android runs (or it is not known: Waydroid will say), or not */
+static void
+android_can_uninstall (AndroidApp *an, gboolean running)
+{
+  if (!an->uninstall || an->removing)
+    return;
+  gtk_button_set_label (GTK_BUTTON (an->uninstall), running ? _("Uninstall") : _("Start Android to uninstall"));
+  gtk_widget_set_sensitive (an->uninstall, running);
+}
+
+static void
+android_storage_show (AndroidApp *an)
+{
+  guint64 values[4] = { an->app, an->data, an->cache, an->app + an->data + an->cache };
+  for (guint i = 0; i < G_N_ELEMENTS (an->rows); i++)
+    if (an->rows[i]) {
+      g_autofree char *v = an->known ? g_format_size (values[i]) : NULL;
+      ns_row_set_subtitle (an->rows[i], v ? v : _("Start Android to see details"));
+    }
+}
+
+static void
+android_storage_page (GtkWidget *row, gpointer data)
+{
+  GObject *owner = data;
+  AndroidApp *an = g_object_get_data (owner, "ns-android");
+  GtkWidget *c;
+  if (!an || !an->known)
+    return;
+  NsPage *page = ns_page_new (_("Storage and cache"), &c);
+  g_object_set_data_full (G_OBJECT (page), "ns-storage-owner", g_object_ref (owner), g_object_unref);
+  GtkWidget *g = ns_group (c, _("Space used"));
+  static const char *const titles[] = { N_("App size"), N_("User data"), N_("Cache"), N_("Total") };
+  for (guint i = 0; i < G_N_ELEMENTS (titles); i++)
+    track (&an->rows[i], ns_row_info (g, _(titles[i]), NULL));
+  android_storage_show (an);
+  ns_push (page);
+}
+
+/* the details unknown (an older helper, none, an error): their rows go, the package name stays */
+static void
+android_no_details (AndroidApp *an)
+{
+  GtkWidget *rows[] = { an->storage, an->memory, an->version };
+  for (guint i = 0; i < G_N_ELEMENTS (rows); i++)
+    if (rows[i])
+      gtk_widget_set_visible (rows[i], FALSE);
+}
+
+static void android_ask (GObject *owner);
+
+/* an older helper: Android's state for the button from `booted` */
+static void
+android_booted (GObject *owner, const char *answer)
+{
+  AndroidApp *an = g_object_get_data (owner, "ns-android");
+  if (an)
+    android_can_uninstall (an, g_strcmp0 (answer, "ok 0") != 0);
+}
+
+/* "ok APP DATA CACHE PSS VERSION", "ok stopped", or "error …" */
+static void
+android_answered (GObject *owner, const char *answer)
+{
+  AndroidApp *an = g_object_get_data (owner, "ns-android");
+  if (!an)
+    return;
+  an->asking = FALSE;
+  if (an->again) {
+    an->again = FALSE;
+    android_ask (owner);
+    return;
+  }
+  if (!g_strcmp0 (answer, "ok stopped")) {
+    an->known = FALSE;
+    if (an->storage)
+      ns_row_set_subtitle (an->storage, _("Start Android to see details"));
+    if (an->memory)
+      ns_row_set_subtitle (an->memory, _("Not running"));
+    if (an->version)
+      ns_row_set_subtitle (an->version, _("Start Android to see details"));
+    android_storage_show (an);
+    android_can_uninstall (an, FALSE);
+    return;
+  }
+  g_auto (GStrv) f = answer && g_str_has_prefix (answer, "ok ") ? g_strsplit (answer + 3, " ", 5) : NULL;
+  if (!f || g_strv_length (f) != 5) {
+    android_no_details (an);
+    if (!g_strcmp0 (answer, "error unknown request"))
+      helper_ask (owner, "booted", android_booted);
+    return;
+  }
+  an->app = g_ascii_strtoull (f[0], NULL, 10);
+  an->data = g_ascii_strtoull (f[1], NULL, 10);
+  an->cache = g_ascii_strtoull (f[2], NULL, 10);
+  an->known = TRUE;
+  if (an->storage) {
+    g_autofree char *size = g_format_size (an->app + an->data + an->cache);
+    g_autofree char *used = g_strdup_printf (_("%s used"), size);
+    ns_row_set_subtitle (an->storage, used);
+    ns_row_on_activate (an->storage, android_storage_page, owner);
+  }
+  if (an->memory) {
+    g_autofree char *pss = strcmp (f[3], "-") ? g_format_size (g_ascii_strtoull (f[3], NULL, 10)) : NULL;
+    ns_row_set_subtitle (an->memory, pss ? pss : _("Not running"));
+  }
+  if (an->version)
+    ns_row_set_subtitle (an->version, strcmp (f[4], "-") ? f[4] : "–");
+  android_storage_show (an);
+  android_can_uninstall (an, TRUE);
+}
+
+/* in the background, once at a time */
+static void
+android_ask (GObject *owner)
+{
+  AndroidApp *an = g_object_get_data (owner, "ns-android");
+  if (!an || an->removing)
+    return;
+  if (an->asking) {
+    an->again = TRUE;
+    return;
+  }
+  an->asking = TRUE;
+  g_autofree char *request = g_strconcat ("app-info ", an->pkg, NULL);
+  helper_ask (owner, request, android_answered);
+}
+
+/* the page's AndroidApp, for an Android app: its storage row in `g` */
+static AndroidApp *
+android_app (GtkWidget *g, GAppInfo *app, GtkWidget *owner)
+{
+  g_autofree char *pkg = android_package (app);
+  if (!pkg)
+    return NULL;
+  AndroidApp *an = g_new0 (AndroidApp, 1);
+  an->pkg = g_steal_pointer (&pkg);
+  an->file = g_strdup (g_desktop_app_info_get_filename (G_DESKTOP_APP_INFO (app)));
+  g_object_set_data_full (G_OBJECT (owner), "ns-android", an, (GDestroyNotify) android_app_free);
+  track (&an->storage, ns_row (g, "drive-harddisk-symbolic", _("Storage and cache"), _("Calculating…")));
+  return an;
+}
+
+/* its version, memory and package name, in `g` */
+static void
+android_info_rows (AndroidApp *an, GtkWidget *g)
+{
+  track (&an->version, ns_row_info (g, _("Version"), _("Calculating…")));
+  track (&an->memory, ns_row_info (g, _("Memory"), _("Calculating…")));
+  ns_row_info (g, _("Package name"), an->pkg);
+}
+
+/* Uninstall did not happen: Android had stopped meanwhile, or it refused */
+static void
+android_not_removed (AndroidApp *an, gboolean stopped)
+{
+  an->removing = FALSE;
+  if (!an->uninstall)
+    return;
+  gtk_button_set_label (GTK_BUTTON (an->uninstall),
+                        stopped ? _("Start Android to uninstall") : _("Could not uninstall, try again"));
+  gtk_widget_set_sensitive (an->uninstall, !stopped);
+}
+
+/* Uninstall: the desktop file goes once Android has removed the app (Waydroid's session deletes it) */
+static gboolean
+android_removal_check (gpointer data)
+{
+  GObject *owner = data;
+  AndroidApp *an = g_object_get_data (owner, "ns-android");
+  if (!an)
+    return G_SOURCE_REMOVE;
+  if (!g_file_test (an->file, G_FILE_TEST_EXISTS)) {
+    /* the page goes, back to where the user came from; the first page of a tablet's detail pane (Settings opened
+     * at the app, the launcher's App info) has nothing to go back to: the Apps list takes its place */
+    NsPage *page = an->uninstall && gtk_widget_get_root (an->uninstall) ? ns_page_of (an->uninstall) : NULL;
+    if (page) {
+      ns_pop (an->uninstall);
+      if (page == ns_top_page ())
+        ns_open_entry (ns_page_apps, NULL, NULL);
+    }
+    return G_SOURCE_REMOVE;
+  }
+  if (++an->waited < 40)          /* 10 s */
+    return G_SOURCE_CONTINUE;
+  android_not_removed (an, FALSE);
+  return G_SOURCE_REMOVE;
+}
+
+/* `waydroid app remove` ends with 0 whatever happened; what it says (on stdout) tells */
+static void
+android_removed (GObject *src, GAsyncResult *res, gpointer data)
+{
+  g_autoptr (GObject) owner = data;
+  g_autofree char *out = NULL;
+  AndroidApp *an = g_object_get_data (owner, "ns-android");
+  g_subprocess_communicate_utf8_finish (G_SUBPROCESS (src), res, &out, NULL, NULL);
+  if (!an)
+    return;
+  if (out && (strstr (out, "session is stopped") || strstr (out, "Failed"))) {
+    android_not_removed (an, strstr (out, "session is stopped") != NULL);
+    return;
+  }
+  an->waited = 0;
+  g_timeout_add_full (G_PRIORITY_DEFAULT, 250, android_removal_check, g_object_ref (owner), g_object_unref);
+}
+
+static void
+android_uninstall_answered (gboolean yes, gpointer data)
+{
+  g_autoptr (GObject) owner = data;
+  AndroidApp *an = g_object_get_data (owner, "ns-android");
+  if (!yes || !an || !an->uninstall)
+    return;
+  g_autoptr (GError) err = NULL;
+  /* the package name is one argument of Waydroid's command line: no shell */
+  g_autoptr (GSubprocess) p = g_subprocess_new (G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE,
+                                                &err, "waydroid", "app", "remove", an->pkg, NULL);
+  if (!p) {
+    gtk_button_set_label (GTK_BUTTON (an->uninstall), _("Could not uninstall, try again"));
+    return;
+  }
+  an->removing = TRUE;
+  gtk_button_set_label (GTK_BUTTON (an->uninstall), _("Uninstalling…"));
+  gtk_widget_set_sensitive (an->uninstall, FALSE);
+  g_subprocess_communicate_utf8_async (p, NULL, NULL, android_removed, g_object_ref (owner));
+}
+
+static void
+android_uninstall_tapped (GtkButton *b, GObject *owner)
+{
+  GAppInfo *app = g_object_get_data (owner, "ns-app");
+  ns_confirm (GTK_WIDGET (b), g_app_info_get_display_name (app), _("Do you want to uninstall this app?"),
+              _("Uninstall"), TRUE, android_uninstall_answered, g_object_ref (owner));
+}
+
+/* only for an app the user installed */
+static void
+android_uninstall_button (AndroidApp *an, GtkWidget *c, GtkWidget *owner)
+{
+  for (guint i = 0; i < G_N_ELEMENTS (android_builtin); i++)
+    if (!strcmp (an->pkg, android_builtin[i]))
+      return;
+  GtkWidget *b = ns_button_new (_("Uninstall"), FALSE);
+  gtk_widget_add_css_class (b, "ns-wide");
+  gtk_box_append (GTK_BOX (c), b);
+  g_signal_connect_object (b, "clicked", G_CALLBACK (android_uninstall_tapped), owner, 0);
+  track (&an->uninstall, b);
+}
+
 /* the app's page is on top again (back from its permissions or its storage): what they are now */
 static void
 app_page_back (NsPage *page)
 {
   measure (G_OBJECT (page));
+  android_ask (G_OBJECT (page));
   ns_app_permissions_refresh (page);
 }
 
@@ -720,6 +1119,7 @@ app_page (GAppInfo *app)
   }
   ns_app_permissions_row (g, app, page);
   storage_row (g, app, page);
+  AndroidApp *android = android_app (g, app, page);
   ns_page_on_back (page, app_page_back);
   /* No per-app "Sound and vibration" (feedbackd's per-app profile): feedbackd applies it to the events an app
    * sends it, and apps here send none (the Phone and the Clock use its Haptic interface, which the profile does
@@ -727,8 +1127,14 @@ app_page (GAppInfo *app)
 
   g = ns_group (c, NULL);
   version_row (g, app);
+  if (android)
+    android_info_rows (android, g);
   ns_row_info (g, _("App ID"), g_app_info_get_id (app));
   uninstall_button (c, app);
+  if (android) {
+    android_uninstall_button (android, c, page);
+    android_ask (G_OBJECT (page));
+  }
   ns_push (page);
 }
 

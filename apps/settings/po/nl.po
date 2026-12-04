@@ -1313,6 +1313,27 @@ msgstr "Totaal"
 msgid "Calculating…"
 msgstr "Berekenen…"
 
+#: src/ns-apps.c
+msgid "Start Android to uninstall"
+msgstr "Start Android om de app te verwijderen"
+
+#: src/ns-apps.c
+msgid "Start Android to see details"
+msgstr "Start Android om de details te zien"
+
+#: src/ns-apps.c
+msgid "Not running"
+msgstr "Niet actief"
+
+#: src/ns-apps.c
+msgid "Package name"
+msgstr "Pakketnaam"
+
+# android: PackageInstaller uninstall_application_text (other app)
+#: src/ns-apps.c
+msgid "Do you want to uninstall this app?"
+msgstr "Wil je deze app verwijderen?"
+
 # android: Settings launch_instant_app
 #: src/ns-apps.c
 msgid "Open"
@@ -3372,7 +3393,7 @@ msgid "Kernel"
 msgstr "Kernel"
 
 # android: Settings memory_settings_title
-#: src/ns-pages.c
+#: src/ns-apps.c src/ns-pages.c
 msgid "Memory"
 msgstr "Geheugen"
 
