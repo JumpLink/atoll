@@ -209,8 +209,9 @@ plan() {
 	rm -f "${out:?}.arch" "${out:?}.inst"
 }
 
-# the names a stanza field lists, one a line, without versions or architectures
-field_names() { tr ',|' '\n\n' | sed -e 's/[ (].*//' -e 's/:.*//' -e 's/^ *//' | grep -v '^$' || true; }
+# the names a stanza field lists, one a line, without versions or architectures (the blank after a comma goes first:
+# in 0.1.7+1 and before it went last, and every name but a field's first came out empty)
+field_names() { tr ',|' '\n\n' | sed -e 's/^[[:space:]]*//' -e 's/[ (].*//' -e 's/:.*//' | grep -v '^$' || true; }
 
 # check_sim OUT SIM NAMES: the dry run's lines into OUT, and the refusals
 check_sim() {

@@ -6,7 +6,8 @@
 # whose system component has 0.1.7. apt-get -s only: nothing is installed. No root, no network.
 #   - the phone's own sources see only the keyring; the plan under the NEW keyring's configuration (preplan) sees
 #     the whole update: the set at its exact versions, WebKit unheld (the keyring's own rule), the Debian hold kept,
-#     the icon pack removed because its successor replaces it, Debian moving only where a dependency needs it;
+#     the icon pack removed because its successor replaces it (named second in its Replaces and Conflicts: every name
+#     of a field counts), Debian moving only where a dependency needs it;
 #   - refused: Navi without a 0.1.7 build (it would be removed), a removal nobody replaces, a held Debian package
 #     a dependency needs;
 #   - the steps after the keyring: system without the device package and the keyring, device alone;
@@ -86,7 +87,9 @@ mksystem() {	# NAVI (yes/no) EXTRA-APP-CONTROL HELDLIB-DEP
 	deb vibeos-app 1:0.1.7 "$V/pool/system" "Depends: libv (= 1:0.1.7), libdeb (>= 1.1)${3:+, $3}" ${2:+"$2"}
 	[ "$1" = no ] || deb vibeos-navi 1:0.1.7 "$V/pool/system" "Depends: libv (= 1:0.1.7)"
 	deb vibeos 1:0.1.7 "$V/pool/system" "Depends: vibeos-app, vibeos-iconpack-new"
-	deb vibeos-iconpack-new 1:0.1.7 "$V/pool/system" "Replaces: neo-iconpack-old" "Conflicts: neo-iconpack-old"
+	# the replaced package is not its fields' first name (the plan of 0.1.7+1 and before read only the first)
+	deb vibeos-iconpack-new 1:0.1.7 "$V/pool/system" "Replaces: neo-iconpack-gone, neo-iconpack-old (<< 1:0.1.7)" \
+		"Conflicts: neo-iconpack-gone, neo-iconpack-old"
 	deb vibeos-device-x 1:0.1.7 "$V/pool/system"
 	deb webkit 2.0+neo6 "$V/pool/system"
 	index "$V" forky main VibeOS; index "$V" forky system VibeOS; release "$V" forky VibeOS "main system"
