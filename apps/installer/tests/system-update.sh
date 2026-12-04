@@ -57,11 +57,13 @@ deb heldlib 1.0 "$D/pool/main"; deb heldlib 2.0 "$D/pool/main"
 deb webkit 2.0 "$D/pool/main"; deb webkit 2.1 "$D/pool/main"
 index "$D" sid main Debian; release "$D" sid Debian main
 
-# the keyring 1:0.1.7: the sources with the system component, the pin, the unhold script
+# the keyring 1:0.1.7: the sources with the system component (Signed-By its key, as the real one's: Trusted here), the
+# key, the pin, the unhold script
 k=$t/build/keyring-root
-mkdir -p "$k/etc/apt/sources.list.d" "$k/etc/apt/preferences.d" "$k/usr/libexec/vibeos-archive-keyring"
-printf 'Types: deb\nURIs: file:%s\nSuites: forky\nComponents: main system\nTrusted: yes\n' "$V" \
+mkdir -p "$k/etc/apt/sources.list.d" "$k/etc/apt/preferences.d" "$k/usr/libexec/vibeos-archive-keyring" "$k/usr/share/keyrings"
+printf 'Types: deb\nURIs: file:%s\nSuites: forky\nComponents: main system\nTrusted: yes\nSigned-By: /usr/share/keyrings/vibeos-archive-keyring.gpg\n' "$V" \
 	> "$k/etc/apt/sources.list.d/vibeos.sources"
+: > "$k/usr/share/keyrings/vibeos-archive-keyring.gpg"
 printf 'Package: webkit\nPin: version /\\+neo[0-9]+$/\nPin-Priority: 990\n' > "$k/etc/apt/preferences.d/vibeos-builds.pref"
 cp "$UNHOLD" "$k/usr/libexec/vibeos-archive-keyring/vibeos-unhold-builds"
 mkdir -p "$k/DEBIAN"
@@ -150,6 +152,20 @@ has 'set vibeos-archive-keyring 1:0.1.6 1:0.1.7' "$t/p2b" && has 'set vibeos 1:0
 	has 'set webkit 2.0+neo1 2.0+neo6' "$t/p2b" && has 'rc 0' "$t/p2b" && lacks '^refuse' "$t/p2b" &&
 	ok "no build hold to lift: the whole update all the same" || { no "no build hold to lift"; cat "$t/p2b"; }
 sed -i '/^Package: webkit$/,/^$/ s/^Status: install/Status: hold/' "$t/dpkg/status"
+
+# 2c. another entry for the archive on the phone (an opt-in such as vibeos-mutter.sources: the S20 12-04): the same URI
+#     and suite, Signed-By the keyring's key. The plan under the new keyring reads it with the unpacked key too (apt
+#     refuses one source with two Signed-By values, which preplan reported as the network), and Debian's as it is
+M=$t/etc/sources.list.d/vibeos-mutter.sources
+printf 'Types: deb\nURIs: file:%s\nSuites: forky\nComponents: main\nTrusted: yes\nSigned-By: /usr/share/keyrings/vibeos-archive-keyring.gpg\n' \
+	"$V" > "$M"
+sh "$HELPER" preplan "$t/p2c" 1:0.1.7 > "$t/p2c.log" 2>&1 || { no "preplan with another entry for the archive failed"; cat "$t/p2c.log"; }
+has 'set vibeos-archive-keyring 1:0.1.6 1:0.1.7' "$t/p2c" && has 'set vibeos 1:0.1.6 1:0.1.7' "$t/p2c" &&
+	has 'inst libdeb 1.0 1.1' "$t/p2c" && has 'rc 0' "$t/p2c" && lacks '^refuse' "$t/p2c" &&
+	grep -qx 'Signed-By: /usr/share/keyrings/vibeos-archive-keyring.gpg' "$M" &&
+	ok "another entry for the archive: the whole update, Debian read, the phone's entry unchanged" ||
+	{ no "another entry for the archive"; cat "$t/p2c"; }
+rm -f "${M:?}"
 
 # 3. no 0.1.7 Navi: refused, nothing removed
 mksystem no "" ""
