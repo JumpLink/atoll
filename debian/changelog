@@ -97,6 +97,9 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     S10e's display stalls. Galaxy S20 FE: the always-on display shows on
     a charger only, its time and battery level drawn afresh every 5
     minutes, and the screen stays black on the battery.
+  * Lock screen: a lock from anywhere, another program's included, goes
+    to the VibeOS lock screen, and only its PIN, pattern or swipe unlocks
+    the phone.
   * Admin prompts ask as the lock screen does: installing or removing an
     app in Software, Settings' own changes and any other program's
     prompt show the lock screen's PIN pad or pattern grid, never a
