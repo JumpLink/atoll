@@ -1331,6 +1331,14 @@ msgid "Package name"
 msgstr "Назва пакета"
 
 #: src/ns-apps.c
+msgid "Managed by Android"
+msgstr "Керується Android"
+
+#: src/ns-apps.c
+msgid "Start Android to manage"
+msgstr "Запустіть Android, щоб керувати ними"
+
+#: src/ns-apps.c
 msgid "Do you want to uninstall this app?"
 msgstr "Видалити цей додаток?"
 

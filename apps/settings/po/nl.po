@@ -1329,6 +1329,14 @@ msgstr "Niet actief"
 msgid "Package name"
 msgstr "Pakketnaam"
 
+#: src/ns-apps.c
+msgid "Managed by Android"
+msgstr "Beheerd door Android"
+
+#: src/ns-apps.c
+msgid "Start Android to manage"
+msgstr "Start Android om ze te beheren"
+
 # android: PackageInstaller uninstall_application_text (other app)
 #: src/ns-apps.c
 msgid "Do you want to uninstall this app?"

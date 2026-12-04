@@ -689,7 +689,9 @@ storage_row (GtkWidget *g, GAppInfo *app, GtkWidget *owner)
  * memory, the version name) from the Android that runs, and only once it has started; nothing here starts Android
  * for them. An older helper, without that request, gives none: the page shows the package name alone. Uninstall is
  * Waydroid's own (`waydroid app remove`, as the user), and only while Android runs; Waydroid then deletes the desktop
- * file, and the page goes. The Android apps of Android's image get no button, as system apps on Android. ---- */
+ * file, and the page goes. The Android apps of Android's image get no button, as system apps on Android. The app's
+ * permissions are Android's: their row opens Android's own App info for it, only while Android runs (`waydroid app
+ * intent` would start Android otherwise). ---- */
 
 #define ANDROID_HELPER "/run/vibeos-android-apps/helper.sock"
 
@@ -745,6 +747,8 @@ typedef struct {
   GtkWidget *storage, *memory, *version;   /* the app page's rows (weak) */
   GtkWidget *rows[4];            /* the open storage page's App size, User data, Cache, Total (weak) */
   GtkWidget *uninstall;          /* the app page's button (weak) */
+  GtkWidget *permissions;        /* its Permissions row (weak) */
+  gboolean   managing;           /* the row was tapped: Android is being asked whether it runs */
   gboolean   removing;
   guint      waited;             /* times the desktop file was looked for after `waydroid app remove` */
 } AndroidApp;
@@ -758,6 +762,7 @@ android_app_free (AndroidApp *an)
   for (guint i = 0; i < G_N_ELEMENTS (an->rows); i++)
     track (&an->rows[i], NULL);
   track (&an->uninstall, NULL);
+  track (&an->permissions, NULL);
   g_free (an->pkg);
   g_free (an->file);
   g_free (an);
@@ -831,10 +836,14 @@ helper_ask (GObject *owner, const char *request, AndroidAnswer done)
   g_socket_client_connect_async (client, G_SOCKET_CONNECTABLE (address), NULL, helper_connected, a);
 }
 
-/* the Uninstall button: Android runs (or it is not known: Waydroid will say), or not */
+/* the Permissions row and the Uninstall button: Android runs (or it is not known: Waydroid will say), or not */
 static void
-android_can_uninstall (AndroidApp *an, gboolean running)
+android_set_running (AndroidApp *an, gboolean running)
 {
+  if (an->permissions) {
+    ns_row_set_subtitle (an->permissions, running ? _("Managed by Android") : _("Start Android to manage"));
+    gtk_widget_set_sensitive (an->permissions, running);
+  }
   if (!an->uninstall || an->removing)
     return;
   gtk_button_set_label (GTK_BUTTON (an->uninstall), running ? _("Uninstall") : _("Start Android to uninstall"));
@@ -888,7 +897,7 @@ android_booted (GObject *owner, const char *answer)
 {
   AndroidApp *an = g_object_get_data (owner, "ns-android");
   if (an)
-    android_can_uninstall (an, g_strcmp0 (answer, "ok 0") != 0);
+    android_set_running (an, g_strcmp0 (answer, "ok 0") != 0);
 }
 
 /* "ok APP DATA CACHE PSS VERSION", "ok stopped", or "error …" */
@@ -913,7 +922,7 @@ android_answered (GObject *owner, const char *answer)
     if (an->version)
       ns_row_set_subtitle (an->version, _("Start Android to see details"));
     android_storage_show (an);
-    android_can_uninstall (an, FALSE);
+    android_set_running (an, FALSE);
     return;
   }
   g_auto (GStrv) f = answer && g_str_has_prefix (answer, "ok ") ? g_strsplit (answer + 3, " ", 5) : NULL;
@@ -940,7 +949,7 @@ android_answered (GObject *owner, const char *answer)
   if (an->version)
     ns_row_set_subtitle (an->version, strcmp (f[4], "-") ? f[4] : "–");
   android_storage_show (an);
-  android_can_uninstall (an, TRUE);
+  android_set_running (an, TRUE);
 }
 
 /* in the background, once at a time */
@@ -959,7 +968,46 @@ android_ask (GObject *owner)
   helper_ask (owner, request, android_answered);
 }
 
-/* the page's AndroidApp, for an Android app: its storage row in `g` */
+/* Permissions: Android's App info for the app, once Android says it runs (asked again at the tap: `waydroid app
+ * intent` starts Android when it is not running) */
+static void
+android_manage_booted (GObject *owner, const char *answer)
+{
+  AndroidApp *an = g_object_get_data (owner, "ns-android");
+  if (!an)
+    return;
+  an->managing = FALSE;
+  if (!g_strcmp0 (answer, "ok 0")) {
+    android_set_running (an, FALSE);
+    return;
+  }
+  if (g_strcmp0 (answer, "ok 1")) {
+    /* no helper to say Android runs: nothing that might start it */
+    if (an->permissions) {
+      ns_row_set_subtitle (an->permissions, _("Start Android to manage"));
+      gtk_widget_set_sensitive (an->permissions, FALSE);
+    }
+    return;
+  }
+  g_autofree char *uri = g_strconcat ("package:", an->pkg, NULL);
+  /* the package name is one argument of Waydroid's command line: no shell */
+  g_autoptr (GSubprocess) p = g_subprocess_new (G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE,
+                                                NULL, "waydroid", "app", "intent",
+                                                "android.settings.APPLICATION_DETAILS_SETTINGS", uri, NULL);
+}
+
+static void
+android_manage (GtkWidget *row, gpointer data)
+{
+  GObject *owner = data;
+  AndroidApp *an = g_object_get_data (owner, "ns-android");
+  if (!an || an->managing)
+    return;
+  an->managing = TRUE;
+  helper_ask (owner, "booted", android_manage_booted);
+}
+
+/* the page's AndroidApp, for an Android app: its Permissions and Storage rows in `g` */
 static AndroidApp *
 android_app (GtkWidget *g, GAppInfo *app, GtkWidget *owner)
 {
@@ -970,6 +1018,9 @@ android_app (GtkWidget *g, GAppInfo *app, GtkWidget *owner)
   an->pkg = g_steal_pointer (&pkg);
   an->file = g_strdup (g_desktop_app_info_get_filename (G_DESKTOP_APP_INFO (app)));
   g_object_set_data_full (G_OBJECT (owner), "ns-android", an, (GDestroyNotify) android_app_free);
+  track (&an->permissions, ns_row (g, "security-high-symbolic", _("Permissions"), _("Managed by Android")));
+  gtk_widget_add_css_class (an->permissions, "ns-greyable");
+  ns_row_on_activate (an->permissions, android_manage, owner);
   track (&an->storage, ns_row (g, "drive-harddisk-symbolic", _("Storage and cache"), _("Calculating…")));
   return an;
 }
@@ -1123,9 +1174,11 @@ app_page (GAppInfo *app)
     g_signal_connect_object (ns, "changed::enable", G_CALLBACK (allowed_changed), r, 0);
     ns_row_on_activate (r, app_notify_page, app);
   }
-  ns_app_permissions_row (g, app, page);
-  storage_row (g, app, page);
+  /* an Android app's permissions are Android's own */
   AndroidApp *android = android_app (g, app, page);
+  if (!android)
+    ns_app_permissions_row (g, app, page);
+  storage_row (g, app, page);
   ns_page_on_back (page, app_page_back);
   /* No per-app "Sound and vibration" (feedbackd's per-app profile): feedbackd applies it to the events an app
    * sends it, and apps here send none (the Phone and the Clock use its Haptic interface, which the profile does

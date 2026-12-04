@@ -1339,6 +1339,14 @@ msgstr "Non in esecuzione"
 msgid "Package name"
 msgstr "Nome pacchetto"
 
+#: src/ns-apps.c
+msgid "Managed by Android"
+msgstr "Gestito da Android"
+
+#: src/ns-apps.c
+msgid "Start Android to manage"
+msgstr "Avvia Android per gestirle"
+
 # android: PackageInstaller uninstall_application_text (other app)
 #: src/ns-apps.c
 msgid "Do you want to uninstall this app?"
