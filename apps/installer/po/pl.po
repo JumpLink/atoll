@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-installer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-26 01:54+0100\n"
+"POT-Creation-Date: 2026-11-30 22:38+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Polish\n"
@@ -82,6 +82,31 @@ msgstr "Instalacja usunęłaby: %s. %s"
 #: src/inst-job.c
 msgid "Cannot be installed"
 msgstr "Nie można zainstalować"
+
+#. TRANSLATORS: %s is the app's name
+#: src/inst-job.c
+#, c-format
+msgid ""
+"The new version of %s comes with the system update. Install the system "
+"update in Software (Mine), and it is updated with it."
+msgstr ""
+"Nowa wersja %s przychodzi z aktualizacją systemu. Zainstaluj aktualizację "
+"systemu w Oprogramowaniu (Moje), a aplikacja zaktualizuje się razem z nią."
+
+#. TRANSLATORS: %s is a package's name ("libvibeos-1-0")
+#: src/inst-job.c
+#, c-format
+msgid ""
+"It needs a newer %s, which comes with the system update. Install the system "
+"update in Software (Mine) first, then try again."
+msgstr ""
+"Wymaga nowszej wersji %s, która przychodzi z aktualizacją systemu. Najpierw "
+"zainstaluj aktualizację systemu w Oprogramowaniu (Moje), a potem spróbuj "
+"ponownie."
+
+#: src/inst-job.c
+msgid "Needs the system update first"
+msgstr "Najpierw wymaga aktualizacji systemu"
 
 #: src/inst-job.c src/inst-view.c
 msgid "Not uninstalled"
@@ -372,6 +397,147 @@ msgstr "Przykładowa aplikacja"
 #, c-format
 msgid "%s %s is installed already."
 msgstr "%s %s jest już zainstalowany."
+
+#. TRANSLATORS: two package names
+#: src/inst-system.c
+#, c-format
+msgid "%s and %s"
+msgstr "%s i %s"
+
+#. TRANSLATORS: three package names
+#: src/inst-system.c
+#, c-format
+msgid "%s, %s and %s"
+msgstr "%s, %s i %s"
+
+#. TRANSLATORS: three package names, then how many more
+#: src/inst-system.c
+#, c-format
+msgid "%s, %s, %s and %u more"
+msgid_plural "%s, %s, %s and %u more"
+msgstr[0] "%s, %s, %s i %u inny"
+msgstr[1] "%s, %s, %s i %u inne"
+msgstr[2] "%s, %s, %s i %u innych"
+
+#: src/inst-system.c
+msgid "VibeOS is up to date."
+msgstr "VibeOS jest aktualny."
+
+#. TRANSLATORS: %s is VibeOS's version, 0.1.7
+#: src/inst-system.c
+#, c-format
+msgid "VibeOS %s is installed. Restart the phone to finish."
+msgstr "VibeOS %s jest zainstalowany. Uruchom ponownie telefon, aby dokończyć."
+
+#: src/inst-system.c
+msgid "The system update is installed. Restart the phone to finish."
+msgstr ""
+"Aktualizacja systemu jest zainstalowana. Uruchom ponownie telefon, aby "
+"dokończyć."
+
+#: src/inst-system.c
+#, no-c-format
+msgid ""
+"The battery is too low for a system update. Charge it to at least 30 % or "
+"connect the charger, then try again."
+msgstr ""
+"Bateria jest zbyt słaba na aktualizację systemu. Naładuj ją do co najmniej "
+"30% lub podłącz ładowarkę, a potem spróbuj ponownie."
+
+#: src/inst-system.c
+msgid ""
+"There is not enough free space for the system update. Free up some space, "
+"then try again."
+msgstr ""
+"Za mało wolnego miejsca na aktualizację systemu. Zwolnij trochę miejsca, a "
+"potem spróbuj ponownie."
+
+#: src/inst-system.c
+msgid ""
+"The system update could not be downloaded. Check the internet connection and "
+"try again."
+msgstr ""
+"Nie udało się pobrać aktualizacji systemu. Sprawdź połączenie z internetem i "
+"spróbuj ponownie."
+
+#. TRANSLATORS: %s names packages ("vibeos-navi")
+#: src/inst-system.c
+#, c-format
+msgid ""
+"The system update would remove %s, so it was not installed. Try again later: "
+"a corrected update will follow."
+msgstr ""
+"Aktualizacja systemu usunęłaby %s, więc nie została zainstalowana. Spróbuj "
+"ponownie później: pojawi się poprawiona aktualizacja."
+
+#: src/inst-system.c
+#, c-format
+msgid "Part of the system update is not available yet (%s). Try again later."
+msgstr ""
+"Część aktualizacji systemu nie jest jeszcze dostępna (%s). Spróbuj ponownie "
+"później."
+
+#: src/inst-system.c
+#, c-format
+msgid ""
+"%s is kept at its version on this phone, and the system update would have to "
+"change it. It was not installed."
+msgstr ""
+"Wersja %s jest na tym telefonie zablokowana, a aktualizacja systemu "
+"musiałaby ją zmienić. Aktualizacja nie została zainstalowana."
+
+#: src/inst-system.c
+msgid ""
+"The system update does not fit the software on this phone now, so it was not "
+"installed. Try again later."
+msgstr ""
+"Aktualizacja systemu nie pasuje teraz do oprogramowania na tym telefonie, "
+"więc nie została zainstalowana. Spróbuj ponownie później."
+
+#: src/inst-system.c
+msgid ""
+"Installing the system update went wrong. Restart the phone: it finishes what "
+"it can, and then you can install the update again."
+msgstr ""
+"Podczas instalowania aktualizacji systemu coś poszło nie tak. Uruchom "
+"ponownie telefon: dokończy, co się da, a potem możesz zainstalować "
+"aktualizację jeszcze raz."
+
+#: src/inst-system.c
+msgid ""
+"The last system update was cut short. The phone finished what it could; "
+"install the update again to complete it."
+msgstr ""
+"Ostatnia aktualizacja systemu została przerwana. Telefon dokończył, co się "
+"dało; zainstaluj aktualizację jeszcze raz, aby ją ukończyć."
+
+#: src/inst-system.c
+msgid "The system update went wrong. Try again later."
+msgstr ""
+"Podczas aktualizacji systemu coś poszło nie tak. Spróbuj ponownie później."
+
+#: src/inst-system.c
+msgid "The system update could not be started."
+msgstr "Nie udało się uruchomić aktualizacji systemu."
+
+#: src/inst-system.c
+msgid "The system update was not started."
+msgstr "Aktualizacja systemu nie została uruchomiona."
+
+#: src/inst-system.c
+msgid ""
+"The system update needs the phone's owner to confirm it, and that was not "
+"possible."
+msgstr ""
+"Aktualizację systemu musi potwierdzić właściciel telefonu, a to nie było "
+"możliwe."
+
+#: src/inst-system.c
+msgid ""
+"The system update could not be started: App Installer's helper is missing."
+msgstr ""
+"Nie udało się uruchomić aktualizacji systemu: brakuje programu pomocniczego "
+"Instalatora aplikacji."
 
 #. TRANSLATORS: %s is a list of names ("libfoo, libbar"), %u how many more there are
 #: src/inst-view.c

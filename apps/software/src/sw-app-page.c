@@ -232,6 +232,11 @@ update_action (Page *p)
 
       gtk_box_append (GTK_BOX (p->action), sw_label_new (text, "sw-update-note"));
     }
+  else if (sw_updates_in_system (sw_updates_get_default (), package))
+    gtk_box_append (GTK_BOX (p->action), sw_label_new (_("Part of the system update"), "sw-update-note"));
+  else if (sw_updates_needs_system (sw_updates_get_default (), package))
+    gtk_box_append (GTK_BOX (p->action), sw_label_new (_("Its update comes after the system update"),
+                                                       "sw-update-note"));
 }
 
 static void

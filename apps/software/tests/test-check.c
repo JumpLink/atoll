@@ -45,6 +45,15 @@ entry_json (const char *package, const char *name, const char *installed, const 
                           "\"installed_size\":4000,\"release\":%s}", name, package, name, installed, version, rel);
 }
 
+/* the System update's entry as the store writes it (docs/api.md 12.2) */
+#define SYSTEM_JSON \
+  "{\"kind\":\"system\",\"app\":{\"id\":\"vibeos.System\",\"package\":\"vibeos\",\"name\":\"System update\"," \
+  "\"summary\":\"VibeOS 0.1.7\",\"icon\":null},\"installed_version\":\"1:0.1.6\",\"version\":\"1:0.1.7\"," \
+  "\"download_size\":61000000,\"installed_size\":180000000,\"release\":{\"version\":\"0.1.7\",\"notes\":[]}," \
+  "\"changelog\":[],\"packages\":[{\"package\":\"vibeos-dialer\",\"installed_version\":\"1:0.1.6\"," \
+  "\"version\":\"1:0.1.7\"},{\"package\":\"libvibeos-1-0\",\"installed_version\":\"1:0.1.6\"," \
+  "\"version\":\"1:0.1.7\"}],\"restart\":true}"
+
 static JsonNode *
 parse (const char *text)
 {
@@ -116,7 +125,9 @@ test_request (void)
   /* in name order, every one with its version */
   g_assert_cmpstr (text, ==, "{\"arch\":\"arm64\",\"packages\":[{\"package\":\"gnome-chess\",\"version\":\"1:48.0-1\"},"
                              "{\"package\":\"vibeos-clock\",\"version\":\"1:0.1.1~next2\"},"
-                             "{\"package\":\"vibeos-weather\",\"version\":\"1:0.1.1\"}]}");
+                             "{\"package\":\"vibeos-weather\",\"version\":\"1:0.1.1\"}],"
+                             /* the store's System update is understood */
+                             "\"features\":[\"system-update\"]}");
 }
 
 static void
@@ -149,6 +160,22 @@ test_entries (void)
   g_assert_cmpstr (package_at (entries, 1), ==, "vibeos-weather");
   g_assert_cmpuint (none->len, ==, 0);
   g_assert_cmpuint (garbage->len, ==, 0);
+  g_assert_false (sw_check_is_system (g_ptr_array_index (entries, 0)));
+
+  /* the System update first, whatever its name */
+  {
+    g_autoptr (GPtrArray) with_system = entries_list (w, SYSTEM_JSON, c, NULL);
+    JsonObject *system = g_ptr_array_index (with_system, 0);
+
+    g_assert_cmpuint (with_system->len, ==, 3);
+    g_assert_true (sw_check_is_system (system));
+    g_assert_cmpstr (package_at (with_system, 0), ==, "vibeos");
+    g_assert_cmpstr (package_at (with_system, 1), ==, "vibeos-clock");
+    g_assert_true (sw_check_system_has (system, "vibeos-dialer"));
+    g_assert_true (sw_check_system_has (system, "libvibeos-1-0"));
+    g_assert_false (sw_check_system_has (system, "vibeos-clock"));
+    g_assert_false (sw_check_system_has (NULL, "vibeos-dialer"));
+  }
 }
 
 static void
@@ -283,6 +310,23 @@ test_text (void)
   sw_check_notification_text (NULL, NULL, &title, &body);
   g_assert_null (title);
   g_assert_null (body);
+
+  /* the System update is named, alone or with apps, whatever else is new */
+  {
+    g_autoptr (GPtrArray) system = entries_list (SYSTEM_JSON, NULL);
+    g_autoptr (GPtrArray) system_apps = entries_list (c, SYSTEM_JSON, w, NULL);
+
+    sw_check_notification_text (system, system, &title, &body);
+    g_assert_cmpstr (title, ==, "System update");
+    g_assert_cmpstr (body, ==, "VibeOS 0.1.7 is ready to install.");
+    g_free (title);
+    g_free (body);
+    sw_check_notification_text (system_apps, only_weather, &title, &body);
+    g_assert_cmpstr (title, ==, "System update");
+    g_assert_cmpstr (body, ==, "VibeOS 0.1.7 is ready to install, and 2 apps can be updated.");
+    g_free (title);
+    g_free (body);
+  }
 }
 
 /* ---- against the store ----------------------------------------------------------------------------------------- */

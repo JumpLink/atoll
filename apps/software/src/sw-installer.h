@@ -11,7 +11,14 @@
  * Back never cancels one, only the Cancel button does (and only while App Installer still can: not once dpkg runs).
  *
  * What is installed comes from dpkg's status file (sw-dpkg.h), read again whenever it changes. Each change to a
- * package's installed version is announced ("package-changed"), whoever made it. */
+ * package's installed version is announced ("package-changed"), whoever made it.
+ *
+ * The System update (VibeOS itself) is App Installer's SystemUpdate, one at a time and apart from the jobs: while it
+ * runs the jobs wait (none may move what it moves, and each would wait for the package manager's lock anyway). It
+ * goes on when Software is closed, or replaced by its own update: at start Software reads the update's state file
+ * (/run/vibeos-system-update/status, the helper's) and follows an update that runs, or shows how the last one ended
+ * (App Installer's GetSystemUpdate) and whether the phone should restart. When App Installer goes away while it
+ * runs, Software follows it again through a new App Installer. */
 #pragma once
 
 #include <gtk/gtk.h>
@@ -73,6 +80,35 @@ gboolean      sw_job_can_cancel          (const SwJob *job);
 /* one line for a job: "Queued", "Waiting for your password", "Downloading 45%", "Installing" */
 char         *sw_job_describe            (const SwJob *job);
 
+/* ---- the System update ---- */
+
+typedef enum {
+  SW_SYSTEM_IDLE,                /* none running, and none ended since the phone started */
+  SW_SYSTEM_STARTING,            /* asked App Installer, no answer yet */
+  SW_SYSTEM_RUNNING,             /* App Installer is on it: status and percent */
+  SW_SYSTEM_DONE,                /* installed; `restart`: the phone should restart to finish */
+  SW_SYSTEM_REFUSED,             /* not installed: `message` says why */
+  SW_SYSTEM_FAILED,              /* it went wrong, or was cut short: `message` */
+} SwSystemPhase;
+
+typedef struct {
+  SwSystemPhase phase;
+  guint         id;              /* App Installer's job id, 0 when none */
+  int           percent;         /* 0 to 100, -1 when not known */
+  char         *status;          /* App Installer's status id ("downloading"), or NULL */
+  char         *message;         /* one sentence, for DONE, REFUSED and FAILED */
+  char         *version;         /* the vibeos version it brings, as Debian writes it ("1:0.1.7"), or NULL */
+  gboolean      restart;
+} SwSystem;
+
+const SwSystem *sw_installer_get_system   (SwInstaller *self);
+/* STARTING or RUNNING */
+gboolean      sw_installer_system_busy   (SwInstaller *self);
+/* starts the System update, or follows the one running */
+void          sw_installer_system_update (SwInstaller *self);
+/* one line: "Waiting for your confirmation", "Downloading 42%", "Installing 70%" */
+char         *sw_system_describe         (const SwSystem *system);
+
 /* App Installer's GetState: "installed", "available" or "not-installed", and the versions */
 typedef void (*SwStateCallback) (const char *state, const char *installed, const char *available,
                                  const char *error, gpointer data);
@@ -92,6 +128,7 @@ gboolean      sw_installer_launch        (GAppInfo *info, GtkWidget *parent);
  *   "finished" (const char *package, const char *name, SwJobKind kind, const char *result, const char *message)
  *                                            a job ended: App Installer's result (done, cancelled, refused, failed)
  *   "package-changed" (const char *package, const char *old_version, const char *new_version)
- *                                            installed, updated (both versions) or uninstalled (new NULL) */
+ *                                            installed, updated (both versions) or uninstalled (new NULL)
+ *   "system-changed" ()                      the System update's phase, status or percent changed */
 
 G_END_DECLS

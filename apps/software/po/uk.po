@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-software\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-26 01:54+0100\n"
+"POT-Creation-Date: 2026-11-30 22:38+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -326,7 +326,7 @@ msgid "Your reviews and your apps stay. Sign in again to write reviews."
 msgstr "Ваші відгуки й додатки залишаться. Щоб писати відгуки, увійдіть знову."
 
 # android: PackageInstaller cancel
-#: src/sw-account-pages.c src/sw-app-page.c src/sw-reviews.c
+#: src/sw-account-pages.c src/sw-app-page.c src/sw-reviews.c src/sw-system.c
 msgid "Cancel"
 msgstr "Скасувати"
 
@@ -495,7 +495,7 @@ msgid "Install"
 msgstr "Установити"
 
 # android: PackageInstaller update
-#: src/sw-app-page.c src/sw-widgets.c
+#: src/sw-app-page.c src/sw-system.c src/sw-widgets.c
 msgid "Update"
 msgstr "Оновити"
 
@@ -519,6 +519,14 @@ msgstr "Вийшла версія %s · %s"
 #, c-format
 msgid "Version %s is out"
 msgstr "Вийшла версія %s"
+
+#: src/sw-app-page.c
+msgid "Part of the system update"
+msgstr "Входить в оновлення системи"
+
+#: src/sw-app-page.c
+msgid "Its update comes after the system update"
+msgstr "Оновлення надійде після оновлення системи"
 
 #. TRANSLATORS: under the number of the app's installs
 #: src/sw-app-page.c
@@ -549,18 +557,18 @@ msgstr "Про цей додаток"
 msgid "Read more"
 msgstr "Докладніше"
 
-#: src/sw-app-page.c
+#: src/sw-app-page.c src/sw-system.c
 msgid "What's new"
 msgstr "Що нового"
 
 #. TRANSLATORS: the version's number, then the date it came out
-#: src/sw-app-page.c
+#: src/sw-app-page.c src/sw-system.c
 #, c-format
 msgid "Version %s · %s"
 msgstr "Версія %s · %s"
 
 # android: Settings vpn_version_info
-#: src/sw-app-page.c src/sw-mine.c src/sw-reviews.c
+#: src/sw-app-page.c src/sw-mine.c src/sw-reviews.c src/sw-system.c
 #, c-format
 msgid "Version %s"
 msgstr "Версія %s"
@@ -747,6 +755,25 @@ msgstr "Цього додатка більше немає в магазині."
 msgid "More"
 msgstr "Більше"
 
+#: src/sw-check.c src/sw-system.c
+msgid "System update"
+msgstr "Оновлення системи"
+
+#. TRANSLATORS: %s is VibeOS's new version, 0.1.7
+#: src/sw-check.c
+#, c-format
+msgid "VibeOS %s is ready to install."
+msgstr "VibeOS %s готова до установлення."
+
+#. TRANSLATORS: %s is VibeOS's new version, %u how many apps have updates besides
+#: src/sw-check.c
+#, c-format
+msgid "VibeOS %s is ready to install, and %u app can be updated."
+msgid_plural "VibeOS %s is ready to install, and %u apps can be updated."
+msgstr[0] "VibeOS %s готова до установлення, і можна оновити %u додаток."
+msgstr[1] "VibeOS %s готова до установлення, і можна оновити %u додатки."
+msgstr[2] "VibeOS %s готова до установлення, і можна оновити %u додатків."
+
 #. TRANSLATORS: %s is the app's name
 #: src/sw-check.c
 #, c-format
@@ -849,10 +876,12 @@ msgstr "Зупинення…"
 msgid "Queued"
 msgstr "У черзі"
 
+#. (no other status while it runs)
 #: src/sw-installer.c
 msgid "Starting…"
 msgstr "Запуск…"
 
+#. TRANSLATORS: %d is how far it has got, in percent
 #: src/sw-installer.c
 #, c-format
 msgid "Downloading %d%%"
@@ -920,6 +949,10 @@ msgid "Software cannot reach the session bus to ask App Installer."
 msgstr ""
 "Центр додатків не може зв’язатися із сеансовою шиною, щоб звернутися до "
 "Установника додатків."
+
+#: src/sw-installer.c
+msgid "Waiting for your confirmation"
+msgstr "Очікування підтвердження"
 
 #: src/sw-installer.c
 msgid "App Installer stopped before it was done. Try again."
@@ -1013,6 +1046,10 @@ msgstr "Центр додатків ще не шукав оновлень."
 #: src/sw-mine.c
 msgid "Check for updates"
 msgstr "Перевірити оновлення"
+
+#: src/sw-mine.c
+msgid "Updated after the system update"
+msgstr "Оновиться після оновлення системи"
 
 #: src/sw-mine.c src/sw-window.c
 msgid "Mine"
@@ -1257,6 +1294,75 @@ msgstr "Нещодавні запити"
 #: src/sw-search.c
 msgid "Clear"
 msgstr "Очистити"
+
+#. TRANSLATORS: %s is the system's own reason
+#: src/sw-system.c
+#, c-format
+msgid "The phone could not be restarted: %s"
+msgstr "Не вдалося перезапустити телефон: %s"
+
+#: src/sw-system.c
+msgid "The phone could not be restarted. Restart it from the power menu."
+msgstr "Не вдалося перезапустити телефон. Перезапустіть його з меню живлення."
+
+#: src/sw-system.c
+msgid "Use mobile data?"
+msgstr "Використати мобільний трафік?"
+
+#. TRANSLATORS: %s is the size of the download ("58 MB")
+#: src/sw-system.c
+#, c-format
+msgid "The system update downloads %s, and this network counts the data."
+msgstr "Оновлення системи завантажує %s, а трафік у цій мережі лімітований."
+
+#: src/sw-system.c
+msgid ""
+"The system update is a large download, and this network counts the data."
+msgstr ""
+"Оновлення системи — це велике завантаження, а трафік у цій мережі "
+"лімітований."
+
+#: src/sw-system.c
+msgid "Download"
+msgstr "Завантажити"
+
+#: src/sw-system.c
+msgid "You can keep using the phone while it installs."
+msgstr "Під час установлення телефоном можна користуватися."
+
+#: src/sw-system.c
+msgid "Installed. The phone restarts to finish it."
+msgstr "Установлено. Щоб завершити, телефон перезапуститься."
+
+#. TRANSLATORS: %s is the download's size ("58 MB")
+#: src/sw-system.c
+#, c-format
+msgid "%s · The phone restarts at the end"
+msgstr "%s · Наприкінці телефон перезапуститься"
+
+#: src/sw-system.c
+msgid "The phone restarts at the end"
+msgstr "Наприкінці телефон перезапуститься"
+
+#: src/sw-system.c
+msgid "VibeOS is up to date."
+msgstr "Установлено останню версію VibeOS."
+
+#: src/sw-system.c
+msgid "Restart now"
+msgstr "Перезапустити зараз"
+
+#: src/sw-system.c
+msgid "Try again"
+msgstr "Повторити"
+
+#: src/sw-system.c
+msgid "System update: what's new"
+msgstr "Оновлення системи: що нового"
+
+#: src/sw-system.c
+msgid "No changes were listed for this version."
+msgstr "Для цієї версії зміни не вказано."
 
 # android: Settings wizard_back (short)
 #: src/sw-viewer.c

@@ -13,6 +13,8 @@
 #define OBJ_PATH  "/vibeos/Installer"
 #define IFACE     "vibeos.Installer1"
 #define RELOAD_MS 400
+/* the System update's state file (vibeos-system-update's), key=value lines */
+#define SYSTEM_STATUS "/run/vibeos-system-update/status"
 
 struct _SwInstaller {
   GObject          parent_instance;
@@ -29,14 +31,19 @@ struct _SwInstaller {
 
   GPtrArray       *jobs;          /* SwJob, the running one first */
   GHashTable      *parents;       /* package -> GtkWindow (weak), for the sheet */
+
+  SwSystem         system;
 };
 
 G_DEFINE_FINAL_TYPE (SwInstaller, sw_installer, G_TYPE_OBJECT)
 
-enum { CHANGED, FINISHED, PACKAGE_CHANGED, N_SIGNALS };
+enum { CHANGED, FINISHED, PACKAGE_CHANGED, SYSTEM_CHANGED, N_SIGNALS };
 static guint signals[N_SIGNALS];
 
 static void pump (SwInstaller *self);
+static void system_resync (SwInstaller *self);
+static void system_end (SwInstaller *self, const char *result, const char *message);
+static char *call_error_message (GError *error);
 
 static void
 job_free (gpointer data)
@@ -404,7 +411,8 @@ pump (SwInstaller *self)
 {
   SwJob *first = self->jobs->len ? g_ptr_array_index (self->jobs, 0) : NULL;
 
-  if (first && first->state == SW_JOB_QUEUED)
+  /* the System update first: the jobs wait for it */
+  if (first && first->state == SW_JOB_QUEUED && !sw_installer_system_busy (self))
     start_job (self, first);
 }
 
@@ -459,6 +467,225 @@ sw_installer_cancel (SwInstaller *self, const char *package)
   g_signal_emit (self, signals[CHANGED], 0, package);
 }
 
+/* ---- the System update ----------------------------------------------------------------------------------------- */
+
+const SwSystem *
+sw_installer_get_system (SwInstaller *self)
+{
+  return &self->system;
+}
+
+gboolean
+sw_installer_system_busy (SwInstaller *self)
+{
+  return self->system.phase == SW_SYSTEM_STARTING || self->system.phase == SW_SYSTEM_RUNNING;
+}
+
+char *
+sw_system_describe (const SwSystem *s)
+{
+  const char *status = s->status;
+
+  if (s->phase == SW_SYSTEM_STARTING || !status || !strcmp (status, "starting"))
+    return g_strdup (_("Starting…"));
+  if (!strcmp (status, "waiting-for-auth"))
+    return g_strdup (_("Waiting for your confirmation"));
+  if (!strcmp (status, "checking"))
+    return g_strdup (_("Checking…"));
+  if (!strcmp (status, "downloading"))
+    /* TRANSLATORS: %d is how far it has got, in percent */
+    return s->percent >= 0 ? g_strdup_printf (_("Downloading %d%%"), s->percent) : g_strdup (_("Downloading…"));
+  if (!strcmp (status, "installing"))
+    return s->percent >= 0 ? g_strdup_printf (_("Installing %d%%"), s->percent) : g_strdup (_("Installing…"));
+  /* (no other status while it runs) */
+  return g_strdup (_("Starting…"));
+}
+
+static void
+system_set (SwInstaller *self, SwSystemPhase phase, const char *message)
+{
+  self->system.phase = phase;
+  if (message)
+    {
+      g_free (self->system.message);
+      self->system.message = *message ? g_strdup (message) : NULL;
+    }
+  g_signal_emit (self, signals[SYSTEM_CHANGED], 0);
+}
+
+/* the state file: "state" (empty when there is none), "version", "restart" */
+static void
+system_file (char **state, char **version, gboolean *restart)
+{
+  const char *path = g_getenv ("VIBEOS_SOFTWARE_SYSTEM_STATUS");
+  g_autofree char *text = NULL;
+  g_auto (GStrv) lines = NULL;
+
+  *state = g_strdup ("");
+  *version = NULL;
+  *restart = FALSE;
+  if (!g_file_get_contents (path && *path ? path : SYSTEM_STATUS, &text, NULL, NULL))
+    return;
+  lines = g_strsplit (text, "\n", -1);
+  for (guint i = 0; lines[i]; i++)
+    if (g_str_has_prefix (lines[i], "state="))
+      g_set_str (state, lines[i] + 6);
+    else if (g_str_has_prefix (lines[i], "version=") && lines[i][8])
+      g_set_str (version, lines[i] + 8);
+    else if (!strcmp (lines[i], "restart=yes"))
+      *restart = TRUE;
+}
+
+static gboolean
+system_state_running (const char *state)
+{
+  return *state && strcmp (state, "done") && strcmp (state, "refused") && strcmp (state, "failed")
+         && strcmp (state, "interrupted") && strcmp (state, "planned");
+}
+
+static void
+on_system_state (GObject *source, GAsyncResult *res, gpointer data)
+{
+  SwInstaller *self = data;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), res, &error);
+  const char *state, *status, *version, *message;
+  gboolean restart;
+  int percent;
+
+  if (!reply)
+    {
+      g_debug ("GetSystemUpdate: %s", error->message);
+      g_object_unref (self);
+      return;
+    }
+  g_variant_get (reply, "(&si&s&sb&s)", &state, &percent, &status, &version, &restart, &message);
+  if (*version)
+    g_set_str (&self->system.version, version);
+  self->system.restart = restart;
+  if (!strcmp (state, "running"))
+    sw_installer_system_update (self);   /* follow it */
+  else if (!sw_installer_system_busy (self))
+    system_set (self, !strcmp (state, "done") ? SW_SYSTEM_DONE : !strcmp (state, "refused") ? SW_SYSTEM_REFUSED
+                      : !strcmp (state, "failed") ? SW_SYSTEM_FAILED : SW_SYSTEM_IDLE, message);
+  else
+    g_signal_emit (self, signals[SYSTEM_CHANGED], 0);
+  g_object_unref (self);
+}
+
+static void
+ask_system_state (SwInstaller *self)
+{
+  if (!self->bus)
+    return;
+  g_dbus_connection_call (self->bus, BUS_NAME, OBJ_PATH, IFACE, "GetSystemUpdate", NULL,
+                          G_VARIANT_TYPE ("(sissbs)"), G_DBUS_CALL_FLAGS_NONE, 30000, NULL, on_system_state,
+                          g_object_ref (self));
+}
+
+/* where the update is, from its state file: one running is followed; one ended is asked about (its words) */
+static void
+system_resync (SwInstaller *self)
+{
+  g_autofree char *state = NULL, *version = NULL;
+  gboolean restart;
+
+  system_file (&state, &version, &restart);
+  if (version)
+    g_set_str (&self->system.version, version);
+  if (system_state_running (state))
+    {
+      self->system.phase = SW_SYSTEM_IDLE;  /* so that it can be followed again */
+      sw_installer_system_update (self);
+    }
+  else if (*state)
+    ask_system_state (self);
+  else if (sw_installer_system_busy (self))
+    system_end (self, "failed", _("App Installer stopped before it was done. Try again."));
+}
+
+static void
+system_end (SwInstaller *self, const char *result, const char *message)
+{
+  self->system.id = 0;
+  self->system.percent = -1;
+  g_clear_pointer (&self->system.status, g_free);
+  if (!strcmp (result, "done"))
+    {
+      /* a restart until App Installer says otherwise (nothing was to be done) */
+      self->system.restart = TRUE;
+      system_set (self, SW_SYSTEM_DONE, message);
+      /* whether the phone should restart, and the version: App Installer's GetSystemUpdate */
+      ask_system_state (self);
+    }
+  else if (!strcmp (result, "cancelled"))
+    system_set (self, SW_SYSTEM_IDLE, "");
+  else
+    system_set (self, !strcmp (result, "refused") ? SW_SYSTEM_REFUSED : SW_SYSTEM_FAILED, message);
+  /* the jobs that waited */
+  read_status (self);
+  pump (self);
+}
+
+static void
+on_system_reply (GObject *source, GAsyncResult *res, gpointer data)
+{
+  SwInstaller *self = data;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), res, &error);
+
+  if (self->system.phase == SW_SYSTEM_STARTING)
+    {
+      if (!reply)
+        {
+          g_autofree char *message = call_error_message (error);
+
+          system_end (self, "failed", message);
+        }
+      else
+        {
+          g_variant_get (reply, "(u)", &self->system.id);
+          self->system.phase = SW_SYSTEM_RUNNING;
+          g_signal_emit (self, signals[SYSTEM_CHANGED], 0);
+        }
+    }
+  g_object_unref (self);
+}
+
+void
+sw_installer_system_update (SwInstaller *self)
+{
+  GVariantBuilder options;
+
+  if (sw_installer_system_busy (self))
+    return;
+  self->system.id = 0;
+  self->system.percent = -1;
+  self->system.restart = FALSE;
+  g_clear_pointer (&self->system.status, g_free);
+  g_clear_pointer (&self->system.message, g_free);
+  if (!self->bus)
+    {
+      system_set (self, SW_SYSTEM_FAILED, _("Software cannot reach the session bus to ask App Installer."));
+      return;
+    }
+  system_set (self, SW_SYSTEM_STARTING, NULL);
+  g_variant_builder_init (&options, G_VARIANT_TYPE_VARDICT);
+  /* App Installer is D-Bus activatable: the call starts it */
+  g_dbus_connection_call (self->bus, BUS_NAME, OBJ_PATH, IFACE, "SystemUpdate", g_variant_new ("(a{sv})", &options),
+                          G_VARIANT_TYPE ("(u)"), G_DBUS_CALL_FLAGS_NONE, 60000, NULL, on_system_reply,
+                          g_object_ref (self));
+}
+
+static gboolean
+system_at_start (gpointer data)
+{
+  /* an update since the phone started: follow it, or learn how it ended (nothing is asked when there was none, so
+   * App Installer is not started for nothing) */
+  system_resync (data);
+  return G_SOURCE_REMOVE;
+}
+
 /* ---- App Installer's signals ----------------------------------------------------------------------------------- */
 
 static void
@@ -475,6 +702,15 @@ on_signal (GDBusConnection *bus, const char *sender, const char *path, const cha
       SwJob *job;
 
       g_variant_get (params, "(ui&s)", &id, &percent, &status);
+      if (id && id == self->system.id && sw_installer_system_busy (self))
+        {
+          self->system.phase = SW_SYSTEM_RUNNING;
+          self->system.percent = percent;
+          g_free (self->system.status);
+          self->system.status = *status ? g_strdup (status) : NULL;
+          g_signal_emit (self, signals[SYSTEM_CHANGED], 0);
+          return;
+        }
       if (!(job = find_job_id (self, id)))
         return;
       job->percent = percent;
@@ -489,7 +725,9 @@ on_signal (GDBusConnection *bus, const char *sender, const char *path, const cha
       SwJob *job;
 
       g_variant_get (params, "(u&s&s)", &id, &result, &message);
-      if ((job = find_job_id (self, id)))
+      if (id && id == self->system.id && sw_installer_system_busy (self))
+        system_end (self, result, message);
+      else if ((job = find_job_id (self, id)))
         end_job (self, job, result, message);
     }
 }
@@ -507,6 +745,9 @@ on_name_vanished (GDBusConnection *bus, const char *name, gpointer data)
       if (job->state == SW_JOB_RUNNING && self->service_seen)
         end_job (self, job, "failed", _("App Installer stopped before it was done. Try again."));
     }
+  /* the System update is not App Installer's: it goes on, and a new App Installer follows it */
+  if (self->system.phase == SW_SYSTEM_RUNNING && self->service_seen)
+    system_resync (self);
   self->service_seen = FALSE;
 }
 
@@ -687,6 +928,9 @@ sw_installer_finalize (GObject *object)
   g_hash_table_unref (self->installed);
   g_ptr_array_unref (self->jobs);
   g_hash_table_unref (self->parents);
+  g_free (self->system.status);
+  g_free (self->system.message);
+  g_free (self->system.version);
   G_OBJECT_CLASS (sw_installer_parent_class)->finalize (object);
 }
 
@@ -701,6 +945,8 @@ sw_installer_class_init (SwInstallerClass *klass)
                                     G_TYPE_STRING);
   signals[PACKAGE_CHANGED] = g_signal_new ("package-changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL,
                                            NULL, NULL, G_TYPE_NONE, 3, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
+  signals[SYSTEM_CHANGED] = g_signal_new ("system-changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL,
+                                          NULL, NULL, G_TYPE_NONE, 0);
 }
 
 static void
@@ -727,6 +973,8 @@ sw_installer_init (SwInstaller *self)
   if (self->monitor)
     g_signal_connect (self->monitor, "changed", G_CALLBACK (on_status_file_changed), self);
   read_status (self);
+  self->system.percent = -1;
+  g_idle_add (system_at_start, self);
 }
 
 SwInstaller *

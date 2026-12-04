@@ -4,6 +4,7 @@
 #include "inst-job.h"
 #include "inst-pk.h"
 #include "inst-sheet.h"
+#include "inst-system.h"
 #include "inst-version.h"
 
 #include <glib/gi18n.h>
@@ -12,7 +13,9 @@
 #define IFACE "vibeos.Installer1"
 
 typedef struct {
-  InstJob    *job;
+  InstJob    *job;           /* a package's job, or */
+  InstSystemJob *system;     /* the System update's */
+  guint       id;
   char       *caller;        /* the unique bus name that asked: the signals go to it alone (NULL: the demo) */
   char       *parent;        /* its window, for the sheet */
   GtkWidget  *sheet;
@@ -32,8 +35,16 @@ api_job_free (gpointer data)
 {
   ApiJob *api = data;
 
-  g_signal_handlers_disconnect_by_data (api->job, api);
-  g_object_unref (api->job);
+  if (api->job)
+    {
+      g_signal_handlers_disconnect_by_data (api->job, api);
+      g_object_unref (api->job);
+    }
+  if (api->system)
+    {
+      g_signal_handlers_disconnect_by_data (api->system, api);
+      g_object_unref (api->system);
+    }
   g_free (api->caller);
   g_free (api->parent);
   g_free (api);
@@ -70,8 +81,8 @@ end_job (ApiJob *api, const char *result, const char *message)
   if (api->ended)
     return;
   api->ended = TRUE;
-  emit (api, "Finished", g_variant_new ("(uss)", inst_job_get_id (api->job), result, message ? message : ""));
-  g_idle_add (drop_job, GUINT_TO_POINTER (inst_job_get_id (api->job)));
+  emit (api, "Finished", g_variant_new ("(uss)", api->id, result, message ? message : ""));
+  g_idle_add (drop_job, GUINT_TO_POINTER (api->id));
 }
 
 static void
@@ -129,27 +140,106 @@ prepare_later (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+static ApiJob *
+api_job_new (guint id, const char *caller)
+{
+  ApiJob *api = g_new0 (ApiJob, 1);
+
+  api->id = id;
+  api->caller = g_strdup (caller);
+  api->percent = -2;
+  if (!jobs)
+    jobs = g_hash_table_new_full (g_direct_hash, g_direct_equal, NULL, api_job_free);
+  g_hash_table_insert (jobs, GUINT_TO_POINTER (id), api);
+  g_application_hold (G_APPLICATION (app));
+  return api;
+}
+
 static guint
 add_job (InstJob *job, const char *caller, GVariant *options)
 {
-  ApiJob *api = g_new0 (ApiJob, 1);
+  ApiJob *api = api_job_new (inst_job_get_id (job), caller);
   const char *parent = NULL;
 
   api->job = job;
-  api->caller = g_strdup (caller);
-  api->percent = -2;
   if (options)
     g_variant_lookup (options, "parent-window", "&s", &parent);
   api->parent = g_strdup (parent);
-  if (!jobs)
-    jobs = g_hash_table_new_full (g_direct_hash, g_direct_equal, NULL, api_job_free);
-  g_hash_table_insert (jobs, GUINT_TO_POINTER (inst_job_get_id (job)), api);
-  g_application_hold (G_APPLICATION (app));
   g_signal_connect (job, "changed", G_CALLBACK (on_changed), api);
   g_signal_connect (job, "finished", G_CALLBACK (on_finished), api);
   /* after the reply with the job id has gone out: a job can end at once (no such package) */
   g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, prepare_later, g_object_ref (job), g_object_unref);
   return inst_job_get_id (job);
+}
+
+/* ---- the System update (inst-system.h) ------------------------------------------------------------------------ */
+
+static void
+on_system_changed (InstSystemJob *job, ApiJob *api)
+{
+  int percent = inst_system_job_get_percent (job);
+  const char *status = inst_system_job_get_status (job);
+
+  if (api->ended || (percent == api->percent && !g_strcmp0 (status, api->status)))
+    return;
+  api->percent = percent;
+  api->status = status;
+  emit (api, "Progress", g_variant_new ("(uis)", api->id, percent, status));
+}
+
+static void
+on_system_finished (InstSystemJob *job, ApiJob *api)
+{
+  end_job (api, inst_system_job_get_result (job), inst_system_job_get_message (job));
+}
+
+static gboolean
+start_system_later (gpointer data)
+{
+  inst_system_job_start (data);
+  return G_SOURCE_REMOVE;
+}
+
+static guint
+add_system_job (const char *caller)
+{
+  InstSystemJob *job = inst_system_job_new (inst_job_new_id ());
+  ApiJob *api = api_job_new (inst_system_job_get_id (job), caller);
+
+  api->system = job;
+  g_signal_connect (job, "changed", G_CALLBACK (on_system_changed), api);
+  g_signal_connect (job, "finished", G_CALLBACK (on_system_finished), api);
+  /* after the reply with the job id has gone out */
+  g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, start_system_later, g_object_ref (job), g_object_unref);
+  return api->id;
+}
+
+/* GetSystemUpdate: the state file, as the API says it */
+static GVariant *
+system_state (void)
+{
+  InstSystemStatus s = { 0 };
+  g_autofree char *message = NULL;
+  const char *state, *status = "";
+  GVariant *reply;
+
+  inst_system_status_read (&s);
+  if (!*s.state)
+    state = "none";
+  else if (inst_system_state_final (s.state))
+    {
+      state = !g_strcmp0 (s.state, "interrupted") ? "failed" : inst_system_result (&s);
+      message = inst_system_message (&s);
+    }
+  else
+    {
+      state = "running";
+      status = inst_system_status_id (&s);
+    }
+  reply = g_variant_new ("(sissbs)", state, *s.state && !inst_system_state_final (s.state) ? s.percent : -1, status,
+                         s.version ? s.version : "", s.restart, message ? message : "");
+  inst_system_status_clear (&s);
+  return reply;
 }
 
 /* a Debian package name: lower-case letters, digits, + - and ., two or more, starting with a letter or digit */
@@ -271,6 +361,10 @@ on_method_call (GDBusConnection *connection, const char *sender, const char *pat
       inst_job_set_sandbox (job, TRUE);
       g_dbus_method_invocation_return_value (invocation, g_variant_new ("(u)", add_job (job, sender, options)));
     }
+  else if (!strcmp (method, "SystemUpdate"))
+    g_dbus_method_invocation_return_value (invocation, g_variant_new ("(u)", add_system_job (sender)));
+  else if (!strcmp (method, "GetSystemUpdate"))
+    g_dbus_method_invocation_return_value (invocation, system_state ());
   else if (!strcmp (method, "Cancel"))
     {
       guint id;
@@ -284,9 +378,13 @@ on_method_call (GDBusConnection *connection, const char *sender, const char *pat
       else if (g_strcmp0 (api->caller, sender))
         g_dbus_method_invocation_return_error (invocation, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED,
                                                "Job %u is another app's", id);
+      else if (api->system && !inst_system_job_cancel (api->system))
+        g_dbus_method_invocation_return_error (invocation, G_DBUS_ERROR, G_DBUS_ERROR_NOT_SUPPORTED,
+                                               "The system update is being installed: it cannot be stopped");
       else
         {
-          inst_job_cancel (api->job);
+          if (api->job)
+            inst_job_cancel (api->job);
           g_dbus_method_invocation_return_value (invocation, NULL);
         }
     }
@@ -347,6 +445,11 @@ inst_service_demo_call (GtkApplication *application, const char *call)
   InstJob *job = NULL;
 
   app = application;
+  if (!strcmp (call, "system"))
+    {
+      add_system_job (NULL);
+      return;
+    }
   if (g_str_has_prefix (call, "install:"))
     job = inst_job_new_package (call + strlen ("install:"));
   else if (g_str_has_prefix (call, "remove:"))

@@ -28,12 +28,19 @@ G_BEGIN_DECLS
  * anything unknown) when the network is not metered */
 gboolean    sw_check_allowed        (const char *mode, gboolean metered);
 
-/* the body of POST /updates/check: `arch` and every package of `installed` (package -> version), at most 5000 */
+/* the body of POST /updates/check: `arch`, every package of `installed` (package -> version), at most 5000, and the
+ * features Software knows: "system-update" (the store then answers VibeOS's own update as one entry, docs/api.md §12.2) */
 JsonNode   *sw_check_request        (GHashTable *installed, const char *arch);
 
-/* The answer's entries (JsonObject, referenced) in the app's order: by the app's name. `data` is the answer's data
- * member; entries without an app package are left out. */
+/* The answer's entries (JsonObject, referenced) in the app's order: the System update first, then by the app's name.
+ * `data` is the answer's data member; entries without an app package are left out. */
 GPtrArray  *sw_check_entries        (JsonNode *data);
+
+/* The System update's entry ("kind": "system"): VibeOS itself, installed by App Installer's SystemUpdate, never as a
+ * package. Its "packages" are what it moves; an app entry with "needs_system_update" can be installed only after it. */
+gboolean    sw_check_is_system      (JsonObject *entry);
+/* whether `package` is one of the packages the System update `system` moves */
+gboolean    sw_check_system_has     (JsonObject *system, const char *package);
 
 /* Asks the store for updates of `installed`. `callback` gets the entries (sw_check_entries), or the error. */
 typedef void (*SwCheckCallback) (GPtrArray *entries, const SwApiError *error, gpointer data);
@@ -56,7 +63,9 @@ char       *sw_check_display_version (JsonObject *entry);
 /* The notification's title and body for `entries` (all the updates; `fresh` of them not suggested before, which
  * are named first):
  *   one update      "Clock can be updated" / "Version 0.1.2 is ready to install."
- *   several         "3 apps can be updated" / "Clock, Weather and Files" ("…, Files and 2 more" past three) */
+ *   several         "3 apps can be updated" / "Clock, Weather and Files" ("…, Files and 2 more" past three)
+ *   the System update, alone or with apps: "System update" / "VibeOS 0.1.7 is ready to install." (", and 2 apps can be
+ *                   updated.") */
 void        sw_check_notification_text (GPtrArray *entries, GPtrArray *fresh, char **title, char **body);
 
 /* vibeos-software --check-updates: one check, as described above, with the app's environment (VIBEOS_STORE_URL,

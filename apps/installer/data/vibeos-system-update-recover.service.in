@@ -1,0 +1,18 @@
+# A system update cut short (power, a crash) leaves dpkg's work unfinished: at the next boot, before the session starts,
+# dpkg --configure -a finishes it. Only while vibeos-system-update's mark is there; the next System update in Software
+# then completes the update itself.
+[Unit]
+Description=Finish an interrupted VibeOS system update
+ConditionPathExists=/var/lib/vibeos-system-update/running
+After=local-fs.target
+Before=display-manager.service systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+ExecStart=@libexecdir@/vibeos-system-update recover
+# as the update's own unit: a keyring configured here leaves the holds to the helper
+Environment=LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive VIBEOS_SYSTEM_UPDATE=1
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

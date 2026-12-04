@@ -1,0 +1,14 @@
+# An update cut short that recover could not finish at boot, because packages it needs were no longer in apt's cache:
+# finished once the network is up, with no one at the phone and no session needed (a phone whose session is half
+# updated may have none). Only recover starts it; nothing enables it. Its tries and waits are the helper's.
+[Unit]
+Description=Finish an interrupted VibeOS system update over the network
+ConditionPathExists=/var/lib/vibeos-system-update/running
+Wants=network-online.target
+After=network-online.target vibeos-system-update-recover.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-inhibit --what=sleep:idle:handle-lid-switch --who="System update" --why="VibeOS is being updated" --mode=block @libexecdir@/vibeos-system-update complete
+Environment=LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive VIBEOS_SYSTEM_UPDATE=1
+TimeoutStartSec=4h
