@@ -6,8 +6,10 @@ vibeos (1:0.1.7+1) UNRELEASED; urgency=medium
   * Settings recommends what its Printers page runs on (cups-client,
     cups-daemon and cups-pk-helper), for the same reason; a phone that
     lost them gets them back with the update.
+  * The ROMs leave out GNOME Software and its plugins: Software is the
+    store and App Installer opens .deb files.
 
- -- pulpoff <pashkovsky@gmail.com>  Fri, 04 Dec 2026 21:54:21 +0100
+ -- pulpoff <pashkovsky@gmail.com>  Fri, 04 Dec 2026 22:10:13 +0100
 
 vibeos (1:0.1.7) unstable; urgency=medium
 
