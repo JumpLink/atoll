@@ -350,6 +350,10 @@ s10e)
 		{ echo "the stage's 60-s10e-audio.conf is not ccd163c1 (S32LE for every node): look at it before replacing it" >&2; exit 1; }
 	install -m 644 "$T/s10e/60-s10e-audio.conf" "$WR"
 	log "WirePlumber S10e: 60-s10e-audio.conf <- s10e/60-s10e-audio.conf ($(sha256sum < "$T/s10e/60-s10e-audio.conf" | cut -c1-16))"
+	# WirePlumber: the card's profile around a call is exynos-callaudio's alone, not also WirePlumber's own Voice
+	# Call switch on ModemManager's calls (it took the card to Voice Call before the call's firmware booted, and to
+	# HiFi before the call let go of the card's PCMs)
+	install -m 644 "$T/s10e/61-exynos-callaudio-profile.conf" "$P/etc/wireplumber/wireplumber.conf.d/"
 	# Samsung's firmware from the vendor partition (audio DSP, Wi-Fi, Bluetooth, the video codec): what
 	# s10e-firstboot copies on a first boot, bundled here (11-21). Source: a root copy of our S10e (s10e-firstboot's
 	# copies from that phone's vendor partition, 2026-10-29).
@@ -968,6 +972,10 @@ s20)
 		{ echo "the kit's r8s.conf is not 1e34ddda (its HiFi-only one): look at it before replacing it" >&2; exit 1; }
 	install -m 644 "$T/s20/ucm/r8s.conf" "$T/s20/ucm/VoiceCall.conf" "$U/"
 	log "UCM S20 FE: r8s.conf and VoiceCall.conf <- s20/ucm ($(sha256sum < "$U/r8s.conf" | cut -c1-16), $(sha256sum < "$U/VoiceCall.conf" | cut -c1-16))"
+	# WirePlumber: the card's profile around a call is exynos-callaudio's alone, as on the S10e, not also
+	# WirePlumber's own Voice Call switch on ModemManager's calls (HiFi back before the call let go of the card)
+	install -D -m 644 "$T/s20/61-exynos-callaudio-profile.conf" \
+		"$P/etc/wireplumber/wireplumber.conf.d/61-exynos-callaudio-profile.conf"
 	enable r8s-usb-net.service r8s-boot-ok.service r8s-sleepd.service s5123-modem.service r8s-efs-import.service
 	not_held r8s-efs-import.service 1min "Ordered before NetworkManager, which gdm waits for (network.target, systemd-user-sessions)."
 	# no swap line: since 11-20 the S20's old super is Lineage's again, and its fstab has the root only. No ssh:
