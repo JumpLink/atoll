@@ -333,13 +333,25 @@ uninstall_free (Uninstall *u)
   g_free (u);
 }
 
+/* the app is gone: its page goes, back to where the user came from. The first page of a tablet's detail pane
+ * (Settings opened at the app: the launcher's App info) has nothing to go back to: the Apps list takes its place */
+static void
+app_page_gone (GtkWidget *w)
+{
+  NsPage *page = gtk_widget_get_root (w) ? ns_page_of (w) : NULL;
+  if (!page)
+    return;
+  ns_pop (w);
+  if (page == ns_top_page ())
+    ns_open_entry (ns_page_apps, NULL, NULL);
+}
+
 /* the job ended: "done" leaves the app's page (the app is gone), anything else gives the button back */
 static void
 uninstall_end (Uninstall *u, const char *result, const char *message)
 {
   if (!g_strcmp0 (result, "done")) {
-    if (gtk_widget_get_root (u->button))
-      ns_pop (u->button);
+    app_page_gone (u->button);
   } else {
     /* "cancelled": the sheet or the password was declined, nothing to report */
     gtk_button_set_label (GTK_BUTTON (u->button),
@@ -992,14 +1004,8 @@ android_removal_check (gpointer data)
   if (!an)
     return G_SOURCE_REMOVE;
   if (!g_file_test (an->file, G_FILE_TEST_EXISTS)) {
-    /* the page goes, back to where the user came from; the first page of a tablet's detail pane (Settings opened
-     * at the app, the launcher's App info) has nothing to go back to: the Apps list takes its place */
-    NsPage *page = an->uninstall && gtk_widget_get_root (an->uninstall) ? ns_page_of (an->uninstall) : NULL;
-    if (page) {
-      ns_pop (an->uninstall);
-      if (page == ns_top_page ())
-        ns_open_entry (ns_page_apps, NULL, NULL);
-    }
+    if (an->uninstall)
+      app_page_gone (an->uninstall);
     return G_SOURCE_REMOVE;
   }
   if (++an->waited < 40)          /* 10 s */
