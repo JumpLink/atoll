@@ -17,7 +17,12 @@
 //
 // Nothing here is fixed when the module loads: start() (the extension's enable()) reads the primary monitor and reads
 // it again on every monitors-changed, before any other handler of that signal runs, and 'changed' follows. The
-// exports are live bindings: a module that reads SCREEN_W when it lays out gets the size of now.
+// exports are live bindings: a module that reads SCREEN_W when it lays out gets the size of now. All but TABLET: the
+// class is decided as start() reads, and kept until stop(). The shade, the taskbar and the lock screen are built for
+// one class, and a Display size step that crosses 600 dp (a phone at 150 %, a tablet made larger) or a TV made the
+// main screen left them half one and half the other; they now lay out the class they were built for at the new size,
+// and the next start (a restart of the shell) takes the new class. deviceIsTablet() still reads the panel each time it
+// is asked: it builds nothing (the lock sounds ask it at each lock and unlock).
 import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -38,7 +43,7 @@ export let SCREEN_H = FALLBACK_H;
 // the screen as it is turned now, reference px
 export let WIDTH = FALLBACK_W;
 export let HEIGHT = FALLBACK_H;
-// a tablet (sw600dp), whichever way it is turned
+// a tablet (sw600dp), whichever way it is turned: the class start() found, kept until stop() (see above)
 export let TABLET = false;
 // the smallest width, dp
 export let SMALLEST_WIDTH_DP = FALLBACK_W / 3;
@@ -94,6 +99,8 @@ class Geometry extends Signals.EventEmitter {
     constructor() {
         super();
         this._started = false;
+        // TABLET kept as start() found it, while started
+        this._classKept = false;
     }
 
     // reads the primary monitor; true when anything changed
@@ -115,17 +122,21 @@ class Geometry extends Signals.EventEmitter {
         SCREEN_W = Math.min(WIDTH, HEIGHT);
         SCREEN_H = Math.max(WIDTH, HEIGHT);
         SMALLEST_WIDTH_DP = SCREEN_W / 3;
-        TABLET = SMALLEST_WIDTH_DP >= TABLET_SW_DP;
+        if (!this._classKept)
+            TABLET = SMALLEST_WIDTH_DP >= TABLET_SW_DP;
         return before !== [SCREEN_SCALE, DENSITY, SCALE, WIDTH, HEIGHT].join();
     }
 
     // Read now and after every change of the monitors. Called before any module of the extension connects to
-    // monitors-changed, so this handler runs before theirs and they lay out with the new geometry.
+    // monitors-changed, so this handler runs before theirs and they lay out with the new geometry. The class is this
+    // read's, for as long as the extension runs.
     start() {
         if (this._started)
             return;
         this._started = true;
+        this._classKept = false;
         this.read();
+        this._classKept = true;
         this._id = Main.layoutManager.connect('monitors-changed', () => {
             if (this.read())
                 this.emit('changed');
@@ -136,6 +147,7 @@ class Geometry extends Signals.EventEmitter {
         if (!this._started)
             return;
         this._started = false;
+        this._classKept = false;
         Main.layoutManager.disconnect(this._id);
         this._id = 0;
     }

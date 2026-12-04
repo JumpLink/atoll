@@ -63,6 +63,12 @@ if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
   test('lock-sound', find_program('tests/lock-sound.sh'), args: [meson.current_source_dir()], timeout: 120)
 endif
 
+# units.js's device class kept across Display size steps made while the shell runs: a phone at 150 % (720 dp) stays a
+# phone, and its shade's layout a phone's, until the next start (tests/scale-class.sh); needs gjs
+if gjs.found()
+  test('scale-class', find_program('tests/scale-class.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the click, the volume sound and a tablet's lock sound (6 dB down) really played, through a PipeWire of the test's own
 # with two null sinks, each recorded (tests/sounds-pipewire.sh); needs PipeWire, WirePlumber, pipewire-pulse,
 # libcanberra-pulse and GSound, and is skipped without them. Alone: what it records and how long a play takes are what
