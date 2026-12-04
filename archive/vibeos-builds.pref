@@ -1,10 +1,12 @@
 # VibeOS's own builds of Debian packages, which the VibeOS archive carries (the source changes are in the VibeOS source,
 # patches/): a newer build of VibeOS's replaces an older one, Debian's version does not replace VibeOS's even when it
-# is newer, and nothing is downgraded (990, under 1000). VibeOS images up to 0.1.6 held these packages instead, and a
-# hold keeps VibeOS's next build out too; the package that installs this file lifts that hold.
+# is newer, and a phone that already took Debian's newer version goes back to VibeOS's build at its next upgrade
+# (1001: over 1000, apt goes down to it; then nothing changes until VibeOS's next build). VibeOS images up to 0.1.6
+# held these packages instead, and a hold keeps VibeOS's next build out too; the package that installs this file lifts
+# that hold.
 #
 # WebKitGTK 6.0 (2.54.3-1+neoN: patches/webkit2gtk). apt takes a version pattern's "*" only at its end: a regular
 # expression between slashes matches the +neoN of any base version
 Package: libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1 gir1.2-webkit-6.0 gir1.2-javascriptcoregtk-6.0 libwebkitgtk-6.0-dev libjavascriptcoregtk-6.0-dev
 Pin: version /\+neo[0-9]+$/
-Pin-Priority: 990
+Pin-Priority: 1001

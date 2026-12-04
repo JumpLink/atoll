@@ -4,10 +4,10 @@
 # with WebKitGTK 2.54.2-2, NEOV's Debian version and a newer one, and the VibeOS archive with NEOV (default
 # 2.54.2-2+neo6; NEOV=2.54.3-1+neo6 for that build: Debian's newer is then 2.54.4-1). A phone of 0.1.6 holds +neo1,
 # a hand-installed one +neo3 or +neo4: held, the upgrade keeps them (the problem); with the hold lifted and the pin
-# the archive's +neo6 comes, without the pin Debian's newer version would; a newer Debian version installed is not
-# downgraded, +neo6 installed stays. And the two updates of a 0.1.6 phone (G4's case): the first, with no pin yet,
-# keeps its held build; vibeos-archive-keyring 1:0.1.7 then brings the pin and its postinst lifts the hold; the
-# second brings +neo6. vibeos-unhold-builds lifts a hold only on a +neo version and only on the
+# the archive's +neo6 comes, without the pin Debian's newer version would; a newer Debian version installed goes back
+# to +neo6 (1001), and +neo6 installed stays (no loop). And the two updates of a 0.1.6 phone (G4's case): the first,
+# with no pin yet, keeps its held build; vibeos-archive-keyring 1:0.1.7 then brings the pin and its postinst lifts the
+# hold; the second brings +neo6. vibeos-unhold-builds lifts a hold only on a +neo version and only on the
 # packages the file names, waits for dpkg's lock, and does nothing without the file. apt-mark is a stand-in here (the
 # real one writes the machine's own dpkg selections); dpkg-query is the real one, on the made-up status. Needs
 # apt-get, apt-ftparchive and dpkg-query; no root, no network.
@@ -68,10 +68,10 @@ NEO6="libjavascriptcoregtk-6.0-1 $NEOV;libwebkitgtk-6.0-4 $NEOV;"
 root lists install 2.54.2-2+neo4 pin
 APT_CONFIG=$t/root-lists/apt.conf apt-get -q update > "$t/update.log" 2>&1 || { cat "$t/update.log"; exit 1; }
 
-# the pin itself: apt reads the file without a complaint, and gives +neo6 990, Debian's versions 500
+# the pin itself: apt reads the file without a complaint, and gives +neo6 1001, Debian's versions 500
 APT_CONFIG=$t/root-lists/apt.conf apt-cache policy libwebkitgtk-6.0-4 > "$t/policy" 2> "$t/policy.err"
 [ ! -s "$t/policy.err" ] && ok "apt reads vibeos-builds.pref without a warning" || { bad "apt warns about the pin:"; cat "$t/policy.err"; }
-grep -A1 -F " $NEOV 990" "$t/policy" > /dev/null && ok "$NEOV at 990" || { bad "$NEOV is not at 990:"; cat "$t/policy"; }
+grep -A1 -F " $NEOV 1001" "$t/policy" > /dev/null && ok "$NEOV at 1001" || { bad "$NEOV is not at 1001:"; cat "$t/policy"; }
 grep -A1 -F " $NEWER 500" "$t/policy" > /dev/null && ok "Debian's $NEWER at 500" || { bad "Debian's $NEWER is not at 500"; cat "$t/policy"; }
 
 root held-neo1 hold 2.54.2-2+neo1 pin
@@ -86,7 +86,7 @@ root free-neo1-nopin install 2.54.2-2+neo1
 want "+neo1 not held, without the pin (why the pin)" "$(upgrade free-neo1-nopin)" \
 	"libjavascriptcoregtk-6.0-1 $NEWER;libwebkitgtk-6.0-4 $NEWER;"
 root debian-newer install $NEWER pin
-want "Debian's newer $NEWER installed, with the pin: no downgrade" "$(upgrade debian-newer)" ""
+want "Debian's newer $NEWER installed, with the pin: back to the archive's" "$(upgrade debian-newer)" "$NEO6"
 root debian-same install $BASE pin
 want "Debian's $BASE installed, with the pin" "$(upgrade debian-same)" "$NEO6"
 root debian-old install 2.54.2-2 pin
