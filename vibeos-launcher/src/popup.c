@@ -218,9 +218,10 @@ popup_open_icon (Tile *t, ModelPos pos, bool from_drawer, float ix, float iy, fl
   P.pos = pos;
 
   add_row (ACT_INFO, ICON_INFO, _("App info"), NULL);
-  if (from_drawer)
+  /* (a TV's launcher shows the phone's home as it is, and changes nothing of it) */
+  if (!N.external && from_drawer)
     add_row (ACT_ADD_HOME, ICON_PLUS, _("Add to home screen"), NULL);
-  else
+  else if (!N.external)
     add_row (ACT_REMOVE, ICON_REMOVE, _("Remove"), NULL);
   int n_sys = P.n_rows;
   GDesktopAppInfo *d = G_IS_DESKTOP_APP_INFO (t->info) ? G_DESKTOP_APP_INFO (t->info) : NULL;
@@ -268,9 +269,12 @@ popup_open_options (float x, float y)
 {
   load_icons ();
   clear_rows ();
-  add_row (ACT_WALLPAPER, ICON_PALETTE, _("Wallpaper & style"), NULL);
+  /* (a TV's: the apps list only; the home's settings are the phone's) */
+  if (!N.external)
+    add_row (ACT_WALLPAPER, ICON_PALETTE, _("Wallpaper & style"), NULL);
   add_row (ACT_APPS, ICON_APPS, _("Apps list"), NULL);
-  add_row (ACT_HOME_SETTINGS, ICON_SETTING, _("Home settings"), NULL);
+  if (!N.external)
+    add_row (ACT_HOME_SETTINGS, ICON_SETTING, _("Home settings"), NULL);
   for (int i = 0; i < P.n_rows; i++)
     add_card (i, 1);
   P.w = dp (POP_W_DP);
@@ -482,7 +486,11 @@ activate (Row *r)
   Tile *t = P.tile;
   switch (r->act) {
   case ACT_INFO:
-    spawn ("vibeos-settings", "--app", t->id);
+    /* a TV's: through the shell, which opens Settings on the TV */
+    if (N.external)
+      nav_shell_call ("AppInfo", g_variant_new ("(s)", t->id));
+    else
+      spawn ("vibeos-settings", "--app", t->id);
     break;
   case ACT_REMOVE:
     home_remove_icon (t->id, P.pos);
@@ -495,7 +503,9 @@ activate (Row *r)
     home_model_changed ();
     break;
   case ACT_SHORTCUT:
-    if (G_IS_DESKTOP_APP_INFO (t->info))
+    if (N.external)
+      nav_shell_call ("LaunchAction", g_variant_new ("(ss)", t->id, r->action));
+    else if (G_IS_DESKTOP_APP_INFO (t->info))
       g_desktop_app_info_launch_action (G_DESKTOP_APP_INFO (t->info), r->action, NULL);
     break;
   case ACT_WALLPAPER:

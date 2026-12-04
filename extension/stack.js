@@ -59,7 +59,7 @@ export class SingleStack {
     // tablet's screen is bigger than many an app's window wants to be, and one that let go of its maximized state
     // stayed a window in the middle of the screen (Console, 11-19): there it is held maximized as on a stock shell.
     _hold(win) {
-        if (this._home.isHome(win) || win.is_override_redirect())
+        if (this._home.isLauncher(win) || win.is_override_redirect())
             return;
         const tracker = Main.wm.workspaceTracker;
         if (tracker?._maximizeInSingleWindowWorkspace)

@@ -23,6 +23,7 @@ import {capturing} from './capture.js';
 import {TouchClaim} from './claim.js';
 import {FlagFile} from './flagfile.js';
 import {VelocityTracker} from './motion.js';
+import {focusPhone, onPhone, phoneFront} from './screens.js';
 import {geometry, SCALE, SCREEN_SCALE, TABLET} from './units.js';
 import {forgetClosing, HINT_SCRIM, PAGER_SNAP_MS, Recents, SETTLE_MS, warmUp} from './recents.js';
 import {
@@ -285,7 +286,7 @@ export class Navigation {
 
     // the launcher, at rest on its workspace, with nothing over it
     _atHome() {
-        const focus = global.display.focus_window;
+        const focus = phoneFront();
         return !!this.home.window && !this.drawerOpen && (!focus || this.home.isHome(focus));
     }
 
@@ -406,6 +407,8 @@ export class Navigation {
 
     // a key press for the focused window, with modifiers held
     key(keyval, modifiers = []) {
+        // the key is the phone's: to the phone's window, not to one on a TV a click left the focus on
+        focusPhone();
         this._keyboard ??= global.stage.context.get_backend().get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         let t = GLib.get_monotonic_time();
@@ -417,10 +420,16 @@ export class Navigation {
             this._keyboard.notify_keyval(t++, m, Clutter.KeyState.RELEASED);
     }
 
-    // a window recents shows as a task
+    // an app's window (one RunningApps counts)
     isTask(win) {
         return !this.home.isHome(win) && win.get_window_type() === Meta.WindowType.NORMAL && !win.skip_taskbar &&
             !win.get_transient_for();
+    }
+
+    // a task on the phone's own screen: what recents shows, the taskbar keeps and going home puts away (one on a TV
+    // is the TV's: screens.js)
+    isPhoneTask(win) {
+        return this.isTask(win) && onPhone(win);
     }
 
     // The app on screen: the focused task, or the task a focused dialog belongs to; otherwise the topmost task stacked
@@ -432,7 +441,8 @@ export class Navigation {
     // 753 px under a 761 px app area on the POCO), and a touch there focuses the launcher before the swipe up sees
     // it: the swipe then took the at-home path and the app sprang back.
     _appWindow() {
-        const focus = global.display.focus_window;
+        // the phone's: never a window on a TV, even with the focus there (screens.js)
+        const focus = phoneFront();
         if (focus && !this.home.isHome(focus)) {
             const owner = focus.find_root_ancestor();
             if (!owner.minimized && this.isTask(owner))
@@ -442,7 +452,7 @@ export class Navigation {
         const stack = global.display.sort_windows_by_stacking(ws.list_windows());
         for (let i = stack.length - 1; i >= 0; i--) {
             const w = stack[i];
-            if (w.minimized || w.is_hidden())
+            if (w.minimized || w.is_hidden() || !onPhone(w))
                 continue;
             if (this.home.isHome(w))
                 return null;
@@ -475,7 +485,7 @@ export class Navigation {
             if (this._g || this._anim || this._recents)
                 return;
             for (const win of global.display.get_tab_list(Meta.TabList.NORMAL, null)) {
-                if (!this.isTask(win) || win.minimized)
+                if (!this.isPhoneTask(win) || win.minimized)
                     continue;
                 const actor = win.get_compositor_private();
                 if (actor)

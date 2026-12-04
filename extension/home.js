@@ -8,6 +8,7 @@ import Meta from 'gi://Meta';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {onPhone} from './screens.js';
 import {SingleStack} from './stack.js';
 
 export const LAUNCHER = ['/usr/local/bin/vibeos-launcher'];
@@ -51,6 +52,8 @@ export class Home {
         this._fitId = 0;
         this._fullscreenLater = 0;
         this._destroyed = false;
+        // the launcher on a TV plugged in (tvhome.js), while there is one
+        this.external = null;
         // the display's last user time as the phone last went home: no app comes up by itself after it until the user
         // touches something again (attention.js)
         this.homeAt = 0;
@@ -133,6 +136,11 @@ export class Home {
         return win !== null && win === this._window;
     }
 
+    // the phone's launcher or the one on a TV (tvhome.js): a desktop window, held by neither the stack nor a list
+    isLauncher(win) {
+        return this.isHome(win) || !!this.external?.isLauncher(win);
+    }
+
     _spawn() {
         // the launcher gets the shell's environment: a GPU whose Vulkan driver needs a variable (panvk's
         // PAN_I_WANT_A_BROKEN_VULKAN_DRIVER on a Mali) has it set for the session, in environment.d, by its device
@@ -179,10 +187,13 @@ export class Home {
         this._holdGesture();
     }
 
-    // the mobile shell's top-edge unfullscreen gesture, off at home (UNFULLSCREEN_GESTURE)
+    // the mobile shell's top-edge unfullscreen gesture, off at home (UNFULLSCREEN_GESTURE), and off while the focus is
+    // on a TV: the drag is the phone's, and the shell's rule would take the TV's fullscreen window (a film) out of
+    // fullscreen (screens.js)
     _holdGesture() {
         const gesture = this._unfullscreenGesture;
-        if (gesture && this.isHome(global.display.focus_window))
+        const focus = global.display.focus_window;
+        if (gesture && (this.isHome(focus) || (focus && !onPhone(focus))))
             gesture.enabled = false;
     }
 

@@ -43,6 +43,7 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {onPhone} from './screens.js';
 import {coveredTurn, dropCover} from './turn.js';
 import {TABLET} from './units.js';
 
@@ -418,11 +419,11 @@ export class Rotation {
     }
 
     // the top app window over the launcher on this workspace (going home minimizes them all), as the status bar has
-    // it; null at home
+    // it; null at home. The phone's: an app on a TV does not turn the phone (screens.js)
     _frontApp() {
         const workspace = global.workspace_manager.get_active_workspace();
         const windows = workspace.list_windows().filter(w =>
-            !w.minimized && !this._home.isHome(w) && w.get_window_type() === Meta.WindowType.NORMAL);
+            !w.minimized && !this._home.isHome(w) && w.get_window_type() === Meta.WindowType.NORMAL && onPhone(w));
         return global.display.sort_windows_by_stacking(windows).at(-1) ?? null;
     }
 

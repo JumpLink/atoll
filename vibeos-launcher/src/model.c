@@ -15,6 +15,14 @@
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
 
+static gboolean read_only;
+
+void
+model_set_read_only (void)
+{
+  read_only = TRUE;
+}
+
 static char *
 layout_file (void)
 {
@@ -358,6 +366,11 @@ model_load (Model *self, GHashTable *apps)
     }
   }
   self->reserved = top * self->cols;
+  /* read only (a TV's launcher): the phone's home as it is, on the grid the phone laid it out on */
+  if (read_only) {
+    cols = self->cols;
+    rows = self->rows;
+  }
   model_set_grid (self, cols, rows);
   gboolean saved = model_reconcile (self, apps);
   model_tidy (self);
@@ -530,6 +543,8 @@ add_ids (JsonBuilder *b, GPtrArray *list)
 static void
 write_layout (Model *self, const char *file)
 {
+  if (read_only)
+    return;
   g_autoptr (JsonBuilder) b = json_builder_new ();
   json_builder_begin_object (b);
   json_builder_set_member_name (b, "columns");

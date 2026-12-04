@@ -294,6 +294,20 @@ nav_drawer (bool open)
                           g_variant_new ("(b)", open), NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL, NULL);
 }
 
+/* A call to the shell (vibeos.Shell), its answer not waited for. A TV's launcher starts what its menus open this way,
+ * so that the shell opens it on the TV (it knows the caller by its bus name) */
+void
+nav_shell_call (const char *method, GVariant *args)
+{
+  g_variant_ref_sink (args);
+  if (!N.bus)
+    N.bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+  if (N.bus)
+    g_dbus_connection_call (N.bus, "vibeos.Shell", "/vibeos/Shell", "vibeos.Shell", method, args, NULL,
+                            G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL, NULL);
+  g_variant_unref (args);
+}
+
 /* ---- vibeos.Launcher ------------------------------------------------------------------------------------- */
 
 static const char IFACE[] =
@@ -335,6 +349,11 @@ static void
 method_call (GDBusConnection *bus, const char *sender, const char *path, const char *iface, const char *method,
              GVariant *params, GDBusMethodInvocation *inv, gpointer data)
 {
+  /* a TV's launcher takes only the lock: the rest is the phone's navigation */
+  if (N.external && g_strcmp0 (method, "Locked")) {
+    g_dbus_method_invocation_return_value (inv, NULL);
+    return;
+  }
   if (!g_strcmp0 (method, "State")) {
     const char *state, *app;
     gint64 t0;
@@ -397,6 +416,8 @@ method_call (GDBusConnection *bus, const char *sender, const char *path, const c
     drag_cancel (true);
     popup_close_now ();
     drawer_close_now ();
+    home_focus_off ();
+    N.hover = NULL;
     wl_schedule (N.wl);
   } else if (!g_strcmp0 (method, "Scrim")) {
     double alpha, blur;
@@ -448,6 +469,13 @@ nav_init (void)
   g_autoptr (GDBusNodeInfo) info = g_dbus_node_info_new_for_xml (IFACE, NULL);
   g_dbus_connection_register_object (N.bus, "/vibeos/Launcher", info->interfaces[0], &vtable, NULL, NULL,
                                      NULL);
+  /* A TV's launcher has a name of its own, never the phone's (and takes it from nobody: a second one waits out);
+   * the shell's swipes and recents are the phone's, so it neither tells the shell its icons nor hears of them */
+  if (N.external) {
+    V.owner_id = g_bus_own_name_on_connection (N.bus, "vibeos.Launcher.External", G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE,
+                                               NULL, NULL, NULL, NULL);
+    return;
+  }
   V.owner_id = g_bus_own_name_on_connection (N.bus, "vibeos.Launcher", G_BUS_NAME_OWNER_FLAGS_REPLACE,
                                              NULL, NULL, NULL, NULL);
   V.watch_id = g_bus_watch_name_on_connection (N.bus, "vibeos.Shell", G_BUS_NAME_WATCHER_FLAGS_NONE,

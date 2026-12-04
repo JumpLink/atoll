@@ -20,6 +20,7 @@ import {FrameLog} from './framelog.js';
 import {syncGtkCss} from './gtkcss.js';
 import {HeadsUp} from './headsup.js';
 import {Home} from './home.js';
+import {ExternalHome} from './tvhome.js';
 import {KeyboardSwap} from './keyboard/keyboard.js';
 import {KeyHaptics} from './keyhaptics.js';
 import {AppSwitchKey} from './keys.js';
@@ -251,6 +252,13 @@ export default class VibeosExtension extends Extension {
             this._authPrompts?.destroy();
             this._authPrompts = null;
         }
+        // the launcher on a TV or monitor plugged in, covered while locked (tvhome.js)
+        try {
+            this._external = new ExternalHome(this._home, this._keyguard);
+            this._service.external = this._external;
+        } catch (e) {
+            logError(e, 'vibeos: the launcher on a display plugged in');
+        }
         // an app's window over the lock screen: the ringing alarm, a call coming in
         this._whenLocked = new WhenLocked(this._keyguard);
         this._rotation.follow(this._keyguard, this._home, this._authPrompts);
@@ -480,6 +488,10 @@ export default class VibeosExtension extends Extension {
         this._chord = null;
         this._whenLocked?.destroy();
         this._whenLocked = null;
+        if (this._service)
+            this._service.external = null;
+        this._external?.destroy();
+        this._external = null;
         this._service?.navigation.setPrompts(null);
         this._authPrompts?.destroy();
         this._authPrompts = null;
