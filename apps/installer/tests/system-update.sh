@@ -338,6 +338,12 @@ st linux-image-7.2.15-r8s 7.2.15-1 >> "$rs/dpkg/status"
 sed -i '/^Package: linux-image-7.2.15-r8s$/,/^$/d; /^Package: gnome-shell-extension-vibeos$/,/^$/d' "$rs/dpkg/status"
 [ "$(rcheck)" = "yes gnome-shell-extension-vibeos" ] && ok "restart: the shell extension removed, yes" ||
 	no "restart for the extension's removal: $(rcheck)"
+# the phones' shell as a package (vibeos-mobile-shell), moved alone: it loads only with the next session
+st vibeos-mobile-shell 51.1.mobile.22-1+vibeos1 >> "$rs/dpkg/status"
+VIBEOS_SU_ADMINDIR=$rs/dpkg sh "$HELPER" snapshot > "$rs/before"
+setver vibeos-mobile-shell 51.1.mobile.22-1+vibeos2
+[ "$(rcheck)" = "yes vibeos-mobile-shell" ] && ok "restart: the mobile shell alone, yes" ||
+	no "restart for the mobile shell: $(rcheck)"
 rm -f "$rs/before"
 [ "$(rcheck)" = yes ] && ok "restart: no snapshot (an update an older helper began), yes" || no "restart without a snapshot: $(rcheck)"
 

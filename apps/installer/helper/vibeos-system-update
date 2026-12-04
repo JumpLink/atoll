@@ -480,7 +480,8 @@ snapshot() {
 # restart_names NAME...: those of NAMES whose change needs the phone restarted, what only a new boot or a new session
 # loads:
 #   the kernel and the device layer (its modules, firmware and settings), firmware;
-#   the shell: GNOME Shell, Mutter, the VibeOS extension, the JavaScript engine they run on;
+#   the shell: GNOME Shell, Mutter, the VibeOS extension, the JavaScript engine they run on, and the phones' GNOME Shell
+#   mobile in /opt/gnome-mobile (vibeos-mobile-shell);
 #   the session: VibeOS's session, home screen and helpers, GNOME's session and settings daemons, the display manager;
 #   what every process of the session has loaded: glibc, GLib, systemd, udev, D-Bus;
 #   WebKit while a process still has the replaced library loaded (the browser or an app with a web view open): the
@@ -492,7 +493,7 @@ restart_names() {
 		case $n in
 		vibeos-device-* | linux-image-* | linux-modules-* | firmware-* | *-firmware | linux-firmware) echo "$n" ;;
 		gnome-shell | gnome-shell-common | gnome-shell-extension-* | mutter | mutter-common | mutter-common-bin | \
-		libmutter-* | gir1.2-mutter-* | gjs | libgjs0* | libmozjs-*) echo "$n" ;;
+		libmutter-* | gir1.2-mutter-* | gjs | libgjs0* | libmozjs-* | vibeos-mobile-shell) echo "$n" ;;
 		vibeos-session | vibeos-launcher | vibeos-daemons | gnome-session | gnome-session-* | gnome-settings-daemon | \
 		gnome-settings-daemon-* | gdm3 | libgdm1) echo "$n" ;;
 		libc6 | libglib2.0-0 | libglib2.0-0t64 | systemd | libsystemd0 | libsystemd-shared | udev | libudev1 | dbus | \
