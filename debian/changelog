@@ -181,6 +181,8 @@ vibeos (1:0.1.7) UNRELEASED; urgency=medium
     restart by minutes.
   * A session restart comes back to your home screen, not the login
     screen.
+  * If the phone's interface crashes, it comes back by itself to the lock
+    screen instead of a login screen.
 
  -- pulpoff <pashkovsky@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
 
