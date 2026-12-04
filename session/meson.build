@@ -33,8 +33,9 @@ test('logind-user-refresh', find_program('tests/logind-user-refresh.sh'), args: 
 install_data('vibeos-wait-session-end', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 configure_file(input: 'systemd-system/gdm.service.d/50-vibeos.conf', output: '50-vibeos.conf', command: local_paths,
                capture: true, install_dir: systemd_system / 'gdm.service.d')
+# about 28 s of its own under emulation (qemu-user: every look runs a few processes), so more than meson's 30 s default
 test('wait-session-end', find_program('tests/wait-session-end.sh'),
-     args: [meson.current_source_dir(), meson.current_build_dir()])
+     args: [meson.current_source_dir(), meson.current_build_dir()], timeout: 120)
 # and a session that ends while GDM runs comes back through GDM's timed login (see vibeos-gdm-timed-login)
 install_data('vibeos-gdm-timed-login', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 test('gdm-timed-login', find_program('tests/gdm-timed-login.sh'),
