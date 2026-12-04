@@ -50,6 +50,11 @@ const UPOWER_IFACE = `<node>
 const AGENT = 'vibeos.Agent.desktop';
 // another assistant, a dash in its id: GApplication's object path has an underscore there
 const OTHER = 'vibeos.test.Other-Agent.desktop';
+// an installed app as Shell.AppSystem has it, its desktop file saying DBusActivatable=true or not
+const installed = (id, activatable = true) => ({
+    get_id: () => id,
+    get_app_info: () => ({get_boolean: key => key === 'DBusActivatable' && activatable}),
+});
 let holds = [];
 let oldAgent = false;            // an Agent from before "hold-cancel": it refuses that action
 // feedbackd on the test's bus too, so that none is started: the long press's ticks
@@ -157,8 +162,10 @@ function check(what, got, want) {
 // a Power with only what the key's handler uses (its constructor builds the screen-off layer and talks to mutter),
 // wired as extension.js wires it: the chord, the power menu, KeyLaunch
 // @hold: vibeos.Shell power-key-hold, null for its default; @holdApp: vibeos.Shell power-hold-app, null for its default
+// (the other assistant, OTHER, installed whenever it is set); @otherActivatable: OTHER's desktop file says
+// DBusActivatable=true
 function phone({locked = false, hold = 'vibe', agentInstalled = true, asleep = false, oldAgent: old = false,
-    holdApp = null} = {}) {
+    holdApp = null, otherActivatable = true} = {}) {
     stopRepeat();
     ticks = 0;
     oldAgent = old;
@@ -204,9 +211,9 @@ function phone({locked = false, hold = 'vibe', agentInstalled = true, asleep = f
     power.doublePress = launch;
     state.apps.clear();
     if (agentInstalled)
-        state.apps.set(AGENT, {get_id: () => AGENT});
+        state.apps.set(AGENT, installed(AGENT));
     if (holdApp)
-        state.apps.set(OTHER, {get_id: () => OTHER});
+        state.apps.set(OTHER, installed(OTHER, otherActivatable));
     holds = [];
     return {power, menu, chord, service, launch};
 }
@@ -602,6 +609,17 @@ async function main() {
     await wait(150);
     await delivered();
     check('power-hold-app not installed: held opens the power menu', [t.menu.opened, holds], [1, []]);
+
+    for (const locked of [false, true]) {
+        t = phone({holdApp: OTHER, otherActivatable: false, locked});
+        press(t.power);
+        await wait(700);
+        release(t.power);
+        await wait(150);
+        await delivered();
+        check(`power-hold-app not D-Bus activatable${locked ? ', locked' : ''}: held opens the power menu`,
+            [t.menu.opened, t.service.launched, holds], [1, [], []]);
+    }
 
     t = phone();
     press(t.power);

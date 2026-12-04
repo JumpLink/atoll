@@ -129,7 +129,7 @@
     <key name="power-hold-app" type="s">
       <default>'vibeos.Agent.desktop'</default>
       <summary>App the power button hold talks to</summary>
-      <description>The assistant (a desktop file id) that holding the power key talks to while power-hold-agent is on. It is told through its GApplication actions "hold" ((bb): held, locked) and "hold-cancel", on the bus name and object path GApplication derives from its id, so it has to be D-Bus activatable. Empty, or an app that is not installed: holding the key opens the power menu.</description>
+      <description>The assistant (a desktop file id) that holding the power key talks to while power-key-hold is 'vibe'. It is told through its GApplication actions "hold" ((bb): held, locked) and "hold-cancel", on the bus name and object path GApplication derives from its id, so its desktop file must say DBusActivatable=true. Empty, an app that is not installed, or one whose desktop file does not say DBusActivatable=true: holding the key opens the power menu. On a locked phone the app is started if it is not running and gets locked=true, and no window opens; it is trusted to keep to that (listen and answer, and do nothing that needs the phone unlocked), as Vibe does.</description>
     </key>
     <key name="side-key-app" type="s">
       <default>'vibeos.Camera.desktop'</default>

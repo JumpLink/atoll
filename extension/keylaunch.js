@@ -17,8 +17,11 @@
 // unlocked phone its window opens as an app a key opens; on a locked one nothing is unlocked and no window shows:
 // Agent listens and answers aloud, and only reads (no alarm set, no call, no message) until the phone is unlocked.
 // Which app the hold talks to is vibeos.Shell power-hold-app (a desktop file id, Vibe's by default): an assistant
-// that takes the two actions on the bus name and object path GApplication derives from its id, D-Bus activatable so the
-// first "hold" waits for it while it starts. An empty value or an app that is not installed leaves the power menu.
+// that takes the two actions on the bus name and object path GApplication derives from its id, its desktop file saying
+// DBusActivatable=true so the first "hold" waits for it while it starts. An empty value, an app that is not installed
+// or one that is not D-Bus activatable leaves the power menu: such an app's hold would reach nothing, and on a locked
+// phone nothing else would answer the key. On a locked phone the app is told so (locked) and opens no window; it is
+// trusted to keep to that, as Agent does.
 //
 // A hold that becomes part of a chord (volume up for the power menu, chord.js) is given up: Agent's "hold-cancel"
 // stops the listening and drops what was heard.
@@ -77,9 +80,11 @@ export class KeyLaunch {
         return this._value(HOLD_KEY) === 'vibe' && !!this._holdApp();
     }
 
-    // the app the hold talks to: power-hold-app's, Vibe when the installed schema is older than the key
+    // the app the hold talks to: power-hold-app's, Vibe when the installed schema is older than the key; none unless
+    // its desktop file says DBusActivatable=true
     _holdApp() {
-        return this._app(this._value(HOLD_APP_KEY) ?? AGENT);
+        const app = this._app(this._value(HOLD_APP_KEY) ?? AGENT);
+        return app?.get_app_info()?.get_boolean('DBusActivatable') ? app : null;
     }
 
     // the power key held long enough (held), and let go (!held): Agent listens from the one until the speaker pauses
