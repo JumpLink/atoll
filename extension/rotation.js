@@ -312,7 +312,8 @@ export class Rotation {
         this._spent = new WeakMap();    // window -> its tag that a turn of the phone ended
         this._turns = null;             // {win, tag, watch}: the turn ending the tag that holds the panel
         this._power = null;             // the screen's state (power.js): no turn watched while it is off
-        this._followTo = null;          // the transform a turn that ended a tag is to turn the panel to
+        // where a turn that ended a tag is to turn the panel: a phone's turn (turns.js), a tablet's transform
+        this._followTo = null;
         this._turnSettleId = 0;
         this._turnQueue = Promise.resolve();    // the sensor's turns, one at a time
         this._naturalLandscape = false;     // the panel's natural shape (turns.js), from its mode
@@ -501,7 +502,8 @@ export class Rotation {
             this._turns = null;
             watch.stop();
             this._spent.set(win, tag);
-            this._followTo = transform;
+            // the reading is the panel's transform; a phone's panel is turned by the phone's turn (_turnTo)
+            this._followTo = TABLET ? transform : phoneTurn(transform, this._naturalLandscape);
             this._note(`turned: ${tag} ends, to ${turnName(transform)}`);
             this._sync();
         });
@@ -733,11 +735,12 @@ export class Rotation {
     }
 
     // where the sensor's reading turns a panel that follows it: none lying flat, none for a phone held upside down
-    // (Android's default: a phone's screen has three ways, a tablet's four), none while mutter does not manage the
+    // (Android's default: a phone's screen has three ways, a tablet's four; upside down as the phone's turn, turns.js,
+    // which on a panel that is landscape in its natural orientation is t3), none while mutter does not manage the
     // panel's way (a keyboard or mouse in use: no touch mode), as mutter's own turn checked
     _followTarget() {
         const target = this._sensorTransform();
-        if (target === null || (!TABLET && target === 2))
+        if (target === null || (!TABLET && phoneTurn(target, this._naturalLandscape) === 2))
             return null;
         if (!global.backend.get_monitor_manager().panel_orientation_managed)
             return null;
