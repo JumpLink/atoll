@@ -14,6 +14,7 @@ struct AccelIio {
   bool     stop;
   bool     have;            /* the latest reading worked */
   double   g[3];
+  guint    gen;             /* one more at each end of a pause: a reading begun before it is dropped */
 };
 
 static void
@@ -56,14 +57,17 @@ reader (gpointer data)
     if (a->stop)
       break;
     gint64 start = g_get_monotonic_time ();
+    guint gen = a->gen;
     g_mutex_unlock (&a->lock);
     double g[3];
     bool ok = read_axis (a->files[0], &g[0]) && read_axis (a->files[1], &g[1]) && read_axis (a->files[2], &g[2]);
     g_mutex_lock (&a->lock);
-    a->have = ok;
-    if (ok)
-      for (int i = 0; i < 3; i++)
-        a->g[i] = g[i];
+    if (gen == a->gen) {
+      a->have = ok;
+      if (ok)
+        for (int i = 0; i < 3; i++)
+          a->g[i] = g[i];
+    }
     /* the interval is read again on each wake: a shorter one set meanwhile ends the wait */
     while (!a->stop && g_get_monotonic_time () < start + a->interval)
       g_cond_wait_until (&a->wake, &a->lock, start + a->interval);
@@ -91,6 +95,12 @@ void
 accel_iio_set_interval (AccelIio *a, gint64 interval_us)
 {
   g_mutex_lock (&a->lock);
+  /* the end of a pause: the reading from before it is as old as the pause (the parallax's hold, which takes the next
+   * reading as the way the phone is held now), so none is there until the one taken now */
+  if (a->interval <= 0 && interval_us > 0) {
+    a->have = false;
+    a->gen++;
+  }
   a->interval = interval_us;
   g_cond_signal (&a->wake);
   g_mutex_unlock (&a->lock);

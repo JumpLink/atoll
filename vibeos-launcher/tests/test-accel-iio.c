@@ -134,6 +134,28 @@ test_pause (void)
   axes_free (a);
 }
 
+/* the end of a pause: the reading from before it is gone, and the first one after it is new */
+static void
+test_resume (void)
+{
+  Axes *a = axes_new ();
+  axes_write (a, 1, 1, 1);
+  AccelIio *r = accel_iio_start (a->files, 1000);
+  g_assert_true (wait_for (r, 1, 1, 1));
+  accel_iio_set_interval (r, 0);
+  g_usleep (50000);                       /* a reading under way may still land */
+  axes_write (a, 2, 2, 2);
+  accel_iio_set_interval (r, 1000);
+  double g[3];
+  gint64 until = g_get_monotonic_time () + G_USEC_PER_SEC;
+  while (!accel_iio_latest (r, g) && g_get_monotonic_time () < until)
+    g_usleep (100);
+  g_assert_true (accel_iio_latest (r, g));
+  g_assert_cmpfloat (g[0], ==, 2);        /* not the 1 from before the pause */
+  accel_iio_stop (r);
+  axes_free (a);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -142,5 +164,6 @@ main (int argc, char **argv)
   g_test_add_func ("/accel-iio/missing", test_missing);
   g_test_add_func ("/accel-iio/interval", test_interval);
   g_test_add_func ("/accel-iio/pause", test_pause);
+  g_test_add_func ("/accel-iio/resume", test_resume);
   return g_test_run ();
 }
