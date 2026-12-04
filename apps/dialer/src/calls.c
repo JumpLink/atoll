@@ -319,14 +319,11 @@ probe_ucm (Calls *self)
     call_audio_ucm_probe (&self->ucm);
 }
 
+/* the call's capture is all a recording needs: the announcement is played where the phone can, never a condition */
 gboolean
 calls_get_can_record (Calls *self)
 {
-  if (!self->ucm.capture_pcm)
-    return FALSE;
-  if (!g_settings_get_boolean (self->settings, "announce-recording"))
-    return TRUE;
-  return self->ucm.playback_pcm && self->announcement;
+  return self->ucm.capture_pcm != NULL;
 }
 
 /* who the recording's file is named after: the contact, else the number ("" for a withheld one) */
@@ -350,7 +347,8 @@ start_recording (Calls *self, Call *call, GError **error)
   g_autofree char *folder = call_recording_folder (self->settings);
   g_autofree char *name = call_recording_file_name (party, now);
   g_autofree char *path = g_build_filename (folder, name, NULL);
-  gboolean announce = g_settings_get_boolean (self->settings, "announce-recording");
+  gboolean announce = g_settings_get_boolean (self->settings, "announce-recording") && self->ucm.playback_pcm
+                      && self->announcement;
   g_autoptr(GError) why = NULL;
 
   if (!calls_get_can_record (self)
@@ -379,7 +377,7 @@ stop_recording (Calls *self)
   self->recording_since = 0;
 }
 
-/* the recorder ended a recording by itself: failed to start, not announced (so not recorded), or its audio went */
+/* the recorder ended a recording by itself: failed to start, or its audio went */
 static void
 on_recorder_stopped (CallRecorderEnd end, gpointer data)
 {
@@ -391,10 +389,7 @@ on_recorder_stopped (CallRecorderEnd end, gpointer data)
     call->record_ended = TRUE;
   self->recording_call = 0;
   self->recording_since = 0;
-  if (end == CALL_RECORDER_NOT_ANNOUNCED)
-    self->callbacks.recording_failed (id, _("Call not recorded: the announcement could not be played into the call"),
-                                      self->data);
-  else if (end == CALL_RECORDER_FAILED)
+  if (end == CALL_RECORDER_FAILED)
     self->callbacks.recording_failed (id, _("Failed to start call recording"), self->data);
   self->callbacks.changed (self->data);
 }
@@ -1782,7 +1777,7 @@ calls_new (GDBusConnection *session, GDBusConnection *system, GSettings *setting
                                      g_getenv ("VIBEOS_DIALER_RECORD_SINK"));
   self->announcement = call_recorder_announcement ();
   probe_ucm (self);
-  /* CanRecord follows Announce recording */
+  /* the call screen and Settings follow Announce recording */
   g_signal_connect_swapped (settings, "changed::announce-recording", G_CALLBACK (on_announce_changed), self);
   self->modem = modem_new (system, &modem_callbacks, self);
   return self;
