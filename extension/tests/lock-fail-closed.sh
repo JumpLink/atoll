@@ -1,0 +1,135 @@
+#!/bin/sh
+# lock-fail-closed.sh SOURCE_DIR CASE [SHELL [SHOTS [WxH [DENSITY]]]]: the phone's session fails closed
+# (startcover.js). A headless GNOME Shell of the test's own, in the vibeos session mode (session/gdm/vibeos.json), starts
+# the whole extension from a copy changed for CASE; lock-fail-closed.js, its automation script, checks every frame it
+# paints (what is checked is there):
+#   normal        as it ships
+#   slow          the phone's UI built 30 s late (VIBEOS_TEST_SLOW_S): after the startup's 15 s hold has run out
+#   never         the phone's UI never built
+#   throw-build   _build() throws after the status bar, the shade and the heads-ups, before the lock screen
+#   throw-lock    the keyguard's lock() throws once it says it is showing, before its view, session mode and grab
+#   throw-enable  enable() throws after the screen's geometry, the colours and the frame log
+#   docked        a stand-in systemd says gnome-desktop.service is active (dock.js)
+# LOCK_DEADLINE_S is 60 for never and 900 for the others (a whole start takes minutes in an emulated shell), and
+# EXIT_AFTER_S 900 (the test ends first). A stand-in gnome-session takes Logout; vibeos-auth is a stand-in that knows
+# the PIN 1234. SHELL as in auth-prompt.sh (/opt/gnome-mobile/bin/gnome-shell with
+# GSETTINGS_SCHEMA_DIR=/opt/gnome-mobile/share/glib-2.0/schemas on a VibeOS phone); pictures go to SHOTS when given.
+# WxH is the phone's 1080x2280 by default, at DENSITY 3 (VIBEOS_DENSITY). VIBEOS_TEST_SLOW=N stretches the test's own
+# waits N times (an emulated shell).
+#
+# Not run by meson: it starts a whole shell. Everything it runs is its own (a session bus and a stand-in system bus,
+# the runtime directory, HOME and XDG directories in a temporary directory, settings in memory): it never touches a
+# session that is running.
+set -eu
+src=$(cd "$1" && pwd)
+case=${2:?case}
+shell=${3:-gnome-shell}
+shots=${4:-}
+size=${5:-1080x2280}
+density=${6:-3}
+slow_s=${VIBEOS_TEST_SLOW_S:-30}
+here=$(cd "$(dirname "$0")" && pwd)
+case $case in normal | slow | never | throw-build | throw-lock | throw-enable | docked) ;;
+*) echo "lock-fail-closed: no case $case" >&2; exit 2 ;;
+esac
+t=$(mktemp -d)
+bus=
+trap 'set +e; [ -z "$bus" ] || kill "$bus" 2>/dev/null; rm -rf "${t:?}"' EXIT
+mkdir "$t/schemas" "$t/home" "$t/data" "$t/config" "$t/cache" "$t/shots" "$t/share" "$t/share/gnome-shell" \
+	"$t/share/gnome-shell/modes" "$t/share/gnome-shell/extensions"
+mkdir -m 700 "$t/run"
+ext=$t/share/gnome-shell/extensions/shell@vibeos
+cp -a "$src" "$ext"
+cp "$src/../session/gdm/vibeos.json" "$t/share/gnome-shell/modes/"
+cp "$here/lock-fail-closed.js" "$here/lock-fail-closed-standins.js" "$t/"
+cp "$src/../vibeos-launcher/data/vibeos.Shell.gschema.xml" "$t/schemas/"
+glib-compile-schemas "$t/schemas"
+printf '#!/bin/sh\nread -r secret\n[ "$secret" = 1234 ]\n' > "$t/vibeos-auth"
+chmod 755 "$t/vibeos-auth"
+
+# FILE ANCHOR TEXT: TEXT's lines go in after the one line of FILE that is ANCHOR, which must be there once
+after() {
+	[ "$(grep -cxF -- "$2" "$1")" = 1 ] || { echo "lock-fail-closed: $2 is not in $1 once" >&2; exit 1; }
+	anchor=$2 text=$3 awk '{ print } $0 == ENVIRON["anchor"] { print ENVIRON["text"] }' "$1" > "$1.new"
+	mv "$1.new" "$1"
+}
+# FILE NAME VALUE: FILE's "export const NAME = ...;" set to VALUE
+constant() {
+	sed -i -E "s/^(export const $2 = ).*;\$/\\1$3;/" "$1"
+	grep -qx "export const $2 = $3;" "$1" || { echo "lock-fail-closed: $2 not set in $1" >&2; exit 1; }
+}
+deadline=900
+case $case in
+slow)
+	after "$ext/extension.js" '    _build() {' "        if (!this._testSlowed) {
+            this._testSlowed = true;
+            log('lock-fail-closed: the phone\\'s UI built in $slow_s s');
+            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, $slow_s, () => {
+                try {
+                    this._build();
+                } catch (e) {
+                    this._failClosed('the phone\\'s UI was not built', e);
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }" ;;
+never)
+	deadline=60
+	after "$ext/extension.js" '    _build() {' "        log('lock-fail-closed: the phone\\'s UI never built');
+        return;" ;;
+throw-build)
+	after "$ext/extension.js" '        overWindows(this._headsUp.layer);' \
+		"        throw new Error('lock-fail-closed: _build() throws');" ;;
+throw-lock)
+	after "$ext/keyguard.js" '        this._lockIcon.unlocked = !this._secure;' \
+		"        if (!this._testThrew) {
+            this._testThrew = true;
+            throw new Error('lock-fail-closed: lock() throws');
+        }" ;;
+throw-enable)
+	after "$ext/extension.js" '        this._frameLog = new FrameLog();' \
+		"        throw new Error('lock-fail-closed: enable() throws');" ;;
+esac
+constant "$ext/startcover.js" LOCK_DEADLINE_S $deadline
+constant "$ext/startcover.js" EXIT_AFTER_S 900
+sed -i -E "s#^const GP_AUTH = \[.*\];\$#const GP_AUTH = ['$t/vibeos-auth'];#" "$ext/secret.js"
+grep -qF "const GP_AUTH = ['$t/vibeos-auth'];" "$ext/secret.js" || { echo "lock-fail-closed: GP_AUTH not set" >&2; exit 1; }
+
+dbus-daemon --session --address="unix:path=$t/run/system_bus" --nofork --nopidfile >/dev/null 2>&1 &
+bus=$!
+sleep 0.5
+# the stand-ins on the shell's own session bus (dbus-run-session's), started before it and answering (the docked one's
+# questions asked once too: the extension gives systemd 2 s for each, which an emulated stand-in's first answer took)
+ready='gjs -m "$1/lock-fail-closed-standins.js" "$1/logout.log" "$2" &
+	i=0
+	until gdbus call --session --dest org.gnome.SessionManager --object-path /org/gnome/SessionManager \
+		--method org.gnome.SessionManager.IsInhibited 0 > /dev/null 2>&1 &&
+		{ [ "$2" != docked ] || gdbus call --system --dest org.freedesktop.systemd1 \
+		--object-path /org/freedesktop/systemd1/unit/gnome_2ddesktop_2eservice \
+		--method org.freedesktop.DBus.Properties.Get org.freedesktop.systemd1.Unit ActiveState > /dev/null 2>&1; }; do
+		i=$((i + 1))
+		[ $i -lt 300 ] || { echo "lock-fail-closed: no stand-ins" >&2; exit 1; }
+		sleep 0.2
+	done
+	shift 2
+	exec "$@"'
+env -i PATH=/usr/bin:/bin HOME="$t/home" XDG_RUNTIME_DIR="$t/run" XDG_DATA_HOME="$t/data" \
+	XDG_CONFIG_HOME="$t/config" XDG_CACHE_HOME="$t/cache" XDG_STATE_HOME="$t/home/.local/state" \
+	XDG_DATA_DIRS="$t/share:/usr/local/share:/usr/share" \
+	GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$t/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}" \
+	${GI_TYPELIB_PATH:+GI_TYPELIB_PATH="$GI_TYPELIB_PATH"} ${LD_LIBRARY_PATH:+LD_LIBRARY_PATH="$LD_LIBRARY_PATH"} \
+	${VIBEOS_TEST_SLOW:+VIBEOS_TEST_SLOW="$VIBEOS_TEST_SLOW"} \
+	LANG=C.UTF-8 NO_AT_BRIDGE=1 GIO_USE_VFS=local GDK_DEBUG=no-portals VIBEOS_DENSITY="$density" LOCK_CASE="$case" \
+	DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" \
+	dbus-run-session -- sh -c "$ready" sh "$t" "$case" \
+	timeout -k 10 1800 "$shell" --headless --wayland --no-x11 --mode=vibeos --virtual-monitor "$size" \
+	--automation-script "$t/lock-fail-closed.js" > "$t/shell.log" 2>&1 || echo "shell exit $?" >> "$t/shell.log"
+[ -z "$shots" ] || { mkdir -p "$shots" && cp "$t"/shots/*.png "$t/shell.log" "$shots/" 2>/dev/null || true; }
+grep '^TEST\|lock-fail-closed:\|vibeos: no lock\|vibeos: .*screen stays covered\|the session ends\|shell exit' \
+	"$t/shell.log" || true
+if grep -q '^TEST ALL PASSED' "$t/shell.log"; then
+	exit 0
+fi
+grep -A8 'JS ERROR\|Script failed' "$t/shell.log" || tail -30 "$t/shell.log"
+exit 1
