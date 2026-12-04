@@ -5,7 +5,6 @@
 #include <glib.h>
 #include <glib-unix.h>
 #include <glib/gstdio.h>
-#include <linux/input-event-codes.h>
 #include <locale.h>
 #include <math.h>
 #include <stdlib.h>
@@ -954,12 +953,8 @@ static void
 on_key (gpointer data, guint32 key, guint32 keysym, const char *utf8, bool pressed)
 {
   /* the drawer's search field takes the typing while it has it */
-  if (pressed && drawer_search_key (keysym, utf8)) {
+  if (pressed && drawer_search_key (keysym, utf8))
     wl_schedule (N.wl);
-    return;
-  }
-  if (pressed && key == KEY_Q)
-    g_main_loop_quit (A.loop);
 }
 
 /* the input method's (the on-screen keyboard's) text for the search field */
