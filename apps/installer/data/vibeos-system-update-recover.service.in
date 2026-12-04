@@ -10,6 +10,8 @@ Before=display-manager.service systemd-user-sessions.service
 [Service]
 Type=oneshot
 ExecStart=@libexecdir@/vibeos-system-update recover
+# as the update's own unit: a keyring configured here leaves the holds to the helper
+Environment=LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive VIBEOS_SYSTEM_UPDATE=1
 TimeoutStartSec=30min
 
 [Install]

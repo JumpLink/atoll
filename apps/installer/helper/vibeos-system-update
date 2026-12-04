@@ -530,6 +530,8 @@ all_in() {
 	done
 }
 finish_rest() {
+	# the holds step 1 lifts (a cut in the keyring step left them): none, when step 1 went through
+	[ ! -x "$UNHOLD" ] || VIBEOS_UNHOLD_TRIES=60 VIBEOS_UNHOLD_WAIT=2 "$UNHOLD" || true
 	plan "$TMPD/plan" all
 	S_VERSION=$(plan_version "$TMPD/plan")
 	if grep -q '^set ' "$TMPD/plan"; then
