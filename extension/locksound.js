@@ -368,12 +368,17 @@ export class LockSounds {
     }
 
     _make(what, file) {
+        let sound = null;
         try {
-            return this._maker.make(what, file, line => this._log(`${what} ${line}`));
+            sound = this._maker.make(what, file, line => this._log(`${what} ${line}`));
         } catch (e) {
             console.warn(`vibeos: the ${what} sound: ${e.message}`);
-            return null;
         }
+        // one that failed as it was made (a server gone since the connection was made): the connection goes too, and
+        // the next sound connects again
+        if (!sound || sound.over)
+            this._disconnect();
+        return sound;
     }
 
     destroy() {

@@ -20,7 +20,8 @@
 //               held: the unlock sound held ready while the screen is on over the lock screen, the lock sound while it
 //               is on and unlocked, made from an idle and never during the unlock's animation; let go as the screen
 //               goes off (the connection to the server kept) and made again as it comes on; a sound not ready yet plays
-//               once it is; a held sound that failed is made again; a sound's error lets go of the connection.
+//               once it is; a held sound that failed is made again; a sound's error, or one failing as it is made,
+//               lets go of the connection, and the next sound connects again.
 //               rules: a phone, the switch (read live: off lets go of everything), Do Not Disturb, feedbackd's modes, a
 //               call and a muted output keep it silent; no GStreamer and no vibeos-sounds are silent and say so;
 //               destroy lets go of the keyguard, the power, the sounds and the connection.
@@ -491,6 +492,18 @@ const plays = (maker, n) => maker.played().slice(n).map(s => s.what).join(' ');
     await idle();
     check('keyguard: a sound\'s error lets go of the connection, and a new one is made', maker.connections[0].ok === false &&
         maker.connections.at(-1).ok === true && maker.connections.length === 2, `${maker.connections.map(c => c.ok)}`);
+    // a sound that fails as it is made (its server gone): the connection goes, and the next one connects again
+    const make = maker.make.bind(maker);
+    maker.make = (what, file) => Object.assign(make(what, file), {over: true});
+    keyguard.unlock();
+    await idle();
+    check('keyguard: a sound that fails as it is made lets go of the connection', maker.connections.at(-1).ok === false,
+        `${maker.connections.map(c => c.ok)}`);
+    maker.make = make;
+    keyguard.emit('changed');
+    await idle();
+    check('keyguard: and the next one connects again and is held', maker.connections.at(-1).ok === true &&
+        maker.held(LOCK).length === 1, `${maker.connections.map(c => c.ok)} ${maker.held(LOCK).length}`);
     lock.destroy();
 }
 
