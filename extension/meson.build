@@ -57,8 +57,9 @@ if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
 endif
 
 # a tablet's lock and unlock sounds (locksound.js) and units.js's deviceIsTablet(): none for the lock the session starts
-# in or for waking to the lock screen, one per lock and per unlock, none on a phone (a docked one too), the switch and
-# the silence rules, on a stand-in keyguard (tests/lock-sound.sh); needs gjs and a D-Bus daemon
+# in or for waking to the lock screen, one per lock and per unlock as each starts, held ready while they can be wanted,
+# none on a phone (a docked one too), the switch and the silence rules, on a stand-in keyguard and power
+# (tests/lock-sound.sh); needs gjs and a D-Bus daemon
 if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
   test('lock-sound', find_program('tests/lock-sound.sh'), args: [meson.current_source_dir()], timeout: 120)
 endif
@@ -69,13 +70,21 @@ if gjs.found()
   test('scale-class', find_program('tests/scale-class.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
-# the click, the volume sound and a tablet's lock sound (6 dB down) really played, through a PipeWire of the test's own
-# with two null sinks, each recorded (tests/sounds-pipewire.sh); needs PipeWire, WirePlumber, pipewire-pulse,
-# libcanberra-pulse and GSound, and is skipped without them. Alone: what it records and how long a play takes are what
-# it checks
+# the click and the volume sound really played, through a PipeWire of the test's own with two null sinks, each
+# recorded (tests/sounds-pipewire.sh); needs PipeWire, WirePlumber, pipewire-pulse, libcanberra-pulse and GSound, and
+# is skipped without them. Alone: what it records and how long a play takes are what it checks
 if gjs.found() and dbus_run_session.found()
   test('sounds-pipewire', find_program('tests/sounds-pipewire.sh'), args: [meson.current_source_dir()], timeout: 180,
     is_parallel: false)
+endif
+
+# a tablet's lock sound held ready (readysound.js) through the same private PipeWire (tests/lock-sound-pipewire.js):
+# the output still suspends while it is held, making and playing it do not wait on the main loop, its first sample
+# soon after play(), 6 dB down; needs GStreamer (pulsesink, pulsesrc, the Ogg and Vorbis decoders) too, and is skipped
+# without it. Alone, as sounds-pipewire
+if gjs.found() and dbus_run_session.found()
+  test('lock-sound-pipewire', find_program('tests/sounds-pipewire.sh'),
+    args: [meson.current_source_dir(), 'lock-sound-pipewire.js'], timeout: 180, is_parallel: false)
 endif
 
 # how long the keyboard's click takes to be heard, before and after the keyboard's stream of silence (sounds.js
@@ -111,6 +120,23 @@ if gjs.found()
   test('rotation-tag', find_program('tests/rotation-tag.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# Android's rotation suggestion with the orientation lock on: when the accelerometer is claimed for it, when the button
+# shows, its corner for each way the phone is held, its timeout, a tap turning the panel with the lock kept, the lock
+# screen, the phone lying flat, a tablet, against a stand-in iio-sensor-proxy and DisplayConfig on a bus of the test's
+# own (tests/rotation-suggest.sh); needs gjs and a D-Bus daemon. Its pictures: tests/rotate-button.sh (a whole shell)
+if gjs.found() and dbus_run_session.found()
+  test('rotation-suggest', find_program('tests/rotation-suggest.sh'), args: [meson.current_source_dir()],
+    timeout: 180)
+endif
+
+# the apps' idle inhibitors as the screen's timeout counts them (an app's only while it is in front; a film playing,
+# the Phone, Navi, the shell's own always) and the shell's org.freedesktop.ScreenSaver (forwarded in the caller's
+# app's name), against a stand-in gnome-session and MPRIS player on a bus of the test's own (tests/idle-inhibit.sh);
+# needs gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found()
+  test('idle-inhibit', find_program('tests/idle-inhibit.sh'), args: [meson.current_source_dir()], timeout: 120)
+endif
+
 # the charging label's rule on fake power supply trees (tests/charge-power.sh); needs gjs
 if gjs.found()
   test('charge-power', find_program('tests/charge-power.sh'), args: [meson.current_source_dir()], timeout: 60)
@@ -130,9 +156,40 @@ if gjs.found()
   test('lan-status', find_program('tests/lan-status.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# the × in the title bars: the layout for each setting, docked and pointer, and the user's own put back
+# (tests/closebutton.sh); needs gjs and glib-compile-schemas
+if gjs.found() and glib_compile_schemas.found()
+  test('closebutton', find_program('tests/closebutton.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
+# a phone's turns as the panel's transforms, on a panel portrait or landscape in its natural orientation
+# (tests/rotation-turns.sh); needs gjs
+if gjs.found()
+  test('rotation-turns', find_program('tests/rotation-turns.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
+# a phone's shade turned sideways: its two pages' layout and the swipe between them (tests/shade-pages.sh); needs gjs
+if gjs.found()
+  test('shade-pages', find_program('tests/shade-pages.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
+# the quick settings tiles' order as the edit mode sets it, against the real vibeos.Shell schema, and the edit mode's
+# grid and drops (tests/tile-order.sh); needs gjs
+if gjs.found()
+  test('tile-order', find_program('tests/tile-order.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the shell's components kept to the session mode, the keyring's dialog off under the lock (tests/componentsync.sh)
 if gjs.found()
   test('componentsync', find_program('tests/componentsync.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
+# the brightness kept through a monitor change (a scale, a turn), every level saved, never a backlight at 0, over GNOME
+# Shell's own BrightnessManager on a stand-in EDID-less panel (tests/brightness-keep.sh); needs gjs, gresource and
+# glib-compile-schemas, and an installed GNOME Shell of 49 or later to take its brightnessManager.js from, else skipped
+gresource = find_program('gresource', required: false)
+if gjs.found() and gresource.found() and glib_compile_schemas.found()
+  test('brightness-keep', find_program('tests/brightness-keep.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
 # the owner's secret (Swipe as root has it in /etc/group, how it is asked for, the count of wrong attempts kept), and the

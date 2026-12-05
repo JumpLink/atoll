@@ -107,7 +107,7 @@ msgid "Favorites"
 msgstr "Bladwijzers"
 
 # android: Jelly menu_history
-#. the names as the list shows them, translated there (nb_list_dialog_present): History and None are words
+#. the names as the picker shows them, translated there (nb-settings.c): History and None are words
 #: src/nb-menu.c src/nb-pages.c src/nb-suggest.c
 msgid "History"
 msgstr "Geschiedenis"

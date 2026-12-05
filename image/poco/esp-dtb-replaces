@@ -1,0 +1,9 @@
+# The POCO device trees vibeos-esp-dtb replaces with the package's: an ESP file with one of these sums gets the
+# package's file of the same name, any other ESP file stays as it is. "sha256  name  where from", one per line.
+#
+# Every POCO zip from 0.1.3 to 0.1.6 put the k22 ROM's pair (7.2.15-22surya) on the ESP
+15e8c25bd5567cc9d4eec1f8b3f38a3b1e90fff0715fdc769d926103e51840bc  sm7150-xiaomi-surya-huaxing.dtb  0.1.3-0.1.6 zips (22surya)
+ffacdc7f7e86bec89a8b8c4f0787ee3694639a6ddcdfcc3cd9a1150e2bef26ae  sm7150-xiaomi-surya-tianma.dtb  0.1.3-0.1.6 zips (22surya)
+# The QUP1 interconnect fix alone (poco-stable-017 6fe7b3d42a44), copied by hand onto a POCO in a test on 2026-11-30
+c99203cbcb832901656afc1871d49e19cea7b1222d47ab3c3c66233e62876e72  sm7150-xiaomi-surya-huaxing.dtb  S6 test (22surya + QUP1 fix)
+ff9472acc98215012e27ea965dca81676ed7067c1ef0d3455c2d5825c4c998bf  sm7150-xiaomi-surya-tianma.dtb  S6 test (22surya + QUP1 fix)

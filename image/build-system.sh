@@ -14,8 +14,9 @@
 # patches/webkit2gtk: libwebkitgtk-6.0-4 and libjavascriptcoregtk-6.0-1 over the base's, not held: the pin of
 # vibeos-archive-keyring keeps them, and the archive's next build comes as an update); ART (the
 # third-party icon packs and parallax sets: ROM only, never in the repo or a release; optional); STAGE (the S10e
-# device stage, whose every file is the device layer to remove: the r7 base only); MOBILE (GNOME Shell mobile with
-# libshell patch 0005, as on the S10e and the Poco since 11-17: build-mobile.sh); KIT (the Poco kit: home layout,
+# device stage, whose every file is the device layer to remove: the r7 base only); MOBILE_DEB (0.1.8 and later: the
+# vibeos-mobile-shell .deb, GNOME Shell mobile in /opt/gnome-mobile: build-mobile-deb.sh) or MOBILE (0.1.7 and
+# before, when no package had it: build-mobile.sh's tar of /opt/gnome-mobile); KIT (the Poco kit: home layout,
 # drawer override, the shell drop-in, the list of GNOME apps to remove). EXTRA_DEBS (optional): Debian's own .debs
 # that Debian no longer carries, each named in EXTRA_DEBS/SHA256SUMS (0.1.5: libggml0 0.29.0-1 and libllama0
 # 1:0.9.0+dfsg-1, which Debian unstable dropped in November 2026 when ggml 1.0 and llama.cpp 1.0 renamed them
@@ -29,7 +30,7 @@
 #      key (made on the first boot), nothing of the machine the base was built on (its resolv.conf, its name in
 #      exim4's settings); the first-boot units every device shares (grow the root; install the device package);
 #      a developer image only (VIBEOS_DEV=1): the USB network on the gadget port, which a release image never has
-#   4. VibeOS SYSTEM_VERSION (apt in an arm64 chroot, local .debs + Debian for new dependencies: mpv, libmpv2): every
+#   4. VibeOS SYSTEM_VERSION (apt in an arm64 chroot, local .debs + Debian for new dependencies: libmpv2; never mpv): every
 #      package of the build except -dev and -dbgsym; mutter gp1 held; GNOME's own
 #      apps out (the ROM list), Showtime out, GNOME Settings out (vibeos-settings replaces it), Files and Vim
 #      hidden; the home screen and the drawer list of the POCO ROM (Showtime's place: Video Player); user's
@@ -60,7 +61,13 @@ EXTRA_DEBS=${EXTRA_DEBS:-}	# Debian .debs Debian dropped (above): left out when 
 case $SV in 0.1.[0-6]) WEBKIT=${WEBKIT:-} ;; *) WEBKIT=${WEBKIT:?set WEBKIT: the directory with WebKitGTK 6.0 +neoN} ;; esac
 WK="libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1"
 STAGE=${STAGE:-}	# the S10e device stage: needed only for the r7 base
-MOBILE=${MOBILE:?set MOBILE: the GNOME Shell mobile tar (opt/gnome-mobile)}
+# GNOME Shell mobile: from 0.1.8 the vibeos-mobile-shell package, installed by its name (vibeos-session only recommends
+# it, this build installs --no-install-recommends, and apt never adds later a Recommends the installed version had);
+# up to 0.1.7, which no archive carries it for, the tar
+case $SV in
+0.1.[0-7] | 0.1.[0-7].*) MOBILE=${MOBILE:?set MOBILE: the GNOME Shell mobile tar (opt/gnome-mobile)}; MOBILE_DEB= ;;
+*) MOBILE_DEB=${MOBILE_DEB:?set MOBILE_DEB: the vibeos-mobile-shell .deb}; MOBILE= ;;
+esac
 KIT=${KIT:-$T/kit}
 DEV=${VIBEOS_DEV:-0}	# 1: a developer image, with the debugging ways in (vibeos-usb-net); 0: a release image, without
 case $DEV in 0) VARIANT=release ;; 1) VARIANT=dev ;; *) echo "VIBEOS_DEV is 0 or 1, not $DEV" >&2; exit 1 ;; esac
@@ -70,7 +77,7 @@ M=$O/work/mnt-rw
 log() { echo "build-system: $*" | tee -a "$L/build.txt"; }
 add() { echo "$*" >> "$L/added.txt"; }
 
-for f in "$MOBILE" "$KIT/home-layout.json" "$KIT/90-rom-home.gschema.override" "$KIT/50-mobile.conf" "$KIT/ourapps-remove"; do
+for f in ${MOBILE:+"$MOBILE"} ${MOBILE_DEB:+"$MOBILE_DEB"} "$KIT/home-layout.json" "$KIT/90-rom-home.gschema.override" "$KIT/50-mobile.conf" "$KIT/ourapps-remove"; do
 	[ -s "$f" ] || { echo "missing $f" >&2; exit 1; }
 done
 if losetup -a | grep -qF "($(readlink -f "$IMG"))"; then echo "a loop device already holds $IMG" >&2; exit 1; fi
@@ -117,6 +124,15 @@ done
 	[ $# = 1 ] || { echo "$ART: more than one $p .deb" >&2; exit 1; }
 	cp "$1" "$P/"
 done
+# vibeos-mobile-shell, when MOBILE_DEB is set: a release build of it (+vibeosN), for arm64
+MSV=
+if [ -n "$MOBILE_DEB" ]; then
+	[ "$(dpkg-deb -f "$MOBILE_DEB" Package)" = vibeos-mobile-shell ] || { echo "$MOBILE_DEB: not vibeos-mobile-shell" >&2; exit 1; }
+	[ "$(dpkg-deb -f "$MOBILE_DEB" Architecture)" = arm64 ] || { echo "$MOBILE_DEB: not arm64" >&2; exit 1; }
+	MSV=$(dpkg-deb -f "$MOBILE_DEB" Version)
+	echo "$MSV" | grep -Eq '\+vibeos[1-9][0-9]*$' || { echo "$MOBILE_DEB: $MSV is not a release build (+vibeosN)" >&2; exit 1; }
+	cp "$MOBILE_DEB" "$P/"
+fi
 # the extra Debian packages, when EXTRA_DEBS is set: every .deb there, each listed in its SHA256SUMS and matching it,
 # its file name its own package_version_arch; they pass the check below by that exact name and version (EXTRA_OK)
 EXTRA_OK=
@@ -141,6 +157,7 @@ for f in "$P"/*.deb; do
 	*=1:$SV|gir1.2-mutter-51=51.0-3+gp1|libmutter-51-0=51.0-3+gp1|mutter-common=51.0-3+gp1|mutter-common-bin=51.0-3+gp1) ;;
 	libwebkitgtk-6.0-4=$WKV|libjavascriptcoregtk-6.0-1=$WKV) [ -n "$WKV" ] || { echo "refusing $f: no WEBKIT" >&2; exit 1; } ;;
 	vibeos-dictate-*=*|vibeos-iconpack-h2o=*|vibeos-iconpack-oneui=*|vibeos-parallax-sets=*) ;;
+	vibeos-mobile-shell=$MSV) [ -n "$MSV" ] || { echo "refusing $f: no MOBILE_DEB" >&2; exit 1; } ;;
 	*) case " $EXTRA_OK " in *" $p=$v "*) ;; *) echo "refusing $f: $p $v is not one of the build's packages" >&2; exit 1 ;; esac ;;
 	esac
 	case $v in *~next*|*~dev*|*+test*) echo "refusing $f: development version $v" >&2; exit 1 ;; esac
@@ -260,8 +277,10 @@ rm -rf "$M/tmp/vibeos-debs"; mkdir -p "$M/tmp/vibeos-debs"; cp "$P"/*.deb "$M/tm
 OURS=$(for f in "$P"/*.deb; do dpkg-deb -f "$f" Package; done)
 LOCAL=$(for f in "$P"/*.deb; do echo "/tmp/vibeos-debs/${f##*/}"; done)
 # libflite1: WebKitGTK 2.54.3-1+neo6 (as Debian's 2.54.3-1) dlopen()s Flite for speech instead of depending on it, so
-# it is listed here and marked manual, so the Browser's speech keeps it whatever else stops depending on it
-NEW="mpv libmpv2 gdisk cloud-guest-utils libflite1"
+# it is listed here and marked manual, so the Browser's speech keeps it whatever else stops depending on it.
+# libmpv2 alone: the Video Player is the player (the owner's rule: our Video Player, not Debian's mpv), and mpv's own
+# app would show in the drawer and claim the sound and video types (checked below: mpv is never installed)
+NEW="libmpv2 gdisk cloud-guest-utils libflite1"
 # exim4's mail name and local domains: the host name, vibeos (the base's say the build machine's when it was made
 # under that machine's name, as the r7 base was). exim4-config's own settings file wins over debconf on a
 # reconfigure, so it is set first; the reconfigure then writes debconf and config.autogenerated from it
@@ -312,6 +331,11 @@ if [ -n "$WKV" ]; then
 	WH=$(for p in $WK; do [ "$($CH dpkg-query -W -f '${db:Status-Abbrev}' "$p" 2>/dev/null)" = "hi " ] && echo "$p"; done | tr '\n' ' ')
 	[ -z "$WH" ] || { $CH apt-mark unhold $WH > /dev/null; log "WebKitGTK: the base's hold lifted ($WH)"; }
 fi
+# the package's /opt/gnome-mobile goes where no other is: the r7 base's own (a tar's, no package's) out first
+if [ -n "$MSV" ]; then
+	! $CH dpkg-query -S /opt/gnome-mobile > /dev/null 2>&1 || { echo "/opt/gnome-mobile: a package of the base has it" >&2; exit 1; }
+	rmv /opt/gnome-mobile
+fi
 $CH apt-get -s -q --no-install-recommends install $LOCAL $NEW showtime- > "$L/apt-plan.txt" 2>&1 || { tail -30 "$L/apt-plan.txt" >&2; exit 1; }
 # removals: exactly Showtime (the brief: out) and GNOME Settings (vibeos-settings Conflicts/Replaces/Provides it),
 # and with it the gnome-core metapackage (it Depends on gnome-control-center >= 1:51; what it pulled in is marked
@@ -336,7 +360,7 @@ bad=; for p in $OURS $NEW gnome-control-center-data; do
 	case "$s" in "ii "|"hi ") ;; *) bad="$bad $p" ;; esac
 done
 [ -z "$bad" ] || { echo "not installed:$bad" >&2; exit 1; }
-for p in gnome-control-center showtime; do
+for p in gnome-control-center showtime mpv; do
 	s=$($CH dpkg-query -W -f '${db:Status-Abbrev}' "$p" 2>/dev/null || true)
 	case "$s" in ""|"un "|"rc "|"pn ") ;; *) echo "$p is still installed ($s)" >&2; exit 1 ;; esac
 done
@@ -376,11 +400,23 @@ for a in org.gnome.Nautilus vim; do
 		> "$M/usr/local/share/applications/$a.desktop" && add "hidden from the launcher: $a"
 done
 $CH update-desktop-database -q /usr/local/share/applications 2>/dev/null || true
-# GNOME Shell mobile with libshell patch 0005 (the S10e's and the POCO's since 11-17), for the vibeos session
-rm -rf "$M/opt/gnome-mobile"
-tar -C "$M" --no-same-owner -xpf "$MOBILE" opt/gnome-mobile
+# GNOME Shell mobile, for the vibeos session: vibeos-mobile-shell's, every file of it as packaged and none beside it
+# (0.1.8 and later), or the MOBILE tar
+if [ -n "$MSV" ]; then
+	o=$($CH dpkg-query -S /opt/gnome-mobile 2> /dev/null || true)
+	[ "$o" = "vibeos-mobile-shell: /opt/gnome-mobile" ] || { echo "/opt/gnome-mobile: owned by \"$o\"" >&2; exit 1; }
+	v=$($CH dpkg --verify vibeos-mobile-shell 2>&1 || true)
+	[ -z "$v" ] || { echo "vibeos-mobile-shell: dpkg --verify: $v" >&2; exit 1; }
+	(cd "$M" && find opt/gnome-mobile ! -type d | sed 's|^|/|' | LC_ALL=C sort) > "$L/opt-files.txt"
+	$CH dpkg-query -L vibeos-mobile-shell | LC_ALL=C sort | LC_ALL=C comm -23 "$L/opt-files.txt" - > "$L/opt-unowned.txt"
+	[ ! -s "$L/opt-unowned.txt" ] || { echo "/opt/gnome-mobile: files of no package: $L/opt-unowned.txt" >&2; exit 1; }
+	add "/opt/gnome-mobile: vibeos-mobile-shell $MSV (libshell-51.so $(sha256sum "$M/opt/gnome-mobile/lib/gnome-shell/libshell-51.so" | cut -c1-16))"
+else
+	rm -rf "$M/opt/gnome-mobile"
+	tar -C "$M" --no-same-owner -xpf "$MOBILE" opt/gnome-mobile
+	add "/opt/gnome-mobile from $(basename "$MOBILE") (libshell-51.so $(sha256sum "$M/opt/gnome-mobile/lib/gnome-shell/libshell-51.so" | cut -c1-16))"
+fi
 install -D -m 644 "$KIT/50-mobile.conf" "$M/etc/systemd/user/org.gnome.Shell@vibeos.service.d/50-mobile.conf"
-add "/opt/gnome-mobile from $(basename "$MOBILE") (libshell-51.so $(sha256sum "$M/opt/gnome-mobile/lib/gnome-shell/libshell-51.so" | cut -c1-16))"
 # the home screen: the POCO ROM's (11-18 kit), with Video Player where Showtime was
 mkdir -p "$M/etc/xdg/vibeos-launcher"	# (the r7 base had one: the S10e kit's)
 python3 -I - "$KIT/home-layout.json" "$M/etc/xdg/vibeos-launcher/layout.json" <<'EOF'
@@ -442,6 +478,8 @@ if [ "$DEV" = 0 ]; then
 	[ ! -s "$L/dev-only.txt" ] || { echo "a release image with developer files, see $L/dev-only.txt" >&2; exit 1; }
 fi
 grep -q '^video/mp4=vibeos.Video.desktop' "$M/etc/xdg/mimeapps.list" || { echo "Video Player is not the default for video/mp4" >&2; exit 1; }
+grep -q '^audio/x-opus+ogg=vibeos.Video.desktop' "$M/etc/xdg/mimeapps.list" ||
+	{ echo "Video Player is not the default for audio/x-opus+ogg (a call's recording)" >&2; exit 1; }
 # the build machine's name: in no setting a maintainer script writes it to
 case ${VIBEOS_BUILD_HOST:-} in ""|vibeos|localhost|debian) ;; *)
 	for f in etc/mailname etc/hosts etc/exim4/update-exim4.conf.conf var/lib/exim4/config.autogenerated var/cache/debconf/config.dat; do

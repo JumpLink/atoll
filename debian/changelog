@@ -1,3 +1,245 @@
+vibeos (1:0.1.8) unstable; urgency=medium
+
+  * The apps' own icons are VibeOS's. Browser, Calculator, Calendar,
+    Camera, Clock, Compass, Contacts, Phone, Dictate, Files, App
+    Installer, Messages, Settings, Software, Terminal and Weather show the
+    VibeOS icon pack's icon for them wherever the home screen's pack does
+    not draw it: in Recents, App info, Settings, notifications, Software
+    and other icon packs. Those were still the LineageOS-style icons.
+    Navi, Vibe and the Video Player keep their own.
+  * Settings: an Android app's page shows Android's details while Android
+    runs: its storage (the app, its data and its cache), version, memory
+    and package name. Nothing starts Android for them; while it is
+    stopped the page says so. The apps the user installed can be
+    uninstalled there, after a question. Permissions reads "Managed by
+    Android" and opens Android's own App info for the app. The details
+    come from the Android apps package; with an older one the page shows
+    the package name alone.
+  * Settings on a tablet: an app uninstalled from its own page, opened
+    from the home screen's App info, gives its place to the Apps list;
+    the page stayed, stuck on "Uninstalling…".
+  * Video Player: turned upright again after full screen sideways, the
+    window fits the screen. It stayed wider than the screen, with half
+    the film, the full screen button and the menu off it.
+  * Keyboard: no see-through line between the suggestion strip and the
+    keys, where the app behind showed through (the Galaxy S10e, and the
+    Galaxy Tab S5e turned).
+  * System update: App Installer first. When the VibeOS archive has a
+    newer App Installer that installs on its own, it is installed before
+    anything else and the update goes on with it, so the newest App
+    Installer's checks always plan the update, whatever started it.
+  * System update: the phone is asked to restart only when what the
+    update changed needs it (the kernel and device packages, firmware,
+    the shell, the session, glibc, GLib, systemd, udev, D-Bus, or WebKit
+    while it is loaded). An update of App Installer or of apps is simply
+    done. Software says before the update whether it will restart, as
+    the store says, and follows the update's word at the end.
+  * System update: a package that replaces another is accepted when it
+    names the other anywhere in its fields; only the first name counted,
+    and such an update was refused.
+  * System update: GNOME Software goes, once, at the end of an update,
+    when nothing else on the phone needs it (gnome-core keeps it) and it
+    is not held: Software is the store and App Installer opens .deb
+    files. Reinstalled by hand afterwards, it stays.
+  * Loupe, the image viewer on the home screen, is recommended by the
+    vibeos metapackage, so that nothing takes it away: an apt autoremove
+    would have, on a phone whose GNOME apps were removed on the phone.
+  * Settings recommends what its Printers page runs on (cups-client,
+    cups-daemon and cups-pk-helper), for the same reason; a phone that
+    lost them gets them back with the update.
+  * The ROMs leave out GNOME Software and its plugins.
+  * Video Player plays sound files too, a call's recording opened from
+    Files among them, with the same controls as a film; Debian's mpv
+    opened them in a bare window. A file with no picture keeps playing
+    behind another app and with the screen off, and the phone does not
+    sleep while it plays.
+  * Lock screen: the phone never comes up unlocked. Until the lock screen
+    has locked, a black cover lies over everything and takes every touch;
+    a lock screen that comes late still locks under it. A phone whose
+    VibeOS shell extension cannot start stays on its boot splash and
+    starts its session again, instead of showing GNOME's own screen.
+  * Admin prompts ask for the lock screen's PIN or pattern from every
+    start; after some starts GNOME's own password dialog asked instead,
+    until the shell started again.
+  * Phone: a recorded call keeps its recording on the Galaxy S10e, where
+    the call's sound moves over a moment after the call starts; the
+    recording stopped 0.3 s in. It now waits for it and goes on in the
+    same file.
+  * Phone: a call with a recording has a voicemail button in Recents and
+    Call history, which plays the recording in a dialog: play, pause and
+    a seek bar. Calls recorded before the update find their recordings
+    too.
+  * A TV or monitor plugged into the phone shows the VibeOS home screen,
+    as the phone has it, for a mouse and a keyboard; it showed only the
+    wallpaper. Apps started there open on it. Locked, it shows the clock
+    on black. The phone's gestures act on the phone's own apps.
+  * Home screen: Q on a hardware keyboard no longer closes it.
+  * The phones' GNOME Shell mobile is a package, vibeos-mobile-shell,
+    which the VibeOS session recommends: the System update brings it, so
+    a fix to the phones' shell no longer waits for a new image. A file of
+    it that no image or package put there is kept aside before it is
+    replaced. The shell takes the new one at its next start.
+  * POCO X3: an update puts the release's device trees where the phone
+    starts from, so a POCO updated from 0.1.6 records calls too; only a
+    POCO installed from the 0.1.7 zip had Record. The old ones are kept
+    beside them, and they go back by themselves when no sound card comes
+    up after the next start.
+  * Apps' title bars show the close button (×) only where a mouse or a
+    display is; Settings › Mouse and touchpad sets it: Automatic, Always or
+    Never. A restart no longer loses the user's own title bar button
+    layout. (JumpLink)
+  * Holding the power key talks to the assistant vibeos.Shell
+    power-hold-app names, Vibe by default, so another assistant can take
+    the hold; an app that cannot be started over D-Bus leaves the power
+    menu, also on a locked phone. (JumpLink)
+  * Rotation on a phone whose panel is landscape in its natural
+    orientation: home turns upright again after an app, and a landscape
+    game turns sideways (closes #49). (JumpLink)
+  * Home screen: the parallax reads an accelerometer that is slow to read
+    in a thread of its own, so frames, taps and swipes no longer wait for
+    it. (JumpLink)
+  * Settings: the Windows group sits above the page's footnote.
+    (JumpLink)
+  * Browser: every card in the tab switcher keeps its page's picture after
+    the browser starts again; only the shown tab had one. A card with no
+    picture shows the site's icon, and a page that finishes loading behind
+    another tab is pictured again. Incognito tabs' pictures are never
+    written to disk. Without the desktop's settings portal, every tab after
+    the first was laid out far too wide and drawn tiny; now it fits the
+    screen.
+  * Debian's mpv is gone from the phones: new images no longer carry it
+    beside the Video Player, which plays every video and sound file, Opus
+    call recordings among them, and the System update removes it once from
+    a phone an earlier image put it on, when nothing else needs it. The
+    Video Player and its library stay; a reinstalled mpv is kept, and a
+    desktop's mpv is never touched.
+  * Settings › Users shows the user's picture large and round at its
+    head, with the name under it. A tap on it picks a new one from a file:
+    turned upright, cropped to a square and set at once, without a
+    password. Remove photo takes it away again.
+  * Settings › Network and internet › SSH lists each network the phone is
+    on, one row each, with its icon and address (Wi-Fi, LAN, USB to a
+    computer), updated as they come and go.
+  * Phone: the in-call keypad works whenever a call is live, also while
+    it still rings out (a bank's or an operator's menu). Each key goes to
+    the modem as a tone; a key the modem refuses is played into the call
+    instead. The keypad no longer turns grey for good.
+  * Weather shows °C or °F by where the phone is (the region in Formats,
+    else the time zone's country), not by the language alone, and its
+    ⋮ menu has a Settings item: Automatic, Celsius or Fahrenheit. Place
+    names come in the interface's language (romanized where needed).
+  * With Auto-rotate off, turning the phone shows Android's small rotate
+    button in the corner for a few seconds; a tap turns the screen and
+    Auto-rotate stays off. The motion sensor is used for it only while
+    the screen is on and unlocked.
+  * Settings: drawing an unlock pattern ticks at each dot, as on the lock
+    screen, and changing the screen lock ends back on the Lock screen page
+    showing the type that was really set.
+  * With Swipe as the screen lock, App Installer installs, updates and
+    removes apps from the store without asking for a screen lock again.
+    Packages from a file still ask.
+  * After a tap on the rotate button, apps keep opening in that
+    orientation while Auto-rotate stays off, as on Android; home stays
+    upright on a phone. A tap back upright, or Auto-rotate, ends it.
+  * System update brings ModemManager's three packages (modemmanager,
+    libmm-glib0, gir1.2-modemmanager-1.0) to VibeOS's build together,
+    also where they were held, so they never run at different versions.
+  * Brightness: changing the screen scale, turning the screen or plugging
+    in a TV keeps the brightness you set, also when it was set in
+    Settings (it could fall back to an old, nearly black level), and the
+    backlight is never set to 0.
+  * Files: its Settings looks like the Settings app's pages, with the
+    large title, cards and a switch on each row instead of check boxes.
+  * Always On Display: the time and battery stay current while the
+    Galaxy S10e and S20 FE sleep; Settings › Display › Update interval
+    chooses every 5 or 15 minutes.
+  * Galaxy S10e: Wi-Fi, mobile data and the sensors no longer stay off
+    with the screen on after the sleep service restarts at night (an
+    update or a test).
+  * Lock screen and admin prompts: the PIN pad or the pattern asked for
+    always matches the one the password really is (the S20 asked for a PIN
+    over a pattern, so the right PIN was always "wrong"); with the lock set
+    to Swipe, an admin prompt (such as installing a package from a file)
+    asks for the PIN or pattern the phone had before Swipe instead of
+    ending in "Needs a screen lock".
+  * PIN pads in Settings, on the lock screen and in admin prompts: a fast
+    second finger, down before the first one is up, is never lost.
+  * Lock screen: after a wrong PIN in an admin prompt, waking the phone no
+    longer shows only the wallpaper with no way to unlock until a restart
+    (seen on the S20); every wake starts the lock screen afresh.
+  * Screen timeout: an app that keeps the screen on, such as a game, does
+    so only while it is in front; behind another app or at home the screen
+    turns off as usual. The Phone and Navi on a route still keep it on.
+  * Clock: going to Settings no longer shows a ghost of the clock behind it
+    while the page slides in.
+  * Messaging: its settings look like the Settings app's pages.
+  * TV: a TV or monitor plugged into a locked phone stays off until the
+    phone is unlocked, also when docked, and then comes back at the mode
+    and scale it had. Locking the phone with the TV on turns off only the
+    phone's screen: the TV keeps showing what it showed, and its mouse and
+    keyboard keep working.
+  * TV: the launcher on the TV pages at the first turn of the mouse wheel.
+  * TV: the home screen on a TV or monitor appears straight on the TV,
+    instead of flashing on the phone's screen for a moment first.
+  * Camera: its settings look like the Settings app's pages, each choice
+    opens a page of its options instead of a dialog, and a settings page
+    opens over the previous one without it showing through.
+  * Software: an app's licence shows as names (GPLv3+, MIT or Apache 2.0,
+    Proprietary) instead of SPDX codes.
+  * Software: reviews show each author's picture, the one set in
+    Settings › Users, sent to the store without any photo metadata.
+  * Software, App Installer: an update the package lists do not have yet
+    is fetched first, or reported as not available yet, never as updated.
+  * Shade: on a phone turned sideways, pulling down the shade shows the
+    quick settings first, with the media controls beside them; a swipe
+    sideways goes to the notifications, under a big clock.
+  * Quick settings: the pencil opens an edit mode where tiles are added,
+    removed and put in any order by dragging, upright or sideways; Reset
+    brings back the default order.
+  * Tablets: the lock sound starts as the screen starts going dark and the
+    unlock sound as the lock screen starts going away, as on LineageOS.
+    Both came about a second late, after the screen was black or the home
+    screen already up, and the shell stood still for a moment as each one
+    played. They now play from streams held ready while the screen is on;
+    nothing is kept running for them.
+  * Phone: a ringtone that hangs (not loaded after 2 s, or not playing
+    10 s after it began) is skipped and the next one rings (the default
+    ringtone, the sound theme's ring, then a plain tone), so a sound that
+    hangs no longer leaves an incoming call ringing silent. A speaker
+    waking from sleep has time to start the ringtone you chose.
+  * Clock: Settings and the screen saver's settings look like the Settings
+    app's pages, and a choice such as Style or Home time zone opens a page
+    of its choices instead of a dialog.
+  * Settings: with the screen lock on Swipe, turning on SSH asks for
+    nothing, as installing an app does; with a PIN or a pattern it asks on
+    the lock screen's PIN pad or pattern grid. It asked for a password the
+    phone no longer used.
+  * Browser: Settings look like the Settings app's pages, and Search
+    engine and Suggestions provider each open a page of choices instead of
+    a dialog.
+  * POCO: the sensor servers stop retrying after five failed starts, and
+    the journal says when they cannot attach.
+  * Games from Software can use game controllers without asking: a
+    controller plugged in before or while a game runs works in it, and no
+    other input device (keyboard, touch screen, buttons) is ever visible
+    to it.
+
+ -- pulpoff <pashkovsky@gmail.com>  Sat, 05 Dec 2026 14:20:51 +0100
+
+vibeos (1:0.1.7+1) unstable; urgency=medium
+
+  * System update: a phone with no build hold to lift (Debian's WebKit,
+    as on the Galaxy Tab S5e) was told it was up to date and stayed
+    where it was; it now gets the whole update. Another entry on the
+    phone for the VibeOS archive (an opt-in such as the mutter one) no
+    longer stops the update with a network error before anything is
+    changed: it is read with the new keyring's key, as the keyring's
+    own entry is.
+  * Only vibeos-installer is published from this version, into the
+    system component, on 0.1.7's own libraries.
+
+ -- pulpoff <pashkovsky@gmail.com>  Fri, 04 Dec 2026 19:36:09 +0100
+
 vibeos (1:0.1.7) unstable; urgency=medium
 
   * Vibe is an app of its own: the vibeos-vibe package, with its own

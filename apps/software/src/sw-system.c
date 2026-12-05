@@ -1,17 +1,19 @@
 /* The System update: VibeOS itself, as Android's "System update" shows it.
  *
  * The store answers it as one entry, first (sw-updates.h: sw_updates_get_system): the vibeos version it brings, its
- * download, the changelog entries between the installed version and it. App Installer installs it (SystemUpdate:
- * sw-installer.h), and the phone restarts at the end, when its owner chooses ("Restart now": logind's Reboot, as the
- * power menu and Settings' Restart do).
+ * download, the changelog entries between the installed version and it, and whether it restarts the phone ("restart":
+ * only when it moves what needs one, such as the kernel, the device package, the shell or the session). App Installer
+ * installs it (SystemUpdate: sw-installer.h), and its helper says at the end whether what it changed needs a restart;
+ * then the phone restarts when its owner chooses ("Restart now": logind's Reboot, as the power menu and Settings'
+ * Restart do).
  *
  * One view of it, kept up to date by itself (SystemView): on Mine as a card first on the sheet, and as a page of its
  * own with the whole changelog (Settings > System > System updates opens that page: the app action
  * "show-system-update"). It shows:
- *   - an update to install: VibeOS 0.1.7, its size, Update;
+ *   - an update to install: VibeOS 0.1.7, its size (and that the phone restarts at the end, when it does), Update;
  *   - one being installed: what it is doing and how far, with no Cancel (dpkg is never stopped halfway); the phone
  *     can be used meanwhile, and the view stays up while Software's own files are replaced under it;
- *   - one installed: "Restart now";
+ *   - one installed that needs a restart: "Restart now" (one that needs none is simply done);
  *   - one refused or failed: App Installer's sentence, and Try again while the store still has it.
  *
  * Update on a network that counts the data (a phone's mobile data) asks first while the update setting is "On Wi-Fi
@@ -255,7 +257,7 @@ view_update (SystemView *v)
     gtk_label_set_text (GTK_LABEL (v->caption), _("You can keep using the phone while it installs."));
   else if (restart)
     gtk_label_set_text (GTK_LABEL (v->caption), _("Installed. The phone restarts to finish it."));
-  else if (entry)
+  else if (entry && sw_check_system_restarts (entry))
     {
       /* TRANSLATORS: %s is the download's size ("58 MB") */
       g_autofree char *text = *size ? g_strdup_printf (_("%s · The phone restarts at the end"), size)
@@ -263,8 +265,11 @@ view_update (SystemView *v)
 
       gtk_label_set_text (GTK_LABEL (v->caption), text);
     }
+  else if (entry)
+    gtk_label_set_text (GTK_LABEL (v->caption), size);   /* no restart: its size alone */
   else
     gtk_label_set_text (GTK_LABEL (v->caption), _("VibeOS is up to date."));
+  gtk_widget_set_visible (v->caption, *gtk_label_get_text (GTK_LABEL (v->caption)) != '\0');
 
   if (busy)
     status = sw_system_describe (system);

@@ -25,8 +25,6 @@ gboolean    modem_is_available (Modem *self);
 const char *modem_get_country (Modem *self);
 /* only emergency calls can be made (no SIM, or not registered) */
 gboolean    modem_get_emergency_only (Modem *self);
-/* the modem's own words for itself ("Samsung SM-G970F"), for what it learned about the modem to be kept by */
-char       *modem_get_model (Modem *self);
 
 /* Voice.CreateCall: a new outgoing call object for @number, not yet dialling (the caller Starts it) */
 void        modem_create_call (Modem *self, const char *number, GCancellable *cancellable,

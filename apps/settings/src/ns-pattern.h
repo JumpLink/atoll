@@ -18,4 +18,9 @@ void ns_pattern_dialog_present_swipe (GtkWidget *parent, NsPatternDone callback,
  * not, -1 when there is no such group (a system without it: vibeos.Shell lock-type is all there is). Whether the lock
  * screen asks for a secret follows this, never lock-type, which only says how it asks: the pattern or the PIN pad. */
 #define NS_SWIPE_GROUP "vibeos-swipe"
+/* root's record of each user's password form, as vibeos-set-own-password keeps it (FORM_DIR there) */
+#define NS_SCREEN_LOCK_FORMS "/var/lib/vibeos/screen-lock"
 int ns_screen_lock_swipe (void);
+/* the password's form as root keeps it (vibeos-set-own-password, /var/lib/vibeos/screen-lock/USER): "pin", "pattern",
+ * or NULL without that record; read again at each call */
+const char *ns_screen_lock_form (void);

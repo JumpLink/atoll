@@ -24,15 +24,18 @@ deps = [
 ]
 
 # Wayland protocols: xdg-shell for the window, viewporter + fractional scale for the exact pixel size, presentation
-# time for the frame clock, text input for the drawer's search (the on-screen keyboard)
+# time for the frame clock, text input for the drawer's search (the on-screen keyboard), cursor shape for a TV's
+# mouse pointer (its requests name tablet-v2's tool, whose code comes along)
 scanner = find_program('wayland-scanner')
-wp = dependency('wayland-protocols').get_variable(pkgconfig: 'pkgdatadir')
+wp = dependency('wayland-protocols', version: '>= 1.32').get_variable(pkgconfig: 'pkgdatadir')   # cursor-shape-v1
 protocols = [
   wp / 'stable/xdg-shell/xdg-shell.xml',
   wp / 'stable/viewporter/viewporter.xml',
   wp / 'stable/presentation-time/presentation-time.xml',
   wp / 'staging/fractional-scale/fractional-scale-v1.xml',
   wp / 'unstable/text-input/text-input-unstable-v3.xml',
+  wp / 'stable/tablet/tablet-v2.xml',
+  wp / 'staging/cursor-shape/cursor-shape-v1.xml',
 ]
 proto_src = []
 foreach p : protocols
@@ -46,7 +49,7 @@ endforeach
 executable('vibeos-launcher',
   'src/main.c', 'src/vk.c', 'src/gfx.c', 'src/gfx-vk.c', 'src/gfx-gl.c', 'src/wl.c', 'src/text.c', 'src/image.c',
   'src/parallax.c', 'src/apps.c', 'src/icons.c', 'src/model.c', 'src/tiles.c', 'src/home.c', 'src/drawer.c',
-  'src/nav.c', 'src/popup.c', 'src/drag.c', 'src/pieces.c', 'src/look.c', '../libvibeos/vibeos-locale.c',
+  'src/nav.c', 'src/popup.c', 'src/drag.c', 'src/pieces.c', 'src/look.c', 'src/accel-iio.c', '../libvibeos/vibeos-locale.c',
   proto_src,
   include_directories: include_directories('src', 'shaders', '../libvibeos'),
   c_args: ['-DGETTEXT_PACKAGE="vibeos-launcher"',
@@ -93,6 +96,11 @@ gnome.post_install(glib_compile_schemas: true)
 
 # the launcher's translations, and their checks
 subdir('po')
+
+# the accelerometer read in a thread of its own: the main loop never waits on a slow sensor
+test('accel-iio', executable('test-accel-iio', 'tests/test-accel-iio.c', 'src/accel-iio.c',
+                             include_directories: include_directories('src'),
+                             dependencies: [dependency('glib-2.0'), dependency('threads')]))
 
 # a tablet's drawer sheet blurs as the shade does: its verdict read as shadelook.js writes it, the blur without one
 test('shade-look', executable('test-look', 'tests/test-look.c', 'src/look.c',

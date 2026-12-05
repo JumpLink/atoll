@@ -19,6 +19,8 @@ typedef struct {
   char *country_iso;            /* the network's country at the time ("DE"), for formatting the number; or NULL */
   gboolean is_read;             /* the user has seen it (a missed call is bold until then) */
   gboolean is_new;              /* not yet taken in: counts for the missed-call notification */
+  char *recording;              /* the call's recording, the path of the file the service kept; NULL for none (or a
+                                 * call logged before the log kept them: call_recording_match finds those) */
 } CallLogEntry;
 
 typedef struct _CallLog CallLog;

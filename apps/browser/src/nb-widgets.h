@@ -42,12 +42,6 @@ void       nb_dialog_respond      (NbDialog *self, int response);
 void       nb_dialog_close        (NbDialog *self);
 /* Signals: "response" (int) — a scrim tap, Escape and back answer NB_RESPONSE_CANCEL */
 
-typedef void (*NbListPicked) (int index, gpointer data);
-/* a single-choice dialog: one radio row per item, `selected` checked, Cancel. Picking a row closes it and calls
- * `picked` (not on cancel) */
-NbDialog  *nb_list_dialog_present (GtkWidget *parent, const char *title, const char *const *items, int selected,
-                                   NbListPicked picked, gpointer data);
-
 #define NB_TYPE_SHEET (nb_sheet_get_type ())
 G_DECLARE_FINAL_TYPE (NbSheet, nb_sheet, NB, SHEET, GtkWidget)
 

@@ -6,6 +6,8 @@
 // first two rows of tiles and the notification panel, whose top (stackY) comes down from the status bar and is also
 // the edge the quick settings are cut at, so the tiles are uncovered as it passes them. The header and the
 // notifications fade in at the end. The second pull takes the panel down off the screen as it fades.
+// A phone's turned sideways: two pages side by side, the quick settings, which the pull opens on, and the
+// notifications; a sideways swipe moves between them following the finger (shadepages.js, _applyLand).
 // A tablet's: a scrim comes down as a sheet, the quick settings and the panel with it (_applyTablet). Either has the
 // blur or, where the device's GPU does not hold the frame rate with it (shadelook.js measures that), an opaque scrim and
 // no blur or zoom; the look changes only while the shade is shut.
@@ -21,10 +23,12 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {animate, Animator, clamp, FAST_OUT_SLOW_IN, fling, lerp, MIN_FLING_VELOCITY, Spring,
     VelocityTracker} from './motion.js';
 import {NotificationStack} from './notifications.js';
+import {NotificationsPage} from './notifpage.js';
 import {Color, rgba, SHADE_PANEL, TabletShade, themed} from './palette.js';
 import {clipAbove, QSPanel} from './qs.js';
 import {wholeFrames} from './redraws.js';
 import {shadeLayout} from './shadelayout.js';
+import {NOTIFICATIONS_PAGE, pageAfter, pageOffsets, pageTarget, QS_PAGE, turnedState} from './shadepages.js';
 import {ShadeLook} from './shadelook.js';
 import {BAR_HEIGHT} from './statusbar.js';
 import {geometry, HEIGHT, px, SCALE, SCREEN_H} from './units.js';
@@ -51,6 +55,7 @@ const ZOOM_APP = 0.025;
 const MIRROR_MS = 150;                  // the shade fading away around the brightness slider
 const TABLET_FADE_FROM = 0.15;          // a tablet's quick settings and panel fade in over this part of the pull...
 const TABLET_FADE_TO = 0.7;             // ... as they come down
+const LAND_SLIDE = 288;                 // a phone's sideways pages come down this far with the pull
 
 // the content's alpha over the expansion f: 0 below f 0.417, 0.164 at 0.5, 0.837 at 0.7
 export function contentAlpha(f) {
@@ -109,6 +114,9 @@ export const Shade = GObject.registerClass({
 
         this._stack = new NotificationStack(this);
         this.add_child(this._stack);
+        // a phone's sideways notifications page: its clock and date, and its buttons at the bottom
+        this._notifPage = new NotificationsPage(this._stack);
+        this.add_child(this._notifPage);
 
         // a turned screen: the shade and its full-screen layers cover it as it is now
         geometry.connectObject('changed', () => this._fit(), this);
@@ -124,6 +132,13 @@ export const Shade = GObject.registerClass({
         this._dragToQs = false;         // the drag is a two-finger pull
         this._qsAfterOpen = false;      // ... let go before the quick settings: they open after the shade
         this._velocity = new VelocityTracker();
+        this._scroller = null;          // what a drag on the open shade scrolls: the stack, or the sideways QS
+        // a phone's sideways pages: the one settled on, and how far a swipe has it across (shadepages.js)
+        this._page = QS_PAGE;
+        this._pageDrag = 0;
+        this._pageAnim = null;
+        this._pageTracking = false;
+        this._pageVelocity = new VelocityTracker();
 
         // the blur's spring (the part of the blur BLUR_INTERACTION leaves it) and its bookkeeping
         this._blurSpring = new Spring({stiffness: BLUR_SPRING_STIFFNESS, dampingRatio: 1, threshold: 0.5});
@@ -167,6 +182,11 @@ export const Shade = GObject.registerClass({
             },
             'content-changed', () => this._barChanged(),
             this);
+        // the hole's side is known a moment after a turn: the sideways pages keep clear of it
+        statusBar.cutout?.connectObject('changed', () => {
+            if (this._layout?.pages)
+                this._fitLayout();
+        }, this);
 
         // drags on the open shade: down expands the QS, up collapses QS and then the shade
         this._pan = new Clutter.PanGesture({
@@ -179,6 +199,20 @@ export const Shade = GObject.registerClass({
         this._pan.connect('end', () => this._endDrag(false));
         this._pan.connect('cancel', () => this._endDrag(true));
         this.add_action(this._pan);
+
+        // a phone's sideways pages: a swipe across moves from one to the other, not on a notification card (which it
+        // swipes away)
+        this._pagePan = new Clutter.PanGesture({
+            pan_axis: Clutter.PanAxis.X,
+            max_n_points: 1,
+            begin_threshold: px(TOUCH_SLOP),
+        });
+        this._pagePan.connect('may-recognize', g => this._mayTurnPage(g));
+        this._pagePan.connect('recognize', g => this._beginPageDrag(g));
+        this._pagePan.connect('pan-update', g => this._updatePageDrag(g));
+        this._pagePan.connect('end', () => this._endPageDrag(false));
+        this._pagePan.connect('cancel', () => this._endPageDrag(true));
+        this.add_action(this._pagePan);
 
         // a tap on nothing under the stack closes it
         this._tap = new Clutter.ClickGesture();
@@ -221,6 +255,9 @@ export const Shade = GObject.registerClass({
     // A pull from a heads-up notification: the shade starts as far open as the notification reaches down
     // (@startHeight), and the drag goes on from there
     beginPull(gesture, startHeight) {
+        // sideways, a pulled notification opens the shade on the notifications
+        if (this._f === 0 && this._layout?.pages)
+            this._page = NOTIFICATIONS_PAGE;
         this._beginDrag(gesture, false, startHeight);
     }
 
@@ -250,21 +287,28 @@ export const Shade = GObject.registerClass({
     _beginDrag(gesture, open, startP = null, toQs = false) {
         this._qsAfterOpen = false;
         // on the open shade a drag on a long stack scrolls it first (NPVC: canCollapsePanelOnTouch, QS expands
-        // only from the stack's top)
-        if (open && this._f === 1 && this._q === 0 && !this._anim) {
+        // only from the stack's top); sideways, the page shown scrolls first, the quick settings or the stack. In the
+        // tiles' edit mode every drag is its page's: it neither closes the shade nor folds the quick settings.
+        const editing = this._qs.editing;
+        if (open && this._f === 1 && (this._q === 0 || editing) && !this._anim && !this._pageTracking &&
+            this._pageDrag === 0) {
             const begin = gesture.get_begin_centroid_abs().y;
             const up = gesture.get_centroid_abs().y < begin;
             const x = this._layout ? (gesture.get_begin_centroid_abs().x - this.x) * SCALE : null;
-            if (this._stack.canScroll(begin * SCALE, up, x)) {
+            const scroller = editing || (this._layout?.pages && this._page === QS_PAGE) ? this._qs : this._stack;
+            if (editing || scroller.canScroll(begin * SCALE, up, x)) {
                 this._scrolling = true;
+                this._scroller = scroller;
                 this._dragStartY = gesture.get_centroid_abs().y;
                 this._velocity.clear();
                 this._trackVelocity(gesture);
-                this._stack.beginScroll();
+                scroller.beginScroll();
                 return;
             }
         }
         this._stack.stopScroll();
+        this._qs.stopScroll();
+        this._finishPage();
         this._stopAnimation();
         this._tracking = true;
         this._dragOpen = open;
@@ -288,7 +332,7 @@ export const Shade = GObject.registerClass({
     _updateDrag(gesture) {
         if (this._scrolling) {
             this._trackVelocity(gesture);
-            this._stack.dragScroll((gesture.get_centroid_abs().y - this._dragStartY) * SCALE);
+            this._scroller.dragScroll((gesture.get_centroid_abs().y - this._dragStartY) * SCALE);
             return;
         }
         if (!this._tracking)
@@ -307,9 +351,10 @@ export const Shade = GObject.registerClass({
         if (this._scrolling) {
             this._scrolling = false;
             if (cancelled)
-                this._stack.cancelScroll();
+                this._scroller.cancelScroll();
             else
-                this._stack.flingScroll(this._velocity.velocityY);
+                this._scroller.flingScroll(this._velocity.velocityY);
+            this._scroller = null;
             return;
         }
         if (!this._tracking)
@@ -325,6 +370,102 @@ export const Shade = GObject.registerClass({
             this._qsAfterOpen = expand && this._dragToQs;
             this._flingPanel(expand, v);
         }
+    }
+
+    // --- a phone's sideways pages: the swipe across
+
+    // only on the open shade, sideways, while nothing else moves it; on the notifications page not from a card
+    _mayTurnPage(gesture) {
+        if (!this._layout?.pages || this._f !== 1 || this._tracking || this._scrolling || this._anim ||
+            this._qs.brightnessDragging || this._qs.editing)
+            return false;
+        if (this._page === NOTIFICATIONS_PAGE && this._pageDrag === 0) {
+            const p = gesture.get_begin_centroid_abs();
+            const target = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, p.x, p.y);
+            if (target && target !== this._stack && this._stack.contains(target))
+                return false;
+        }
+        return true;
+    }
+
+    _beginPageDrag(gesture) {
+        this._pageAnim?.stop();
+        this._pageAnim = null;
+        this._stack.stopScroll();
+        this._qs.stopScroll();
+        this._pageTracking = true;
+        this._pageStartX = gesture.get_centroid_abs().x;
+        this._pageStartDrag = this._pageDrag;
+        this._pageVelocity.clear();
+        this._trackPageVelocity(gesture);
+    }
+
+    _trackPageVelocity(gesture) {
+        const event = gesture.get_point_event(0);
+        const time = event ? event.get_time() : GLib.get_monotonic_time() / 1000;
+        this._pageVelocity.add(time, gesture.get_centroid_abs().x * SCALE, 0);
+    }
+
+    _updatePageDrag(gesture) {
+        if (!this._pageTracking)
+            return;
+        this._trackPageVelocity(gesture);
+        const dx = (gesture.get_centroid_abs().x - this._pageStartX) * SCALE;
+        this._pageDrag = clamp(this._pageStartDrag + dx / this._layout.width, -1, 1);
+        this._queueApply();
+    }
+
+    _endPageDrag(cancelled) {
+        if (!this._pageTracking)
+            return;
+        this._pageTracking = false;
+        const v = cancelled ? 0 : this._pageVelocity.velocityX;
+        this._settlePage(pageTarget(this._pageDrag, v, MIN_FLING_VELOCITY), v);
+    }
+
+    // the page across to @target (0: back; 1 or -1: the other page, off to that side), with the finger's speed @v
+    _settlePage(target, v = 0) {
+        this._pageAnim?.stop();
+        const W = this._layout.width, from = this._pageDrag;
+        if (from === target) {
+            this._pageDone(target);
+            return;
+        }
+        const {duration, interpolator} = fling(from * W, target * W, v, {maxLength: 0.4});
+        this._pageTarget = target;
+        this._pageAnim = animate(this, {
+            from, to: target, duration, interpolator,
+            onUpdate: d => {
+                this._pageDrag = d;
+                this._queueApply();
+            },
+            onDone: () => {
+                this._pageAnim = null;
+                this._pageDone(target);
+            },
+        });
+    }
+
+    _pageDone(target) {
+        this._page = pageAfter(this._page, target);
+        this._pageDrag = 0;
+        this._queueApply();
+    }
+
+    // a page still moving across is where it was going at once (a pull on the shade while it settles)
+    _finishPage() {
+        if (!this._pageAnim)
+            return;
+        this._pageAnim.stop();
+        this._pageAnim = null;
+        this._pageDone(this._pageTarget);
+    }
+
+    _stopPage() {
+        this._pageAnim?.stop();
+        this._pageAnim = null;
+        this._pageTracking = false;
+        this._pageDrag = 0;
     }
 
     // --- animations
@@ -472,8 +613,10 @@ export const Shade = GObject.registerClass({
         this._queueApply();
     }
 
-    // the stack's "No notifications" came or went: the panel goes or comes with it
+    // the stack's "No notifications" came or went: the panel goes or comes with it (the stack's first step comes
+    // while it is built, before the sideways notifications page is there)
     stackEmptyChanged() {
+        this._notifPage?.sync();
         this._queueApply();
     }
 
@@ -488,6 +631,9 @@ export const Shade = GObject.registerClass({
         this._f = 0;
         this._q = 0;
         this._over = 0;
+        // a pull opens on the quick settings again
+        this._stopPage();
+        this._page = QS_PAGE;
         this._ungrab();
         this._queueApply();
     }
@@ -562,7 +708,9 @@ export const Shade = GObject.registerClass({
 
     _apply() {
         this._chooseLook();
-        if (this._layout.phone)
+        if (this._layout.pages)
+            this._applyLand();
+        else if (this._layout.phone)
             this._applyPhone();
         else
             this._applyTablet();
@@ -611,6 +759,43 @@ export const Shade = GObject.registerClass({
         this._scrim.visible = this._scrim.opacity > 0;
         this._stack.layoutFor({stackY: top, ratio: lerp(STACK_START_FRACTION, 1, f), alpha: content * (1 - m) * away,
             clipTop: header.height});
+
+        this._applyBlur();
+        this.emit('expansion-changed');
+    }
+
+    // A phone's turned sideways: behind, the blur, the dim and the zoom as upright; the status bar fades. In front the
+    // page shown, and while a swipe moves it the other coming in beside it (shadepages.js). Both come down a little
+    // with the pull and fade in with the content: the quick settings page (qs.js) and the notifications page, the
+    // stack's cards under the clock (notifpage.js) and no panel behind them.
+    _applyLand() {
+        const f = this._f, m = this._mirror, layout = this._layout;
+        this.visible = f > 0 || this._tracking;
+        this._updateDepth(f);
+        const content = contentAlpha(f);
+        const slide = (f - 1) * LAND_SLIDE + this._over;
+        this._tint.opacity = Math.round(255 * f * (1 - m));
+        if (this._statusBar) {
+            this._statusBar.opacity = Math.round(255 * (1 - notificationScrimAlpha(f) * (1 - m)));
+            this._statusBar.setLineHidden(false);
+        }
+        this._scrim.visible = false;
+
+        const W = layout.width;
+        const {qs: qsX, notifications: nX} = pageOffsets(this._page, this._pageDrag, W);
+        const qsShown = qsX !== null && Math.abs(qsX) < W;
+        this._qs.visible = qsShown;
+        this._qs.translation_x = qsShown ? px(qsX) : 0;
+        this._qs.layoutFor({q: 0, contentAlpha: content, mirror: m, slide});
+
+        const nShown = nX !== null && Math.abs(nX) < W;
+        this._stack.visible = nShown;
+        this._stack.translation_x = nShown ? px(nX) : 0;
+        this._stackY = layout.notifications.stackTop + slide;
+        this._stack.layoutFor({stackY: this._stackY, ratio: lerp(STACK_START_FRACTION, 1, f),
+            alpha: content * (1 - m)});
+        this._notifPage.sync();
+        this._notifPage.layoutFor({x: nShown ? nX : null, slide, alpha: content * (1 - m)});
 
         this._applyBlur();
         this.emit('expansion-changed');
@@ -773,15 +958,46 @@ export const Shade = GObject.registerClass({
 
     // the layout for the screen as it is turned now: a turn to landscape leaves no second pull to be in
     _fitLayout() {
-        const layout = this._layout = shadeLayout(this._statusBar?.barHeight ?? BAR_HEIGHT);
+        const before = this._layout;
+        const layout = this._layout = shadeLayout(this._statusBar?.barHeight ?? BAR_HEIGHT,
+            this._statusBar?.cutout?.insets);
         H = layout.travel;
         QS_TRAVEL = layout.qsTravel;
+        // A phone turned with the shade open: it stays open, showing what it showed (shadepages.js turnedState);
+        // a move under way is cut short where it was going
+        if (before && !!before.pages !== !!layout.pages) {
+            const page = this._page;
+            this._stopPage();
+            this._stack.stopScroll();
+            this._qs.stopScroll();
+            if (this._anim) {
+                this._stopAnimation();
+                if (this._f > CUTOFF) {
+                    this._f = 1;
+                    this._over = 0;
+                } else {
+                    this._closed();
+                }
+            }
+            const turned = turnedState({pages: !!before.pages, page, q: this._q}, !!layout.pages);
+            this._page = turned.page;
+            this._q = this._f > 0 ? turned.q : 0;
+        }
         if (QS_TRAVEL === 0)
             this._q = 0;
         const {panel} = layout;
         this._styleScrims();
-        if (!layout.phone)
+        if (!layout.phone || layout.pages)
             this._qs.remove_clip();
+        if (!layout.pages) {
+            this._qs.visible = true;
+            this._qs.translation_x = 0;
+            this._stack.visible = true;
+            this._stack.translation_x = 0;
+            this._notifPage.visible = false;
+        } else {
+            this._notifPage.setFrame(layout.notifications);
+        }
         // a phone's panel that runs off the bottom of the screen is a pull longer, so its end never shows on the way
         // down; a tablet's has the stack's height (setFrame below)
         this._scrim.set_size(px(panel.width), px(panel.height + (panel.roundBottom ? 0 : H)));
@@ -810,6 +1026,7 @@ export const Shade = GObject.registerClass({
         wholeFrames(this, false);
         this._look.destroy();
         this._stopAnimation();
+        this._stopPage();
         this._blurAnim?.stop();
         this._mirrorAnim?.stop();
         if (this._applyId)
@@ -817,6 +1034,7 @@ export const Shade = GObject.registerClass({
         this._ungrab();
         this._statusBar?.remove_action(this._pull);
         this._statusBar?.remove_action(this._pullQs);
+        this._statusBar?.cutout?.disconnectObject(this);
         if (this._statusBar) {
             this._statusBar.opacity = 255;
             this._statusBar.setLineHidden(false);

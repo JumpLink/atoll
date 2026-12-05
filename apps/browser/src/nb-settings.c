@@ -1,73 +1,20 @@
-/* nb-settings: the Settings page.
- *
- * A collapsing toolbar over the list with a big "Settings" in it; scrolled, the bar leaves until only its toolbar is
- * left, where a small "Settings" fades in as the big title fades out and the bar takes a lifted colour. A row is the
- * title over the summary, a switch after the text. No dividers. Advanced share, Web debugging and LookLock are left
- * out. */
+/* nb-settings: the Settings page, in Settings' own look (libvibeos's settings pages): the small bar with ← and the
+ * large title that collapses into it, the rows on cards (the general ones, then Privacy & security under its title in
+ * the accent), a switch at the end of each switch row, and a choice (Search engine, Suggestions provider) opening a
+ * page of its choices with the check mark at the one set. The home page is still set in its dialog (a switch and a
+ * URL). Advanced share, Web debugging and LookLock are left out. */
 #include "nb.h"
 #include "nb-suggest.h"
 #include "nb-widgets.h"
 
-#include <math.h>
 #include <vibeos.h>
-#include <spongy-gtk.h>
-
-#define BAR_EXPANDED  179
-#define BAR_COLLAPSED 64
-#define TITLE_START   24
-#define TITLE_BASELINE 31
 
 typedef struct {
   NbTab     *t;
-  GtkWidget *page, *scroll, *header, *big_title, *bar, *small_title;
-  GtkWidget *engine_summary, *provider_summary, *home_summary;
+  GtkWidget *page, *engine_row, *provider_row, *home_row;
 } Settings;
 
-/* ---- rows ---- */
-
-static GtkWidget *
-summary_label (const char *text)
-{
-  GtkWidget *label = nb_label (text, 14, "nb-pref-summary", FALSE);
-
-  /* a fixed line pitch (the last line keeps the font's own height) */
-  nb_label_set_line_height (label, 20);
-  gtk_widget_set_margin_top (label, 0);
-  gtk_widget_set_margin_bottom (label, 0);
-  gtk_label_set_wrap (GTK_LABEL (label), TRUE);
-  gtk_label_set_wrap_mode (GTK_LABEL (label), PANGO_WRAP_WORD_CHAR);
-  return label;
-}
-
-/* a settings row: the title over the summary (or alone), `end` (a switch) after them */
-static GtkWidget *
-pref_row (const char *title, const char *summary, GtkWidget *end, GtkWidget **summary_out)
-{
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *text = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-
-  gtk_widget_add_css_class (box, "nb-pref-row");
-  gtk_widget_set_hexpand (text, TRUE);
-  gtk_widget_set_valign (text, GTK_ALIGN_CENTER);
-  gtk_box_append (GTK_BOX (text), nb_label (title, 16, "nb-pref-title", FALSE));
-  if (summary || summary_out) {
-    GtkWidget *s = summary_label (summary ? summary : "");
-    gtk_box_append (GTK_BOX (text), s);
-    if (summary_out)
-      *summary_out = s;
-  }
-  gtk_box_append (GTK_BOX (box), text);
-  if (end) {
-    gtk_widget_set_margin_start (end, 16);
-    gtk_widget_set_valign (end, GTK_ALIGN_CENTER);
-    gtk_box_append (GTK_BOX (box), end);
-  }
-  GtkWidget *row = vibeos_pressable_new (box);
-  gtk_widget_add_css_class (row, "nb-pref");
-  return row;
-}
-
-/* a switch row for the prefs.json key `key` */
+/* ---- switch rows: a tap anywhere on the row flips the switch, the switch the prefs.json key ---- */
 
 typedef struct {
   const char *key;
@@ -75,29 +22,20 @@ typedef struct {
 } SwitchPref;
 
 static void
-on_switch_changed (NbSwitch *sw, GParamSpec *pspec, const SwitchPref *p)
+on_switch_changed (VibeosSwitch *sw, GParamSpec *pspec, const SwitchPref *p)
 {
-  nb_store_set_bool (nb->store, p->key, nb_switch_get_active (sw));
+  nb_store_set_bool (nb->store, p->key, vibeos_switch_get_active (sw));
   nb_apply_settings ();
 }
 
 static void
-on_switch_row (GtkWidget *row, NbSwitch *sw)
+switch_row (GtkWidget *group, const char *title, const char *summary, const SwitchPref *p)
 {
-  nb_switch_set_active (sw, !nb_switch_get_active (sw));
-}
+  GtkWidget *row = vibeos_settings_row_switch (group, NULL, title, summary, NULL, NULL);
+  VibeosSwitch *sw = VIBEOS_SWITCH (vibeos_settings_row_get_switch (row));
 
-static GtkWidget *
-switch_row (const char *title, const char *summary, const SwitchPref *p)
-{
-  GtkWidget *sw = nb_switch_new ();
-
-  nb_switch_set_active (NB_SWITCH (sw), nb_store_get_bool (nb->store, p->key, p->fallback));
+  vibeos_switch_set_active (sw, nb_store_get_bool (nb->store, p->key, p->fallback));
   g_signal_connect (sw, "notify::active", G_CALLBACK (on_switch_changed), (gpointer) p);
-  gtk_accessible_update_property (GTK_ACCESSIBLE (sw), GTK_ACCESSIBLE_PROPERTY_LABEL, title, -1);
-  GtkWidget *row = pref_row (title, summary, sw, NULL);
-  g_signal_connect (row, "clicked", G_CALLBACK (on_switch_row), sw);
-  return row;
 }
 
 static const SwitchPref reach_mode = { "reachMode", FALSE };
@@ -108,7 +46,8 @@ static const SwitchPref location = { "location", TRUE };
 static const SwitchPref do_not_track = { "doNotTrack", FALSE };
 static const SwitchPref cookies = { "cookies", TRUE };
 
-/* ---- the list preferences ---- */
+/* ---- the choices: a page of them over Settings, the check mark at the one set; a tap writes it, and Settings shows
+ * it once it is back on top (on_map) ---- */
 
 static int
 engine_index (void)
@@ -131,32 +70,60 @@ provider_index (void)
 }
 
 static void
-on_engine_picked (int index, gpointer data)
+sync_choices (Settings *s)
 {
-  Settings *s = data;
+  int e = engine_index (), p = provider_index ();
+
+  vibeos_list_row_set_summary (VIBEOS_LIST_ROW (s->engine_row), e >= 0 ? nb_engine_names[e] : NULL);
+  vibeos_list_row_set_summary (VIBEOS_LIST_ROW (s->provider_row), p >= 0 ? _(nb_suggest_names[p]) : NULL);
+}
+
+/* the picker's ←: the tab's top page goes (the picker) */
+static void
+on_picker_back (VibeosTopBar *bar, NbTab *t)
+{
+  nb_tab_pop_page (t);
+}
+
+/* `names` (marked for translation) on a picker page titled `title`, over Settings */
+static void
+open_picker (Settings *s, const char *title, const char *const *names, int selected, VibeosSettingsPicked picked)
+{
+  g_autoptr (GStrvBuilder) builder = g_strv_builder_new ();
+  g_auto (GStrv) labels = NULL;
+  GtkWidget *picker;
+
+  for (int i = 0; names[i]; i++)
+    g_strv_builder_add (builder, _(names[i]));
+  labels = g_strv_builder_end (builder);
+  picker = vibeos_settings_picker_new (title, (const char *const *) labels,
+                                       selected >= 0 ? (guint) selected : G_MAXUINT, picked, NULL);
+  g_signal_connect (vibeos_settings_page_get_bar (picker), "back", G_CALLBACK (on_picker_back), s->t);
+  nb_tab_push_page (s->t, picker);
+}
+
+static void
+on_engine_picked (GtkWidget *picker, guint index, gpointer data)
+{
   nb_store_set_string (nb->store, "searchEngine", nb_engine_urls[index]);
-  gtk_label_set_text (GTK_LABEL (s->engine_summary), nb_engine_names[index]);
 }
 
 static void
-on_engine (GtkWidget *row, Settings *s)
+on_engine (VibeosListRow *row, Settings *s)
 {
-  nb_list_dialog_present (s->t->win, _("Search engine"), nb_engine_names, engine_index (), on_engine_picked, s);
+  open_picker (s, _("Search engine"), nb_engine_names, engine_index (), on_engine_picked);
 }
 
 static void
-on_provider_picked (int index, gpointer data)
+on_provider_picked (GtkWidget *picker, guint index, gpointer data)
 {
-  Settings *s = data;
   nb_store_set_string (nb->store, "suggestionProvider", nb_suggest_ids[index]);
-  gtk_label_set_text (GTK_LABEL (s->provider_summary), _(nb_suggest_names[index]));
 }
 
 static void
-on_provider (GtkWidget *row, Settings *s)
+on_provider (VibeosListRow *row, Settings *s)
 {
-  nb_list_dialog_present (s->t->win, _("Suggestions provider"), nb_suggest_names, provider_index (), on_provider_picked,
-                          s);
+  open_picker (s, _("Suggestions provider"), nb_suggest_names, provider_index (), on_provider_picked);
 }
 
 /* ---- the home page ---- */
@@ -164,7 +131,7 @@ on_provider (GtkWidget *row, Settings *s)
 static void
 sync_home_summary (Settings *s)
 {
-  gtk_label_set_text (GTK_LABEL (s->home_summary), nb_home_autoload () ? nb_home_page () : _("Disabled"));
+  vibeos_list_row_set_summary (VIBEOS_LIST_ROW (s->home_row), nb_home_autoload () ? nb_home_page () : _("Disabled"));
 }
 
 typedef struct {
@@ -196,7 +163,7 @@ on_home_response (NbDialog *d, int response, HomeEdit *h)
 }
 
 static void
-on_home (GtkWidget *row, Settings *s)
+on_home (VibeosListRow *row, Settings *s)
 {
   HomeEdit *h = g_new0 (HomeEdit, 1);
   NbDialog *d = nb_dialog_new (_("Select home page"));
@@ -230,131 +197,74 @@ on_home (GtkWidget *row, Settings *s)
   nb_dialog_add_button (d, _("Cancel"), NB_RESPONSE_CANCEL);
   nb_dialog_add_button (d, _("OK"), NB_RESPONSE_OK);
   g_object_set_data_full (G_OBJECT (d), "nb-data", h, (GDestroyNotify) g_free);
-g_signal_connect (d, "response", G_CALLBACK (on_home_response), h);
+  g_signal_connect (d, "response", G_CALLBACK (on_home_response), h);
   nb_dialog_present (d, s->t->win);
 }
 
 /* ---- clear cookies ---- */
 
 static void
-on_clear_cookies (GtkWidget *row, Settings *s)
+on_clear_cookies (VibeosListRow *row, Settings *s)
 {
   /* every cookie goes, then a long toast */
   nb_clear_cookies ();
   nb_toast_show (s->t->win, _("Cleared all the cookies"));
 }
 
-/* ---- the collapsing bar ---- */
+/* ---- the page ---- */
 
 static void
-on_up (Settings *s)
+on_back (VibeosTopBar *bar, Settings *s)
 {
   nb_tab_pop_page (s->t);
 }
 
+/* back on top (a picker closed over it): the choices as they are now */
 static void
-on_scrolled (GtkAdjustment *adj, Settings *s)
+on_map (GtkWidget *page, Settings *s)
 {
-  double range = BAR_EXPANDED - BAR_COLLAPSED;
-  double f = CLAMP (gtk_adjustment_get_value (adj) / range, 0, 1);
-
-  /* the big title is gone by half way, the small one comes in over the second half */
-  gtk_widget_set_opacity (s->big_title, CLAMP (1 - f * 2, 0, 1));
-  gtk_widget_set_opacity (s->small_title, CLAMP (f * 2 - 1, 0, 1));
-  /* the bar takes its lifted colour once collapsed */
-  if (f >= 1)
-    gtk_widget_add_css_class (s->bar, "collapsed");
-  else
-    gtk_widget_remove_css_class (s->bar, "collapsed");
+  sync_choices (s);
 }
 
 static GtkWidget *
-category (const char *title)
+link_row (GtkWidget *group, const char *title, GCallback clicked, Settings *s)
 {
-  GtkWidget *label = nb_label (title, 14, "nb-pref-category", TRUE);
-  gtk_widget_add_css_class (label, "nb-pref-category-row");
-  return label;
+  GtkWidget *row = vibeos_list_row_new (title, NULL);
+
+  g_signal_connect (row, "clicked", clicked, s);
+  vibeos_card_list_append (VIBEOS_CARD_LIST (group), row);
+  return row;
 }
 
 GtkWidget *
 nb_settings_page_new (NbTab *t)
 {
   Settings *s = g_new0 (Settings, 1);
-  GtkWidget *row;
+  GtkWidget *content, *group;
 
   s->t = t;
-  s->page = gtk_overlay_new ();
-  gtk_widget_add_css_class (s->page, "nb-page");
-  gtk_widget_add_css_class (s->page, "nb-settings");
+  s->page = vibeos_settings_page_new (_("Settings"), &content);
   g_object_set_data_full (G_OBJECT (s->page), "nb-settings", s, g_free);
+  g_signal_connect (vibeos_settings_page_get_bar (s->page), "back", G_CALLBACK (on_back), s);
+  g_signal_connect (s->page, "map", G_CALLBACK (on_map), s);
 
-  GtkWidget *content = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  gtk_widget_set_valign (content, GTK_ALIGN_START);
-
-  /* the expanded bar: scrolls away with the list down to its collapsed height */
-  s->header = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  gtk_widget_add_css_class (s->header, "nb-settings-header");
-  gtk_widget_set_size_request (s->header, -1, BAR_EXPANDED);
-  s->big_title = nb_label (_("Settings"), 36, "nb-settings-big-title", TRUE);
-  gtk_widget_set_vexpand (s->big_title, TRUE);
-  gtk_widget_set_valign (s->big_title, GTK_ALIGN_END);
-  gtk_widget_set_margin_start (s->big_title, TITLE_START);
-  gtk_widget_set_margin_end (s->big_title, TITLE_START);
-  /* the baseline TITLE_BASELINE over the foot: the line's descent (the font's 500 / 2048 em) below it */
-  gtk_widget_set_margin_top (s->big_title, 0);
-  gtk_widget_set_margin_bottom (s->big_title, (int) round (TITLE_BASELINE - 36 * 500 / 2048.0));
-  gtk_box_append (GTK_BOX (s->header), s->big_title);
-  gtk_box_append (GTK_BOX (content), s->header);
-
-  GtkWidget *list = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  gtk_widget_add_css_class (list, "nb-pref-list");
-  row = pref_row (_("Search engine"), NULL, NULL, &s->engine_summary);
-  int e = engine_index ();
-  gtk_label_set_text (GTK_LABEL (s->engine_summary), e >= 0 ? nb_engine_names[e] : "");
-  g_signal_connect (row, "clicked", G_CALLBACK (on_engine), s);
-  gtk_box_append (GTK_BOX (list), row);
-  row = pref_row (_("Suggestions provider"), NULL, NULL, &s->provider_summary);
-  int p = provider_index ();
-  gtk_label_set_text (GTK_LABEL (s->provider_summary), p >= 0 ? _(nb_suggest_names[p]) : "");
-  g_signal_connect (row, "clicked", G_CALLBACK (on_provider), s);
-  gtk_box_append (GTK_BOX (list), row);
-  row = pref_row (_("Home page"), NULL, NULL, &s->home_summary);
+  group = vibeos_settings_group (content, NULL);
+  s->engine_row = link_row (group, _("Search engine"), G_CALLBACK (on_engine), s);
+  s->provider_row = link_row (group, _("Suggestions provider"), G_CALLBACK (on_provider), s);
+  sync_choices (s);
+  s->home_row = link_row (group, _("Home page"), G_CALLBACK (on_home), s);
   sync_home_summary (s);
-  g_signal_connect (row, "clicked", G_CALLBACK (on_home), s);
-  gtk_box_append (GTK_BOX (list), row);
-  gtk_box_append (GTK_BOX (list), switch_row (_("Reach mode"),
-                                              _("Relocate interface elements for easier one-hand usage"),
-                                              &reach_mode));
-  gtk_box_append (GTK_BOX (list), switch_row (_("Fullscreen shortcuts"),
-                                              _("Force shortcuts to open in fullscreen mode"), &fullscreen_shortcuts));
-  gtk_box_append (GTK_BOX (list), category (_("Privacy & security")));
-  gtk_box_append (GTK_BOX (list), switch_row (_("Dynamic popups"),
-                                              _("Allow JavaScript to open popups without user interaction"),
-                                              &dynamic_popups));
-  gtk_box_append (GTK_BOX (list), switch_row ("JavaScript", _("Enable JavaScript"), &javascript));
-  gtk_box_append (GTK_BOX (list), switch_row (_("Location"), _("Allow websites to request access to your location"),
-                                              &location));
-  gtk_box_append (GTK_BOX (list), switch_row (_("Do Not Track"), _("Send a Do Not Track request to websites you visit"),
-                                              &do_not_track));
-  gtk_box_append (GTK_BOX (list), switch_row (_("Cookies"), _("Allow websites to save and load cookies"), &cookies));
-  row = pref_row (_("Clear cookies"), NULL, NULL, NULL);
-  g_signal_connect (row, "clicked", G_CALLBACK (on_clear_cookies), s);
-  gtk_box_append (GTK_BOX (list), row);
-  gtk_box_append (GTK_BOX (content), list);
+  switch_row (group, _("Reach mode"), _("Relocate interface elements for easier one-hand usage"), &reach_mode);
+  switch_row (group, _("Fullscreen shortcuts"), _("Force shortcuts to open in fullscreen mode"),
+              &fullscreen_shortcuts);
 
-  s->scroll = spongy_scroll_view_new ();
-  /* on a tablet the rows are a column in the middle */
-  spongy_scroll_view_set_child (SPONGY_SCROLL_VIEW (s->scroll), vibeos_clamp_new (content, VIBEOS_CLAMP_SETTINGS));
-  gtk_overlay_set_child (GTK_OVERLAY (s->page), s->scroll);
-  GtkAdjustment *adj = spongy_scroll_view_get_vadjustment (SPONGY_SCROLL_VIEW (s->scroll));
-  g_signal_connect (adj, "value-changed", G_CALLBACK (on_scrolled), s);
-
-  /* the pinned toolbar: the up arrow, and the collapsed title */
-  s->bar = nb_toolbar_new (_("Settings"), 20, G_CALLBACK (on_up), s, NULL);
-  gtk_widget_add_css_class (s->bar, "nb-settings-bar");
-  gtk_widget_set_valign (s->bar, GTK_ALIGN_START);
-  s->small_title = nb_toolbar_get_title (s->bar);
-  gtk_widget_set_opacity (s->small_title, 0);
-  gtk_overlay_add_overlay (GTK_OVERLAY (s->page), s->bar);
+  group = vibeos_settings_group (content, _("Privacy & security"));
+  switch_row (group, _("Dynamic popups"), _("Allow JavaScript to open popups without user interaction"),
+              &dynamic_popups);
+  switch_row (group, "JavaScript", _("Enable JavaScript"), &javascript);
+  switch_row (group, _("Location"), _("Allow websites to request access to your location"), &location);
+  switch_row (group, _("Do Not Track"), _("Send a Do Not Track request to websites you visit"), &do_not_track);
+  switch_row (group, _("Cookies"), _("Allow websites to save and load cookies"), &cookies);
+  link_row (group, _("Clear cookies"), G_CALLBACK (on_clear_cookies), s);
   return s->page;
 }

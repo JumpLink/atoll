@@ -4,6 +4,8 @@
  * A size still the wrong way round for its output (portrait on a landscape one) half a second after its configure,
  * which the shell fits first, makes the window ask to be fullscreen again, once (wl.c's heal_check). Every configure
  * and turn is in the journal ("wl: ...").
+ * On a TV (wl_set_desktop) the pointer is a mouse's: its cursor shows, it hovers, its right button and its wheel
+ * are told apart, and no input method is asked for (no on-screen keyboard there: the typing is a keyboard's).
  * Runs inside the GLib main loop. */
 #pragma once
 
@@ -38,11 +40,20 @@ typedef struct {
   void (*text)   (gpointer data, const char *utf8);
   void (*erase)  (gpointer data, int before, int after);
   void (*submit) (gpointer data);
+  /* wl_set_desktop only: the pointer over the window with no button down (pixels), or gone from it (inside false) */
+  void (*hover)  (gpointer data, double x, double y, bool inside);
+  /* … its right button pressed (pixels) */
+  void (*secondary) (gpointer data, double x, double y, guint32 time_ms);
+  /* … its wheel: dy pixels down (a touchpad's, or a wheel's as the compositor scrolls it), steps a wheel's notches
+   * down (0 for a touchpad), both negative up */
+  void (*scroll) (gpointer data, double dy, int steps);
 } WlCallbacks;
 
 typedef struct Wl Wl;
 
-Wl                *wl_open             (const char *app_id, const WlCallbacks *cb, gpointer data);
+/* OUTPUT: the output to be fullscreen on, by its connector ("HDMI-A-1"), or NULL: wherever the compositor puts it */
+Wl                *wl_open             (const char *app_id, const char *output, const WlCallbacks *cb,
+                                        gpointer data);
 struct wl_display *wl_get_display      (Wl *wl);
 struct wl_surface *wl_get_surface      (Wl *wl);
 void               wl_get_size         (Wl *wl, int *width, int *height, double *scale);
@@ -64,3 +75,5 @@ void               wl_text_input       (Wl *wl, bool on, const char *text, int c
 /* the on-screen keyboard, asked for (a tap on the field; again after it was put away) */
 void               wl_text_input_show  (Wl *wl);
 void               wl_close            (Wl *wl);
+/* the window is a TV's desktop (vibeos-launcher --external): a mouse and a keyboard, see above */
+void               wl_set_desktop      (Wl *wl);

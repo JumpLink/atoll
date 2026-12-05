@@ -806,3 +806,12 @@ msgid ""
 msgstr ""
 "Aplikacja Oprogramowanie też z niego korzysta, by instalować i "
 "odinstalowywać aplikacje ze źródeł oprogramowania."
+
+#: src/inst-job.c
+msgid "Not available yet"
+msgstr "Jeszcze niedostępna"
+
+#: src/inst-job.c
+msgid "This update is not available yet. Try again in a few minutes."
+msgstr ""
+"Ta aktualizacja nie jest jeszcze dostępna. Spróbuj ponownie za kilka minut."

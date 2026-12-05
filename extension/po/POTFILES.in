@@ -6,10 +6,14 @@ keyboard/keyboard.js
 keyguard.js
 l10n.js
 launch.js
+media.js
 notifications.js
+notifpage.js
 pairdialog.js
 powermenu.js
 qs.js
 recents.js
+rotatebutton.js
 state.js
+tileedit.js
 volume.js

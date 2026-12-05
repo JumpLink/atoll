@@ -160,6 +160,15 @@ on_signal (GDBusProxy *proxy, const char *sender, const char *name, GVariant *pa
       g_variant_get (parameters, "(u&s)", &id, &message);
       g_signal_emit (self, signals[FAILED], 0, "SetRecording", id, message);
     }
+  /* the keypad's tones could be sent neither by the modem nor in-band: told as SendDtmf's refusal */
+  else if (g_str_equal (name, "TonesFailed") && g_variant_is_of_type (parameters, G_VARIANT_TYPE ("(us)")))
+    {
+      guint id;
+      const char *message;
+
+      g_variant_get (parameters, "(u&s)", &id, &message);
+      g_signal_emit (self, signals[FAILED], 0, "SendDtmf", id, message);
+    }
 }
 
 /* the service went (it restarts on failure) or came back: its calls are none, then whatever it has now */

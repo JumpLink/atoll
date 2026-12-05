@@ -10,6 +10,12 @@
 // org.gnome.ScreenSaver is active while asleep, as Phosh had it: s10e-sleepd suspends the phone then, and
 // gnome-settings-daemon's blank, which follows it, is refused by mutter.
 //
+// With a TV or monitor on beside the phone (one it was unlocked with: tvhold.js), the screen off is the phone's own
+// panel alone (owner, 12-05: "no change, just switch off the phone panel"): black over the panel and its low power
+// mode where it has one, no outputs off, no screen saver active (a suspended phone drops the TV), no grab (the TV's
+// mouse and keyboard work on), and the screen timeout counts again, as the TV no longer goes down with the panel.
+// The TV gone while the panel is off: the whole sleep, as without one.
+//
 // Every lock is the VibeOS keyguard's. GNOME Shell's own screen shield still runs under the extension, and each of
 // its ways in (logind's Lock signal, `loginctl lock-session`, the shell's lock action, its org.gnome.ScreenSaver, the
 // session going idle) built GNOME's own lock screen: an UnlockDialog under the keyguard, with the top modal grab, so
@@ -26,15 +32,22 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {Aod, Panel} from './aod.js';
+import {IdleInhibitors, serveScreenSaver} from './idleinhibit.js';
 import {keyRepeat} from './keyrepeat.js';
 import {HardwareKeys} from './keys.js';
 import {animate, bezier, LINEAR} from './motion.js';
 import {displayConfig, STATE_TYPE} from './rotation.js';
+import {panelIndex} from './screens.js';
 import {geometry, TABLET} from './units.js';
 
 Gio._promisify(Gio.DBusProxy.prototype, 'call');
 
 export const State = {AWAKE: 'awake', DOZING: 'dozing', ASLEEP: 'asleep'};
+
+// the phone's own screen, whichever display is the main one
+function phoneMonitor() {
+    return Main.layoutManager.monitors?.[panelIndex()] ?? Main.layoutManager.primaryMonitor;
+}
 
 // going to sleep, the AOD (or black) fades in over the screen; waking from the AOD it fades out the same way, and from
 // black the wake-up scrim fades out over WAKE_FROM_OFF_MS, decelerating
@@ -58,8 +71,6 @@ const MIN_AWAKE_MS = TABLET ? 1000 : 300;
 // and 2.2 s (Galaxy Tab S5e, 11-19): a wake sooner than this after its outputs went off waits until then. It counts
 // from mutter putting the outputs in power save, about 0.2 s after they were asked to go off.
 const WAKE_FLOOR_MS = 1500;
-// gnome-session's inhibitor flag for idle (video playback, a presentation)
-const INHIBIT_IDLE = 8;
 // org.gnome.Mutter.DisplayConfig's PowerSaveMode (META_POWER_SAVE_ON, META_POWER_SAVE_OFF)
 const POWER_SAVE_ON = 0;
 const POWER_SAVE_OFF = 3;
@@ -165,6 +176,7 @@ export class Power extends Signals.EventEmitter {
         this._state = State.AWAKE;
         this._sleptAt = 0;
         this._wokeAt = GLib.get_monotonic_time();
+        this._besideTv = false;     // this sleep is the panel's alone: a TV on beside it
 
         this._vibeos = vibeosSettings();
         this._session = new Gio.Settings({schema_id: 'org.gnome.desktop.session'});
@@ -201,8 +213,8 @@ export class Power extends Signals.EventEmitter {
         this._panel.lowPower(false);
         this._panel.wakeGesture(false);
 
-        // over everything, uiGroup's last: the AOD, or black
-        const monitor = Main.layoutManager.primaryMonitor;
+        // over everything, uiGroup's last: the AOD, or black, on the phone's own screen
+        const monitor = phoneMonitor();
         this.layer = new St.Widget({
             name: 'vibeosScreenOff',
             style: 'background-color: black;',
@@ -234,7 +246,9 @@ export class Power extends Signals.EventEmitter {
         this._inhibited = false;
         this._watchInhibitors();
         // A display plugged in, anything but the device's own panel: docked. Docked it sleeps when told to (the power
-        // key, the cover) and never on a timeout (owner, 11-20): a sleep on a timeout took the TV down with it.
+        // key, the cover) and never on a timeout (owner, 11-20): a sleep on a timeout took the TV down with it. A TV
+        // beside the phone, a screen of its own, stays on through the panel's sleep: the timeout is back for it
+        // (setDisplays).
         this._docked = false;
         this._dockCheck = 0;
         Main.layoutManager.connectObject('monitors-changed', () => this._checkDocked(), this);
@@ -246,12 +260,42 @@ export class Power extends Signals.EventEmitter {
         this._syncTimeout();
     }
 
+    // the displays' hold (tvhold.js): whether a TV is on beside the phone. Set after the keyguard's, so that the
+    // TV gone, the black layer's grab goes over the lock screen's.
+    setDisplays(hold) {
+        this._hold?.disconnectObject(this);
+        this._hold = hold;
+        hold?.connectObject('changed', () => this._syncTv(), this);
+    }
+
+    _syncTv() {
+        this._syncTimeout();
+        if (this.interactive || !this._besideTv || this._keyguard.tvShown?.())
+            return;
+        // the TV gone while the panel is off beside it: asleep as without one
+        log('vibeos: the TV gone while the screen is off: the whole sleep');
+        this._besideTv = false;
+        if (!this._grab && this.layer.visible)
+            this._grab = Main.pushModal(this.layer, {actionMode: Main.actionMode});
+        if (!this._fadeAnim && this._state === State.ASLEEP) {
+            this._panel.lowPower(true);
+            this._outputsOff(true);
+        }
+        if (!TABLET)
+            this._setActive(true);
+    }
+
     get state() {
         return this._state;
     }
 
     get interactive() {
         return this._state === State.AWAKE;
+    }
+
+    // a sleep's lock waits for the screen to be dark (_lockWhenDark): locksound.js sounds it as the sleep starts
+    get lockPending() {
+        return !!this._lockId;
     }
 
     // the screen is off with the AOD on it, from the start of its fade-in to the start of the wake (vibeos.Shell
@@ -489,7 +533,7 @@ export class Power extends Signals.EventEmitter {
 
     // the layer and the AOD over the whole screen as it is now
     _fit() {
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = phoneMonitor();
         if (!monitor)
             return;
         this.layer.set_position(monitor.x, monitor.y);
@@ -500,7 +544,8 @@ export class Power extends Signals.EventEmitter {
     goToSleep(reason) {
         if (!this.interactive)
             return;
-        log(`vibeos: going to sleep (${reason})`);
+        this._besideTv = this._keyguard.tvShown?.() ?? false;
+        log(`vibeos: going to sleep (${reason})${this._besideTv ? ': the panel alone, a TV beside it' : ''}`);
         this._fit();
         this._state = this._aodWanted ? State.DOZING : State.ASLEEP;
         this._sleptAt = GLib.get_monotonic_time();
@@ -568,6 +613,7 @@ export class Power extends Signals.EventEmitter {
             this._fade(0, WAKE_FROM_AOD_MS, bezier(0.4, 0, 0.2, 1), () => this._hideLayer());
         else
             this._fade(0, WAKE_FROM_OFF_MS, DECELERATE, () => this._hideLayer());
+        this._besideTv = false;
         this._syncTimeout();
         this._setActive(false);
         this._emitScreenSaver('WakeUpScreen');
@@ -594,8 +640,9 @@ export class Power extends Signals.EventEmitter {
 
     _showLayer() {
         this.layer.show();
-        // touches on a dark screen go nowhere, and what is under it stops taking them
-        if (!this._grab)
+        // touches on a dark screen go nowhere, and what is under it stops taking them. Beside a TV the layer, on top
+        // of the panel, takes the panel's touches itself, and the TV's mouse and keyboard work on.
+        if (!this._grab && !this._besideTv)
             this._grab = Main.pushModal(this.layer, {actionMode: Main.actionMode});
     }
 
@@ -635,14 +682,14 @@ export class Power extends Signals.EventEmitter {
             this._grab = Main.pushModal(this.layer, {actionMode: Main.actionMode});
     }
 
-    // --- the screen timeout: the lock screen's own, else the session's idle delay (0: never) unless an app inhibits
-    // idle; after any input. None while docked.
+    // --- the screen timeout: the lock screen's own, else the session's idle delay (0: never) unless an app in front
+    // inhibits idle (idleinhibit.js: a few count wherever they are); after any input. None while docked.
 
     _syncTimeout() {
         if (this._idleWatch)
             this._idleMonitor.remove_watch(this._idleWatch);
         this._idleWatch = 0;
-        if (!this.interactive || this._docked)
+        if (!this.interactive || this._docked && !this._keyguard.tvShown?.())
             return;
         let ms;
         if (this._keyguard.showing)
@@ -679,31 +726,22 @@ export class Power extends Signals.EventEmitter {
         if (this._destroyed || check !== this._dockCheck || docked === this._docked)
             return;
         this._docked = docked;
-        log(`vibeos: ${docked ? 'docked, no screen timeout' : 'undocked'}`);
+        log(`vibeos: ${docked ? 'docked, no screen timeout unless a TV beside has a screen of its own'
+            : 'undocked'}`);
         this._syncTimeout();
     }
 
+    // the apps' idle inhibitors that count now (idleinhibit.js: an app's only while it is in front, a few always);
+    // org.freedesktop.ScreenSaver is the shell's, so that its inhibitors have their app
     _watchInhibitors() {
-        this._sessionManager = Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES,
-            null, 'org.gnome.SessionManager', '/org/gnome/SessionManager', 'org.gnome.SessionManager', null);
-        this._sessionManager.connectObject('g-signal', (proxy, sender, signal) => {
-            if (signal === 'InhibitorAdded' || signal === 'InhibitorRemoved')
-                this._checkInhibited();
-        }, this);
-        this._checkInhibited();
-    }
-
-    async _checkInhibited() {
-        try {
-            const [inhibited] = (await this._sessionManager.call('IsInhibited',
-                new GLib.Variant('(u)', [INHIBIT_IDLE]), Gio.DBusCallFlags.NONE, 2000, null)).deepUnpack();
-            if (inhibited !== this._inhibited) {
-                this._inhibited = inhibited;
+        serveScreenSaver();
+        this._idleInhibitors = new IdleInhibitors();
+        this._idleInhibitors.connectObject('changed', () => {
+            if (this._idleInhibitors.inhibited !== this._inhibited) {
+                this._inhibited = this._idleInhibitors.inhibited;
                 this._syncTimeout();
             }
-        } catch (e) {
-            logError(e, 'vibeos: idle inhibitors');
-        }
+        }, this);
     }
 
     // --- the cover
@@ -770,6 +808,9 @@ export class Power extends Signals.EventEmitter {
     }
 
     _outputsOff(off) {
+        // beside a TV the outputs stay on: the TV's is one of them
+        if (off && this._besideTv)
+            return;
         if (this._panel.hasLowPower || off === (this._outputsAreOff ?? false))
             return;
         this._outputsAreOff = off;
@@ -808,6 +849,9 @@ export class Power extends Signals.EventEmitter {
         if (this._activeId)
             GLib.source_remove(this._activeId);
         this._activeId = 0;
+        // beside a TV the screen saver stays inactive: s10e-sleepd would suspend the phone, and the TV with it
+        if (active && this._besideTv)
+            return;
         if (active === this._active)
             return;
         this._active = active;
@@ -861,7 +905,8 @@ export class Power extends Signals.EventEmitter {
         if (this._idleWatch)
             this._idleMonitor.remove_watch(this._idleWatch);
         Main.layoutManager.disconnectObject(this);
-        this._sessionManager?.disconnectObject(this);
+        this._idleInhibitors?.disconnectObject(this);
+        this._idleInhibitors?.destroy();
         this._keyguard.disconnectObject(this);
         geometry.disconnectObject(this);
         this._keys.destroy();
@@ -878,6 +923,7 @@ export class Power extends Signals.EventEmitter {
         this._hideLayer();
         this.layer.destroy();
         this._monitors.power_save_blocked = false;
+        this._hold?.disconnectObject(this);
         this._monitors.disconnectObject(this);
         this._vibeos?.disconnectObject(this);
         this._session.disconnectObject(this);

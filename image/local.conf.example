@@ -20,7 +20,8 @@ VIBEOS_OUT=/srv/vibeos-images/0.1.3
 VDEBS=/srv/vibeos-debs/0.1.4		# VibeOS's own .debs, version 1:SYSTEM_VERSION (dpkg-buildpackage of this repository)
 MUTTER=/srv/vibeos-debs/mutter		# mutter 51.0-3+gp1: Debian's mutter 51.0-3 with patches/mutter (build-mutter.sh)
 SPEECH=/srv/vibeos-debs/speech		# the vibeos-dictate-* packages: tools/vibeos-dictate-speech/build-debs.sh
-MOBILE=/srv/gnome-mobile.tar		# GNOME Shell mobile with patches/gnome-shell, as a tar of opt/gnome-mobile (build-mobile.sh)
+MOBILE=/srv/gnome-mobile.tar		# GNOME Shell mobile with patches/gnome-shell, as a tar of opt/gnome-mobile (build-mobile.sh): 0.1.7 and before
+# MOBILE_DEB=/srv/vibeos-debs/vibeos-mobile-shell_51.1.mobile.22-1+vibeos1_arm64.deb	# the same as a package (build-mobile-deb.sh): 0.1.8 and later
 STAGE=					# only for the S10e r7 base (the 0.1.3 release's): its device stage, whose files are removed
 BASE_ORIG=				# the base image itself: build-system.sh refuses to work on it, only on a copy
 # ART=					# the third-party icon packs and parallax sets: not in this repository, left out unset
@@ -60,7 +61,8 @@ S5E_MODULES=				# its kernel build's modules_install tree (lib/modules)
 S5E_KIT_TOOLS=				# extents, keepmisc and dmlinear (static aarch64 helpers)
 S5E_UBOOT=				# its dual-boot U-Boot, u-boot-nodtb.bin as s5e/build-uboot.sh builds it (s5e/uboot.env)
 S20_DIR=				# Galaxy S20 FE: its kit (build/, kit/rootfs, kit/modem, quietboot/rootfs)
-S20_SLEEP=				# its sleep helper sources
+S20_SLEEP=				# its sleep unit and mem_sleep file (r8s-sleepd itself and its settings: sleepd/ here,
+					# built in BUILD_CHROOT, as the S10e's s10e-sleepd)
 S20_KBUILD=				# its release kernel's build directory (O=: Image, modules, kernel.release), built with
 					# s20/build-initramfs.sh's tree (REGDB_FROM set) as CONFIG_INITRAMFS_SOURCE
 S20_BOOT=				# its boot image, s20/make-boot.sh's (build-device checks it with s20/check-boot.py)

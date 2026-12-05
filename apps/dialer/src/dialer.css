@@ -399,3 +399,80 @@ history-tabs {
 .stats-separator {
   background-color: @vibeos_outline_variant;
 }
+
+/* ---- a call's recording played (recording-player.c): play and pause in a filled circle, the seek bar as Settings'
+ * sliders (the track in the secondary container, the part played and the handle in the primary), the position and the
+ * length under the bar's ends ---- */
+
+.recording-player {
+  margin-top: 16dp;
+}
+
+.recording-play {
+  color: @vibeos_on_primary;
+  margin-left: -4dp;
+}
+
+.recording-player scale {
+  padding: 12dp 8dp 12dp 16dp;
+}
+
+.recording-player scale trough {
+  background-color: @vibeos_secondary_container;
+  background-image: none;
+  border: none;
+  border-radius: 8dp;
+  box-shadow: none;
+  outline: none;
+  min-height: 16dp;
+  margin: 0;
+  padding: 0;
+}
+
+.recording-player scale highlight {
+  background-color: @vibeos_primary;
+  background-image: none;
+  border: none;
+  border-radius: 8dp;
+  min-height: 16dp;
+  min-width: 0;
+  margin: 0;
+}
+
+.recording-player scale slider {
+  background-color: @vibeos_primary;
+  background-image: none;
+  border: none;
+  border-radius: 2dp;
+  box-shadow: none;
+  outline: none;
+  min-width: 4dp;
+  min-height: 44dp;
+  margin: -14dp 0;
+}
+
+.recording-player scale:disabled trough {
+  background-color: alpha(@vibeos_on_surface, 0.12);
+}
+
+.recording-player scale:disabled highlight,
+.recording-player scale:disabled slider {
+  background-color: alpha(@vibeos_on_surface, 0.38);
+}
+
+.recording-times {
+  margin-left: 60dp;
+  margin-right: 8dp;
+}
+
+.recording-time {
+  font-size: 12sp;
+  font-feature-settings: "tnum";
+  color: @vibeos_on_surface_variant;
+}
+
+.recording-error {
+  margin-top: 12dp;
+  font-size: 14sp;
+  color: @vibeos_error;
+}

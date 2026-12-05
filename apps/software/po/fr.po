@@ -1195,14 +1195,6 @@ msgstr "Votre note"
 msgid "Your review (if you want to say more)"
 msgstr "Votre avis (si vous voulez en dire plus)"
 
-#: src/sw-reviews.c
-msgid ""
-"Your review shows with your account's name. Be kind, and say what you think "
-"of the app."
-msgstr ""
-"Votre avis est affiché avec le nom de votre compte. Restez courtois, et "
-"dites ce que vous pensez de l'appli."
-
 # android: Settings save (several translations, short)
 #: src/sw-reviews.c
 msgid "Save"
@@ -1451,3 +1443,41 @@ msgstr "Sélection"
 #: src/sw-window.c
 msgid "Games"
 msgstr "Jeux"
+
+#: src/sw-license.c
+msgid "Free licence"
+msgstr "Licence libre"
+
+#: src/sw-license.c
+msgid "Proprietary"
+msgstr "Propriétaire"
+
+#. TRANSLATORS: between two licences an app comes under both of
+#: src/sw-license.c
+msgctxt "licence"
+msgid "and"
+msgstr "et"
+
+#. TRANSLATORS: between two licences an app comes under either of, as its user chooses
+#: src/sw-license.c
+msgctxt "licence"
+msgid "or"
+msgstr "ou"
+
+#. TRANSLATORS: between a licence and an exception to it ("GPLv2+ with Classpath exception")
+#: src/sw-license.c
+msgctxt "licence"
+msgid "with"
+msgstr "avec"
+
+#: src/sw-reviews.c
+msgid "Your picture and name are shown with your review"
+msgstr "Votre photo et votre nom sont affichés avec votre avis"
+
+#: src/sw-reviews.c
+msgid "Your name is shown with your review"
+msgstr "Votre nom est affiché avec votre avis"
+
+#: src/sw-reviews.c
+msgid "Be kind, and say what you think of the app."
+msgstr "Restez courtois, et dites ce que vous pensez de l'appli."

@@ -5,13 +5,13 @@
 #include <glib.h>
 #include <glib-unix.h>
 #include <glib/gstdio.h>
-#include <linux/input-event-codes.h>
 #include <locale.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 #include "image.h"
 #include "vibeos.h"
@@ -58,6 +58,7 @@ static struct {
   GfxTex     *sheet_blur;
   float       sheet_key[9];
   guint       wallpaper_gen, sheet_wallpaper;   /* each wallpaper loaded (a set, a picture, the light or dark one) */
+  guint       sheet_layers;       /* … and its layers' textures (a TV's come in after it shows: parallax_for_tv) */
 
   int         touch;              /* the finger being followed, or -1 */
   Owner       owner;
@@ -70,6 +71,11 @@ static struct {
   float       down_ix, down_iy;
   ModelPos    down_pos;
   guint       hold_id;            /* the long press's timeout */
+
+  /* a TV's (--external): the phone's layout file watched, read again once its writes settle */
+  GFileMonitor *layout_monitor;
+  guint       layout_reload_id;
+  float       hover_x, hover_y;   /* where the mouse last was over the window */
 
   /* frame timing (VIBEOS_STATS) */
   TextFont   *stats_font;
@@ -276,10 +282,13 @@ wallpaper_load (void)
   A.wallpaper_gen++;
   if (p) {
     parallax_set_wake (p, wake, NULL);
+    if (N.external)
+      parallax_for_tv (p);
     parallax_resize (p, N.W, N.H, N.dp);
     if (N.tablet)
       parallax_keep_turned (p);
-    parallax_run (p, !A.suspended);
+    /* a TV does not tilt with the phone: its wallpaper keeps still */
+    parallax_run (p, !A.suspended && !N.external);
   }
   wl_schedule (N.wl);
 }
@@ -387,6 +396,10 @@ icon_scale (const char *key)
 static int
 grid_setting (const char *key, int tablet_default)
 {
+  /* a TV's: only what it starts on; the phone's file brings the phone's grid (model_load, read only), and the grid
+   * set in Settings is the phone's */
+  if (N.external)
+    return tablet_default;
   g_autoptr (GVariant) user = N.tablet ? g_settings_get_user_value (N.settings, key) : NULL;
   if (N.tablet && !user)
     return tablet_default;
@@ -404,6 +417,9 @@ layout_read (int *cols, int *rows)
   N.drawer_icon_dp = ICON_DP * icon_scale ("drawer-icon-scale");
   N.labels = !g_settings_get_boolean (N.settings, "desktop-hide-app-labels");
   N.search = g_settings_get_boolean (N.settings, "search-drawer-enabled");
+  /* a TV's keyboard types into the drawer's search, so it has one */
+  if (N.external)
+    N.search = true;
 }
 
 /* The layout keys are older than this launcher's reading them: the GTK VibeOS read them, the launcher after it did not,
@@ -416,7 +432,7 @@ layout_forget_old (void)
   static const char *const keys[] = { "desktop-grid-columns", "desktop-grid-rows", "drawer-grid-columns",
                                       "desktop-icon-scale", "drawer-icon-scale", "desktop-hide-app-labels",
                                       "search-drawer-enabled" };
-  if (!model_layout_predates_grid ())
+  if (N.external || !model_layout_predates_grid ())
     return;
   for (guint i = 0; i < G_N_ELEMENTS (keys); i++)
     g_settings_reset (N.settings, keys[i]);
@@ -433,7 +449,9 @@ layout_apply (gpointer data)
   layout_id = 0;
   int px = tiles_icon_px (), cols, rows;
   layout_read (&cols, &rows);
-  model_set_grid (N.model, cols, rows);
+  /* (a TV's keeps the phone's grid: the phone lays its icons out on a new one, and the file brings them here) */
+  if (!N.external)
+    model_set_grid (N.model, cols, rows);
   model_set_reserved (N.model, N.model->cols);
   tiles_relabel ();
   home_layout ();
@@ -500,6 +518,50 @@ font_changed (GSettings *s, const char *key, gpointer data)
     A.font_id = g_timeout_add (50, font_apply, NULL);
 }
 
+/* A TV's: the phone's launcher saved its layout (an icon moved, added, taken off): read again once its writes settle
+ * and no tile is held, on the same tiles */
+static gboolean
+layout_reload (gpointer data)
+{
+  if (A.touch >= 0 || N.press.tile || N.launch_t0 || popup_showing () || drag_holding () || drag_busy ())
+    return G_SOURCE_CONTINUE;
+  A.layout_reload_id = 0;
+  g_message ("the phone's home changed: read again");
+  int cols, rows;
+  layout_read (&cols, &rows);
+  tiles_reload_layout (cols, rows);
+  N.hover = NULL;
+  home_focus_off ();
+  tiles_relabel ();
+  home_layout ();
+  drawer_layout ();
+  home_model_changed ();
+  wl_schedule (N.wl);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+layout_file_changed (GFileMonitor *monitor, GFile *file, GFile *other, GFileMonitorEvent event, gpointer data)
+{
+  if (event != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT && event != G_FILE_MONITOR_EVENT_CREATED &&
+      event != G_FILE_MONITOR_EVENT_RENAMED && event != G_FILE_MONITOR_EVENT_MOVED_IN)
+    return;
+  if (A.layout_reload_id)
+    g_source_remove (A.layout_reload_id);
+  A.layout_reload_id = g_timeout_add (APPS_SETTLE_MS, layout_reload, NULL);
+}
+
+static void
+layout_watch (void)
+{
+  g_autofree char *path = g_build_filename (g_get_user_config_dir (), "vibeos-launcher", "layout.json", NULL);
+  g_autoptr (GFile) file = g_file_new_for_path (path);
+  /* (g_file_set_contents replaces the file by a rename: watched for moves too) */
+  A.layout_monitor = g_file_monitor_file (file, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+  if (A.layout_monitor)
+    g_signal_connect (A.layout_monitor, "changed", G_CALLBACK (layout_file_changed), NULL);
+}
+
 static bool
 init_gpu (void)
 {
@@ -526,7 +588,12 @@ init_gpu (void)
   int cols, rows;
   layout_forget_old ();
   layout_read (&cols, &rows);
+  /* a TV's launcher writes no layout, ever: the phone's is the only editor */
+  if (N.external)
+    model_set_read_only ();
   tiles_load (cols, rows);
+  if (N.external)
+    layout_watch ();
   static const char *const layout_keys[] = { "changed::desktop-grid-columns", "changed::desktop-grid-rows",
                                              "changed::drawer-grid-columns", "changed::desktop-icon-scale",
                                              "changed::drawer-icon-scale", "changed::desktop-hide-app-labels",
@@ -692,7 +759,8 @@ on_frame (gpointer data, gint64 time)
   GfxTex *blurred = NULL, *sheet = NULL;
   bool sheet_new = false;
   float key[9] = { sheet_sigma, zoom, scale, stretch, nav_home_alpha (), nav_home_ty (), N.W, N.H, sharp_home };
-  if (sheet_sigma > 0 && A.sheet_blur && A.sheet_wallpaper == A.wallpaper_gen && !memcmp (key, A.sheet_key, sizeof key))
+  if (sheet_sigma > 0 && A.sheet_blur && A.sheet_wallpaper == A.wallpaper_gen &&
+      A.sheet_layers == parallax_generation (A.par) && !memcmp (key, A.sheet_key, sizeof key))
     sheet = A.sheet_blur;          /* the same picture behind as last frame */
   else
     A.sheet_blur = NULL;
@@ -718,6 +786,7 @@ on_frame (gpointer data, gint64 time)
       sheet_new = true;
       memcpy (A.sheet_key, key, sizeof key);
       A.sheet_wallpaper = A.wallpaper_gen;
+      A.sheet_layers = parallax_generation (A.par);
     }
   }
   drawer_set_backdrop (sheet, sheet_new);
@@ -820,8 +889,8 @@ on_touch (gpointer data, WlTouchType type, int id, double x, double y, guint32 t
     if (A.touch >= 0)
       return;
     /* the shell's from the bar: on the workspace that swipe is the hint and recents, never the drawer; with the
-     * drawer open it is ours, and home */
-    bool bar = y >= N.H - dp (NAV_GESTURE_DP);
+     * drawer open it is ours, and home (a TV has no bar) */
+    bool bar = !N.external && y >= N.H - dp (NAV_GESTURE_DP);
     if (bar && drawer_progress () == 0)
       return;
     /* a drop landing, the workspace about to come back: that comes now, and the touch is spent */
@@ -845,7 +914,9 @@ on_touch (gpointer data, WlTouchType type, int id, double x, double y, guint32 t
       popup_touch_down (x, y);
       break;
     }
-    A.hold_id = g_timeout_add (HOLD_MS, on_hold, NULL);
+    /* a long press is a finger's; a mouse has its right button for the menu (and moves no icon) */
+    if (!N.external)
+      A.hold_id = g_timeout_add (HOLD_MS, on_hold, NULL);
     if (drawer_touch_down (x, y, t)) {
       A.owner = OWNER_DRAWER;
       break;
@@ -958,8 +1029,108 @@ on_key (gpointer data, guint32 key, guint32 keysym, const char *utf8, bool press
     wl_schedule (N.wl);
     return;
   }
-  if (pressed && key == KEY_Q)
-    g_main_loop_quit (A.loop);
+  if (!pressed || !N.external || !A.ready || A.touch >= 0 || drag_holding () || drag_busy ())
+    return;
+  /* a TV's keyboard: Esc closes what is open, the arrows and Enter go over the home screen, and a character typed
+   * opens the drawer's search with it */
+  if (keysym == XKB_KEY_Escape) {
+    if (popup_is_open ())
+      popup_close ();
+    else if (!drawer_search_back ())
+      drawer_back ();
+    home_focus_off ();
+  } else if (popup_showing ()) {
+    return;
+  } else if (drawer_progress () == 0 && home_focus_key (keysym)) {
+    ;
+  } else if (drawer_type (utf8)) {
+    home_focus_off ();
+  }
+  wl_schedule (N.wl);
+}
+
+/* ---- a TV's mouse (wl_set_desktop) ---------------------------------------------------------------------------- */
+
+/* the icon under the mouse is drawn a little larger; moving it takes the keyboard's focus away */
+static void
+on_hover (gpointer data, double x, double y, bool inside)
+{
+  if (!A.ready)
+    return;
+  bool moved = !inside || fabsf ((float) x - A.hover_x) > 0.5f || fabsf ((float) y - A.hover_y) > 0.5f;
+  A.hover_x = x;
+  A.hover_y = y;
+  if (moved)
+    home_focus_off ();
+  Tile *t = NULL;
+  float ix, iy;
+  ModelPos pos;
+  if (inside && !popup_showing () && A.touch < 0 && !N.launch_t0) {
+    if (drawer_progress () >= 1)
+      t = drawer_tile_at (x, y, &ix, &iy);
+    else if (drawer_progress () == 0)
+      t = home_tile_at (x, y, &ix, &iy, &pos);
+  }
+  if (t != N.hover) {
+    N.hover = t;
+    wl_schedule (N.wl);
+  }
+}
+
+/* the right button: an icon's menu, or the home's on the wallpaper; with a menu open, it goes */
+static void
+on_secondary (gpointer data, double x, double y, guint32 time)
+{
+  if (!A.ready || A.touch >= 0 || drag_holding () || drag_busy () || N.launch_t0)
+    return;
+  N.now = MAX (N.now, event_ms (time));
+  N.hover = NULL;
+  if (popup_is_open ()) {
+    popup_close ();
+    wl_schedule (N.wl);
+    return;
+  }
+  float ix, iy;
+  if (drawer_progress () >= 1) {
+    Tile *t = drawer_tile_at (x, y, &ix, &iy);
+    if (t)
+      popup_open_icon (t, MODEL_POS_NONE, true, ix, iy, drawer_icon_size ());
+  } else if (drawer_progress () == 0) {
+    ModelPos pos;
+    Tile *t = home_tile_at (x, y, &ix, &iy, &pos);
+    if (t)
+      popup_open_icon (t, pos, false, ix, iy, home_icon_size ());
+    else if (!home_clock_at (x, y))
+      popup_open_options (x, y);
+  }
+  wl_schedule (N.wl);
+}
+
+/* the wheel: the drawer's list scrolls; on the home screen a notch (or a touchpad's swipe) turns a page */
+static void
+on_scroll (gpointer data, double dy, int steps)
+{
+  static double pending;
+  if (!A.ready || A.touch >= 0 || popup_showing () || drag_holding () || drag_busy ())
+    return;
+  if (drawer_progress () >= 1) {
+    drawer_scroll ((float) (steps ? steps * dp (LIST_ROW_DP) / 2 : dy));
+    return;
+  }
+  if (drawer_progress () > 0 || home_snapping ())
+    return;
+  int dir = steps;
+  if (!dir) {
+    pending += dy;
+    if (fabs (pending) < dp (48))
+      return;
+    dir = pending > 0 ? 1 : -1;
+  }
+  pending = 0;
+  int page = CLAMP (home_page () + (dir > 0 ? 1 : -1), 0, MAX (1, (int) N.model->pages->len) - 1);
+  if (page != home_page ())
+    home_snap (page, 0);
+  wl_schedule (N.wl);
 }
 
 /* the input method's (the on-screen keyboard's) text for the search field */
@@ -984,15 +1155,25 @@ on_submit (gpointer data)
 static void
 on_resize (gpointer data, int w, int h, double scale)
 {
+  double was_dp = N.dp;
+  bool was_tablet = N.tablet;
   N.W = w;
   N.H = h;
   /* dp () counts in the compositor's logical pixels; it picks the scale from the panel's DPI (3 on the S10e, the
    * reference's own density there); VIBEOS_DENSITY overrides it */
   const char *d = g_getenv ("VIBEOS_DENSITY");
   N.dp = d ? g_ascii_strtod (d, NULL) : scale > 0 ? scale : 3.0;
+  /* a TV's: a tablet's landscape grid as tall as the screen, whatever the TV's size and scale (TV_HEIGHT_DP) */
+  if (N.external && !d && MIN (w, h) > 0)
+    N.dp = MIN (w, h) / TV_HEIGHT_DP;
   spongy_set_density (N.dp);
-  N.tablet = MIN (w, h) / N.dp >= TABLET_SW_DP;
-  N.status_dp = N.tablet ? TAB_STATUS_BAR_DP : STATUS_BAR_DP;
+  N.tablet = N.external || MIN (w, h) / N.dp >= TABLET_SW_DP;
+  N.status_dp = N.external ? 0 : N.tablet ? TAB_STATUS_BAR_DP : STATUS_BAR_DP;
+  /* the density changed after the fonts were made at the old one: every font again (as for a font picked). A TV's
+   * launcher's first size is the phone's screen, where its window maps before the shell moves it to the TV: its
+   * labels and clock stayed at the phone's density, a third of their size on the TV (desk, 12-05) */
+  if (N.tiles && (N.dp != was_dp || N.tablet != was_tablet) && !A.font_id)
+    A.font_id = g_timeout_add (50, font_apply, NULL);
 }
 
 static void
@@ -1014,7 +1195,7 @@ on_suspended (gpointer data, bool suspended)
 {
   g_message ("%s", suspended ? "suspended: the parallax stops" : "shown again: the parallax follows the phone");
   A.suspended = suspended;
-  parallax_run (A.par, !suspended);
+  parallax_run (A.par, !suspended && !N.external);
   if (!suspended)
     wl_schedule (N.wl);
 }
@@ -1067,16 +1248,25 @@ main (int argc, char **argv)
   bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
   textdomain (GETTEXT_PACKAGE);
   static const WlCallbacks cb = { on_resize, on_frame,  on_touch, on_key,   on_close,
-                                  on_shown,  on_suspended, on_text, on_erase, on_submit };
+                                  on_shown,  on_suspended, on_text, on_erase, on_submit,
+                                  on_hover,  on_secondary, on_scroll };
+  /* vibeos-launcher --external [CONNECTOR]: the home screen on a TV plugged in (vibeos.h), fullscreen on the output
+   * of that connector (the shell's tvhome.js names the TV's) */
+  N.external = argc > 1 && !strcmp (argv[1], "--external");
+  const char *tv = N.external && argc > 2 ? argv[2] : NULL;
   A.loop = g_main_loop_new (NULL, FALSE);
   N.settings = g_settings_new ("vibeos.Shell");
   A.bg = g_settings_new ("org.gnome.desktop.background");
   A.iface = g_settings_new ("org.gnome.desktop.interface");
   g_autofree char *flag = g_build_filename (g_get_user_config_dir (), "vibeos-launcher", "debug-touch", NULL);
   A.debug_touch = g_getenv ("VIBEOS_DEBUG_TOUCH") || g_file_test (flag, G_FILE_TEST_EXISTS);
-  N.wl = wl_open ("vibeos.Launcher", &cb, NULL);
+  N.wl = wl_open (N.external ? "vibeos.Launcher.External" : "vibeos.Launcher", tv, &cb, NULL);
   if (!N.wl)
     return 1;
+  if (N.external) {
+    g_message ("on a TV: the phone's home, read only, for a mouse and a keyboard");
+    wl_set_desktop (N.wl);
+  }
   g_unix_signal_add (SIGTERM, on_signal, NULL);
   g_unix_signal_add (SIGINT, on_signal, NULL);
   wl_schedule (N.wl);

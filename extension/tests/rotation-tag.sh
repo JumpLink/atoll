@@ -13,7 +13,7 @@ src=$1
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "${t:?}"' EXIT
-cp "$here/rotation-tag.js" "$here/rotation-tag-stand-ins.js" "$src/service.js" "$t/"
+cp "$here/rotation-tag.js" "$here/rotation-tag-stand-ins.js" "$src/service.js" "$src/turns.js" "$t/"
 # the mutter builds' lists (image/mutter-patches-marker.sh) as they come out of patches/mutter, and older ones
 six='0001-clutter-blur-keep-the-blur-s-buffers-for-the-next-frame.patch
 0002-monitor-manager-let-the-compositor-keep-the-outputs-on.patch
@@ -56,6 +56,10 @@ done
 printf "import {Shell as m} from './rotation-tag-stand-ins.js';\nexport default m;\n" > "$t/gi-Shell.js"
 printf "import {Main} from './rotation-tag-stand-ins.js';\nexport const {layoutManager} = Main;\n" > "$t/main.js"
 printf "export const TABLET = false;\n" > "$t/units.js"
+# every window is the phone's (screens.js: one screen; its rule is its own)
+printf "export const onPhone = () => true;\n" > "$t/screens.js"
+# the rotation suggestion's button (rotatebutton.js, St's) never shows here: the user's orientation lock is off
+printf "export class RotateButton {}\n" > "$t/rotatebutton.js"
 # a turn's picture (turn.js) is the stage's, and the test turns no panel: the turn itself, nothing over it
 printf "export const coveredTurn = apply => apply();\nexport function dropCover() {}\n" > "$t/turn.js"
 # the tracking inhibit is looked up as the rule is made, which the test does not do (a desk may lack the typelib)

@@ -28,6 +28,7 @@ import {Animator} from './motion.js';
 import {overWindows} from './scanout.js';
 import {NAV_GESTURE_H, SCREEN_H, SCREEN_W, Spring, TaskView, clamp, lerp} from './task.js';
 import {geometry} from './units.js';
+import {phoneFront} from './screens.js';
 import {sideways} from './sideways.js';
 
 const EDGE_W = 30 * 3;                  // the edge strip a back swipe starts in
@@ -300,7 +301,8 @@ export class EdgeBack {
     // what back means for what is in front now: {kind, win} or null
     _target() {
         const nav = this._nav;
-        const focus = global.display.focus_window;
+        // (the phone's: with the focus on a TV, what is in front on the phone's screen)
+        const focus = phoneFront();
         const launcher = !focus || nav.home.isHome(focus);
         // (a keyboard left on the screen closed too: Back takes it away)
         if (keyboardShown())

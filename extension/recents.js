@@ -734,7 +734,7 @@ export class Recents {
         // each app its own)
         const tracker = Shell.WindowTracker.get_default();
         const others = global.display.get_tab_list(Meta.TabList.NORMAL, null)
-            .filter(w => w !== running && nav.isTask(w));
+            .filter(w => w !== running && nav.isPhoneTask(w));
         this._fromHome = !running;
         this._tasks = (running ? [running, ...others] : others).map(win => {
             const app = tracker.get_window_app(win);
@@ -1952,7 +1952,7 @@ export class Recents {
             return;
         }
         // a dialog (on its app's card already), the launcher, a shell surface: left as they are
-        if (win.get_window_type() !== Meta.WindowType.NORMAL || !this._nav.isTask(win))
+        if (win.get_window_type() !== Meta.WindowType.NORMAL || !this._nav.isPhoneTask(win))
             return;
         if (!win.minimized) {
             Main.wm.skipNextEffect(actor);

@@ -8,9 +8,11 @@
 #include <math.h>
 #include <spongy-gtk.h>
 #include <string.h>
+#include <utime.h>
 #include <vibeos.h>
 
 #define MAX_ACTIVE    6
+#define DISK_BYTES    (96 << 20)   /* pictures kept on disk, at most: over it, the least recently used go */
 #define MEMORY_LIMIT  400          /* pictures kept in memory, as decoded; half go when it is reached */
 #define MEMORY_BYTES  (160 << 20)  /* or when they take this much */
 #define SIZED_BYTES   (64 << 20)   /* pictures made smaller for where they are drawn, at most */
@@ -36,6 +38,7 @@ static SoupSession *session;
 static char       *cache_dir;
 
 static void pump (void);
+static void trim_disk (void);
 static void image_set_texture (SwImage *self, GdkTexture *texture, gboolean failed);
 
 static void
@@ -51,6 +54,7 @@ loader_init (void)
   queue = g_queue_new ();
   session = soup_session_new_with_options ("timeout", 30, "max-conns-per-host", MAX_ACTIVE, NULL);
   cache_dir = g_build_filename (g_get_user_cache_dir (), "vibeos-software", "images", NULL);
+  trim_disk ();
 }
 
 GdkTexture *
@@ -122,6 +126,78 @@ sized_add (const char *key, GdkTexture *texture)
   g_hash_table_insert (sized, g_strdup (key), g_object_ref (texture));
   g_queue_push_tail (sized_order, g_strdup (key));
   sized_bytes += texture_bytes (texture);
+}
+
+/* ---- the pictures kept on disk: DISK_BYTES at most, trimmed to three quarters of it once a run ---- */
+
+typedef struct {
+  char  *name;
+  gint64 used;     /* when it was last read or written */
+  gint64 size;
+} Kept;
+
+static int
+kept_older (gconstpointer a, gconstpointer b)
+{
+  const Kept *x = *(Kept **) a, *y = *(Kept **) b;
+
+  return x->used < y->used ? -1 : x->used > y->used;
+}
+
+static void
+kept_free (gpointer data)
+{
+  Kept *k = data;
+
+  g_free (k->name);
+  g_free (k);
+}
+
+static void
+trim_thread (GTask *task, gpointer object, gpointer dir_path, GCancellable *cancellable)
+{
+  g_autoptr (GDir) dir = g_dir_open (dir_path, 0, NULL);
+  g_autoptr (GPtrArray) kept = g_ptr_array_new_with_free_func (kept_free);
+  const char *name;
+  gint64 total = 0;
+
+  while (dir && (name = g_dir_read_name (dir)))
+    {
+      g_autofree char *path = g_build_filename (dir_path, name, NULL);
+      GStatBuf st;
+
+      if (g_lstat (path, &st) != 0 || !S_ISREG (st.st_mode))
+        continue;
+      Kept *k = g_new0 (Kept, 1);
+      k->name = g_strdup (name);
+      k->used = st.st_mtime;
+      k->size = st.st_size;
+      total += k->size;
+      g_ptr_array_add (kept, k);
+    }
+  g_task_return_boolean (task, TRUE);
+  if (total <= DISK_BYTES)
+    return;
+  g_ptr_array_sort (kept, kept_older);
+  for (guint i = 0; i < kept->len && total > DISK_BYTES / 4 * 3; i++)
+    {
+      Kept *k = kept->pdata[i];
+      g_autofree char *path = g_build_filename (dir_path, k->name, NULL);
+
+      if (g_unlink (path) == 0)
+        total -= k->size;
+    }
+}
+
+static void
+trim_disk (void)
+{
+  GTask *task = g_task_new (NULL, NULL, NULL, NULL);
+
+  g_task_set_task_data (task, g_strdup (cache_dir), g_free);
+  g_task_set_priority (task, G_PRIORITY_LOW);
+  g_task_run_in_thread (task, trim_thread);
+  g_object_unref (task);
 }
 
 static char *
@@ -207,6 +283,9 @@ work_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancella
       work->bytes = g_bytes_new_take (contents, length);
       if (!(texture = decode (work->bytes, &error)))
         g_unlink (work->path);
+      else
+        /* used now: the trim keeps it longer */
+        g_utime (work->path, NULL);
       g_task_return_pointer (task, texture, g_object_unref);
       return;
     }

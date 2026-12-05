@@ -19,7 +19,8 @@ configure_file(input: 'data/vibeos.Video.service.in', output: 'vibeos.Video.serv
                configuration: {'bindir': get_option('prefix') / get_option('bindir')},
                install_dir: get_option('datadir') / 'dbus-1/services')
 install_data('data/vibeos.Video.svg', install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')
-# the default app for videos (read before Debian's /usr/share/applications/gnome-mimeapps.list)
+# the default app for videos and sound files (read before Debian's /usr/share/applications/gnome-mimeapps.list and
+# before mpv's types in mimeinfo.cache)
 install_data('data/mimeapps.list', install_dir: get_option('sysconfdir') / 'xdg')
 
 # the translations, and their checks

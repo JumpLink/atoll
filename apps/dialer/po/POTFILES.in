@@ -24,5 +24,6 @@ src/modem.c
 src/nav-bar.c
 src/phone-number.c
 src/recents-page.c
+src/recording-player.c
 src/search-bar.c
 src/search-page.c

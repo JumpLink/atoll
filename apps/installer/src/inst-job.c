@@ -20,7 +20,10 @@
 /* the package lists are refreshed before a lookup when they are older than this */
 #define LISTS_OLD      (6 * G_TIME_SPAN_HOUR)
 /* and again when a package is not found, unless they were refreshed this recently */
-#define LISTS_RECENT   (10 * G_TIME_SPAN_MINUTE)
+#define LISTS_RECENT   INST_LISTS_RECENT
+/* and when they lack the version the caller wants (inst_job_set_wanted), unless they were refreshed this recently:
+ * a refresh a moment ago found what there is */
+#define LISTS_JUST     (2 * G_TIME_SPAN_MINUTE)
 
 typedef enum {
   STEP_NONE,
@@ -52,6 +55,7 @@ struct _InstJob {
   InstPkTx     *tx;
   Step          step;
   gboolean      refreshed;     /* the lists were refreshed by this job */
+  char         *wanted;        /* the version the caller means to install, or NULL (inst_job_set_wanted) */
   gboolean      sandbox;       /* its apps run sandboxed (inst_job_set_sandbox) */
   GPtrArray    *installing;    /* char *: the other packages the dry run installs new */
   gboolean      catalog_done;
@@ -115,6 +119,7 @@ inst_job_finalize (GObject *object)
   g_free (self->path);
   g_free (self->candidate_id);
   g_free (self->installed_id);
+  g_free (self->wanted);
   g_strfreev (self->extras);
   g_free (self->status_text);
   g_free (self->title);
@@ -250,6 +255,38 @@ refuse (InstJob *self, const char *title, const char *text, const char *details)
 {
   set_message (self, title, text, details);
   end (self, INST_PHASE_REFUSED);
+}
+
+/* the caller's version is not in the software sources yet (inst_job_set_wanted) */
+static void
+not_yet (InstJob *self)
+{
+  set_message (self, _("Not available yet"), _("This update is not available yet. Try again in a few minutes."),
+               NULL);
+  end (self, INST_PHASE_FAILED);
+}
+
+/* the version of the job's package installed now: dpkg's, or with the demo on what the demo installed */
+static char *
+installed_now (InstJob *self)
+{
+  InstDpkgInfo info;
+  char *version;
+
+  if (inst_demo_active ())
+    return g_strdup (self->plan.version);
+  if (!inst_dpkg_query (self->plan.package, NULL, &info, NULL))
+    return NULL;
+  version = g_steal_pointer (&info.version);
+  inst_dpkg_info_clear (&info);
+  return version;
+}
+
+void
+inst_job_set_wanted (InstJob *self, const char *version)
+{
+  g_free (self->wanted);
+  self->wanted = version && *version ? g_strdup (version) : NULL;
 }
 
 guint inst_job_get_id (InstJob *self) { return self->id; }
@@ -576,14 +613,15 @@ stamp_path (void)
   return g_build_filename (g_get_user_cache_dir (), "vibeos-installer", "lists-refreshed", NULL);
 }
 
-static GTimeSpan
-lists_age (void)
+GTimeSpan
+inst_lists_age (void)
 {
   g_autofree char *stamp = stamp_path ();
-  const char *paths[] = { "/var/lib/apt/lists", stamp };
+  /* the demo has no real lists: its refreshes alone count */
+  const char *paths[] = { stamp, inst_demo_active () ? NULL : "/var/lib/apt/lists" };
   gint64 newest = 0;
 
-  for (guint i = 0; i < G_N_ELEMENTS (paths); i++)
+  for (guint i = 0; i < G_N_ELEMENTS (paths) && paths[i]; i++)
     {
       GStatBuf st;
 
@@ -593,8 +631,8 @@ lists_age (void)
   return g_get_real_time () - newest * G_USEC_PER_SEC;
 }
 
-static void
-touch_stamp (void)
+void
+inst_lists_touch (void)
 {
   g_autofree char *stamp = stamp_path ();
   g_autofree char *dir = g_path_get_dirname (stamp);
@@ -608,7 +646,7 @@ should_refresh (GTimeSpan older_than)
 {
   if (inst_demo_active ())
     return inst_demo_has ("refresh");
-  return lists_age () > older_than;
+  return inst_lists_age () > older_than;
 }
 
 static void
@@ -806,7 +844,7 @@ on_tx_finished (InstPkTx *tx, gpointer data)
     case STEP_REFRESH:
       /* a failed refresh is not the end: the lists there are may still have it */
       if (ok)
-        touch_stamp ();
+        inst_lists_touch ();
       self->refreshed = TRUE;
       set_checking (self, "reading", _("Looking it up"));
       run_step (self, STEP_RESOLVE);
@@ -850,6 +888,22 @@ on_tx_finished (InstPkTx *tx, gpointer data)
         /* the version in the sources is the installed one: Resolve says so only as "installed" */
         if (!candidate && installed)
           candidate = installed;
+        if (self->wanted && (!candidate || inst_version_compare (candidate->version, self->wanted) < 0))
+          {
+            /* the caller has seen a newer version than the lists have: they are older than its publication */
+            if (!self->refreshed && inst_lists_age () > LISTS_JUST)
+              {
+                set_checking (self, "refreshing", _("Checking the software sources"));
+                run_step (self, STEP_REFRESH);
+                return;
+              }
+            /* and still are: installing what they have would change nothing */
+            if (installed && candidate && inst_version_compare (candidate->version, installed->version) <= 0)
+              {
+                not_yet (self);
+                return;
+              }
+          }
         if (!candidate)
           {
             g_autofree char *text = NULL;
@@ -1005,6 +1059,17 @@ on_tx_finished (InstPkTx *tx, gpointer data)
               }
             if (app && app->name && !self->plan.name)
               self->plan.name = g_strdup (app->name);
+            if (self->wanted && self->plan.installed_version)
+              {
+                g_autofree char *now = installed_now (self);
+
+                /* PackageKit can end in success having installed nothing */
+                if (!now || inst_version_compare (now, self->wanted) < 0)
+                  {
+                    not_yet (self);
+                    return;
+                  }
+              }
             text = g_strdup_printf (_("%s %s is installed."), inst_job_get_display_name (self), self->plan.version);
             set_message (self, _("Installed"), text, NULL);
             if (sandbox_new_apps (self))

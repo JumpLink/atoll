@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-weather\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-26 01:54+0100\n"
+"POT-Creation-Date: 2026-12-05 02:29+0100\n"
 "PO-Revision-Date: 2026-11-24 03:42+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: French\n"
@@ -242,6 +242,34 @@ msgstr "Nom de la ville"
 #: src/main.c
 msgid "Clear"
 msgstr "Effacer"
+
+#. TRANSLATORS: Weather's Settings, the temperatures' unit: the region's
+#: src/main.c
+msgid "Automatic"
+msgstr "Automatique"
+
+#: src/main.c
+msgid "Celsius (°C)"
+msgstr "Celsius (°C)"
+
+#: src/main.c
+msgid "Fahrenheit (°F)"
+msgstr "Fahrenheit (°F)"
+
+#: src/main.c
+msgid "Settings"
+msgstr "Paramètres"
+
+#. TRANSLATORS: Weather's Settings, over the choice of °C or °F
+#: src/main.c
+msgid "Temperature unit"
+msgstr "Unité de température"
+
+#. TRANSLATORS: under Automatic in Weather's Settings; %s is °C or °F, the unit of the user's region
+#: src/main.c
+#, c-format
+msgid "Your region's unit: %s"
+msgstr "Unité de votre région : %s"
 
 #: src/main.c
 msgid ""

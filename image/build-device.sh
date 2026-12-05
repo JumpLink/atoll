@@ -45,6 +45,32 @@ case "$(readlink -f "$W")" in */research-dl/*) exit 1 ;; esac
 # enable UNIT...: the links "systemctl enable" makes, made in the package's own tree (the zip has no systemctl)
 enable() { systemctl --root="$P" enable "$@" > "$L/enable.txt" 2>&1 || { cat "$L/enable.txt" >&2; exit 1; }; }
 mask() { for u; do mkdir -p "$P/etc/systemd/system"; ln -sfn /dev/null "$P/etc/systemd/system/$u"; done; }
+# sleepd NAME (the S10e: s10e-sleepd, the S20: r8s-sleepd): the phones' sleep daemon from this repository, built for
+# arm64 in the build chroot (sleepd/build.sh, BUILD_CHROOT) once per build, as /usr/local/sbin/NAME, with its settings
+# sleepd/NAME.conf as /etc/NAME.conf (in place of the stage's: from 0.1.8 the AOD's clock alarm, every aod_interval
+# minutes, is in the source and on in both files). gnss below checks that file's hooks. The S10e's before_sleep and
+# after_sleep, s10e-minimal, comes from sleepd/ too, in place of the stage's (from 0.1.8 a second "off" with no "on"
+# between, as after a restart of s10e-sleepd with the screen off, keeps what the first turned off)
+sleepd() {
+	[ -s "$W/sleepd/sleepd.txt" ] || "$T/sleepd/build.sh" "$W/sleepd" > "$L/sleepd.txt" 2>&1 || { cat "$L/sleepd.txt" >&2; exit 1; }
+	# one copy of each, from sleepd/: what the stage has at the same paths is replaced (said in the log), and a copy
+	# anywhere else in the package fails the build
+	m=${1%-sleepd}-minimal
+	for f in usr/local/sbin/$1 etc/$1.conf usr/local/sbin/$m; do
+		[ "$f" != "usr/local/sbin/$m" ] || [ -f "$T/sleepd/$m" ] || continue
+		[ ! -f "$P/$f" ] || log "sleep: the stage's /$f ($(sha256sum < "$P/$f" | cut -c1-16)) replaced"
+	done
+	o=$(cd "$P" && find . \( -name "$1" -o -name "$1.conf" -o -name "$m" \) ! -path "./usr/local/sbin/$1" \
+		! -path "./etc/$1.conf" ! -path "./usr/local/sbin/$m" ! -path "./etc/systemd/*")
+	[ -z "$o" ] || { echo "sleepd: other copies in the package: $o" >&2; exit 1; }
+	install -D -m 755 "$W/sleepd/$1" "$P/usr/local/sbin/$1"
+	install -D -m 644 "$T/sleepd/$1.conf" "$P/etc/$1.conf"
+	if [ -f "$T/sleepd/$m" ]; then
+		install -D -m 755 "$T/sleepd/$m" "$P/usr/local/sbin/$m"
+		log "sleep: /usr/local/sbin/$m <- sleepd/ ($(sha256sum < "$P/usr/local/sbin/$m" | cut -c1-16))"
+	fi
+	log "sleep: /usr/local/sbin/$1 ($(sha256sum < "$P/usr/local/sbin/$1" | cut -c1-16), sleepd/sleepd.c $(sha256sum < "$T/sleepd/sleepd.c" | cut -c1-16)) and /etc/$1.conf <- sleepd/ ($(sha256sum < "$P/etc/$1.conf" | cut -c1-16))"
+}
 # gnss BOX SLEEPCONF (the S10e and the S20, 0.1.6): GNSS_DEBS, the folder of the tested GNSS set (DEBS.SHA256SUMS,
 # vibeos-gnss and this phone's vibeos-gnss-box-BOX, at a release version): both go into debs/, which the first boot
 # installs in one dpkg -i (vibeos-device-setup; the box depends on vibeos-gnss). With them the sleep daemon's file
@@ -350,6 +376,10 @@ s10e)
 		{ echo "the stage's 60-s10e-audio.conf is not ccd163c1 (S32LE for every node): look at it before replacing it" >&2; exit 1; }
 	install -m 644 "$T/s10e/60-s10e-audio.conf" "$WR"
 	log "WirePlumber S10e: 60-s10e-audio.conf <- s10e/60-s10e-audio.conf ($(sha256sum < "$T/s10e/60-s10e-audio.conf" | cut -c1-16))"
+	# WirePlumber: the card's profile around a call is exynos-callaudio's alone, not also WirePlumber's own Voice
+	# Call switch on ModemManager's calls (it took the card to Voice Call before the call's firmware booted, and to
+	# HiFi before the call let go of the card's PCMs)
+	install -m 644 "$T/s10e/61-exynos-callaudio-profile.conf" "$P/etc/wireplumber/wireplumber.conf.d/"
 	# Samsung's firmware from the vendor partition (audio DSP, Wi-Fi, Bluetooth, the video codec): what
 	# s10e-firstboot copies on a first boot, bundled here (11-21). Source: a root copy of our S10e (s10e-firstboot's
 	# copies from that phone's vendor partition, 2026-10-29).
@@ -362,7 +392,7 @@ s10e)
 	[ -z "${S10E_CALLAUDIO_FW:-}" ] || cmp -s "$YF/AP_AUDIO_SLSI.bin" "$S10E_CALLAUDIO_FW/AP_AUDIO_SLSI.bin" || log "NOTE: AP_AUDIO_SLSI.bin differs from kit/callaudio/fw"
 	install -D -m 644 "$K/clean/60-s10e-gpu.conf" "$P/etc/environment.d/60-s10e-gpu.conf"
 	# Wi-Fi back when its chip drops off PCIe (a brown-out at low battery froze the phone, 11-23): reloads the RC and
-	# brcmfmac as s10e-minimal does, under its lock (s10e-minimal comes from the stage)
+	# brcmfmac as s10e-minimal does, under its lock (s10e-minimal comes from sleepd/, see sleepd below)
 	install -D -m 755 "$T/s10e/s10e-wifi-revive" "$P/usr/local/sbin/s10e-wifi-revive"
 	install -D -m 644 "$T/s10e/s10e-wifi-revive.service" "$P/etc/systemd/system/s10e-wifi-revive.service"
 	# the shutdown's two bounds (U48, as the POCO's U46): reboot.target's job gives up after 60 s, not 30 min, and
@@ -378,6 +408,7 @@ s10e)
 		{ echo "the stage's 90-s10e-watchdog.conf does not name /dev/watchdog-s10e" >&2; exit 1; }
 	install -d -m 700 "$P/var/lib/exynos-cp"; install -d "$P/var/lib/s10e"
 	identity s10e "Galaxy S10e" Samsung "Galaxy S10e"
+	sleepd s10e-sleepd
 	gnss s10e "$P/etc/s10e-sleepd.conf"
 	video h264,hevc		# MFC; VP9 not tried yet
 	enable exynos-modem.service s10e-sleepd.service s10e-gpu-load.service s10e-touch-bind.service \
@@ -474,6 +505,21 @@ poco)
 	done
 	install -m 755 "$T/poco/neo-audio-heal" "$P/usr/local/sbin/neo-audio-heal"
 	install -m 644 "$T/poco/neo-audio-heal.service" "$P/etc/systemd/system/neo-audio-heal.service"
+	# The ADSP's FastRPC servers (the stage's hexagonrpcd-adsp-* units, Restart=always every 3 s) give up after five
+	# starts in five minutes, 10 s apart, and surya-sleep-resume clears that count before its own start and says in
+	# the journal when an attach failed, ENOSPC above all: the sensors stay off until a reboot then (README.md, "Known
+	# issues"; test/hexagonrpcd-limit-test.sh)
+	[ "$(sha256sum < "$P/usr/local/sbin/surya-sleep-resume" | cut -c1-16)" = a4c03560438d5ae6 ] &&
+		[ "$(sha256sum < "$P/etc/systemd/system/hexagonrpcd-adsp-rootpd.service" | cut -c1-16)" = b87682b47a17ad3e ] &&
+		[ "$(sha256sum < "$P/etc/systemd/system/hexagonrpcd-adsp-sensorspd.service" | cut -c1-16)" = d3700a17921d0df4 ] ||
+		{ echo "the stage's surya-sleep-resume or hexagonrpcd-adsp-* units are not 0.1.7's: look at them before the start limit" >&2; exit 1; }
+	for u in hexagonrpcd-adsp-rootpd hexagonrpcd-adsp-sensorspd; do
+		[ ! -e "$P/etc/systemd/system/$u.service.d" ] && [ ! -e "$P/usr/lib/systemd/system/$u.service.d" ] ||
+			{ echo "the stage has drop-ins for $u.service" >&2; exit 1; }
+		install -D -m 644 "$T/poco/hexagonrpcd-start-limit.conf" "$P/usr/lib/systemd/system/$u.service.d/60-start-limit.conf"
+	done
+	install -m 755 "$T/poco/surya-sleep-resume" "$P/usr/local/sbin/surya-sleep-resume"
+	log "POCO: hexagonrpcd-adsp-* 60-start-limit.conf, /usr/local/sbin/surya-sleep-resume <- poco/ ($(sha256sum < "$P/usr/local/sbin/surya-sleep-resume" | cut -c1-16))"
 	# a modem stop that hangs in the kernel (rmtfs -s, ~1 shutdown in 42) holds the shutdown for ~30 s at most, and
 	# / still goes read-only before the reset: the file says how (U46)
 	install -D -m 644 "$T/poco/rmtfs-stop-bound.conf" "$P/usr/lib/systemd/system/rmtfs.service.d/60-stop-bound.conf"
@@ -622,7 +668,7 @@ poco)
 	# The ESP's two dtbs: 7.2.15-23surya's (POCO_ESP_DTBS, a folder with both), over the k22 ROM's 22surya pair, each
 	# checked against poco/kernel-23surya.sha256 and read back; U-Boot loads the panel's one. The kernel and the
 	# initrd stay the k22 ROM's (case A: 23surya's Image is 22surya's, and none of the changed modules is in the
-	# initrd). An upgraded POCO keeps the dtbs it has: no ESP writer for upgrades in 0.1.7 (U39)
+	# initrd). An upgraded POCO gets them from the package (below: vibeos-esp-dtb), as 0.1.7 itself did not
 	ED=${POCO_ESP_DTBS:?set POCO_ESP_DTBS: a folder with the 23surya sm7150-xiaomi-surya-huaxing.dtb and -tianma.dtb}
 	for d in sm7150-xiaomi-surya-huaxing.dtb sm7150-xiaomi-surya-tianma.dtb; do
 		[ "$(sha256sum < "$ED/$d" | cut -d' ' -f1)" = "$(sed -n "s/^\([0-9a-f]\{64\}\)  $d\$/\1/p" "$T/poco/kernel-23surya.sha256")" ] ||
@@ -632,6 +678,28 @@ poco)
 		mcopy -i "$W/boot/esp.img" "::/dtb/qcom/$d" - | cmp -s - "$ED/$d" || { echo "ESP: $d not written" >&2; exit 1; }
 		log "ESP dtb/qcom/$d <- 23surya's ($(sha256sum < "$ED/$d" | cut -c1-16); was $was)"
 	done
+	# The same two in the package, for a POCO that is upgraded (its ESP keeps the device trees its zip wrote: 0.1.3
+	# to 0.1.6 had 22surya's, without the call's record and music links): vibeos-esp-dtb puts them on the ESP where
+	# it has one of poco/esp-dtb-replaces, keeping the old ones beside them; vibeos-esp-dtb-check.service, on the
+	# first start with them, puts the old ones back if no sound card comes up
+	DD=$P/usr/lib/vibeos-device/dtb
+	install -d -m 755 "$DD/qcom"
+	: > "$DD/SHA256SUMS"
+	for d in sm7150-xiaomi-surya-huaxing.dtb sm7150-xiaomi-surya-tianma.dtb; do
+		install -m 644 "$ED/$d" "$DD/qcom/$d"
+		echo "$(sha256sum < "$DD/qcom/$d" | cut -d' ' -f1)  $d" >> "$DD/SHA256SUMS"
+		mcopy -i "$W/boot/esp.img" "::/dtb/qcom/$d" - | cmp -s - "$DD/qcom/$d" || { echo "$DD/qcom/$d: not the ESP's" >&2; exit 1; }
+	done
+	echo "$KVER" > "$DD/kernel"		# the kernel they go with: the tool leaves a phone running another alone
+	grep -v '^#' "$T/poco/esp-dtb-replaces" | grep . > "$DD/replaces"
+	[ "$(cut -c1-64 "$DD/replaces" | sort -u | wc -l)" = "$(wc -l < "$DD/replaces")" ] &&
+		[ -z "$(cut -c1-64 "$DD/replaces" "$DD/SHA256SUMS" | sort | uniq -d)" ] ||
+		{ echo "poco/esp-dtb-replaces: a sum twice, or one of the new device trees" >&2; exit 1; }
+	chmod 644 "$DD/SHA256SUMS" "$DD/replaces" "$DD/kernel"
+	install -D -m 755 "$T/poco/vibeos-esp-dtb" "$P/usr/libexec/vibeos-device/vibeos-esp-dtb"
+	install -D -m 644 "$T/poco/vibeos-esp-dtb-check.service" "$P/usr/lib/systemd/system/vibeos-esp-dtb-check.service"
+	POSTINST_EXTRA="$POSTINST_EXTRA vibeos-esp-dtb-check.service"
+	log "/usr/lib/vibeos-device/dtb: the ESP's two device trees and what they replace ($(wc -l < "$DD/replaces") sums), for vibeos-esp-dtb"
 	# POCO_ESP_KERNEL: the same kernel built again (7.2.15-surya, its EFI zboot vmlinuz.efi), e.g. with a neutral
 	# banner, on the ESP instead of the k22 ROM's. Written over the old file's own clusters, so the FAT, the
 	# directory entry and FSInfo stay as they were: it must be the same size, in one run of clusters
@@ -671,8 +739,13 @@ poco)
 		/usr/libexec/vibeos-device/vibeos-esp-splash || echo "vibeos-device-poco: the boot splash in the ESP'"'"'s initrd is unchanged" >&2
 	fi'
 	POSTINST_TRIGGERED=$POSTINST_LATE
+	POSTINST_LATE=$POSTINST_LATE'
+	# the device trees on the ESP: this package'"'"'s, where it has older ones (vibeos-esp-dtb), from the next start
+	if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+		/usr/libexec/vibeos-device/vibeos-esp-dtb || echo "vibeos-device-poco: the device trees on the ESP are unchanged" >&2
+	fi'
 	TRIGGERS='interest-noawait /usr/share/plymouth/themes'
-	DESC="POCO X3 NFC (surya): kernel 7.2.15-23surya modules (the kernel, initramfs and device trees are on the ESP), the POCO's firmware, hexagonrpcd, sensors, UCM, sleep, cameras and tuning"
+	DESC="POCO X3 NFC (surya): kernel 7.2.15-23surya modules (the kernel, initramfs and device trees are on the ESP; an upgrade puts these device trees there), the POCO's firmware, hexagonrpcd, sensors, UCM, sleep, cameras and tuning"
 	;;
 s5e)
 	# The Tab S5e: device stage device-20261111-dual (device.sh, read from the tablet 11-11; its firmware from
@@ -968,6 +1041,10 @@ s20)
 		{ echo "the kit's r8s.conf is not 1e34ddda (its HiFi-only one): look at it before replacing it" >&2; exit 1; }
 	install -m 644 "$T/s20/ucm/r8s.conf" "$T/s20/ucm/VoiceCall.conf" "$U/"
 	log "UCM S20 FE: r8s.conf and VoiceCall.conf <- s20/ucm ($(sha256sum < "$U/r8s.conf" | cut -c1-16), $(sha256sum < "$U/VoiceCall.conf" | cut -c1-16))"
+	# WirePlumber: the card's profile around a call is exynos-callaudio's alone, as on the S10e, not also
+	# WirePlumber's own Voice Call switch on ModemManager's calls (HiFi back before the call let go of the card)
+	install -D -m 644 "$T/s20/61-exynos-callaudio-profile.conf" \
+		"$P/etc/wireplumber/wireplumber.conf.d/61-exynos-callaudio-profile.conf"
 	enable r8s-usb-net.service r8s-boot-ok.service r8s-sleepd.service s5123-modem.service r8s-efs-import.service
 	not_held r8s-efs-import.service 1min "Ordered before NetworkManager, which gdm waits for (network.target, systemd-user-sessions)."
 	# no swap line: since 11-20 the S20's old super is Lineage's again, and its fstab has the root only. No ssh:
@@ -976,6 +1053,7 @@ s20)
 	mask console-setup.service keyboard-setup.service exim4.service lm-sensors.service systemd-binfmt.service \
 		proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount neard.service
 	identity r8s "Galaxy S20 FE" Samsung "Galaxy S20 FE"
+	sleepd r8s-sleepd
 	gnss s20 "$P/etc/r8s-sleepd.conf"
 	video h264,hevc		# MFC; VP9 not tried yet
 	cp "$SB" "$W/boot/boot.img"

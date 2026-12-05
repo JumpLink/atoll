@@ -167,14 +167,11 @@ Comment:
  Material Symbols and Material Icons glyphs (more_vert, refresh, menu).
 
 Files: apps/installer/data/icons/*
-       apps/installer/data/vibeos.Installer.svg
 Copyright: Google LLC (Material Symbols)
-           2026 pulpoff <pashkovsky@gmail.com>
 License: Apache-2.0
 Comment:
  App Installer's icons are Material Symbols Rounded glyphs (package_2,
- check_circle, error, info, shield); its app icon is the package_2 glyph on
- a tile drawn for VibeOS.
+ check_circle, error, info, shield).
 
 Files: apps/software/data/icons/*
 Copyright: Google LLC (Material Symbols)
@@ -183,21 +180,61 @@ Comment:
  Software's glyphs (the tabs, stars, the account, the settings) are Material
  Symbols Rounded and Material Icons glyphs.
 
-Files: apps/software/data/vibeos.Software.svg
-       docs/icons/software.png
-Copyright: 2026 pulpoff <pashkovsky@gmail.com>
-License: Expat
+Files: apps/browser/data/vibeos.Browser.svg
+       apps/calculator/data/vibeos.Calculator.svg
+       apps/calendar/data/vibeos.Calendar.svg
+       apps/clock/data/vibeos.Clock.svg
+       apps/compass/data/vibeos.Compass.svg
+       apps/contacts/data/vibeos.Contacts.svg
+       apps/dictate/data/vibeos.Dictate.svg
+       apps/files/data/vibeos.Files.svg
+       apps/settings/data/vibeos.Settings.svg
+       apps/weather/data/vibeos.Weather.svg
+Copyright: Google LLC (Material Symbols)
+           2026 pulpoff <pashkovsky@gmail.com>
+License: Apache-2.0
 Comment:
- Software's app icon, a shopping bag with an arrow into it, is drawn for
- VibeOS on the tile the other apps use.
+ These apps' icons are the VibeOS icon pack's icons for them: Material
+ Symbols Rounded glyphs on the pack's squircle, made by
+ tools/iconpack-vibeos/make-vibeos-pack.py (its apps mode).
+
+Files: apps/dialer/data/vibeos.Dialer.svg
+       apps/messaging/data/vibeos.Messaging.svg
+       apps/camera/data/vibeos.Camera.svg
+       apps/installer/data/vibeos.Installer.svg
+       apps/software/data/vibeos.Software.svg
+       docs/icons/software.png
+Copyright: 2025 Fonticons, Inc. (Font Awesome Free 7.0.0)
+           2026 pulpoff <pashkovsky@gmail.com>
+License: CC-BY-4.0
+Comment:
+ Phone's, Messages', Camera's, App Installer's and Software's icons are the
+ VibeOS icon pack's icons for them: Font Awesome Free's "phone", "comment",
+ "camera", "box-open" and "bag-shopping" glyphs (solid style, unchanged;
+ https://fontawesome.com) on the pack's squircle, made by
+ tools/iconpack-vibeos/make-vibeos-pack.py (its apps mode).
+ docs/icons/software.png, for the README, is the pack's store icon.
+
+Files: apps/dialer/data/icons/dialer-call-recording-symbolic.svg
+Copyright: 2025 Fonticons, Inc. (Font Awesome Free 7.0.0)
+License: CC-BY-4.0
+Comment:
+ Font Awesome Free by Fonticons, Inc., CC BY 4.0. The Phone's recorded-call
+ button in Recents is Font Awesome Free's solid "voicemail" glyph (svgs/solid
+ of the npm package @fortawesome/fontawesome-free 7.0.0), its path unchanged,
+ centred in a square symbolic icon (https://fontawesome.com/license/free).
 
 Files: apps/terminal/data/vibeos.Terminal.svg
        docs/icons/terminal.png
 Copyright: 2026 pulpoff <pashkovsky@gmail.com>
 License: Expat
 Comment:
- Terminal's app icon, a prompt's chevron and the cursor, is drawn for VibeOS
- on the tile the other apps use.
+ Terminal's app icon is the VibeOS icon pack's console icon: a prompt's
+ chevron and the cursor, drawn for VibeOS (tools/iconpack-vibeos/own/
+ terminal.svg), on the pack's squircle, made by
+ tools/iconpack-vibeos/make-vibeos-pack.py (its apps mode).
+ docs/icons/terminal.png, for the README, is its earlier version, drawn for
+ VibeOS too.
 
 Files: apps/video/data/vibeos.Video.svg
        docs/icons/video.png
@@ -207,8 +244,9 @@ Copyright: 2026 pulpoff <pashkovsky@gmail.com>
 License: Expat
 Comment:
  Video Player's app icon (a play button on a screen) and Vibe's (a head with
- circuit lines over wave ribbons) are drawn for VibeOS on the tile the other
- apps use; the PNGs in docs/icons are them at 96 px, for the README.
+ circuit lines over wave ribbons) are drawn for VibeOS on the tile the apps
+ used before the VibeOS pack's icons (the pack has none for them); the PNGs
+ in docs/icons are them at 96 px, for the README.
 
 Files: apps/navi/data/vibeos.Navi.svg
        docs/icons/navi.png
@@ -217,8 +255,9 @@ Copyright: 2025 Fonticons, Inc. (Font Awesome Free)
 License: CC-BY-4.0
 Comment:
  Navi's app icon is Font Awesome Free's diamond-turn-right in white on the
- tile the other apps use (https://fontawesome.com/license/free); the PNG in
- docs/icons is it at 96 px, for the README.
+ tile the apps used before the VibeOS pack's icons, which has none for Navi
+ (https://fontawesome.com/license/free); the PNG in docs/icons is it at
+ 96 px, for the README.
 
 Files: apps/software/data/fontawesome/*
 Copyright: 2025 Fonticons, Inc. (Font Awesome Free 7.0.0)

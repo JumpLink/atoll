@@ -615,6 +615,20 @@ drawer_search_key (guint32 keysym, const char *utf8)
   return true;
 }
 
+/* A TV's keyboard: a character typed with no field taking it opens the drawer, the search taking it and what follows */
+bool
+drawer_type (const char *utf8)
+{
+  if (!D.query || !utf8 || !*utf8 || !g_utf8_validate (utf8, -1, NULL) || g_unichar_iscntrl (g_utf8_get_char (utf8)) ||
+      g_unichar_isspace (g_utf8_get_char (utf8)))
+    return false;
+  drawer_open ();
+  if (!D.focused)
+    search_focus ();
+  drawer_search_text (utf8);
+  return true;
+}
+
 /* back while searching ends the search (the next one closes the sheet) */
 bool
 drawer_search_back (void)
@@ -900,6 +914,25 @@ tile_at (float x, float y, float *ix, float *iy)
 }
 
 Tile *
+drawer_tile_at (float x, float y, float *ix, float *iy)
+{
+  if (D.f < 1 || D.settling || D.dragging)
+    return NULL;
+  return tile_at (x, y, ix, iy);
+}
+
+/* the wheel over the list, as a drag of it would scroll it: to where it goes, no fling */
+void
+drawer_scroll (float dy)
+{
+  if (D.f < 1 || D.settling || D.dragging || !list_scrolls ())
+    return;
+  search_blur ();
+  spongy_list_scroll_to (&D.list, CLAMP (D.list.offset + dy, 0, D.list.max_offset));
+  wl_schedule (N.wl);
+}
+
+Tile *
 drawer_hold_tile (float x, float y, float *ix, float *iy)
 {
   if (!D.down || !D.list_touch || D.decided || D.dragging || D.list.dragging || D.settling || D.f < 1)
@@ -1054,6 +1087,10 @@ draw_list (float top, float view_h)
     Tile *t = list->pdata[i];
     float x = roundf (D.cols_x0 + (i % D.cols) * D.col_w + (D.col_w - D.icon) / 2);
     float y = roundf (top + first_icon + (i / D.cols) * row_h - off);
+    if (t == N.hover) {
+      float w = MAX (D.icon, lw);
+      tile_hover_draw (x + D.icon / 2 - w / 2, y, w, D.label_y + dp (6));
+    }
     if (t != drag_drawer_tile ())   /* held or dragged out: the drag view is it */
       tile_draw_icon (t, x, y, D.icon, 1);
     text_draw (t->dlabel, x + D.icon / 2 - lw / 2, y + D.label_y - text_ascent (N.label_font),

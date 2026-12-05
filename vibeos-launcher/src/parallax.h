@@ -26,6 +26,10 @@ void      parallax_resize (Parallax *p, int w, int h, double scale);
  * first ones and kept, so that the first turn has them at once: decoding them on the turn took the Xiaomi Pad 5
  * 1.8 s, while the old shape's stood in, scaled 1.6 times to cover the new one. */
 void      parallax_keep_turned (Parallax *p);
+/* A TV's: its screen never turns (nothing kept for a turn), and every decode is made in a thread, the first one too */
+void      parallax_for_tv (Parallax *p);
+/* the layers' textures as they are now: a count that goes up as new ones come in */
+guint     parallax_generation (const Parallax *p);
 /* who is called when the picture changes by itself (the tilt moved a layer a px, a turned screen's layers decoded):
  * a frame is wanted */
 void      parallax_set_wake (Parallax *p, void (*wake) (void *data), void *data);

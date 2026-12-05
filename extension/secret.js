@@ -8,6 +8,12 @@
 // the secret is asked for: the pattern or the PIN pad. Its "swipe" counts only on a system without that group (one
 // whose vibeos-daemons is older), where it is all there is.
 //
+// How: the form the password has as root keeps it, /var/lib/vibeos/screen-lock/USER ("pin" or "pattern"), which
+// vibeos-set-own-password writes as Settings sets a PIN or pattern; lock-type only where that file is not (a password
+// set before it was, or by passwd). lock-type can say PIN while the password is a pattern (the S20, 12-05); root's
+// file cannot. With Swipe the password stays, and so does that file: an admin prompt polkit still asks for (a package
+// from a file) asks for that secret in its form, or in a password field without the file (formBeforeSwipe).
+//
 // The count: wrong attempts are throttled as the AOSP gatekeeper does (lockoutSeconds), one count for the lock screen
 // and every prompt, so a prompt is no way around the lock screen's lockout. It is kept across restarts in
 // ~/.local/state/vibeos/keyguard.json, with the length of the last PIN that unlocked (Android 14's auto-confirm).
@@ -22,6 +28,8 @@ Gio._promisify(Gio.File.prototype, 'replace_contents_async');
 
 export const SWIPE_GROUP = 'vibeos-swipe';
 const GP_AUTH = ['/usr/local/libexec/vibeos-auth', '/usr/libexec/vibeos-auth'];
+// root's record of the password's form, a file per user (vibeos-set-own-password)
+const FORM_DIR = '/var/lib/vibeos/screen-lock';
 // auto-confirm: the shortest PIN it is offered for
 export const MIN_AUTO_CONFIRM = 6;
 
@@ -58,8 +66,9 @@ function vibeosSettings() {
 export class OwnerSecret {
     // groupFile, stateFile, helpers, user, settings: the test's stand-ins
     constructor({groupFile = '/etc/group', stateFile = null, helpers = GP_AUTH, user = GLib.get_user_name(),
-        settings = undefined} = {}) {
+        settings = undefined, formDir = FORM_DIR} = {}) {
         this._groupFile = groupFile;
+        this._formDir = formDir;
         this._stateFile = stateFile ??
             GLib.build_filenamev([GLib.get_user_state_dir(), 'vibeos', 'keyguard.json']);
         this._helpers = helpers;
@@ -145,9 +154,27 @@ export class OwnerSecret {
         return this._type !== 'swipe';
     }
 
-    // how the secret is asked for: the pattern by name, anything else the PIN pad
+    // the password's form as root keeps it: 'pin', 'pattern', or null without root's file. Read each time it is
+    // asked for: Settings changes it through its helper, which tells this process nothing
+    get form() {
+        try {
+            const [, bytes] = GLib.file_get_contents(GLib.build_filenamev([this._formDir, this._user]));
+            const form = new TextDecoder().decode(bytes).trim();
+            return form === 'pin' || form === 'pattern' ? form : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // how the secret is asked for: root's form, else lock-type: the pattern by name, anything else the PIN pad
     get kind() {
-        return this._type === 'pattern' ? 'pattern' : 'pin';
+        return this.form ?? (this._type === 'pattern' ? 'pattern' : 'pin');
+    }
+
+    // how an admin prompt asks with Swipe, for the password the phone had before it: in root's form, else a password
+    // field ('password'), as that may be a PIN or a pattern's digits or anything passwd set
+    get formBeforeSwipe() {
+        return this.form ?? 'password';
     }
 
     get lockedOut() {

@@ -19,6 +19,13 @@
  * reader of "is the screen lock secure" too (ns_screen_lock_swipe ()). The password stays: a PIN or pattern set again
  * later asks for it first. A new PIN or pattern takes the user out of that group again (vibeos-set-own-password).
  *
+ * lock-type (vibeos.Shell: how the lock screen asks, the pattern or the PIN pad) is written here, the moment the root
+ * side said yes to a new PIN or pattern: from then on the password has that form, whatever becomes of this page or of
+ * the keyring's step. While the helpers run the page cannot be closed (Back waits), and it closes when they are done,
+ * back on the page it was opened from; when they said no it stays, with why. The second entry of a new PIN or
+ * pattern confirms it as soon as it is the first one again; one that is not starts both over, as a first entry
+ * mistyped (or a digit the pad missed) could never be confirmed and the page stayed on the second entry for good.
+ *
  * The login keyring follows, in both directions, and only once the root side said yes (ns-lockstep.c): with Swipe it
  * has no password (vibeos-keyring-rekey --new-empty: nothing at the lock screen would unlock it, so apps would ask for
  * the old PIN in a text field), and a PIN or pattern set again gives it that one (--current-empty). A rekey that fails
@@ -33,7 +40,9 @@
 
 #include "ns-pattern.h"
 #include "ns-caps.h"
+#include "ns-dots.h"
 #include "ns-lockstep.h"
+#include "ns-touches.h"
 #include "ns-ui.h"
 
 #include <grp.h>
@@ -41,6 +50,7 @@
 #include <pango/pangocairo.h>
 #include <security/pam_appl.h>
 #include <stdlib.h>
+#include <string.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -71,7 +81,7 @@ typedef struct {
   gboolean        text_mode;
   char            typed[128];
   guint           typed_len;
-  int             pressed;      /* the pad's key under the finger, or -1 */
+  NsTouches       touches;      /* the pad's fingers (and the mouse), each on the key it landed on */
   gboolean        current_is_pattern;
   char            current[128];
   GtkWidget      *message;
@@ -84,9 +94,15 @@ typedef struct {
   guint           len;
   char            first[128];
   double          x, y;
+  double          sx, sy;       /* where the stroke began */
   gboolean        drawing;
   gboolean        error;
   gboolean        done;
+  gboolean        reported;     /* the callback has had its answer */
+  gboolean        running;      /* the check or the helpers: their answer comes to this dialog */
+  gboolean        closed;       /* the page went while they ran: their answer frees the dialog */
+  GSettings      *shell;        /* vibeos.Shell (lock-type), or NULL without its schema */
+  const char     *title;        /* the page's own title: "Set PIN", "Set pattern", "Swipe" */
   NsPatternDone   callback;
   gpointer        user_data;
 } PatternDialog;
@@ -126,17 +142,8 @@ has_dot (PatternDialog *pd, guint dot)
 }
 
 
-static void
-append_dot (PatternDialog *pd, guint dot)
-{
-  if (pd->len >= 9 || has_dot (pd, dot))
-    return;
-  pd->seq[pd->len++] = '1' + dot;
-  pd->seq[pd->len] = '\0';
-}
-
-
-/* as on the lock screen: a dot passed over on the way joins the pattern first */
+/* as on the lock screen: a dot passed over on the way joins the pattern first, and each dot the finger reaches gives
+ * the lock screen's tick (ns-dots.c), whether the pattern drawn is the current one, a new one or its confirmation */
 static void
 hit (PatternDialog *pd, double x, double y)
 {
@@ -149,14 +156,8 @@ hit (PatternDialog *pd, double x, double y)
     dot_center (pd->area, dot, &cx, &cy);
     if (hypot (x - cx, y - cy) > cell * 0.3 || has_dot (pd, dot))
       continue;
-    if (pd->len > 0) {
-      guint last = pd->seq[pd->len - 1] - '1';
-      int dr = (int)(dot / 3) - (int)(last / 3), dc = (int)(dot % 3) - (int)(last % 3);
-
-      if (dr % 2 == 0 && dc % 2 == 0)
-        append_dot (pd, last + (dr / 2) * 3 + dc / 2);
-    }
-    append_dot (pd, dot);
+    g_autoptr (GDBusConnection) session = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+    ns_dots_reach (session, "vibeos.Settings", pd->seq, &pd->len, dot);
     return;
   }
 }
@@ -230,6 +231,8 @@ clear_typed (PatternDialog *pd)
 
 
 static void update_next (PatternDialog *pd);
+static void mismatch (PatternDialog *pd);
+static void on_next (PatternDialog *pd);
 
 
 static void
@@ -248,6 +251,12 @@ set_stage (PatternDialog *pd, Stage stage)
   gtk_widget_set_visible (pd->use_text, stage == STAGE_CURRENT && !pd->current_is_pattern);
   gtk_button_set_label (GTK_BUTTON (pd->use_text), pd->text_mode ? _("Use the PIN pad") : _("Use password"));
   clear_typed (pd);
+  /* the current secret's step says so in the bar, in the form the password has (lock-type): from Swipe or from the
+   * other kind too, so that a PIN being set that asks for the pattern first says why */
+  ns_page_set_title (pd->dialog, stage != STAGE_CURRENT ? pd->title
+                                 : pd->current_is_pattern ? _("Current pattern")
+                                 : pd->text_mode        ? _("Current password")
+                                                        : _("Current PIN"));
   if (stage == STAGE_CURRENT) {
     gtk_label_set_text (GTK_LABEL (pd->message),
                         pd->current_is_pattern ? _("Draw your current pattern.")
@@ -278,8 +287,8 @@ on_drag_begin (GtkGestureDrag *drag, double x, double y, PatternDialog *pd)
   pd->seq[0] = '\0';
   pd->error = FALSE;
   pd->drawing = TRUE;
-  pd->x = x;
-  pd->y = y;
+  pd->x = pd->sx = x;
+  pd->y = pd->sy = y;
   /* the touch is the pattern's: the dialog's own drag (a bottom sheet swipes down to close) took it after the
    * first dot and the pattern ended there */
   gtk_gesture_set_state (GTK_GESTURE (drag), GTK_EVENT_SEQUENCE_CLAIMED);
@@ -292,11 +301,10 @@ on_drag_begin (GtkGestureDrag *drag, double x, double y, PatternDialog *pd)
 static void
 on_drag_update (GtkGestureDrag *drag, double dx, double dy, PatternDialog *pd)
 {
-  double sx, sy;
-
-  gtk_gesture_drag_get_start_point (drag, &sx, &sy);
-  pd->x = sx + dx;
-  pd->y = sy + dy;
+  /* from where drag-begin said the stroke began (the gesture's own start point is there only while it holds its
+   * touch, and was read uninitialized otherwise) */
+  pd->x = pd->sx + dx;
+  pd->y = pd->sy + dy;
   hit (pd, pd->x, pd->y);
   gtk_widget_queue_draw (pd->area);
 }
@@ -314,14 +322,48 @@ on_drag_end (GtkGestureDrag *drag, double dx, double dy, PatternDialog *pd)
     pd->error = TRUE;
     gtk_label_set_text (GTK_LABEL (pd->message), _("Connect at least 4 dots. Try again."));
   } else if (pd->stage == STAGE_CONFIRM && g_strcmp0 (pd->seq, pd->first) != 0) {
-    pd->error = TRUE;
-    gtk_label_set_text (GTK_LABEL (pd->message), _("That was a different pattern. Try again."));
+    mismatch (pd);
+  } else if (pd->stage == STAGE_CONFIRM) {
+    /* the same pattern again: confirmed as the finger lifts, without Confirm */
+    gtk_widget_set_sensitive (pd->next, TRUE);
+    on_next (pd);
   } else {
-    gtk_label_set_text (GTK_LABEL (pd->message),
-                        pd->stage == STAGE_DRAW ? _("Pattern recorded.") : _("Pattern confirmed."));
+    gtk_label_set_text (GTK_LABEL (pd->message), _("Pattern recorded."));
     gtk_widget_set_sensitive (pd->next, TRUE);
   }
   gtk_widget_queue_draw (pd->area);
+}
+
+
+/* the callback's answer, once */
+static void
+report (PatternDialog *pd, gboolean ok)
+{
+  if (pd->reported)
+    return;
+  pd->reported = TRUE;
+  if (pd->callback)
+    pd->callback (ok, pd->user_data);
+}
+
+
+static void
+dialog_free (PatternDialog *pd)
+{
+  g_clear_object (&pd->shell);
+  g_free (pd);
+}
+
+
+/* a check or the helpers answered: FALSE when the page went meanwhile (the dialog is freed then, nothing is shown) */
+static gboolean
+answered (PatternDialog *pd)
+{
+  pd->running = FALSE;
+  if (!pd->closed)
+    return TRUE;
+  dialog_free (pd);
+  return FALSE;
 }
 
 
@@ -331,8 +373,7 @@ finish (PatternDialog *pd, gboolean ok)
   if (pd->done)
     return;
   pd->done = TRUE;
-  if (pd->callback)
-    pd->callback (ok, pd->user_data);
+  report (pd, ok);
   ns_page_set_busy (pd->dialog, FALSE);
   ns_pop (pd->dialog);
 }
@@ -367,12 +408,33 @@ ns_screen_lock_swipe (void)
 }
 
 
-/* the keyring's step started: the root side said yes */
+const char *
+ns_screen_lock_form (void)
+{
+  g_autofree char *path = g_build_filename (NS_SCREEN_LOCK_FORMS, g_get_user_name (), NULL);
+  g_autofree char *text = NULL;
+
+  if (!g_file_get_contents (path, &text, NULL, NULL))
+    return NULL;
+  g_strstrip (text);
+  return !strcmp (text, "pin") ? "pin" : !strcmp (text, "pattern") ? "pattern" : NULL;
+}
+
+
+/* the keyring's step started: the root side said yes. A new PIN or pattern is the password from now on, and lock-type
+ * says so at once: written here, not once the keyring's step is done too, so that nothing in between (the page
+ * closed, the app stopped) leaves the lock screen asking for the password in the form it had ("Change pattern" over
+ * a PIN). Swipe leaves it as it is: the kind of the password kept. */
 static void
 on_keyring_next (gpointer data)
 {
   PatternDialog *pd = data;
-  gtk_label_set_text (GTK_LABEL (pd->message), _("Moving the keyring to the new password…"));
+
+  if (!pd->swipe && pd->shell)
+    g_settings_set_string (pd->shell, "lock-type", pd->pin ? "pin" : "pattern");
+  report (pd, TRUE);
+  if (!pd->closed)
+    gtk_label_set_text (GTK_LABEL (pd->message), _("Moving the keyring to the new password…"));
 }
 
 
@@ -390,6 +452,8 @@ on_swipe_set (int status, int keyring_status, gpointer data)
 {
   PatternDialog *pd = data;
 
+  if (!answered (pd))
+    return;
   ns_page_set_busy (pd->dialog, FALSE);
   if (status == 0) {
     keyring_followed (keyring_status);
@@ -451,32 +515,48 @@ set_swipe (PatternDialog *pd)
   gtk_label_set_text (GTK_LABEL (pd->message), _("Setting Swipe…"));
   /* the page stays until the answer is in: on_swipe_set writes to it */
   ns_page_set_busy (pd->dialog, TRUE);
+  pd->running = TRUE;
   ns_lockstep_run (lock, lock_input, keyring, keyring_input, on_keyring_next, on_swipe_set, pd);
 }
 
 
 /* --- setting the password: vibeos-set-own-password, through pkexec ------------------------------------------ */
 
+/* the helpers are done: the page closes, back where it was opened from (the Lock screen page, which shows the new
+ * kind), or it stays and says why nothing changed */
 static void
 on_password_set (int status, int keyring_status, gpointer data)
 {
   PatternDialog *pd = data;
 
+  if (!answered (pd))
+    return;
+  ns_page_set_busy (pd->dialog, FALSE);
   if (status == 0) {
     keyring_followed (keyring_status);
     finish (pd, TRUE);
     return;
   }
-  /* 1: the current secret changed since this page checked it; 126, 127: pkexec, polkit said no (not the active
-   * session on this device); 4: still Swipe (the password kept). The keyring was left alone. */
+  /* 1: the current secret changed since this page checked it (asked for again); 126, 127: pkexec, polkit said no
+   * (not the active session on this device); 2: PAM did not set it; 4: still Swipe (the password kept). The keyring
+   * was left alone. The new one stays entered: Confirm tries again, Cancel gives up. */
+  gtk_widget_set_sensitive (pd->cancel, TRUE);
+  gtk_widget_set_sensitive (pd->pad, TRUE);
+  if (status == 1) {
+    memset (pd->current, 0, sizeof pd->current);
+    set_stage (pd, STAGE_CURRENT);
+  } else {
+    gtk_widget_set_sensitive (pd->next, TRUE);
+  }
+  pd->error = TRUE;
   gtk_label_set_text (GTK_LABEL (pd->message),
                       status == 1 ? _("The current one was not accepted: nothing changed.")
                       : status == 126 || status == 127
                           ? ns_device_text (_("Only the person using the phone can change it: nothing changed."),
                                             _("Only the person using the tablet can change it: nothing changed."))
                           : _("The password was not changed. Try again."));
-  gtk_widget_set_sensitive (pd->next, TRUE);
-  gtk_widget_set_sensitive (pd->cancel, TRUE);
+  gtk_widget_queue_draw (pd->area);
+  gtk_widget_queue_draw (pd->dots);
 }
 
 
@@ -485,7 +565,8 @@ on_password_set (int status, int keyring_status, gpointer data)
 static void
 set_password (PatternDialog *pd)
 {
-  const char *lock[] = { "pkexec", NS_SET_PASSWORD, NULL };
+  /* the new password's form goes with it: root keeps it, and the lock screen and the admin prompts ask by it */
+  const char *lock[] = { "pkexec", NS_SET_PASSWORD, pd->pin ? "pin" : "pattern", NULL };
   /* after Swipe the keyring may have no password: none is tried first, then the current one */
   const char *keyring[] = { NS_REKEY, ns_screen_lock_swipe () > 0 ? "--current-empty" : NULL, NULL };
   g_autoptr (GBytes) lock_input = NULL, keyring_input = NULL;
@@ -507,6 +588,13 @@ set_password (PatternDialog *pd)
   secrets[first + 1 + current] = '\n';
   keyring_input = secret_bytes (secrets, first + 1 + current + 1);
   explicit_bzero (secrets, sizeof secrets);
+  gtk_widget_set_sensitive (pd->next, FALSE);
+  gtk_widget_set_sensitive (pd->cancel, FALSE);
+  gtk_widget_set_sensitive (pd->pad, FALSE);
+  /* the page stays until the answer is in, as for Swipe: on_password_set writes to it. Back while the helper ran
+   * closed it and left the password changed (root's step goes on) with lock-type as it was. */
+  ns_page_set_busy (pd->dialog, TRUE);
+  pd->running = TRUE;
   ns_lockstep_run (lock, lock_input, keyring, keyring_input, on_keyring_next, on_password_set, pd);
 }
 
@@ -550,6 +638,8 @@ on_checked (GObject *source, GAsyncResult *res, gpointer data)
 {
   PatternDialog *pd = data;
 
+  if (!answered (pd))
+    return;
   ns_page_set_busy (pd->dialog, FALSE);
   gtk_widget_set_sensitive (pd->cancel, TRUE);
   gtk_widget_set_sensitive (pd->pad, TRUE);
@@ -583,6 +673,7 @@ check_current (PatternDialog *pd)
   gtk_label_set_text (GTK_LABEL (pd->message), _("Checking…"));
   /* the page stays until the answer is in: on_checked writes to it */
   ns_page_set_busy (pd->dialog, TRUE);
+  pd->running = TRUE;
   g_task_set_task_data (task, g_strdup (pd->current), g_free);
   g_task_run_in_thread (task, check_thread);
 }
@@ -603,15 +694,42 @@ update_next (PatternDialog *pd)
 }
 
 
+/* the second entry was not the first: both again. Asked for the second one again instead, a first entry mistyped (or
+ * a digit the pad missed) could never be confirmed: the page stayed on the second entry for good. */
+static void
+mismatch (PatternDialog *pd)
+{
+  memset (pd->first, 0, sizeof pd->first);
+  set_stage (pd, STAGE_DRAW);
+  pd->error = TRUE;
+  gtk_label_set_text (GTK_LABEL (pd->message), pd->pin ? _("The PINs did not match. Enter a new PIN.")
+                                                       : _("The patterns did not match. Draw a new pattern."));
+}
+
+
 static void
 on_next (PatternDialog *pd)
 {
+  gboolean ready = gtk_widget_get_sensitive (pd->next);
+
   if (pd->stage == STAGE_CURRENT) {
-    if (gtk_widget_get_sensitive (pd->next))
+    if (ready)
       check_current (pd);
     return;
   }
-  if (!gtk_widget_get_sensitive (pd->next))
+  /* ✓ on the pad with too few digits for a PIN: said, not ignored (a second entry that short is not the first) */
+  if (!ready && pd->pin && pd->typed_len > 0 && gtk_widget_get_sensitive (pd->pad)) {
+    if (pd->stage == STAGE_CONFIRM) {
+      mismatch (pd);
+    } else {
+      pd->error = TRUE;
+      gtk_label_set_text (GTK_LABEL (pd->message),
+                          _("Enter a new PIN of at least 4 digits. It becomes your password."));
+      gtk_widget_queue_draw (pd->dots);
+    }
+    return;
+  }
+  if (!ready)
     return;
   if (pd->stage == STAGE_DRAW) {
     g_strlcpy (pd->first, pd->pin ? typed_text (pd) : pd->seq, sizeof pd->first);
@@ -619,13 +737,9 @@ on_next (PatternDialog *pd)
     return;
   }
   if (pd->pin && g_strcmp0 (pd->first, typed_text (pd))) {
-    gtk_label_set_text (GTK_LABEL (pd->message), _("That was a different PIN. Try again."));
-    clear_typed (pd);
-    gtk_widget_set_sensitive (pd->next, FALSE);
+    mismatch (pd);
     return;
   }
-  gtk_widget_set_sensitive (pd->next, FALSE);
-  gtk_widget_set_sensitive (pd->cancel, FALSE);
   gtk_label_set_text (GTK_LABEL (pd->message), pd->pin ? _("Setting the PIN as your password…")
                                                          : _("Setting the pattern as your password…"));
   set_password (pd);
@@ -701,7 +815,7 @@ pad_draw (GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer dat
 
   for (int k = 0; k < PAD_KEYS; k++) {
     double cx, cy;
-    gboolean action = k == 9 || k == 11, pressed = k == pd->pressed;
+    gboolean action = k == 9 || k == 11, pressed = ns_touches_pressed (&pd->touches, k);
     pad_center (w, k, &cx, &cy);
     squircle (cr, cx, cy, PAD_KEY / 2, pressed ? 5 : 4);
     if (pressed)
@@ -785,14 +899,75 @@ pad_key (PatternDialog *pd, int k)
   pd->error = FALSE;
   gtk_widget_queue_draw (pd->dots);
   update_next (pd);
+  /* the second entry is the first one again: confirmed as its last digit is typed, without Confirm */
+  if (pd->stage == STAGE_CONFIRM && pd->pin && k != 9 && !g_strcmp0 (pd->typed, pd->first))
+    on_next (pd);
 }
 
 
+/* The pad's fingers, each its own (ns-touches.h): a second one landing before the first lifts is a press of its own,
+ * where a click gesture, which follows one at a time, lost it. Touches come here; the mouse through the click gesture
+ * below. */
+static char pad_mouse;          /* the mouse's id among the fingers */
+
+/* @event's position over the pad */
+static gboolean
+pad_point (PatternDialog *pd, GdkEvent *event, double *x, double *y)
+{
+  GtkNative *native = gtk_widget_get_native (pd->pad);
+  double ex, ey, sx, sy;
+  graphene_point_t p;
+
+  if (!native || !gdk_event_get_position (event, &ex, &ey))
+    return FALSE;
+  gtk_native_get_surface_transform (native, &sx, &sy);
+  if (!gtk_widget_compute_point (GTK_WIDGET (native), pd->pad, &GRAPHENE_POINT_INIT ((float) (ex - sx),
+                                                                                     (float) (ey - sy)), &p))
+    return FALSE;
+  *x = p.x;
+  *y = p.y;
+  return TRUE;
+}
+
+static gboolean
+pad_touch (GtkEventControllerLegacy *legacy, GdkEvent *event, PatternDialog *pd)
+{
+  GdkEventType type = gdk_event_get_event_type (event);
+  GdkEventSequence *finger = gdk_event_get_event_sequence (event);
+  double x, y;
+  int k = -1;
+
+  if (type != GDK_TOUCH_BEGIN && type != GDK_TOUCH_UPDATE && type != GDK_TOUCH_END && type != GDK_TOUCH_CANCEL)
+    return GDK_EVENT_PROPAGATE;
+  if (type == GDK_TOUCH_UPDATE)
+    return GDK_EVENT_STOP;
+  if (type == GDK_TOUCH_CANCEL) {
+    ns_touches_cancel (&pd->touches, finger);
+    gtk_widget_queue_draw (pd->pad);
+    return GDK_EVENT_STOP;
+  }
+  if (pad_point (pd, event, &x, &y))
+    k = pad_key_at (pd->pad, x, y);
+  if (type == GDK_TOUCH_BEGIN) {
+    if (ns_touches_down (&pd->touches, finger, k))
+      pad_click ();
+    gtk_widget_queue_draw (pd->pad);
+    return GDK_EVENT_STOP;
+  }
+  k = ns_touches_up (&pd->touches, finger, k);
+  gtk_widget_queue_draw (pd->pad);
+  if (k >= 0)
+    pad_key (pd, k);
+  return GDK_EVENT_STOP;
+}
+
+/* the mouse (a touch is pad_touch's: the gesture has a sequence for it) */
 static void
 pad_pressed (GtkGestureClick *click, int n, double x, double y, PatternDialog *pd)
 {
-  pd->pressed = pad_key_at (pd->pad, x, y);
-  if (pd->pressed >= 0)
+  if (gtk_gesture_single_get_current_sequence (GTK_GESTURE_SINGLE (click)))
+    return;
+  if (ns_touches_down (&pd->touches, &pad_mouse, pad_key_at (pd->pad, x, y)))
     pad_click ();
   gtk_widget_queue_draw (pd->pad);
 }
@@ -801,10 +976,13 @@ pad_pressed (GtkGestureClick *click, int n, double x, double y, PatternDialog *p
 static void
 pad_released (GtkGestureClick *click, int n, double x, double y, PatternDialog *pd)
 {
-  int k = pd->pressed;
-  pd->pressed = -1;
+  int k;
+
+  if (gtk_gesture_single_get_current_sequence (GTK_GESTURE_SINGLE (click)))
+    return;
+  k = ns_touches_up (&pd->touches, &pad_mouse, pad_key_at (pd->pad, x, y));
   gtk_widget_queue_draw (pd->pad);
-  if (k >= 0 && k == pad_key_at (pd->pad, x, y))
+  if (k >= 0)
     pad_key (pd, k);
 }
 
@@ -812,7 +990,16 @@ pad_released (GtkGestureClick *click, int n, double x, double y, PatternDialog *
 static void
 pad_cancelled (PatternDialog *pd)
 {
-  pd->pressed = -1;
+  ns_touches_cancel (&pd->touches, &pad_mouse);
+  gtk_widget_queue_draw (pd->pad);
+}
+
+
+/* out of reach (insensitive while root's step runs, or hidden): no finger down on it, none of their ends will come */
+static void
+pad_reset (PatternDialog *pd)
+{
+  ns_touches_clear (&pd->touches);
   gtk_widget_queue_draw (pd->pad);
 }
 
@@ -851,15 +1038,20 @@ on_cancel (PatternDialog *pd)
 }
 
 
+/* the page went: the callback hears "not done" unless the root side said yes already. While a check or the helpers
+ * run (the app quitting under them: Back waits), their answer frees the dialog; lock-type is still written then. */
 static void
 on_closed (PatternDialog *pd)
 {
-  if (!pd->done && pd->callback)
-    pd->callback (FALSE, pd->user_data);
+  report (pd, FALSE);
   memset (pd->current, 0, sizeof pd->current);
   memset (pd->first, 0, sizeof pd->first);
   memset (pd->typed, 0, sizeof pd->typed);
-  g_free (pd);
+  if (pd->running) {
+    pd->closed = TRUE;
+    return;
+  }
+  dialog_free (pd);
 }
 
 
@@ -874,19 +1066,24 @@ present (GtkWidget *parent, gboolean pin, gboolean swipe, NsPatternDone callback
   pd->user_data = user_data;
   pd->pin = pin;
   pd->swipe = swipe;
-  pd->pressed = -1;
+  ns_touches_clear (&pd->touches);
   {
-    /* what unlocks the phone now: the dot grid for a pattern, a text field for a PIN or a password */
+    /* what unlocks the phone now: the dot grid for a pattern, a text field for a PIN or a password. Root's record of
+     * the password's form first: lock-type, the user's own, can be wrong (on the S20, 12-05, it said PIN over a
+     * pattern) */
     GSettingsSchema *schema = g_settings_schema_source_lookup (g_settings_schema_source_get_default (),
                                                                "vibeos.Shell", TRUE);
-    if (schema) {
+    if (schema && g_settings_schema_has_key (schema, "lock-type")) {
       /* made from the schema just found: g_settings_new () on a schema that is not installed aborts the app */
-      g_autoptr (GSettings) vibeos = g_settings_new_full (schema, NULL, NULL);
-      g_autofree char *type = g_settings_get_string (vibeos, "lock-type");
+      g_autofree char *type = NULL;
 
+      pd->shell = g_settings_new_full (schema, NULL, NULL);
+      type = g_settings_get_string (pd->shell, "lock-type");
       pd->current_is_pattern = g_strcmp0 (type, "pattern") == 0;
-      g_settings_schema_unref (schema);
     }
+    g_clear_pointer (&schema, g_settings_schema_unref);
+    if (ns_screen_lock_form ())
+      pd->current_is_pattern = !strcmp (ns_screen_lock_form (), "pattern");
   }
   box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 18);
   gtk_widget_add_css_class (box, "ns-pattern");
@@ -933,11 +1130,17 @@ present (GtkWidget *parent, gboolean pin, gboolean swipe, NsPatternDone callback
   g_signal_connect_object (vibeos_text_get_default (), "changed", G_CALLBACK (gtk_widget_queue_draw), pd->pad,
                            G_CONNECT_SWAPPED);
   {
+    GtkEventController *fingers = gtk_event_controller_legacy_new ();
     GtkGesture *click = gtk_gesture_click_new ();
+
+    g_signal_connect (fingers, "event", G_CALLBACK (pad_touch), pd);
+    gtk_widget_add_controller (pd->pad, fingers);
     g_signal_connect (click, "pressed", G_CALLBACK (pad_pressed), pd);
     g_signal_connect (click, "released", G_CALLBACK (pad_released), pd);
     g_signal_connect_swapped (click, "cancel", G_CALLBACK (pad_cancelled), pd);
     gtk_widget_add_controller (pd->pad, GTK_EVENT_CONTROLLER (click));
+    g_signal_connect_swapped (pd->pad, "notify::sensitive", G_CALLBACK (pad_reset), pd);
+    g_signal_connect_swapped (pd->pad, "unmap", G_CALLBACK (pad_reset), pd);
   }
   gtk_box_append (GTK_BOX (box), pd->pad);
 
@@ -958,7 +1161,8 @@ present (GtkWidget *parent, gboolean pin, gboolean swipe, NsPatternDone callback
   gtk_box_append (GTK_BOX (box), buttons);
 
   /* a page of its own that does not scroll: a scrolling page would take the stroke that draws a pattern */
-  pd->dialog = ns_page_new_fixed (swipe ? _("Swipe") : pin ? _("Set PIN") : _("Set pattern"), box);
+  pd->title = swipe ? _("Swipe") : pin ? _("Set PIN") : _("Set pattern");
+  pd->dialog = ns_page_new_fixed (pd->title, box);
   g_signal_connect_swapped (pd->dialog, "destroy", G_CALLBACK (on_closed), pd);
   {
     GtkEventController *keys = gtk_event_controller_key_new ();

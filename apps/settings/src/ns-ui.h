@@ -1,6 +1,8 @@
 /* VibeOS Settings' building blocks, on libvibeos: pages with a top bar over their cards, groups as segmented cards
- * (VibeosCardList), rows of a title and a summary with an icon or a switch (VibeosListRow). On a tablet the main menu
- * and the page of the entry chosen in it are side by side (VibeosListDetail); on a phone the pages open over it. */
+ * (VibeosCardList), rows of a title and a summary with an icon or a switch (VibeosListRow). The pages, cards, notes
+ * and pickers are libvibeos's settings pages (vibeos-settings-page.h), which the other apps' settings use too. On a
+ * tablet the main menu and the page of the entry chosen in it are side by side (VibeosListDetail); on a phone the
+ * pages open over it. */
 #pragma once
 
 #include <glib/gi18n.h>
@@ -32,6 +34,8 @@ NsPage    *ns_top_page (void);
 /* the page `widget` is on, or NULL */
 NsPage    *ns_page_of (GtkWidget *widget);
 const char *ns_page_get_title (NsPage *page);
+/* the title in the page's bar, changed while the page is open */
+void       ns_page_set_title (NsPage *page, const char *title);
 /* a page that must not close now (a password being set): Back leaves it open, and the menu opens nothing else */
 void       ns_page_set_busy (NsPage *page, gboolean busy);
 gboolean   ns_busy (void);
@@ -47,7 +51,7 @@ NsPage    *ns_page_new_list (const char *title, GtkWidget *list);
 NsPage    *ns_page_new_fixed (const char *title, GtkWidget *child);
 
 /* `child` scrolled the way the launcher's app drawer and the shade scroll (libspongy: a fling, and a stretch at
- * the ends), or in a GtkScrolledWindow where libspongy is not installed */
+ * the ends), as the pages' content is (vibeos_settings_scroller_new) */
 GtkWidget *ns_scroller_new (GtkWidget *child);
 
 /* a card of rows; `title` (or NULL) goes above it, in the accent colour */

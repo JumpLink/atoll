@@ -10,16 +10,26 @@ import {dismissKeyboard, keyboardOverlays} from './keyboard/keyboard.js';
 import {LaunchTransition} from './launch.js';
 import {Navigation} from './navigation.js';
 import {ORIENTATION_TAGS} from './rotation.js';
-import {setExpectWindow} from './settings.js';
+import {openAppInfo, setExpectWindow, settingsApp} from './settings.js';
 
 const IFACE = `<node>
   <interface name="vibeos.Shell">
     <!-- start an app; from = the icon's rectangle on screen, in pixels, the window grows out of it; icon = the
-         launcher's picture of the icon (a PNG, for the splash), or '' for the app's themed icon -->
+         launcher's picture of the icon (a PNG, for the splash), or '' for the app's themed icon. Asked by the
+         launcher on a TV (tvhome.js), the app opens on the TV instead, maximized, without growing from the icon -->
     <method name="Launch">
       <arg type="s" name="app_id" direction="in"/>
       <arg type="(dddd)" name="from" direction="in"/>
       <arg type="s" name="icon" direction="in"/>
+    </method>
+    <!-- "App info" from the launcher on a TV (tvhome.js): Settings on the app's page, on the TV -->
+    <method name="AppInfo">
+      <arg type="s" name="app_id" direction="in"/>
+    </method>
+    <!-- an app's own shortcut (its desktop file's action) from the launcher on a TV: it opens on the TV -->
+    <method name="LaunchAction">
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="action" direction="in"/>
     </method>
     <!-- open a file in an app as a launch out of the file's box: an app opening one of its files (Files). uri: the
          file; app_id: the app for it (a desktop file id); from: the file's box in the caller's window, in its
@@ -71,9 +81,13 @@ const IFACE = `<node>
          backlight the shell drives. For Agent, which sets it when asked ("brightness to 50 percent") -->
     <property name="Brightness" type="d" access="readwrite"/>
     <!-- the always-on display shows: the screen is off with vibeos.Shell aod on (power.js). For the sleep daemon
-         (s10e-sleepd), which wakes a sleeping phone at every minute for the AOD's time. A panel with a low power mode
-         (the S10e's) is lit for black as well, so the panel cannot tell the AOD from black. Changes are announced -->
+         (s10e-sleepd, r8s-sleepd), which wakes a sleeping phone every AodInterval minutes for the AOD's time. A panel
+         with a low power mode (the S10e's) is lit for black as well, so the panel cannot tell the AOD from black.
+         Changes are announced -->
     <property name="AodShowing" type="b" access="read"/>
+    <!-- vibeos.Shell aod-interval: every how many minutes the sleep daemon wakes a sleeping phone to bring the AOD
+         up to date (s10e-sleepd, r8s-sleepd read it before each sleep); 0 when the key is not there -->
+    <property name="AodInterval" type="u" access="read"/>
     <!-- the apps open now, the ones recents shows a card for, the most recently used first: each app's id (its
          desktop file's, without ".desktop") and its name. For Agent, which answers "which apps are open?" -->
     <method name="RunningApps">
@@ -109,29 +123,67 @@ export class Service {
             dismissKeyboard();
         };
         setExpectWindow(app => this._launch.expect(app));
+        this.external = null;           // tvhome.js's ExternalHome, while there is one
         this._volumeKeys = new Map();   // app id -> {sender, watch}: who took the volume keys
         this._confirming = false;       // an app's ConfirmOwner waits for the bouncer
         this._overlap = 0;
         this._power = null;
         this._powerId = 0;
         this._aodShowing = false;       // as last announced
+        const schema = Gio.SettingsSchemaSource.get_default()?.lookup('vibeos.Shell', true);
+        this._vibeos = schema?.has_key('aod-interval') ? new Gio.Settings({settings_schema: schema}) : null;
         this._sizedKeyboard = null;     // the keyboard whose height is watched
         this._sizedWindow = null;       // and the window in front, whose size and place are
         Main.keyboard.connectObject('visibility-changed', () => this._updateOverlap(), this);
         global.display.connectObject('notify::focus-window', () => this._updateOverlap(), this);
         this._impl = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
         this._impl.export(Gio.DBus.session, '/vibeos/Shell');
+        // (a plain connect: the settings object is the service's own, and the AOD test has no shell to give it
+        // connectObject)
+        this._intervalId = this._vibeos?.connect('changed::aod-interval', () =>
+            this._impl.emit_property_changed('AodInterval', GLib.Variant.new_uint32(this.AodInterval))) ?? 0;
         this._nameId = Gio.bus_own_name(Gio.BusType.SESSION, 'vibeos.Shell',
             Gio.BusNameOwnerFlags.REPLACE, null, null, null);
     }
 
-    Launch(appId, from, icon) {
+    LaunchAsync([appId, from, icon], invocation) {
+        invocation.return_value(null);
         const app = Shell.AppSystem.get_default().lookup_app(appId);
         if (!app) {
             console.warn(`vibeos: no app ${appId}`);
             return;
         }
-        this._launch.launch(app, from, icon);
+        // the caller is the TV's launcher only by its bus name, which tvhome.js checked is that launcher's process
+        const monitor = this.external?.monitorFor(invocation.get_sender()) ?? null;
+        if (monitor !== null)
+            this._launch.launchOn(app, monitor);
+        else
+            this._launch.launch(app, from, icon);
+    }
+
+    AppInfoAsync([appId], invocation) {
+        invocation.return_value(null);
+        const monitor = this.external?.monitorFor(invocation.get_sender()) ?? null;
+        const settings = settingsApp();
+        if (monitor !== null && settings)
+            this._launch.launchOn(settings, monitor, () => openAppInfo(appId));
+        else
+            openAppInfo(appId);
+    }
+
+    LaunchActionAsync([appId, action], invocation) {
+        invocation.return_value(null);
+        const app = Shell.AppSystem.get_default().lookup_app(appId);
+        if (!app) {
+            console.warn(`vibeos: no app ${appId}`);
+            return;
+        }
+        const start = () => app.launch_action(action, global.get_current_time(), -1);
+        const monitor = this.external?.monitorFor(invocation.get_sender()) ?? null;
+        if (monitor !== null)
+            this._launch.launchOn(app, monitor, start);
+        else
+            start();
     }
 
     // The caller is known by its bus name's process: its window holds the box, at the window's surface. No window
@@ -275,6 +327,10 @@ export class Service {
         return this._power?.aodShowing ?? false;
     }
 
+    get AodInterval() {
+        return this._vibeos?.get_uint('aod-interval') ?? 0;
+    }
+
     _syncAod() {
         const showing = this.AodShowing;
         if (showing === this._aodShowing)
@@ -390,6 +446,9 @@ export class Service {
     destroy() {
         Main.keyboard.disconnectObject(this);
         global.display.disconnectObject(this);
+        if (this._intervalId)
+            this._vibeos.disconnect(this._intervalId);
+        this._intervalId = 0;
         this._sizedKeyboard?.disconnectObject(this);
         this._sizedWindow?.disconnectObject(this);
         setExpectWindow(null);

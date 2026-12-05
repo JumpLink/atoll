@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- For the tests: the Formats region VibeOS Settings sets, which libvibeos's units follow -->
+<schemalist>
+  <schema id="org.gnome.system.locale" path="/system/locale/">
+    <key name="region" type="s">
+      <default>''</default>
+      <summary>The Formats region ("de_DE.UTF-8"); empty: the language's</summary>
+    </key>
+  </schema>
+</schemalist>

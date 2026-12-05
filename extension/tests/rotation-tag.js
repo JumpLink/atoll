@@ -25,7 +25,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 
-import {Emitter, Sensor, Win, app} from './rotation-tag-stand-ins.js';
+import {Emitter, Sensor, Touchscreen, Win, app} from './rotation-tag-stand-ins.js';
 
 let failures = 0;
 function check(name, ok, detail = '') {
@@ -67,7 +67,7 @@ function rotation(Rotation, {real = false} = {}) {
         _sensor: new Sensor(), _tracker: null, _keyguard: null, _home: null, _held: false, _syncId: 0,
         _settleId: 0, _starting: null, _startingId: 0, _destroyedAt: 0, _forced: false, _resyncId: 0,
         _waits: new Map(), _spent: new WeakMap(), _turns: null, _followTo: null, _power: null, holds: [],
-        watches: [],
+        watches: [], _touchscreen: new Touchscreen(),
     });
     // the phone's turns, as the test makes them: turn(transform) on the watch running
     r._watchTurn = real ? r._watchTurn : onTurn => {
@@ -185,6 +185,29 @@ display.emit('restacked');
 settle();
 check('turn: back to the tagged window: held again, a turn watched from here', last(r) === 'portrait' &&
     r.watching() === 1, r.holds.join(','));
+
+// ---- a panel that is landscape in its natural orientation (turns.js) ------------------------------------------
+// the tag's turn is the phone's: the console held as it is held is the phone turned left (LANDSCAPE, 3)
+r._naturalLandscape = true;
+r.turn(0);
+check('landscape panel: a turn that ends a tag is the phone\'s', last(r) === 'follow' && r._followTo === 3,
+    `${r.holds.join(',')}; to ${r._followTo}`);
+r._followTo = null;
+// the sensor's own turns: the phone upside down is not followed, whichever transform that is on the panel
+// (Meta.Orientation as the stand-ins have it: NORMAL 1, BOTTOM_UP 2, LEFT_UP 3, RIGHT_UP 4)
+monitorManager.panel_orientation_managed = true;
+const follows = (natural, orientation) => {
+    r._naturalLandscape = natural;
+    r._sensor.get_orientation = () => orientation;
+    return r._followTarget();
+};
+check('follow: a portrait panel upside down (t2): not followed', follows(false, 2) === null);
+check('follow: a portrait panel turned left (t3): followed', follows(false, 4) === 3);
+check('follow: a landscape panel upside down as a phone (t3): not followed', follows(true, 4) === null);
+check('follow: a landscape panel turned upside down as a console (t2): followed', follows(true, 2) === 2);
+check('follow: a landscape panel as the console is held (t0): followed', follows(true, 1) === 0);
+r._naturalLandscape = false;
+delete r._sensor.get_orientation;
 
 r.destroy();
 check('off: no window is heard after destroy, no turn watched', windows.every(w => !w.heard('notify::tag', r)) &&

@@ -6,6 +6,7 @@
 #include "call-recorder.h"
 #include "call-recording.h"
 #include "call-speaker.h"
+#include "call-tones.h"
 #include "contacts.h"
 #include "modem.h"
 #include "phone.h"
@@ -68,13 +69,21 @@ typedef struct {
   char *post_dial;
   guint post_dial_at;           /* the next character of it */
   guint post_dial_id;           /* a pause running */
-  gboolean post_dial_sending;   /* tones on their way to the modem */
   gboolean post_dial_waiting;   /* at a wait: the in-call screen asks "Send the following tones?" */
+  /* the tones: the post-dial's and the in-call keypad's, one run at a time, through the modem or in-band */
+  GString *keyed;               /* keypad tones pressed and not yet sent, in order */
+  char *sending;                /* the run on its way; NULL for none */
+  guint sending_at;             /* its key on its way to the modem, or where its in-band rest begins */
+  guint key_gap_id;             /* between two of its keys */
+  gboolean inband;              /* the modem did not send a run of this call's: the rest go in-band */
+  CallTones *tones;             /* the in-band player, once needed */
+  gboolean tones_told;          /* the user was told this call's tones cannot be sent */
   gboolean announced;           /* it rang and its screen was asked for */
   gboolean blocked;             /* from a blocked number: declined unseen, logged as "Blocked call" */
   AnswerAfter answer_after;     /* answered, the other calls going first */
   gboolean up_seen;             /* up, and "Record every call" has had its say for this time it is up */
   gboolean record_ended;        /* its recording was ended by the user, or by itself: not started again unasked */
+  GPtrArray *recordings;        /* its recordings' files, as each started (Record tapped again makes another) */
   guint remove_id;              /* an ended call stays a moment */
 } Call;
 
@@ -103,7 +112,7 @@ struct _Calls {
   guint silenced_call;          /* the call whose ringing was silenced */
   gboolean can_hold;            /* the modem answered the hold probe */
   gboolean probed;
-  gboolean dtmf_unsupported;    /* the modem said it cannot send tones */
+  char *tones_test_sink;        /* for the tests: VIBEOS_DIALER_TONES_SINK, the in-band tones' sink */
   guint vibrate_45_id;
   guint active_id;              /* the call the in-call vibrations count as active */
   gint64 active_connected;
@@ -133,9 +142,15 @@ call_free (Call *call)
   g_clear_object (&call->cancellable);
   g_clear_handle_id (&call->remove_id, g_source_remove);
   g_clear_handle_id (&call->post_dial_id, g_source_remove);
+  g_clear_handle_id (&call->key_gap_id, g_source_remove);
+  /* cancelled above: no answer of the modem's comes now, nor the in-band player's done */
+  g_clear_pointer (&call->tones, call_tones_free);
+  g_string_free (call->keyed, TRUE);
+  g_free (call->sending);
   g_free (call->path);
   g_free (call->number);
   g_free (call->post_dial);
+  g_ptr_array_unref (call->recordings);
   g_free (call);
 }
 
@@ -170,6 +185,8 @@ new_call (Calls *self, CallDirection direction, const char *number)
   call->state = CALL_STATE_CONNECTING;
   call->created = g_get_real_time () / 1000;
   call->cancellable = g_cancellable_new ();
+  call->recordings = g_ptr_array_new_with_free_func (g_free);
+  call->keyed = g_string_new (NULL);
   /* the sound card's UCM read again with the first call, before the call audio changes the card's profile */
   if (self->calls->len == 0)
     probe_ucm (self);
@@ -204,44 +221,6 @@ call_title (Calls *self, const Call *call)
   return phone_number_format (call->number, *country ? country : NULL);
 }
 
-/* --- what the modem is learned to do, kept by its model (a modem that learns to hold gets a new revision) */
-
-static char *
-learned_path (void)
-{
-  return g_build_filename (g_get_user_state_dir (), "vibeos-dialer", "modem.ini", NULL);
-}
-
-static void
-load_learned (Calls *self)
-{
-  g_autoptr(GKeyFile) file = g_key_file_new ();
-  g_autofree char *path = learned_path ();
-  g_autofree char *model = modem_get_model (self->modem);
-
-  self->dtmf_unsupported = FALSE;
-  if (model && g_key_file_load_from_file (file, path, G_KEY_FILE_NONE, NULL))
-    self->dtmf_unsupported = g_key_file_get_boolean (file, model, "dtmf-unsupported", NULL);
-}
-
-static void
-learn_dtmf_unsupported (Calls *self)
-{
-  g_autoptr(GKeyFile) file = g_key_file_new ();
-  g_autofree char *path = learned_path ();
-  g_autofree char *dir = g_path_get_dirname (path);
-  g_autofree char *model = modem_get_model (self->modem);
-
-  self->dtmf_unsupported = TRUE;
-  if (!model)
-    return;
-  g_mkdir_with_parents (dir, 0700);
-  g_key_file_load_from_file (file, path, G_KEY_FILE_KEEP_COMMENTS, NULL);
-  g_key_file_set_boolean (file, model, "dtmf-unsupported", TRUE);
-  g_key_file_save_to_file (file, path, NULL);
-  g_message ("calls: the modem cannot send tones (DTMF): the in-call keypad is off for it");
-}
-
 /* GSM's hold is +CHLD=2, which with no call up holds nothing and accepts nothing: a modem that does not know the
  * command at all answers "not supported", and then the Hold button stays disabled. Asked
  * only with no call up, so it can never touch a call. */
@@ -262,7 +241,6 @@ probe_modem (Calls *self)
   if (self->probed || self->gateway || !modem_is_available (self->modem) || self->calls->len > 0)
     return;
   self->probed = TRUE;
-  load_learned (self);
   modem_voice_method (self->modem, "HoldAndAccept", on_hold_probe, self);
 }
 
@@ -361,6 +339,7 @@ start_recording (Calls *self, Call *call, GError **error)
       return FALSE;
     }
   g_message ("calls: call %u recorded%s", call->id, announce ? ", announced" : "");
+  g_ptr_array_add (call->recordings, g_steal_pointer (&path));
   self->recording_call = call->id;
   self->recording_since = g_date_time_to_unix (now) * 1000 + g_date_time_get_microsecond (now) / 1000;
   return TRUE;
@@ -657,6 +636,9 @@ log_call (Calls *self, Call *call)
   const char *country = calls_get_country (self);
   /* the number as it was dialled, its pauses and tones too */
   g_autofree char *dialled = call->post_dial ? g_strconcat (call->number, call->post_dial, NULL) : NULL;
+  /* its recording, stopped by now (the call is over): the one the app's Recents plays */
+  g_autofree char *recording = call_recording_longest ((const char * const *) call->recordings->pdata,
+                                                       call->recordings->len);
   CallLogEntry entry = {
     .number = dialled ? dialled : call->number,
     .date = call->created,
@@ -664,6 +646,7 @@ log_call (Calls *self, Call *call)
     .presentation = call->presentation,
     .country_iso = *country ? (char *) country : NULL,
     .is_read = TRUE,
+    .recording = recording,
   };
   gint64 id;
 
@@ -699,6 +682,11 @@ end_call (Calls *self, Call *call)
   call->state = CALL_STATE_DISCONNECTED;
   call->end = end_cause (call);
   g_message ("calls: call %u ended (%d)", call->id, call->end);
+  /* tones playing into it stop: its audio is going */
+  if (call->key_gap_id || (call->tones && call_tones_is_playing (call->tones)))
+    g_clear_pointer (&call->sending, g_free);
+  g_clear_handle_id (&call->key_gap_id, g_source_remove);
+  g_clear_pointer (&call->tones, call_tones_free);
   /* ModemManager keeps a call that ended until someone deletes it */
   if (call->path && modem_is_available (self->modem))
     modem_delete_call (self->modem, call->path);
@@ -756,11 +744,27 @@ block_call (Calls *self, Call *call)
   sync_calls (self);
 }
 
-/* --- post-dial: the tones after the number. Once the call is up they go out in order: a run of tones in one SendDtmf,
- * a "," as a pause of 3 s, a ";" as a wait that the in-call screen turns into "Send the following tones?" (Yes goes on,
- * No drops the rest). A call on hold waits until it is up again. */
+/* --- the tones: the post-dial's, what came after the number, and the in-call keypad's, in order, one run at a time.
+ *
+ * The keypad's go out as they are pressed from the moment the call is dialled: a bank's or an operator's menu can
+ * answer while the call still rings out (early media, 3GPP TS 24.008 lets a phone send tones then), and a call on
+ * hold keeps them until it is up again. The post-dial's go out once the call is up: a run of tones, a "," as a pause
+ * of 3 s, a ";" as a wait that the in-call screen turns into "Send the following tones?" (Yes goes on, No drops the
+ * rest; the keypad's go out meanwhile).
+ *
+ * ModemManager's Call.SendDtmf sends them, one key per call: it sends only the first key of what it is given (AT+VTS
+ * with one key, or QMI's start and stop of one continuous tone). When the modem does not send one (SendDtmf answers
+ * with an error), the rest of that run goes in-band, into the call's uplink (call-tones.h); refused while the call is
+ * up, the rest of the call's tones go in-band too. Refused while the call rings out (ModemManager 1.24 sends tones
+ * only for an active call) the run goes in-band, and the modem is asked again once the call is up; the next call asks
+ * it again in any case, so that nothing it once refused stays off. A call that is up and can do neither says so
+ * once. */
 
-static void post_dial_next (Call *call);
+#define KEYPAD_TONES "0123456789*#ABCDabcd"
+#define KEY_GAP_MS 150          /* between two keys sent through the modem */
+
+static void tones_next (Call *call);
+static void send_key (Call *call);
 
 static gboolean
 on_post_dial_pause (gpointer data)
@@ -768,48 +772,171 @@ on_post_dial_pause (gpointer data)
   Call *call = data;
 
   call->post_dial_id = 0;
-  post_dial_next (call);
+  tones_next (call);
   return G_SOURCE_REMOVE;
 }
 
+/* the run on its way is done, sent or not: the next one */
 static void
-on_post_dial_sent (GObject *source, GAsyncResult *result, gpointer data)
+tones_done (Call *call)
+{
+  g_clear_pointer (&call->sending, g_free);
+  call->sending_at = 0;
+  tones_next (call);
+}
+
+/* the user is told, once in a call that is up, that its tones cannot be sent (while it rings out, a menu may not be
+ * listening yet: only the log says so) */
+static void
+tones_lost (Call *call)
+{
+  Calls *self = call->owner;
+
+  if (call->tones_told || call->state != CALL_STATE_ACTIVE)
+    return;
+  call->tones_told = TRUE;
+  self->callbacks.tones_failed (call->id, _("This phone can't send keypad tones"), self->data);
+}
+
+static void
+on_inband_done (const GError *error, gpointer data)
+{
+  Call *call = data;
+
+  if (error)
+    {
+      g_warning ("calls: cannot play the tones into call %u: %s", call->id, error->message);
+      tones_lost (call);
+    }
+  tones_done (call);
+}
+
+/* what is left of the run, in-band */
+static void
+send_inband (Call *call)
+{
+  Calls *self = call->owner;
+  g_autoptr(GError) error = NULL;
+
+  if (!call->tones && self->ucm.playback_pcm)
+    {
+      call->tones = call_tones_new (call_audio_ucm_pcm_path (self->ucm.playback_pcm));
+      if (self->tones_test_sink)
+        call_tones_set_test_sink (call->tones, self->tones_test_sink);
+    }
+  if (!call->tones)
+    {
+      g_message ("calls: no Play Voice in the sound card's call configuration: call %u's tones are not sent",
+                 call->id);
+      tones_lost (call);
+      tones_done (call);
+      return;
+    }
+  if (!call_tones_play (call->tones, call->sending + call->sending_at, on_inband_done, call, &error))
+    {
+      g_warning ("calls: cannot play the tones into call %u: %s", call->id, error->message);
+      tones_lost (call);
+      tones_done (call);
+    }
+}
+
+static gboolean
+on_key_gap (gpointer data)
+{
+  Call *call = data;
+
+  call->key_gap_id = 0;
+  send_key (call);
+  return G_SOURCE_REMOVE;
+}
+
+/* the key sent, or given up: the run's next one after a gap, or the next run */
+static void
+key_done (Call *call)
+{
+  if (call->sending[++call->sending_at] && call->state != CALL_STATE_DISCONNECTED)
+    call->key_gap_id = g_timeout_add (KEY_GAP_MS, on_key_gap, call);
+  else
+    tones_done (call);
+}
+
+static void
+on_key_sent (GObject *source, GAsyncResult *result, gpointer data)
 {
   g_autoptr(GError) error = NULL;
   g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
   Call *call = data;
-  Calls *self;
 
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
     return;                     /* the call is gone, and @call with it */
-  self = call->owner;
-  call->post_dial_sending = FALSE;
-  if (!reply)
+  if (reply || call->state == CALL_STATE_DISCONNECTED)
     {
-      g_warning ("calls: cannot send the tones after the number: %s", error->message);
-      if (modem_error_is_unsupported (error) && !self->dtmf_unsupported)
-        {
-          learn_dtmf_unsupported (self);
-          self->callbacks.changed (self->data);
-        }
-      /* the rest would fare no better */
-      call->post_dial_at = strlen (call->post_dial);
+      key_done (call);
       return;
     }
-  post_dial_next (call);
+  /* no answer: it may have gone out, so it is not sent again */
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) || g_error_matches (error, G_DBUS_ERROR,
+                                                                                    G_DBUS_ERROR_NO_REPLY))
+    {
+      g_warning ("calls: no answer from the modem for a tone of call %u: %s", call->id, error->message);
+      key_done (call);
+      return;
+    }
+  /* the modem did not send it: the rest of the run in-band; and of the call, if it is up */
+  if (call->state == CALL_STATE_ACTIVE)
+    {
+      g_message ("calls: the modem did not send call %u's tone (%s): in-band from now on in this call", call->id,
+                 error->message);
+      call->inband = TRUE;
+    }
+  else
+    g_message ("calls: the modem did not send call %u's tone while it rings out (%s): in-band", call->id,
+               error->message);
+  send_inband (call);
+}
+
+/* the key at sending_at to the modem */
+static void
+send_key (Call *call)
+{
+  Calls *self = call->owner;
+  char key[2] = { call->sending[call->sending_at], '\0' };
+
+  g_dbus_connection_call (self->system, MM_NAME, call->path, CALL_INTERFACE, "SendDtmf", g_variant_new ("(s)", key),
+                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, call->cancellable, on_key_sent, call);
+}
+
+/* @tones (taken) on their way: through the modem key by key, or in-band once the modem has not sent this call's */
+static void
+send_tones (Call *call, char *tones)
+{
+  call->sending = tones;
+  call->sending_at = 0;
+  if (call->inband)
+    send_inband (call);
+  else
+    send_key (call);
 }
 
 static void
-post_dial_next (Call *call)
+tones_next (Call *call)
 {
   Calls *self = call->owner;
-  g_autofree char *tones = NULL;
   const char *rest;
   size_t run;
 
-  if (!call->post_dial || call->post_dial_id || call->post_dial_sending || call->post_dial_waiting)
+  if (call->sending || !call->path || call->hangup_requested)
     return;
-  if (call->state != CALL_STATE_ACTIVE || !call->path || call->hangup_requested)
+  /* the keypad's first, as soon as the call is dialled: they are what the user is doing now */
+  if (call->keyed->len && (call->state == CALL_STATE_ACTIVE || call->state == CALL_STATE_DIALING))
+    {
+      char *tones = g_strdup (call->keyed->str);
+
+      g_string_truncate (call->keyed, 0);
+      send_tones (call, tones);
+      return;
+    }
+  if (call->state != CALL_STATE_ACTIVE || !call->post_dial || call->post_dial_id || call->post_dial_waiting)
     return;
   rest = call->post_dial + call->post_dial_at;
   if (!*rest)
@@ -831,11 +958,8 @@ post_dial_next (Call *call)
       return;
     }
   run = strcspn (rest, ",;");
-  tones = g_strndup (rest, run);
-  call->post_dial_sending = TRUE;
   call->post_dial_at += run;
-  g_dbus_connection_call (self->system, MM_NAME, call->path, CALL_INTERFACE, "SendDtmf", g_variant_new ("(s)", tones),
-                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, call->cancellable, on_post_dial_sent, call);
+  send_tones (call, g_strndup (rest, run));
 }
 
 /* --- following ModemManager's call */
@@ -903,8 +1027,8 @@ update_from_modem (Calls *self, Call *call)
     call->connected = g_get_real_time () / 1000;
   call->state = next;
   sync_calls (self);
-  /* up: the tones after the number go out (or go on, after a hold) */
-  post_dial_next (call);
+  /* dialled or up: the keypad's tones go out, and once up the post-dial's (or they go on, after a hold) */
+  tones_next (call);
 }
 
 static void
@@ -1367,23 +1491,8 @@ calls_set_held (Calls *self, guint id, gboolean held, GError **error)
   return TRUE;
 }
 
-static void
-on_dtmf (GObject *source, GAsyncResult *result, gpointer data)
-{
-  g_autoptr(GError) error = NULL;
-  g_autoptr(GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
-  Calls *self = data;
-
-  if (reply || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-    return;
-  g_warning ("calls: cannot send tones: %s", error->message);
-  if (modem_error_is_unsupported (error) && !self->dtmf_unsupported)
-    {
-      learn_dtmf_unsupported (self);
-      self->callbacks.changed (self->data);
-    }
-}
-
+/* the in-call keypad: queued behind what is on its way, sent from the moment the call is dialled (a call on hold
+ * keeps them until it is up again) */
 gboolean
 calls_send_dtmf (Calls *self, guint id, const char *tones, GError **error)
 {
@@ -1391,13 +1500,13 @@ calls_send_dtmf (Calls *self, guint id, const char *tones, GError **error)
 
   if (!call)
     return FALSE;
-  if (call->state != CALL_STATE_ACTIVE || !call->path)
+  if (!*tones || tones[strspn (tones, KEYPAD_TONES)])
     {
-      g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Call %u is not up", id);
+      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Not keypad tones: \"%s\"", tones);
       return FALSE;
     }
-  g_dbus_connection_call (self->system, MM_NAME, call->path, CALL_INTERFACE, "SendDtmf", g_variant_new ("(s)", tones),
-                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, call->cancellable, on_dtmf, self);
+  g_string_append (call->keyed, tones);
+  tones_next (call);
   return TRUE;
 }
 
@@ -1418,7 +1527,7 @@ calls_continue_post_dial (Calls *self, guint id, gboolean proceed, GError **erro
   if (!proceed)
     call->post_dial_at = strlen (call->post_dial);
   sync_calls (self);
-  post_dial_next (call);
+  tones_next (call);
   return TRUE;
 }
 
@@ -1640,8 +1749,8 @@ calls_get_features (Calls *self)
 
   if (self->can_hold)
     g_strv_builder_add (features, "hold");
-  if (!self->dtmf_unsupported)
-    g_strv_builder_add (features, "dtmf");
+  /* always: what the modem does not send goes in-band, and when that cannot be either, the call says so */
+  g_strv_builder_add (features, "dtmf");
   return g_strv_builder_end (features);
 }
 
@@ -1776,6 +1885,7 @@ calls_new (GDBusConnection *session, GDBusConnection *system, GSettings *setting
     call_recorder_set_test_elements (self->recorder, g_getenv ("VIBEOS_DIALER_RECORD_SOURCE"),
                                      g_getenv ("VIBEOS_DIALER_RECORD_SINK"));
   self->announcement = call_recorder_announcement ();
+  self->tones_test_sink = g_strdup (g_getenv ("VIBEOS_DIALER_TONES_SINK"));
   probe_ucm (self);
   /* the call screen and Settings follow Announce recording */
   g_signal_connect_swapped (settings, "changed::announce-recording", G_CALLBACK (on_announce_changed), self);
@@ -1791,6 +1901,7 @@ calls_free (Calls *self)
   call_recorder_free (self->recorder);
   call_audio_ucm_clear (&self->ucm);
   g_free (self->announcement);
+  g_free (self->tones_test_sink);
   g_ptr_array_unref (self->calls);
   g_ptr_array_unref (self->deferred);
   modem_free (self->modem);

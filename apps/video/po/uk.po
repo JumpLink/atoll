@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-video\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-26 01:54+0100\n"
+"POT-Creation-Date: 2026-12-04 23:27+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -28,6 +28,11 @@ msgstr "Відтворюйте відео"
 #: main.c
 msgid "Playing a video"
 msgstr "Відтворення відео"
+
+#. TRANSLATORS: why the phone does not go to sleep, as the system lists it (systemd-inhibit --list)
+#: main.c
+msgid "Playing audio"
+msgstr "Відтворення звуку"
 
 # android: Framework VideoView_error_text_unknown (adapted)
 #: main.c

@@ -1,7 +1,7 @@
 #!/bin/sh
-# lock-sound.sh SOURCE_DIR: locksound.js (a tablet's lock and unlock sounds: when, which file, how loud, when silent)
-# and units.js's deviceIsTablet() against made-up data dirs and monitors, a stand-in keyguard and player, a memory
-# GSettings backend with the real vibeos.Shell schema and stand-ins for feedbackd's and
+# lock-sound.sh SOURCE_DIR: locksound.js (a tablet's lock and unlock sounds: when, which file, how loud, when silent,
+# which are held ready) and units.js's deviceIsTablet() against made-up data dirs and monitors, a stand-in keyguard,
+# power and ready sounds, a memory GSettings backend with the real vibeos.Shell schema and stand-ins for feedbackd's and
 # org.gnome.desktop.notifications' schemas (lock-sound-check.js). No sound is played and no shell, device or sound
 # server is reached; HOME, the runtime directory and the session bus are the test's own.
 set -eu
@@ -9,7 +9,7 @@ src=$1
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "${t:?}"' EXIT
-cp "$src/locksound.js" "$src/notifysound.js" "$src/sounds.js" "$src/flagfile.js" "$t/"
+cp "$src/locksound.js" "$src/readysound.js" "$src/notifysound.js" "$src/sounds.js" "$src/flagfile.js" "$t/"
 cp "$here/lock-sound-check.js" "$t/"
 # units.js with GNOME Shell's two modules it imports as stand-ins: deviceIsTablet() is given its monitors
 sed -E -e "s#'resource:///org/gnome/shell/ui/main.js'#'./main.js'#" \

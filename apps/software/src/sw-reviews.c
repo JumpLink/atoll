@@ -5,6 +5,8 @@
  * have been on one of the account's devices. When the store says no, its own sentence shows. */
 #include "sw-pages.h"
 #include "sw-account.h"
+#include "sw-avatar.h"
+#include "sw-image.h"
 #include "sw-json.h"
 #include "sw-menu.h"
 #include "sw-widgets.h"
@@ -141,18 +143,54 @@ on_card_more (GtkWidget *button, Card *c)
   sw_menu_present (menu, button);
 }
 
+#define AVATAR_DP 36
+
+static void
+on_avatar_loaded (SwImage *image, gpointer data)
+{
+  gtk_widget_set_opacity (GTK_WIDGET (image), sw_image_has_picture (image) ? 1 : 0);
+}
+
+/* the reviewer's picture, round, over their initial: the initial shows until the picture is there, and stays when
+ * there is none (`url` NULL) or it cannot be had. `picture` is a picture on the phone instead (the user's own, in
+ * the review they are writing) */
+static GtkWidget *
+avatar_new (const char *name, const char *url, GdkPaintable *picture)
+{
+  g_autofree char *first = g_utf8_substring (name && *name ? name : "?", 0, 1);
+  g_autofree char *upper = g_utf8_strup (first, -1);
+  GtkWidget *overlay = gtk_overlay_new (), *initial = gtk_label_new (upper);
+
+  gtk_widget_add_css_class (initial, "sw-review-initial");
+  gtk_overlay_set_child (GTK_OVERLAY (overlay), initial);
+  gtk_widget_set_valign (overlay, GTK_ALIGN_CENTER);
+  if (url || picture) {
+    GtkWidget *image = sw_image_new (AVATAR_DP, AVATAR_DP, AVATAR_DP / 2.0);
+    /* shown but clear until its picture is there: an SwImage loads only once it is on screen (mapped), and draws a
+     * grey box over the initial until then */
+    gtk_widget_set_opacity (image, 0);
+    g_signal_connect (image, "loaded", G_CALLBACK (on_avatar_loaded), NULL);
+    gtk_overlay_add_overlay (GTK_OVERLAY (overlay), image);
+    if (picture)
+      sw_image_set_paintable (SW_IMAGE (image), picture);
+    else
+      sw_image_set_url (SW_IMAGE (image), url);
+    /* (one kept in memory is there at once) */
+    gtk_widget_set_opacity (image, sw_image_has_picture (SW_IMAGE (image)) ? 1 : 0);
+  }
+  return overlay;
+}
+
 GtkWidget *
 sw_review_card_new (JsonObject *review, const char *app_id, const char *app_name)
 {
   Card *c = g_new0 (Card, 1);
   GtkWidget *card = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8), *top = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
   GtkWidget *who = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2), *line = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  GtkWidget *initial, *more, *bottom, *helpful_box, *thumb;
+  GtkWidget *more, *bottom, *helpful_box, *thumb;
   JsonObject *author = sw_json_object (review, "author");
   const char *name = sw_json_string (author, "name"), *text = sw_json_string (review, "text");
   g_autofree char *date = sw_format_date (sw_json_string (review, "updated_at"));
-  g_autofree char *first = g_utf8_substring (name ? name : "?", 0, 1);
-  g_autofree char *upper = g_utf8_strup (first, -1);
 
   c->review = json_object_ref (review);
   c->app_id = g_strdup (app_id);
@@ -162,10 +200,7 @@ sw_review_card_new (JsonObject *review, const char *app_id, const char *app_name
   g_object_set_data (G_OBJECT (card), "sw-review-id", GSIZE_TO_POINTER ((gsize) sw_json_int (review, "id", 0)));
   g_object_set_data_full (G_OBJECT (card), "sw-card", c, card_free);
 
-  initial = gtk_label_new (upper);
-  gtk_widget_add_css_class (initial, "sw-review-initial");
-  gtk_widget_set_valign (initial, GTK_ALIGN_CENTER);
-  gtk_box_append (GTK_BOX (top), initial);
+  gtk_box_append (GTK_BOX (top), avatar_new (name, sw_json_string (author, "avatar_url"), NULL));
   gtk_box_append (GTK_BOX (who), sw_label_new (name ? name : _("Someone"), "sw-review-author"));
   gtk_box_append (GTK_BOX (line), sw_stars_new (sw_json_int (review, "rating", 0), 12, 1, FALSE));
   if (date)
@@ -173,7 +208,11 @@ sw_review_card_new (JsonObject *review, const char *app_id, const char *app_name
       g_autofree char *when = sw_json_bool (review, "edited", FALSE) ? g_strdup_printf (_("%s · edited"), date)
                                                                      : g_strdup (date);
 
-      gtk_box_append (GTK_BOX (line), sw_label_new (when, "sw-caption"));
+      GtkWidget *caption = sw_label_new (when, "sw-caption");
+
+      /* the room up to the ⋮, beside the stars: a wrapping label's own width is narrower than its text */
+      gtk_widget_set_hexpand (caption, TRUE);
+      gtk_box_append (GTK_BOX (line), caption);
     }
   gtk_box_append (GTK_BOX (who), line);
   gtk_widget_set_hexpand (who, TRUE);
@@ -399,6 +438,8 @@ sw_reviews_page_new (const char *app_id, const char *app_name)
 
 typedef struct {
   GtkWidget *page, *stars, *view, *counter, *send, *error;
+  GtkWidget *who, *avatar, *name, *consent;   /* how the review will show: the picture and the name */
+  GdkTexture *picture;                         /* the user's own, or NULL */
   char      *app_id;
   gboolean   had_review, busy;
 } Editor;
@@ -408,6 +449,7 @@ editor_free (gpointer data)
 {
   Editor *e = data;
 
+  g_clear_object (&e->picture);
   g_free (e->app_id);
   g_free (e);
 }
@@ -465,7 +507,7 @@ on_sent (SwApiResult *result, const SwApiError *error, gpointer data)
 }
 
 static void
-on_send (GtkWidget *button, Editor *e)
+send_review (Editor *e)
 {
   g_autofree char *text = editor_text (e);
   g_autofree char *id = sw_api_escape (e->app_id);
@@ -484,10 +526,82 @@ on_send (GtkWidget *button, Editor *e)
     json_builder_add_null_value (b);
   json_builder_end_object (b);
   body = json_builder_get_root (b);
+  sw_api_send (sw_api_get_default (), "PUT", path, body, SW_API_NONE, sw_cancellable_for (e->page), on_sent, e);
+}
+
+/* the store's copy of the user's picture is up to date (or could not be made so: the review goes all the same) */
+static void
+on_avatar_synced (SwApiResult *result, const SwApiError *error, gpointer data)
+{
+  Editor *e = data;
+
+  if (result && result->data && JSON_NODE_HOLDS_OBJECT (result->data))
+    sw_account_set_user (sw_account_get_default (), json_node_get_object (result->data));
+  send_review (e);
+}
+
+/* which account the picture sent last belongs to */
+static char *
+account_key (void)
+{
+  JsonObject *user = sw_account_get_user (sw_account_get_default ());
+  gint64 id = sw_json_int (user, "id", 0);
+
+  return id > 0 ? g_strdup_printf ("%" G_GINT64_FORMAT, id) : g_strdup (sw_account_get_email (sw_account_get_default ()));
+}
+
+static void
+on_send (GtkWidget *button, Editor *e)
+{
+  g_autofree char *account = account_key ();
+
   e->busy = TRUE;
   gtk_widget_set_visible (e->error, FALSE);
   editor_update (e);
-  sw_api_send (sw_api_get_default (), "PUT", path, body, SW_API_NONE, sw_cancellable_for (e->page), on_sent, e);
+  /* first the picture (sw-avatar.h), then the review */
+  sw_avatar_sync (sw_api_get_default (), account, sw_cancellable_for (e->page), on_avatar_synced, e);
+}
+
+/* the preview of how the review shows: the user's picture (or their initial) and name */
+static void
+editor_show_who (Editor *e)
+{
+  const char *name = sw_account_get_name (sw_account_get_default ());
+  GtkWidget *avatar = avatar_new (name, NULL, e->picture ? GDK_PAINTABLE (e->picture) : NULL);
+
+  gtk_box_insert_child_after (GTK_BOX (e->who), avatar, e->avatar);
+  gtk_box_remove (GTK_BOX (e->who), e->avatar);
+  e->avatar = avatar;
+  gtk_label_set_text (GTK_LABEL (e->name), name ? name : "");
+}
+
+/* the account's name came (or changed) */
+static void
+on_account_changed (SwAccount *account, GtkWidget *page)
+{
+  Editor *e = g_object_get_data (G_OBJECT (page), "sw-editor");
+
+  if (e)
+    editor_show_who (e);
+}
+
+/* the user's own picture known (or that there is none): the preview and the line under it say how the review shows */
+static void
+on_own_picture (GObject *src, GAsyncResult *res, gpointer data)
+{
+  g_autoptr (GtkWidget) page = data;
+  Editor *e = g_object_get_data (G_OBJECT (page), "sw-editor");
+  g_autoptr (GError) error = NULL;
+  g_autofree char *path = sw_avatar_lookup_finish (res, &error);
+
+  /* the page left meanwhile */
+  if (!e || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  g_clear_object (&e->picture);
+  e->picture = path ? gdk_texture_new_from_filename (path, NULL) : NULL;
+  editor_show_who (e);
+  gtk_label_set_text (GTK_LABEL (e->consent), e->picture ? _("Your picture and name are shown with your review")
+                                                         : _("Your name is shown with your review"));
 }
 
 static void
@@ -579,9 +693,20 @@ sw_review_editor_new (const char *app_id, const char *app_name, int rating, Json
   gtk_widget_add_css_class (frame, "sw-text-area");
   gtk_box_append (GTK_BOX (frame), scroll);
   gtk_box_append (GTK_BOX (column), frame);
-  gtk_box_append (GTK_BOX (column),
-                  sw_label_new (_("Your review shows with your account's name. Be kind, and say what you think of "
-                                  "the app."), "sw-caption"));
+  /* how the review will show: the picture (the initial until the user's own is known, and without one) and the
+   * name, as a review's card has them; the line under them is what the user agrees to by sending */
+  e->who = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+  e->avatar = avatar_new (sw_account_get_name (sw_account_get_default ()), NULL, NULL);
+  gtk_box_append (GTK_BOX (e->who), e->avatar);
+  e->name = sw_label_new (sw_account_get_name (sw_account_get_default ()), "sw-review-author");
+  gtk_widget_set_valign (e->name, GTK_ALIGN_CENTER);
+  /* the row's width, on one line where it fits */
+  gtk_widget_set_hexpand (e->name, TRUE);
+  gtk_box_append (GTK_BOX (e->who), e->name);
+  gtk_box_append (GTK_BOX (column), e->who);
+  e->consent = sw_label_new (_("Your name is shown with your review"), "sw-caption");
+  gtk_box_append (GTK_BOX (column), e->consent);
+  gtk_box_append (GTK_BOX (column), sw_label_new (_("Be kind, and say what you think of the app."), "sw-caption"));
   e->error = sw_label_new (NULL, "sw-form-error");
   gtk_widget_set_visible (e->error, FALSE);
   gtk_box_append (GTK_BOX (column), e->error);
@@ -600,6 +725,8 @@ sw_review_editor_new (const char *app_id, const char *app_name, int rating, Json
     }
   sw_page_set_body (e->page, sw_scroll_new (column));
   editor_update (e);
+  sw_avatar_lookup (sw_cancellable_for (e->page), on_own_picture, g_object_ref (e->page));
+  g_signal_connect_object (sw_account_get_default (), "changed", G_CALLBACK (on_account_changed), e->page, 0);
   return e->page;
 }
 

@@ -14,6 +14,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "accel-iio.h"
 #include "gfx.h"
 #include "image.h"
 #include "pieces.h"
@@ -62,10 +63,12 @@ struct Parallax {
   GCancellable *decoding;     /* the layers being decoded for w × h in a thread */
   struct Decode *decode;      /* … what for, while it runs */
   bool        turnable;     /* a tablet's: its screen turns, so the layers are kept for both shapes */
+  bool        tv;           /* a TV's (parallax_for_tv): every decode in a thread, nothing kept */
   guint       keep_id;      /* the decode for the turned shape, waiting to start */
   bool        running;
   char       *accel[3];
   char       *rate;
+  AccelIio   *iio;         /* the IIO accelerometer's reader, while the parallax runs */
   bool        use_ssc;      /* no IIO accelerometer: the sensor hub's, through libssc */
   GObject    *ssc;          /* its sensor, while the parallax runs */
   guint       ssc_gen;      /* a creation or opening for an older one is dropped */
@@ -420,6 +423,8 @@ static void
 set_rate (Parallax *p, int hz)
 {
   char v[16];
+  if (p->iio)               /* a reading for each filter step while it moves, fewer at rest, none while held */
+    accel_iio_set_interval (p->iio, p->held ? 0 : G_USEC_PER_SEC / hz);
   int fd = p->rate ? open (p->rate, O_WRONLY) : -1;
   if (fd < 0)
     return;
@@ -442,21 +447,7 @@ read_raw (Parallax *p, double g[3])
     memcpy (g, p->ssc_g, sizeof p->ssc_g);
     return true;
   }
-  for (int i = 0; i < 3; i++) {
-    char buf[32];
-    if (!p->accel[i])
-      return false;
-    int fd = open (p->accel[i], O_RDONLY);
-    if (fd < 0)
-      return false;
-    ssize_t n = read (fd, buf, sizeof buf - 1);
-    close (fd);
-    if (n <= 0)
-      return false;
-    buf[n] = '\0';
-    g[i] = g_ascii_strtod (buf, NULL);
-  }
-  return true;
+  return p->iio && accel_iio_latest (p->iio, g);
 }
 
 /* a reading on the screen's axes as it shows: the sensor's through the mount matrix onto the panel's, then turned
@@ -675,7 +666,7 @@ parallax_hold (Parallax *p, bool hold)
     p->release_t = 0;               /* held where a release had got to */
     follow_stop (p);
     if (p->running)
-      set_rate (p, RATE_IDLE);      /* nothing reads it until the hold ends */
+      set_rate (p, RATE_IDLE);      /* held: the reader's thread pauses, and the hold's end wakes it */
     return;
   }
   if (!p->running)
@@ -794,6 +785,8 @@ parallax_free (Parallax *p)
     g_clear_object (&p->decoding);
   }
   ssc_stop (p);
+  accel_iio_stop (p->iio);
+  p->iio = NULL;
   set_rate (p, RATE_IDLE);
   gfx_tex_free (p->flat);
   g_ptr_array_unref (p->layers);
@@ -916,8 +909,15 @@ decode_done (GObject *source, GAsyncResult *res, gpointer data)
     l->kept_pieces = l->pieces;
     l->pieces = g_steal_pointer (&d->pieces[i]);
   }
-  p->kept_w = p->tex_w;
-  p->kept_h = p->tex_h;
+  /* a TV's old ones are for a shape it is not turned back to: let go */
+  for (guint i = 0; p->tv && i < p->layers->len; i++) {
+    Layer *l = p->layers->pdata[i];
+    gfx_tex_free (l->kept);
+    l->kept = NULL;
+    g_clear_pointer (&l->kept_pieces, g_array_unref);
+  }
+  p->kept_w = p->tv ? 0 : p->tex_w;
+  p->kept_h = p->tv ? 0 : p->tex_h;
   p->tex_w = d->w;
   p->tex_h = d->h;
   p->gen++;
@@ -974,7 +974,7 @@ keep_schedule (Parallax *p)
 void
 parallax_keep_turned (Parallax *p)
 {
-  if (!p || p->turnable)
+  if (!p || p->turnable || p->tv)
     return;
   p->turnable = true;
   keep_schedule (p);
@@ -1002,7 +1002,7 @@ parallax_resize (Parallax *p, int w, int h, double scale)
     g_clear_object (&p->decoding);
     p->decode = NULL;
   }
-  if (first) {
+  if (first && !p->tv) {
     gint64 t0 = g_get_monotonic_time ();
     for (guint i = 0; i < p->layers->len; i++) {
       Layer *l = p->layers->pdata[i];
@@ -1027,9 +1027,9 @@ parallax_resize (Parallax *p, int w, int h, double scale)
     keep_schedule (p);
     return;
   }
-  if (p->tex_w == w && p->tex_h == h)
+  if (!first && p->tex_w == w && p->tex_h == h)
     return;                 /* turned back before the decode was in */
-  if (p->kept_w == w && p->kept_h == h) {
+  if (!first && p->kept_w == w && p->kept_h == h) {
     for (guint i = 0; i < p->layers->len; i++) {
       Layer *l = p->layers->pdata[i];
       GfxTex *t = l->tex;
@@ -1047,6 +1047,25 @@ parallax_resize (Parallax *p, int w, int h, double scale)
     return;
   }
   decode_start (p, w, h, false);
+}
+
+/* A TV's. Its window maps on the phone's screen first, at the phone's scale, and is moved to the TV after: the first
+ * decode, made at once on the main loop for a phone's launcher, was made twice there, at 4800 × 2700 and then at the
+ * TV's 1920 × 1080, and a turned set of each after it. The TV's launcher answered nothing meanwhile: mutter took it for
+ * hung and dropped its pointer, and a turn of the wheel went nowhere (the desk, 12-05). So a TV's layers are all
+ * decoded in a thread, the first ones too, and an older size's are cancelled or let go: until they are in, the icons
+ * stand on black. */
+void
+parallax_for_tv (Parallax *p)
+{
+  if (p)
+    p->tv = true;
+}
+
+guint
+parallax_generation (const Parallax *p)
+{
+  return p ? p->gen : 0;
 }
 
 void
@@ -1075,11 +1094,15 @@ parallax_run (Parallax *p, bool run)
   p->still = 0;
   set_rate (p, run ? RATE_RUN : RATE_IDLE);
   if (run) {
+    if (p->accel[0])
+      p->iio = accel_iio_start (p->accel, p->held ? 0 : G_USEC_PER_SEC / RATE_RUN);
     ssc_start (p);
     follow_start (p);
   } else {
     ssc_stop (p);
     follow_stop (p);
+    accel_iio_stop (p->iio);
+    p->iio = NULL;
   }
 }
 

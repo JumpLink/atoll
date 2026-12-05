@@ -9,7 +9,6 @@ src/cities-data.h
 src/cities.c
 src/city-picker.c
 src/clock-bar.c
-src/clock-dialogs.c
 src/clock-format.c
 src/clock-page.c
 src/clock-window.c

@@ -117,6 +117,81 @@ test_variant (void)
   g_assert_cmpint (back->type, ==, CALL_TYPE_INCOMING);
   g_assert_cmpstr (back->country_iso, ==, "DE");
   g_assert_true (back->is_read);
+  g_assert_null (back->recording);
+}
+
+/* a call's recording kept with it, through the log and the a{sv} the app reads */
+static void
+test_recording (void)
+{
+  g_autofree char *path = temp_path ("calls.db");
+  CallLog *log = call_log_open (path, NULL, NULL);
+  CallLogEntry recorded = { .number = "1", .date = 1, .duration = 30, .type = CALL_TYPE_OUTGOING, .is_read = TRUE,
+                            .recording = "/home/user/Recordings/Call recordings/1_261204_225200000.opus" };
+  CallLogEntry plain = { .number = "2", .date = 2, .duration = 5, .type = CALL_TYPE_INCOMING, .is_read = TRUE };
+  g_autoptr(GPtrArray) entries = NULL;
+  g_autoptr(GVariant) dict = NULL;
+  g_autoptr(CallLogEntry) back = NULL;
+
+  call_log_add (log, &recorded);
+  call_log_add (log, &plain);
+  entries = call_log_list (log, 10);
+  g_assert_cmpuint (entries->len, ==, 2);
+  g_assert_null (((CallLogEntry *) entries->pdata[0])->recording);
+  g_assert_cmpstr (((CallLogEntry *) entries->pdata[1])->recording, ==, recorded.recording);
+  dict = g_variant_ref_sink (call_log_entry_to_variant (entries->pdata[1]));
+  back = call_log_entry_from_variant (dict);
+  g_assert_cmpstr (back->recording, ==, recorded.recording);
+  call_log_free (log);
+}
+
+/* a log of version 1, from before the recordings were kept: it gets the column, its rows stay, without one */
+static void
+test_version_1 (void)
+{
+  g_autofree char *path = temp_path ("calls.db");
+  sqlite3 *db = NULL;
+  CallLog *log;
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GPtrArray) entries = NULL;
+  CallLogEntry recorded = { .number = "3", .date = 3, .duration = 9, .type = CALL_TYPE_INCOMING, .is_read = TRUE,
+                            .recording = "/r/3_261204_225200000.opus" };
+  sqlite3_stmt *version = NULL;
+
+  g_assert_cmpint (sqlite3_open (path, &db), ==, SQLITE_OK);
+  g_assert_cmpint (sqlite3_exec (db,
+                                 "CREATE TABLE calls (_id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                                 " number TEXT NOT NULL DEFAULT '', date INTEGER NOT NULL,"
+                                 " duration INTEGER NOT NULL DEFAULT 0, type INTEGER NOT NULL,"
+                                 " features INTEGER NOT NULL DEFAULT 0, country_iso TEXT, geocoded_location TEXT,"
+                                 " presentation INTEGER NOT NULL DEFAULT 1, phone_account_id TEXT,"
+                                 " is_read INTEGER NOT NULL DEFAULT 0, new INTEGER NOT NULL DEFAULT 1,"
+                                 " post_dial_digits TEXT NOT NULL DEFAULT '', via_number TEXT NOT NULL DEFAULT '');"
+                                 "INSERT INTO calls (number, date, duration, type, is_read, new)"
+                                 " VALUES ('2', 2, 61, 2, 1, 0);"
+                                 "PRAGMA user_version=1;", NULL, NULL, NULL), ==, SQLITE_OK);
+  sqlite3_close (db);
+
+  log = call_log_open (path, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_cmpint (call_log_add (log, &recorded), >, 0);
+  entries = call_log_list (log, 10);
+  g_assert_cmpuint (entries->len, ==, 2);
+  g_assert_cmpstr (((CallLogEntry *) entries->pdata[0])->recording, ==, recorded.recording);
+  g_assert_cmpint (((CallLogEntry *) entries->pdata[1])->duration, ==, 61);
+  g_assert_null (((CallLogEntry *) entries->pdata[1])->recording);
+  call_log_free (log);
+
+  /* opened again: no second column, and the log is version 2 now */
+  log = call_log_open (path, NULL, &error);
+  g_assert_no_error (error);
+  call_log_free (log);
+  g_assert_cmpint (sqlite3_open (path, &db), ==, SQLITE_OK);
+  g_assert_cmpint (sqlite3_prepare_v2 (db, "PRAGMA user_version", -1, &version, NULL), ==, SQLITE_OK);
+  g_assert_cmpint (sqlite3_step (version), ==, SQLITE_ROW);
+  g_assert_cmpint (sqlite3_column_int (version, 0), ==, 2);
+  sqlite3_finalize (version);
+  sqlite3_close (db);
 }
 
 /* GNOME Calls' records.db, as gom writes it */
@@ -187,6 +262,8 @@ main (int argc, char **argv)
   g_test_add_func ("/call-log/missed", test_missed);
   g_test_add_func ("/call-log/delete-and-clear", test_delete_and_clear);
   g_test_add_func ("/call-log/variant", test_variant);
+  g_test_add_func ("/call-log/recording", test_recording);
+  g_test_add_func ("/call-log/version-1", test_version_1);
   g_test_add_func ("/call-log/import", test_import);
   return g_test_run ();
 }

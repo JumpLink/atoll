@@ -175,9 +175,29 @@ setup_memory (void)
   webkit_memory_pressure_settings_free (m);
 }
 
+/* WebKit lays out and draws every page at its text DPI over 96: GTK's gtk-xft-dpi, which GTK has from the settings
+ * portal (96 x Font size). With no portal GTK has none, and WebKit takes the screen's DPI from its size in mm instead,
+ * for every view made after its first web process had the screen's properties (the first tab escaped it). The desk
+ * rig's headless weston says a pixel is a mm, 25.4 dpi: every tab after the first was laid out 1360 px wide on a
+ * 360 px screen and drawn at a quarter of its size, and its card's picture with it. A phone without the portal would
+ * have scaled them by its panel's own DPI. With no DPI from anyone, the 96 GTK draws its own text at. */
+static void
+pin_text_dpi (void)
+{
+  GtkSettings *settings = gtk_settings_get_default ();
+  int dpi = 0;
+
+  if (!settings)
+    return;
+  g_object_get (settings, "gtk-xft-dpi", &dpi, NULL);
+  if (dpi <= 0)
+    g_object_set (settings, "gtk-xft-dpi", 96 * 1024, NULL);
+}
+
 static void
 setup_engine (void)
 {
+  pin_text_dpi ();
   setup_memory ();
 
   g_autofree char *web = g_build_filename (nb->data_dir, "web", NULL);
@@ -289,6 +309,9 @@ write_session (void)
     JsonObject *o = json_object_new ();
     json_object_set_string_member (o, "url", url);
     json_object_set_string_member (o, "title", nb_tab_title (t));
+    /* its picture's name on disk (nb-switcher.c) */
+    if (t->pic_id)
+      json_object_set_string_member (o, "id", t->pic_id);
     if (t->desktop)
       json_object_set_boolean_member (o, "desktop", TRUE);
     json_array_add_object_element (tabs, o);
@@ -349,9 +372,16 @@ restore_session (void)
     NbTab *t = nb_tab_new (url, FALSE, json_object_get_boolean_member_with_default (o, "desktop", FALSE), NULL, NULL);
     g_free (t->title);
     t->title = g_strdup (json_object_get_string_member_with_default (o, "title", ""));
+    const char *id = json_object_get_string_member_with_default (o, "id", NULL);
+    if (id && strlen (id) == 16 && strspn (id, "0123456789abcdef") == 16) {
+      g_free (t->pic_id);
+      t->pic_id = g_strdup (id);
+    }
     if (i == current || !top)
       top = t;
   }
+  /* the cards' pictures as they were, and the sites' icons, for the tabs whose pages are not loaded */
+  nb_tab_pictures_restore ();
   /* the one used last is shown; the others load when they are picked in the switcher */
   if (top)
     nb_tab_present (top);
@@ -760,5 +790,6 @@ nb_app_shutdown (void)
     g_clear_handle_id (&nb->session_id, g_source_remove);
     write_session ();
   }
+  nb_tab_pictures_flush ();
   nb_store_free (nb->store);
 }

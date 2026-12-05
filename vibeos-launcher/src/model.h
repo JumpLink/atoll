@@ -26,6 +26,8 @@ typedef struct {
 } Model;
 
 Model *model_new        (int cols, int rows, int dock_size);
+/* nothing is written from now on, by any model (a TV's launcher: the phone's is the layout's only editor) */
+void      model_set_read_only (void);
 void      model_free       (Model *self);
 int       model_per_page   (Model *self);
 int       model_capacity   (Model *self, int page);   /* the first page less the widgets' slots */

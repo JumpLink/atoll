@@ -1,0 +1,103 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 pulpoff <pashkovsky@gmail.com>
+#
+# s10e-minimal off|on: while the screen is off, the S10e keeps only what calls, SMS, alarms and the power key need.
+#
+# s10e-sleepd runs "off" as before_sleep (before the first sleep after the screen goes off; it sleeps when this ends)
+# and "on" as after_sleep (when the screen comes on again). Either may come twice in a row: s10e-sleepd restarted
+# while the screen is off (a package upgrade at night) runs "off" again with no "on" between, and a new s10e-sleepd
+# runs "on" when it first finds the screen on. So a second "off" adds to what the first turned off and forgets none
+# of it, and "on" with nothing off does nothing. A reboot needs nothing: the Wi-Fi modules and the sensor hub load at
+# boot, and the nft table and /run are gone.
+#
+# Off:
+# - Wi-Fi: brcmfmac and the PCIe RC unloaded, so the chip loses its power (wlan_reg_on) instead of idling in D3.
+#   NetworkManager connects again by itself once the modules are back (~8 s).
+# - Mobile data: the bearer stays up (on LTE it is the attach that calls and SMS ride on), but nothing goes out on it:
+#   with Wi-Fi gone the default route moves there, so an nft table drops output to the modem's net devices.
+# - The sensor hub (bcm4775: the sensors and GNSS) unbound, so its MCU stops.
+# In gateway mode (a SIP gateway, when one runs on the phone, owns calls and SMS; Calls' daemon is then masked for the user)
+# calls arrive over Wi-Fi, so Wi-Fi and data stay.
+# Bluetooth stays as quick settings left it (since 2026-11-24: a car connects to the phone in a pocket, and music and
+# calls on it go on with the screen off; s10e-sleepd stays awake while Bluetooth audio runs). Its controller sleeps
+# by itself and wakes the phone on its host_wake line.
+# NFC is unpowered already (neard powers it only to poll). The AOD (vibeos.Shell aod) stays as Settings has it: while
+# it shows, s10e-sleepd wakes the phone every aod_interval minutes to bring it up to date.
+SHUB=/sys/bus/spi/drivers/bcm4775-shub
+STATE=/run/s10e-minimal
+BAT=/sys/class/power_supply/max170xx_battery
+log() { echo "s10e-minimal: $*"; }
+# the gauge at each end of a sleep: the journal's timestamps then give the drain while the screen was off
+battery() {
+	echo "battery $(cat $BAT/capacity 2>/dev/null)% $(cat $BAT/charge_counter 2>/dev/null || cat $BAT/charge_now 2>/dev/null) uAh," \
+		"charger $(cat /sys/class/power_supply/max77705-charger/online 2>/dev/null)"
+}
+# sleepd starts "on" without waiting when the screen comes on, which can be while "off" still runs: one at a time
+exec 9>>/run/s10e-minimal.lock
+flock 9
+
+# mark WHAT: WHAT is off, for "on" to bring back; once
+mark() {
+	grep -qx "$1" $STATE || echo "$1" >> $STATE
+}
+
+off() {
+	# what an "off" before this one turned off stays in $STATE: it is still off (the Wi-Fi modules gone, the hub
+	# unbound), so this one finds nothing of it to do, and "on" must still bring it back
+	again=
+	if [ -s $STATE ]; then again=" (off already: $(tr '\n' ' ' < $STATE| sed 's/ $//'))"; else : > $STATE; fi
+	if [ "$(readlink /home/user/.config/systemd/user/calls-daemon.service)" = /dev/null ]; then
+		log "gateway mode: Wi-Fi and data stay"
+	else
+		if [ -d /sys/module/pcie_exynos9820 ]; then
+			rmmod brcmfmac_wcc brcmfmac 2>/dev/null
+			rmmod pcie_exynos9820 && mark wifi
+		fi
+		nft -f - <<-EOF
+		table inet s10e_minimal
+		delete table inet s10e_minimal
+		table inet s10e_minimal {
+			chain out {
+				type filter hook output priority 0; policy accept;
+				oifname "rmnet*" drop
+				oifname "wwan*" drop
+			}
+		}
+		EOF
+		[ $? -ne 0 ] || mark data
+	fi
+	if [ -e $SHUB/spi1.0 ]; then
+		echo spi1.0 > $SHUB/unbind && mark shub
+	fi
+	log "off$again: $(tr '\n' ' ' < $STATE); $(battery)"
+}
+
+on() {
+	[ -s $STATE ] || exit 0
+	if grep -qx wifi $STATE; then
+		modprobe pcie_exynos9820 || log "modprobe pcie_exynos9820 failed"
+	fi
+	if grep -qx data $STATE; then
+		nft delete table inet s10e_minimal 2>/dev/null
+	fi
+	if grep -qx shub $STATE && [ ! -e $SHUB/spi1.0 ]; then
+		echo spi1.0 > $SHUB/bind
+	fi
+	# (an "off" before 2026-11-24 powered Bluetooth off, and wrote bt)
+	if grep -qx bt $STATE; then
+		timeout 5 bluetoothctl power on >/dev/null || log "Bluetooth did not power on"
+	fi
+	log "on: $(tr '\n' ' ' < $STATE); $(battery)"
+	: > $STATE
+}
+
+case "$1" in
+off) off ;;
+on) on ;;
+*)
+	echo "usage: s10e-minimal off | on" >&2
+	exit 2
+	;;
+esac
+exit 0

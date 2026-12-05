@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:33+0100\n"
+"POT-Creation-Date: 2026-12-05 04:14+0100\n"
 "PO-Revision-Date: 2026-11-24 19:46+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: German\n"
@@ -114,6 +114,32 @@ msgstr "„%s“ kann nicht geöffnet werden"
 msgid "It's turned off on this phone"
 msgstr "Die App ist auf diesem Smartphone deaktiviert"
 
+#: media.js
+msgid "Media output"
+msgstr "Medienausgabe"
+
+#: media.js
+msgid "Previous track"
+msgstr "Vorheriger Titel"
+
+#: media.js
+msgctxt "media"
+msgid "Play"
+msgstr "Wiedergeben"
+
+#: media.js
+msgid "Next track"
+msgstr "Nächster Titel"
+
+#: media.js
+msgid "Nothing playing"
+msgstr "Keine Wiedergabe"
+
+#: media.js
+msgctxt "media"
+msgid "Pause"
+msgstr "Pausieren"
+
 #. TRANSLATORS: how long ago a notification came, shortest: under a minute
 #: notifications.js
 msgid "now"
@@ -143,11 +169,11 @@ msgstr "%d T"
 msgid "%dy"
 msgstr "%d J"
 
-#: notifications.js
+#: notifications.js qs.js
 msgid "Expand"
 msgstr "Maximieren"
 
-#: notifications.js
+#: notifications.js qs.js
 msgid "Collapse"
 msgstr "Minimieren"
 
@@ -160,12 +186,12 @@ msgstr "Lautlos"
 msgid "Notification history"
 msgstr "Benachrichtigungsverlauf"
 
-#: notifications.js
+#: notifications.js notifpage.js
 msgctxt "notifications"
 msgid "Clear all"
 msgstr "Alle löschen"
 
-#: notifications.js
+#: notifications.js notifpage.js
 msgid "Notification settings"
 msgstr "Benachrichtigungseinstellungen"
 
@@ -173,10 +199,32 @@ msgstr "Benachrichtigungseinstellungen"
 msgid "No notifications"
 msgstr "Keine Benachrichtigungen"
 
-#. TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe
-#: pairdialog.js
-msgid "Needs a screen lock"
-msgstr "Displaysperre erforderlich"
+#. TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN"
+#: authprompt.js
+msgid "Use the PIN you had before Swipe."
+msgstr "Nimm die PIN, die du vor Wischen hattest."
+
+#. TRANSLATORS: as above, under "Draw pattern"
+#: authprompt.js
+msgid "Use the pattern you had before Swipe."
+msgstr "Nimm das Muster, das du vor Wischen hattest."
+
+#. TRANSLATORS: as above, under "Enter password", where the phone does not know which it was
+#: authprompt.js
+msgid "Use the PIN or password you had before Swipe."
+msgstr "Nimm die PIN oder das Passwort, das du vor Wischen hattest."
+
+#: bouncer.js
+msgid "Enter password"
+msgstr "Gib das Passwort ein"
+
+#: bouncer.js
+msgid "Wrong password. Try again."
+msgstr "Passwort ist falsch. Versuche es noch einmal."
+
+#: bouncer.js
+msgid "Too many attempts with incorrect password"
+msgstr "Zu viele Versuche mit falschem Passwort"
 
 #. TRANSLATORS: an admin prompt that asks for another account's password
 #: pairdialog.js
@@ -271,25 +319,6 @@ msgstr "Entfernen"
 
 #: pairdialog.js
 msgid ""
-"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
-"first."
-msgstr ""
-"Mit Wischen kann das Tablet nicht erkennen, dass du es bist. Lege zuerst "
-"eine PIN oder ein Muster fest."
-
-#: pairdialog.js
-msgid ""
-"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first."
-msgstr ""
-"Mit Wischen kann das Telefon nicht erkennen, dass du es bist. Lege zuerst "
-"eine PIN oder ein Muster fest."
-
-#: pairdialog.js
-msgid "Set screen lock"
-msgstr "Displaysperre einrichten"
-
-#: pairdialog.js
-msgid ""
 "It needs the password of another account, which the tablet cannot ask for "
 "here."
 msgstr ""
@@ -365,7 +394,7 @@ msgstr "Taschenlampe"
 msgid "Do Not Disturb"
 msgstr "Bitte nicht stören"
 
-#. a phone's is Android's Modes tile, Do Not Disturb its one mode
+#. a phone's is Android's Modes tile, Do Not Disturb its one mode; turned sideways it is Do Not Disturb again
 #: qs.js
 msgid "Modes"
 msgstr "Modi"
@@ -378,7 +407,21 @@ msgstr "Flugmodus"
 msgid "Mobile data"
 msgstr "Mobile Daten"
 
+#: qs.js
+msgctxt "mobile data"
+msgid "On"
+msgstr "An"
+
+#: qs.js
+msgctxt "mobile data"
+msgid "Off"
+msgstr "Aus"
+
 # android: SystemUI ethernet_label
+#. a USB Ethernet adapter (a hub's), while one is in. Its icon is the status bar's LAN (Font Awesome Free's
+#. network-wired). On and off as Wi-Fi's, off kept across a replug and a restart (state.js setEthernet); on
+#. while it is up, a connection started by hand too. Its details: Settings' Network and VPN, at the adapter's
+#. own page.
 #: qs.js
 msgid "Ethernet"
 msgstr "Ethernet"
@@ -392,16 +435,6 @@ msgstr "Verbunden"
 #: qs.js
 msgid "Connecting…"
 msgstr "Verbindung wird hergestellt…"
-
-#: qs.js
-msgctxt "mobile data"
-msgid "On"
-msgstr "An"
-
-#: qs.js
-msgctxt "mobile data"
-msgid "Off"
-msgstr "Aus"
 
 #: qs.js
 msgid "Auto-rotate"
@@ -448,6 +481,11 @@ msgstr "Einstellungen"
 #: qs.js
 msgid "Power menu"
 msgstr "Ein/Aus-Menü"
+
+#. the title's row stays where it is
+#: qs.js tileedit.js
+msgid "Edit tiles"
+msgstr "Kacheln bearbeiten"
 
 #. TRANSLATORS: an amount of memory; %s is the number of gigabytes ("1.5")
 #: recents.js
@@ -501,6 +539,13 @@ msgctxt "recent apps"
 msgid "Clear"
 msgstr "Schließen"
 
+# android: SystemUI accessibility_rotate_button
+#. the rotation suggestion's button (Android's), with auto-rotate off: a tap turns the screen the way the
+#. phone is held
+#: rotatebutton.js
+msgid "Rotate screen"
+msgstr "Bildschirm drehen"
+
 #. TRANSLATORS: the lock screen's charging line; %s is the battery's level ("75%")
 #: state.js
 #, javascript-format
@@ -543,6 +588,38 @@ msgstr "%s • Wird geladen"
 #, javascript-format
 msgid "%s A"
 msgstr "%s A"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that adds a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Add %s"
+msgstr "%s hinzufügen"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that removes a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Remove %s"
+msgstr "%s entfernen"
+
+#: tileedit.js
+msgid "Hold and drag to rearrange tiles"
+msgstr "Zum Neuanordnen der Kacheln halten und ziehen"
+
+#: tileedit.js
+msgid "Hold and drag to add tiles"
+msgstr "Zum Hinzufügen von Kacheln halten und ziehen"
+
+#. TRANSLATORS: the quick settings' edit mode: the default tiles again
+#: tileedit.js
+msgctxt "tiles"
+msgid "Reset"
+msgstr "Zurücksetzen"
+
+#. TRANSLATORS: the quick settings' edit mode: leave it
+#: tileedit.js
+msgctxt "tiles"
+msgid "Done"
+msgstr "Fertig"
 
 #: volume.js
 msgctxt "ringer mode"

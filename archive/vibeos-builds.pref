@@ -1,12 +1,20 @@
 # VibeOS's own builds of Debian packages, which the VibeOS archive carries (the source changes are in the VibeOS source,
 # patches/): a newer build of VibeOS's replaces an older one, Debian's version does not replace VibeOS's even when it
 # is newer, and a phone that already took Debian's newer version goes back to VibeOS's build at its next upgrade
-# (1001: over 1000, apt goes down to it; then nothing changes until VibeOS's next build). VibeOS images up to 0.1.6
-# held these packages instead, and a hold keeps VibeOS's next build out too; the package that installs this file lifts
-# that hold.
+# (1001: over 1000, apt goes down to it; then nothing changes until VibeOS's next build). VibeOS images held these
+# packages instead (WebKitGTK up to 0.1.6, ModemManager still), and a hold keeps VibeOS's next build out too; the
+# package that installs this file lifts that hold.
 #
 # WebKitGTK 6.0 (2.54.3-1+neoN: patches/webkit2gtk). apt takes a version pattern's "*" only at its end: a regular
 # expression between slashes matches the +neoN of any base version
 Package: libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1 gir1.2-webkit-6.0 gir1.2-javascriptcoregtk-6.0 libwebkitgtk-6.0-dev libjavascriptcoregtk-6.0-dev
 Pin: version /\+neo[0-9]+$/
+Pin-Priority: 1001
+
+# ModemManager 1.24.2-2+suryaN (patches/modemmanager): one ModemManager on every VibeOS install, the images' and the
+# archive's. The images held it (each of the three at the build it came with: the Galaxy S10e had modemmanager's trial
+# +surya11~t1 beside libmm-glib0 +surya3), and the hold is lifted only on a +suryaN version, a trial ~tN among them;
+# the archive's build then replaces all three, as one set, and Debian's newer versions do not replace it
+Package: modemmanager libmm-glib0 gir1.2-modemmanager-1.0
+Pin: version /\+surya[0-9]+(~t[0-9]+)?$/
 Pin-Priority: 1001

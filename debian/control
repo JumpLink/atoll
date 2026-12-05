@@ -21,8 +21,9 @@ Build-Depends: debhelper-compat (= 13),
                libgles-dev,
                libwayland-dev,
                libxkbcommon-dev,
-               wayland-protocols,
+               wayland-protocols (>= 1.32),
                libgdk-pixbuf-2.0-dev,
+               libjpeg-dev,
                libgnome-desktop-4-dev,
                librsvg2-dev,
                libcairo2-dev,
@@ -36,6 +37,7 @@ Build-Depends: debhelper-compat (= 13),
                libdrm-dev,
                libgmp-dev,
                libsqlite3-dev,
+               libudev-dev,
                libecal2.0-dev (>= 3.62),
                libebook1.2-dev (>= 3.62),
                libgstreamer1.0-dev,
@@ -53,6 +55,8 @@ Build-Depends: debhelper-compat (= 13),
                libllama-dev,
                libonnxruntime-dev,
                dbus-daemon <!nocheck>,
+               gjs <!nocheck>,
+               libglib2.0-bin <!nocheck>,
                python3 <!nocheck>,
                node-typescript (>= 5.0) <!nocheck>,
                lua5.4 <!nocheck>,
@@ -109,6 +113,7 @@ Recommends: vibeos-session (= ${source:Version}),
             modemmanager,
             callaudiod,
             mesa-vulkan-drivers,
+            loupe,
 Description: GNOME-based system for touch devices (metapackage)
  VibeOS turns GNOME into a system for touch devices, phones first, then
  tablets and touch laptops: the VibeOS launcher as the home screen,
@@ -136,6 +141,9 @@ Recommends: feedbackd,
             gir1.2-manette-0.2,
             gir1.2-gsound-1.0,
             libcanberra-pulse,
+            gir1.2-gstreamer-1.0,
+            gstreamer1.0-plugins-base,
+            gstreamer1.0-plugins-good,
             pipewire-bin,
             sound-theme-freedesktop,
             vibeos-sounds,
@@ -160,6 +168,11 @@ Replaces: vibeos-installer (<< 1:0.1.3+audit3~)
 Depends: gnome-session (>= 51~),
          gnome-shell-extension-vibeos (= ${source:Version}),
          ${misc:Depends},
+# the phone's GNOME Shell mobile (/opt/gnome-mobile, image/build-mobile-deb.sh), which the session runs on a phone: a
+# Recommends, as it is built for arm64 alone and the session stays installable elsewhere. apt installs a Recommends
+# that an upgrade adds, never one the installed version had already: an image installed --no-install-recommends has
+# to name the package itself
+Recommends: vibeos-mobile-shell (>= 51.1.mobile.22-1+vibeos1),
 Suggests: gdm3,
 Description: VibeOS session
  A "VibeOS" session for display managers: GNOME's own session with GNOME
@@ -455,6 +468,7 @@ Description: Contacts app for VibeOS
 Package: vibeos-dialer
 Architecture: any
 Depends: gstreamer1.0-plugins-base,
+         gstreamer1.0-plugins-good,
          sound-theme-freedesktop,
          ${shlibs:Depends},
          ${misc:Depends},
@@ -463,7 +477,6 @@ Recommends: vibeos-sounds,
             callaudiod,
             feedbackd,
             evolution-data-server,
-            gstreamer1.0-plugins-good,
             gstreamer1.0-pulseaudio,
 Description: Phone app for VibeOS
  The LineageOS Dialer rebuilt in GTK 4: favorites, recents and contacts, the
@@ -519,6 +532,9 @@ Recommends: accountsservice,
             vibeos-installer,
             sound-theme-freedesktop,
             vibeos-sounds,
+            cups-pk-helper,
+            cups-client,
+            cups-daemon,
 Description: settings app for VibeOS
  VibeOS Settings is the settings app of VibeOS: connections (Wi-Fi, Bluetooth,
  mobile network, hotspot, wired networks, SSH), sounds, notifications,
@@ -738,7 +754,9 @@ Description: sandbox for the apps installed from Software on VibeOS
  Each app's permissions (network, location, camera, microphone, contacts,
  calendar, phone, SMS, files, running in the background) are kept in the
  desktop's permission store, and set in Settings, Apps. WirePlumber hides the
- microphones and cameras from an app without the permission.
+ microphones and cameras from an app without the permission. Game controllers
+ need no permission: an app has the ones plugged in, also while it runs, and
+ none of the other input devices (keyboards, touch, buttons).
  .
  VibeOS's own apps do not run sandboxed.
 

@@ -23,6 +23,9 @@ foreach unit : ['vibeos.service', 'gnome-desktop.service', 'vibeos-dock.service'
 endforeach
 
 install_data('vibeos-dock', 'sim-apn', install_dir: sbindir, install_mode: 'rwxr-xr-x')
+# the dock switcher docks only once the phone is unlocked (owner, 12-05), on stand-ins of systemctl, logind's
+# LockedHint and the display's status (tests/vibeos-dock.sh)
+test('vibeos-dock', find_program('tests/vibeos-dock.sh'), args: [meson.current_source_dir()])
 # the session units start gnome-session through it, in the user's language (see the file)
 install_data('vibeos-session-language', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 # logind's record of the logged-in user brought up to date after an automatic login, for polkit (see the file)
@@ -33,8 +36,9 @@ test('logind-user-refresh', find_program('tests/logind-user-refresh.sh'), args: 
 install_data('vibeos-wait-session-end', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 configure_file(input: 'systemd-system/gdm.service.d/50-vibeos.conf', output: '50-vibeos.conf', command: local_paths,
                capture: true, install_dir: systemd_system / 'gdm.service.d')
+# about 28 s of its own under emulation (qemu-user: every look runs a few processes), so more than meson's 30 s default
 test('wait-session-end', find_program('tests/wait-session-end.sh'),
-     args: [meson.current_source_dir(), meson.current_build_dir()])
+     args: [meson.current_source_dir(), meson.current_build_dir()], timeout: 120)
 # and a session that ends while GDM runs comes back through GDM's timed login (see vibeos-gdm-timed-login)
 install_data('vibeos-gdm-timed-login', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 test('gdm-timed-login', find_program('tests/gdm-timed-login.sh'),
@@ -66,6 +70,9 @@ install_data('logind.conf.d/vibeos-lid.conf', install_dir: prefix / 'lib' / 'sys
 # (see the files); check-bluetooth.py, the image's check of them, run on a made-up system with this machine's BlueZ
 install_data('systemd-system/bluetooth.service.d/50-vibeos.conf', install_dir: systemd_system / 'bluetooth.service.d')
 install_data('systemd-user/obex.service.d/50-vibeos.conf', install_dir: systemd_user / 'obex.service.d')
+# GNOME's org.freedesktop.ScreenSaver proxy skipped where VibeOS's shell serves it (see the file)
+install_data('systemd-user/org.gnome.SettingsDaemon.ScreensaverProxy.service.d/50-vibeos.conf',
+             install_dir: systemd_user / 'org.gnome.SettingsDaemon.ScreensaverProxy.service.d')
 test('bluetooth-dropins', find_program('tests/bluetooth-dropins.sh'), args: [meson.current_source_dir()],
      timeout: 120)  # 13-21 s in an emulated (qemu) arm64 build, more on a loaded host
 # a car's hands-free kit gets the phone's calls from ModemManager (PipeWire's HFP gateway), and an app's call
@@ -85,7 +92,8 @@ test('car-audio', find_program('tests/car-audio.sh'),
      is_parallel: false)
 
 # VibeOS as a session a display manager offers (gdm/): GNOME's own session with the shell in the vibeos
-# mode, whose only difference is the extension, always on
+# mode, whose differences are the extension, always on, and lockedStartup: the shell shows nothing until the
+# extension's lock screen is up (patches/gnome-shell/0006; a shell without it ignores the key)
 install_data('gdm/vibeos.json', install_dir: datadir / 'gnome-shell' / 'modes')
 install_data('gdm/vibeos.session', install_dir: datadir / 'gnome-session' / 'sessions')
 install_data('gdm/vibeos.session.conf', install_dir: systemd_user / 'gnome-session@vibeos.target.d')

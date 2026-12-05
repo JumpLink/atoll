@@ -9,6 +9,9 @@
 
 #define PRESS_SCALE   1.10f
 #define PRESS_MS      200.0
+#define HOVER_PAD_DP     8          /* a TV's mouse over an icon: a light box around it and its label */
+#define HOVER_RADIUS_DP  16
+#define HOVER_ALPHA      0.16f
 #define LAUNCH_SCALE_DELAY_MS 16.0
 #define LAUNCH_SCALE_MS       350.0
 #define LAUNCH_END_MS         600.0
@@ -266,6 +269,18 @@ all_icon_jobs (void)
   return jobs;
 }
 
+/* A TV's dock is the phone's dock icons in a row, centred: its empty slots closed up */
+static void
+external_dock (Model *m)
+{
+  if (!N.external)
+    return;
+  for (guint i = m->dock->len; i-- > 0;)
+    if (!m->dock->pdata[i])
+      g_ptr_array_remove_index (m->dock, i);
+  m->dock_size = MAX (1, (int) m->dock->len);
+}
+
 /* the apps and the home layout on the grid Settings picked (cols × rows) */
 void
 tiles_load (int cols, int rows)
@@ -287,7 +302,24 @@ tiles_load (int cols, int rows)
   model_set_hidden (N.model, hidden);
   model_load (N.model, apps);
   model_set_reserved (N.model, N.model->cols);
+  external_dock (N.model);
   g_thread_unref (g_thread_new ("vibeos-icons", icon_thread, all_icon_jobs ()));
+}
+
+/* the home layout read again from its file, on the same tiles (a TV's launcher, after the phone's changed it) */
+void
+tiles_reload_layout (int cols, int rows)
+{
+  g_autoptr (GHashTable) apps = tiles_apps ();
+  Model *m = model_new (cols, rows, N.tablet ? TAB_DOCK_SLOTS : DOCK_SLOTS);
+  model_set_reserved (m, cols);
+  g_auto (GStrv) hidden = g_settings_get_strv (N.settings, "hidden-from-home");
+  model_set_hidden (m, hidden);
+  model_load (m, apps);
+  model_set_reserved (m, m->cols);
+  external_dock (m);
+  model_free (N.model);
+  N.model = m;
 }
 
 /* The icon settings changed (Settings' Home screen: the pack, the shape, wrapping, legacy icons): every icon is
@@ -398,6 +430,14 @@ press_scale (Tile *t)
   return t && t == N.press.tile ? press_value () : 1;
 }
 
+void
+tile_hover_draw (float x, float y, float w, float h)
+{
+  float pad = dp (HOVER_PAD_DP);
+  gfx_rect (roundf (x - pad), roundf (y - pad), roundf (w + 2 * pad), roundf (h + 2 * pad), dp (HOVER_RADIUS_DP),
+            GFX_RGBA (0xFFFFFF, HOVER_ALPHA));
+}
+
 bool
 press_animating (void)
 {
@@ -450,7 +490,7 @@ launch_end (gpointer data)
 void
 haptic (const char *event)
 {
-  if (!N.bus)
+  if (!N.bus || N.external)
     return;
   g_dbus_connection_call (N.bus, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback",
                           "TriggerFeedback",

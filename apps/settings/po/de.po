@@ -898,7 +898,6 @@ msgid "Mail from any provider, by IMAP and SMTP"
 msgstr "E-Mail von jedem Anbieter, über IMAP und SMTP"
 
 # android: Settings security_settings_fingerprint_enroll_dialog_name_label
-#. the picture on the name's row; the generic one until AccountsService answers
 #: src/ns-accounts.c src/ns-system.c
 msgid "Name"
 msgstr "Name"
@@ -1318,6 +1317,35 @@ msgstr "Insgesamt"
 msgid "Calculating…"
 msgstr "Wird berechnet…"
 
+#: src/ns-apps.c
+msgid "Start Android to uninstall"
+msgstr "Starte Android, um die App zu deinstallieren"
+
+#: src/ns-apps.c
+msgid "Start Android to see details"
+msgstr "Starte Android, um die Details zu sehen"
+
+#: src/ns-apps.c
+msgid "Not running"
+msgstr "Wird nicht ausgeführt"
+
+#: src/ns-apps.c
+msgid "Package name"
+msgstr "Paketname"
+
+#: src/ns-apps.c
+msgid "Managed by Android"
+msgstr "Von Android verwaltet"
+
+#: src/ns-apps.c
+msgid "Start Android to manage"
+msgstr "Starte Android, um sie zu verwalten"
+
+# android: PackageInstaller uninstall_application_text (other app)
+#: src/ns-apps.c
+msgid "Do you want to uninstall this app?"
+msgstr "Möchtest du diese App deinstallieren?"
+
 # android: Settings launch_instant_app
 #: src/ns-apps.c
 msgid "Open"
@@ -1531,7 +1559,7 @@ msgid "No Bluetooth adapter"
 msgstr "Kein Bluetooth-Adapter"
 
 # android: Settings private_space_hide_on_summary (several translations, short)
-#: src/ns-bt.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
+#: src/ns-bt.c src/ns-net.c src/ns-pages.c
 msgid "On"
 msgstr "An"
 
@@ -2126,7 +2154,7 @@ msgid "Private key password"
 msgstr "Passwort des privaten Schlüssels"
 
 # android: Settings cdma_system_select_choices[1]
-#: src/ns-net.c src/ns-mobile-modes.c
+#: src/ns-net.c src/ns-mobile-modes.c src/ns-system.c
 msgid "Automatic"
 msgstr "Automatisch"
 
@@ -2855,6 +2883,26 @@ msgid "Always On Display"
 msgstr "Always-on-Display"
 
 #: src/ns-pages.c
+msgid "Update interval"
+msgstr "Aktualisierungsintervall"
+
+#: src/ns-pages.c
+msgid "Every 5 minutes"
+msgstr "Alle 5 Minuten"
+
+#: src/ns-pages.c
+msgid "Every 15 minutes"
+msgstr "Alle 15 Minuten"
+
+#: src/ns-pages.c
+msgid "Time and battery every 5 minutes"
+msgstr "Uhrzeit und Akku alle 5 Minuten"
+
+#: src/ns-pages.c
+msgid "Time and battery every 15 minutes"
+msgstr "Uhrzeit und Akku alle 15 Minuten"
+
+#: src/ns-pages.c
 msgid "The time, battery and notifications on a black screen while it is off"
 msgstr ""
 "Uhrzeit, Akku und Benachrichtigungen auf schwarzem Bildschirm, während er "
@@ -3377,7 +3425,7 @@ msgid "Kernel"
 msgstr "Kernel"
 
 # android: Settings memory_settings_title
-#: src/ns-pages.c
+#: src/ns-apps.c src/ns-pages.c
 msgid "Memory"
 msgstr "Arbeitsspeicher"
 
@@ -3431,6 +3479,26 @@ msgstr "Gib dein aktuelles Passwort ein."
 msgid "Enter your current PIN."
 msgstr "Gib deine aktuelle PIN ein."
 
+#: src/ns-pattern.c
+msgid "Current pattern"
+msgstr "Aktuelles Muster"
+
+#: src/ns-pattern.c
+msgid "Current password"
+msgstr "Aktuelles Passwort"
+
+#: src/ns-pattern.c
+msgid "Current PIN"
+msgstr "Aktuelle PIN"
+
+#: src/ns-pattern.c
+msgid "The PINs did not match. Enter a new PIN."
+msgstr "Die PINs stimmen nicht überein. Gib eine neue PIN ein."
+
+#: src/ns-pattern.c
+msgid "The patterns did not match. Draw a new pattern."
+msgstr "Die Muster stimmen nicht überein. Zeichne ein neues Muster."
+
 # android: Settings security_settings_remoteauth_enroll_introduction_agree (several translations, short)
 #: src/ns-pattern.c
 msgid "Continue"
@@ -3465,18 +3533,10 @@ msgstr "Bestätigen"
 msgid "Connect at least 4 dots. Try again."
 msgstr "Verbinde mindestens 4 Punkte. Versuch es noch einmal."
 
-#: src/ns-pattern.c
-msgid "That was a different pattern. Try again."
-msgstr "Das war ein anderes Muster. Versuch es noch einmal."
-
 # android: Settings lockpattern_pattern_entered_header (adapted)
 #: src/ns-pattern.c
 msgid "Pattern recorded."
 msgstr "Muster wurde aufgezeichnet."
-
-#: src/ns-pattern.c
-msgid "Pattern confirmed."
-msgstr "Muster bestätigt."
 
 #: src/ns-pattern.c
 msgid "Moving the keyring to the new password…"
@@ -3534,10 +3594,6 @@ msgstr "Das ist nicht deine aktuelle PIN."
 #: src/ns-pattern.c
 msgid "Checking…"
 msgstr "Wird überprüft…"
-
-#: src/ns-pattern.c
-msgid "That was a different PIN. Try again."
-msgstr "Das war eine andere PIN. Versuch es noch einmal."
 
 #: src/ns-pattern.c
 msgid "Setting the PIN as your password…"
@@ -4244,6 +4300,26 @@ msgstr "13:00 statt 1:00 PM"
 msgid "Your name"
 msgstr "Dein Name"
 
+#: src/ns-system.c
+msgid "Change photo"
+msgstr "Foto ändern"
+
+#: src/ns-system.c
+msgid "Images"
+msgstr "Bilder"
+
+#: src/ns-system.c
+msgid "Choose photo"
+msgstr "Foto auswählen"
+
+#: src/ns-system.c
+msgid "Remove photo"
+msgstr "Foto entfernen"
+
+#: src/ns-system.c
+msgid "Could not set the photo"
+msgstr "Das Foto konnte nicht festgelegt werden"
+
 # android: Settings screen_timeout_summary_not_set (several translations, short)
 #: src/ns-system.c src/ns-ui.c
 msgid "Not set"
@@ -4448,6 +4524,24 @@ msgstr "Verzögerung vor der Wiederholung"
 #: src/ns-system.c
 msgid "Repeat speed"
 msgstr "Wiederholungsrate"
+
+#: src/ns-system.c
+msgid "Always"
+msgstr "Immer"
+
+#: src/ns-system.c
+msgid "Windows"
+msgstr "Fenster"
+
+#: src/ns-system.c
+msgid "Close button in app title bars"
+msgstr "Schließen-Schaltfläche in Titelleisten"
+
+#: src/ns-system.c
+msgid ""
+"Automatic shows it while a mouse or touchpad is connected or the phone is "
+"docked to a display."
+msgstr "Automatisch zeigt sie, solange eine Maus oder ein Touchpad verbunden oder das Telefon an einen Bildschirm angedockt ist."
 
 #: src/ns-system.c
 msgid "For a Bluetooth or USB mouse, touchpad or keyboard."

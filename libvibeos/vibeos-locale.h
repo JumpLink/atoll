@@ -19,6 +19,22 @@ G_BEGIN_DECLS
 /* ICU's id of the user's locale: "de_DE", "en_DE", "nl"; "en_US" when the interface is in no language (C) */
 char     *vibeos_locale_id      (void);
 
+/* The interface's language, as an online service is asked for its text in (accept-language=, language=, hl=): the
+ * language alone, as BCP 47 and ISO 639 write it ("de", "uk", "pt"), of the first of the user's languages (LANGUAGE,
+ * LC_ALL, LC_MESSAGES, LANG) that is one; "en" when the interface is in no language (C). Every text an app shows
+ * from a service (a forecast's sky, a place's name) is asked for in it: never in the Formats region's language, the
+ * time zone's or where the phone is. Newly allocated. */
+char     *vibeos_interface_language (void);
+
+/* A place's name from an online service (asked for in vibeos_interface_language), as the interface shows it. A name
+ * the service has in no other form than the place's own may be in a script the interface's language is not written
+ * in: into a Latin interface (English, German, Serbian @latin) it is romanized, by the BGN/PCGN rules of @country's
+ * language when it is in that language's script and ICU has them ("Вишневе" in "UA": "Vyshneve"), else by ICU's
+ * Any-Latin ("Višneve"). Any other name is kept as it is: ICU's ways into other scripts write names as no one there
+ * would ("München" into Cyrillic: "Мүнцхен"). @country: the place's ISO 3166 code ("UA", "ua"), or NULL. Newly
+ * allocated; NULL for NULL. */
+char     *vibeos_locale_place_name (const char *name, const char *country);
+
 /* @time in the fields @skeleton names, in @time's own time zone; newly allocated */
 char     *vibeos_format_date    (GDateTime *time, const char *skeleton);
 
@@ -40,8 +56,14 @@ void      vibeos_locale_am_pm   (char **am, char **pm);
 /* TRUE when the clock is set to 24 hours (GNOME's clock-format, which VibeOS Settings sets) */
 gboolean  vibeos_clock_uses_24h (void);
 
+/* The units of the user's region, by CLDR's unit preferences, for the measures below. The region is the Formats
+ * region when one is set (apart from the language in LC_TIME, or chosen in Settings even as the language's own);
+ * otherwise the country of the time zone the phone is set to, since the language is what the user reads, not where
+ * they are: English (United States) in Kyiv is Ukraine's units; otherwise the language's own country. With the
+ * interface in no language, the world's (metric). */
+
 /* TRUE when the user's region tells the weather's temperatures in degrees Fahrenheit (the United States and a few
- * others, by CLDR's unit preferences); Celsius everywhere else, and when the interface is in no language */
+ * others); Celsius everywhere else */
 gboolean  vibeos_locale_uses_fahrenheit (void);
 
 /* a wind's speed given in km/h, in the unit the user's region tells it in, with that unit's short name: "19 km/h",

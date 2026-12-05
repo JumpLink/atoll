@@ -19,6 +19,16 @@
 #define RING_TONE_VOLUME 0.5
 #define RING_TONE_ON_MS 1000
 #define RING_TONE_OFF_MS 1000
+/* A ring step (the ringtone, each fallback, the tone) that hangs is given up on, and the next one rings: one under
+ * emulation with no sound server neither played nor failed, and the call rang silent while it waited. It has
+ * RING_STEP_OPEN_MS to open: its sound decoded and at the sink (RING_STEP_OPENED), else the file or its decoder is at
+ * fault. Then RING_STEP_START_MS more to start playing: that is the sink, which on a phone woken by the call can take
+ * seconds to come up, and every step rings through the same one, so the step waits for it rather than give way to
+ * the next. (Not PAUSED for opened: a pipeline is PAUSED only once its sink has taken the first buffer, which for
+ * pulsesink is once its stream on the sound server is up.) */
+#define RING_STEP_OPEN_MS 2000
+#define RING_STEP_START_MS 8000
+#define RING_STEP_OPENED "vibeos-ringer-opened"
 /* the default pattern: a second on, a second off */
 #define VIBRATE_ON_MS 1000
 #define VIBRATE_PERIOD_MS 2000
@@ -50,6 +60,13 @@ typedef enum {
   RINGER_MODE_SILENT,           /* silent */
 } RingerMode;
 
+/* a ring step on its way to playing (RING_STEP_*) */
+typedef struct {
+  guint id;                     /* its limit, while it runs */
+  gboolean opened;
+  gint64 since;                 /* when the step began, monotonic µs */
+} StepWatch;
+
 struct _Ringer {
   GSettings *settings;
   GSettings *feedback;          /* org.sigxcpu.feedbackd, for the profile; NULL without feedbackd */
@@ -59,12 +76,14 @@ struct _Ringer {
   char *uri;
   char *chosen;                 /* the ringtone this call rang first */
   guint fallbacks;              /* what the player rings: 0 the ringtone set, 1 the default, 2 the sound theme's ring */
+  StepWatch player_watch;       /* the player's step, till it plays (RING_STEP_*) */
   gboolean previewing;          /* the player plays a ringtone once, for Settings */
   GstElement *ring_tone;        /* the last resort, while it rings: a tone, on and off (RING_TONE_*) */
   GstElement *ring_tone_src;    /* ... its sine, in ring_tone */
   gboolean ring_tone_wanted;    /* ... once GStreamer is up */
   gboolean ring_tone_on;
   guint ring_tone_id;
+  StepWatch ring_tone_watch;    /* ... till it plays (RING_STEP_*) */
   guint gst_wait_id;            /* the ringtone waits for GStreamer */
   guint vibrate_id;
 
@@ -103,6 +122,20 @@ ringer_mode (Ringer *self)
   if (g_strcmp0 (profile, "quiet") == 0)
     return RINGER_MODE_VIBRATE;
   return RINGER_MODE_NORMAL;
+}
+
+/* For the tests only (test-ring-stall.py), steps that hang: VIBEOS_DIALER_TEST_RING_URI=FROM=TO plays TO where FROM
+ * would be played, into VIBEOS_DIALER_TEST_RING_SINK (a bin, its pad ghosted) or else a fakesink, and
+ * VIBEOS_DIALER_TEST_RING_TONE is a pipeline for the tone (its volume element named "tone", its sink "sink") */
+static const char *
+played_uri (const char *uri)
+{
+  const char *swap = g_getenv ("VIBEOS_DIALER_TEST_RING_URI");
+  const char *to = swap ? strchr (swap, '=') : NULL;
+
+  if (uri && to && strlen (uri) == (gsize) (to - swap) && strncmp (swap, uri, to - swap) == 0)
+    return to + 1;
+  return uri;
 }
 
 /* the default ringtone's file (Orion, else the sound theme's ring), as a URI, or NULL */
@@ -211,19 +244,123 @@ on_ring_tone_step (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+/* a step begins: RING_STEP_OPEN_MS to open */
+static void
+watch_step (StepWatch *watch, GSourceFunc on_limit, gpointer data)
+{
+  g_clear_handle_id (&watch->id, g_source_remove);
+  watch->opened = FALSE;
+  watch->since = g_get_monotonic_time ();
+  watch->id = g_timeout_add (RING_STEP_OPEN_MS, on_limit, data);
+}
+
+static int
+watch_ms (StepWatch *watch)
+{
+  return (int) ((g_get_monotonic_time () - watch->since) / 1000);
+}
+
+/* @message from the bus of the step's @pipeline: opened, its limit RING_STEP_START_MS from now; TRUE if it has just
+ * started playing */
+static gboolean
+watch_message (StepWatch *watch, GstMessage *message, GstElement *pipeline, GSourceFunc on_limit, gpointer data)
+{
+  GstState state = GST_STATE_VOID_PENDING;
+
+  if (!watch->id)
+    return FALSE;
+  if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_STATE_CHANGED && GST_MESSAGE_SRC (message) == GST_OBJECT (pipeline))
+    gst_message_parse_state_changed (message, NULL, &state, NULL);
+  else if (GST_MESSAGE_TYPE (message) != GST_MESSAGE_APPLICATION || !gst_message_has_name (message, RING_STEP_OPENED))
+    return FALSE;
+  if (state == GST_STATE_PLAYING)
+    {
+      g_clear_handle_id (&watch->id, g_source_remove);
+      return TRUE;
+    }
+  if (!watch->opened && (state == GST_STATE_VOID_PENDING || state == GST_STATE_PAUSED))
+    {
+      watch->opened = TRUE;
+      g_source_remove (watch->id);
+      watch->id = g_timeout_add (RING_STEP_START_MS, on_limit, data);
+    }
+  return FALSE;
+}
+
+/* the step's sound reaches its sink, decoded: RING_STEP_OPENED on the bus (from a streaming thread) */
+static GstPadProbeReturn
+on_sink_event (GstPad *pad, GstPadProbeInfo *info, gpointer data)
+{
+  GstElement *sink = data;
+
+  if (GST_EVENT_TYPE (GST_PAD_PROBE_INFO_EVENT (info)) == GST_EVENT_CAPS)
+    gst_element_post_message (sink, gst_message_new_application (GST_OBJECT (sink),
+                                                                 gst_structure_new_empty (RING_STEP_OPENED)));
+  return GST_PAD_PROBE_OK;
+}
+
+static void
+watch_sink (GstElement *sink)
+{
+  g_autoptr(GstPad) pad = gst_element_get_static_pad (sink, "sink");
+
+  if (pad)
+    gst_pad_add_probe (pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, on_sink_event, sink, NULL);
+}
+
+/* a step's pipeline given up on: its bus and its signals cut off first, so that nothing it still posts (a late
+ * PLAYING, a late error) reaches the ringer, then stopped on the state thread, which holds it until it is */
+static void
+drop_pipeline (Ringer *self, GstElement **pipeline)
+{
+  g_autoptr(GstBus) bus = NULL;
+
+  if (!*pipeline)
+    return;
+  bus = gst_element_get_bus (*pipeline);
+  gst_bus_remove_watch (bus);
+  gst_bus_set_flushing (bus, TRUE);
+  g_signal_handlers_disconnect_by_data (*pipeline, self);
+  gst_start_set_state (*pipeline, GST_STATE_NULL, NULL, NULL);
+  g_clear_pointer (pipeline, gst_object_unref);
+}
+
+static gboolean on_ring_tone_limit (gpointer data);
+
 static gboolean
 on_ring_tone_message (GstBus *bus, GstMessage *message, gpointer data)
 {
   Ringer *self = data;
   g_autoptr(GError) error = NULL;
 
+  if (watch_message (&self->ring_tone_watch, message, self->ring_tone, on_ring_tone_limit, self))
+    g_message ("ringer: the ring tone plays, %d ms after it began", watch_ms (&self->ring_tone_watch));
   if (GST_MESSAGE_TYPE (message) != GST_MESSAGE_ERROR)
     return G_SOURCE_CONTINUE;
   gst_message_parse_error (message, &error, NULL);
   g_warning ("ringer: cannot play the ring tone either: %s", error->message);
+  g_clear_handle_id (&self->ring_tone_watch.id, g_source_remove);
   g_clear_handle_id (&self->ring_tone_id, g_source_remove);
   gst_start_set_state (self->ring_tone, GST_STATE_NULL, NULL, NULL);
   return G_SOURCE_CONTINUE;
+}
+
+/* the tone hangs: nothing is left to ring with; its pipeline goes, and the next call's is new */
+static gboolean
+on_ring_tone_limit (gpointer data)
+{
+  Ringer *self = data;
+
+  self->ring_tone_watch.id = 0;
+  if (self->ring_tone_watch.opened)
+    g_warning ("ringer: cannot play the ring tone either: it did not start within %d ms of opening",
+               RING_STEP_START_MS);
+  else
+    g_warning ("ringer: cannot play the ring tone either: it did not open within %d ms", RING_STEP_OPEN_MS);
+  g_clear_handle_id (&self->ring_tone_id, g_source_remove);
+  self->ring_tone_src = NULL;
+  drop_pipeline (self, &self->ring_tone);
+  return G_SOURCE_REMOVE;
 }
 
 /* the tone's pipeline: a sine into the speaker, as the ringtone's stream */
@@ -234,7 +371,8 @@ make_ring_tone (Ringer *self)
   g_autofree char *description = g_strdup_printf ("audiotestsrc name=tone wave=sine freq=%g volume=%g is-live=true ! "
                                                   "audioconvert ! audioresample ! pulsesink name=sink",
                                                   RING_TONE_HZ, RING_TONE_VOLUME);
-  GstElement *pipeline = gst_parse_launch (description, &error);
+  const char *test = g_getenv ("VIBEOS_DIALER_TEST_RING_TONE");
+  GstElement *pipeline = gst_parse_launch (test ? test : description, &error);
   g_autoptr(GstElement) sink = NULL;
   g_autoptr(GstBus) bus = NULL;
 
@@ -244,13 +382,15 @@ make_ring_tone (Ringer *self)
       return NULL;
     }
   sink = gst_bin_get_by_name (GST_BIN (pipeline), "sink");
-  if (sink)
+  if (sink && !test)
     {
       g_autoptr(GstStructure) props = gst_structure_new ("props", "media.role", G_TYPE_STRING, "phone",
                                                          "application.id", G_TYPE_STRING, "vibeos.Dialer", NULL);
 
       g_object_set (sink, "stream-properties", props, NULL);
     }
+  if (sink)
+    watch_sink (sink);
   bus = gst_element_get_bus (pipeline);
   gst_bus_add_watch (bus, on_ring_tone_message, self);
   return pipeline;
@@ -279,6 +419,7 @@ start_ring_tone_now (Ringer *self)
   gst_start_set_state (self->ring_tone, GST_STATE_PLAYING, NULL, NULL);
   g_clear_handle_id (&self->ring_tone_id, g_source_remove);
   self->ring_tone_id = g_timeout_add (RING_TONE_ON_MS, on_ring_tone_step, self);
+  watch_step (&self->ring_tone_watch, on_ring_tone_limit, self);
 }
 
 static void start_when_ready (Ringer *self);
@@ -299,6 +440,7 @@ stop_ring_tone (Ringer *self)
 {
   self->ring_tone_wanted = FALSE;
   g_clear_handle_id (&self->ring_tone_id, g_source_remove);
+  g_clear_handle_id (&self->ring_tone_watch.id, g_source_remove);
   if (self->ring_tone)
     gst_start_set_state (self->ring_tone, GST_STATE_NULL, NULL, NULL);
 }
@@ -313,7 +455,44 @@ on_about_to_finish (GstElement *player, gpointer data)
 
   /* a preview plays once */
   if (!self->previewing)
-    g_object_set (player, "uri", self->uri, NULL);
+    g_object_set (player, "uri", played_uri (self->uri), NULL);
+}
+
+static void start_player (Ringer *self);
+
+/* the step the player rang did not play: the next one, in a player of its own (a ringtone that does not play: the
+ * default one, Orion, then the sound theme's ring, then a tone) */
+static void
+ring_next (Ringer *self)
+{
+  g_autofree char *fallback = NULL;
+
+  g_clear_handle_id (&self->player_watch.id, g_source_remove);
+  drop_pipeline (self, &self->player);
+  fallback = next_fallback (self);
+  if (!fallback)
+    {
+      start_ring_tone (self);
+      return;
+    }
+  g_message ("ringer: ringing %s instead", fallback);
+  g_free (self->uri);
+  self->uri = g_steal_pointer (&fallback);
+  start_player (self);
+}
+
+static gboolean
+on_player_limit (gpointer data)
+{
+  Ringer *self = data;
+
+  self->player_watch.id = 0;
+  if (self->player_watch.opened)
+    g_warning ("ringer: %s did not start within %d ms of opening", self->uri, RING_STEP_START_MS);
+  else
+    g_warning ("ringer: %s did not open within %d ms", self->uri, RING_STEP_OPEN_MS);
+  ring_next (self);
+  return G_SOURCE_REMOVE;
 }
 
 static gboolean
@@ -321,8 +500,9 @@ on_player_message (GstBus *bus, GstMessage *message, gpointer data)
 {
   Ringer *self = data;
   g_autoptr(GError) error = NULL;
-  g_autofree char *fallback = NULL;
 
+  if (watch_message (&self->player_watch, message, self->player, on_player_limit, self))
+    g_message ("ringer: %s plays, %d ms after it began", self->uri, watch_ms (&self->player_watch));
   /* a preview played to its end: the speaker's volume goes back */
   if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_EOS && self->previewing)
     ringer_preview (self, NULL);
@@ -335,21 +515,8 @@ on_player_message (GstBus *bus, GstMessage *message, gpointer data)
       ringer_preview (self, NULL);
       return G_SOURCE_CONTINUE;
     }
-  if (!self->ringing)
-    return G_SOURCE_CONTINUE;
-  gst_start_set_state (self->player, GST_STATE_NULL, NULL, NULL);
-  /* a ringtone that does not play: the default one, Orion, then the sound theme's ring, then a tone */
-  fallback = next_fallback (self);
-  if (!fallback)
-    {
-      start_ring_tone (self);
-      return G_SOURCE_CONTINUE;
-    }
-  g_message ("ringer: ringing %s instead", fallback);
-  g_free (self->uri);
-  self->uri = g_steal_pointer (&fallback);
-  g_object_set (self->player, "uri", self->uri, NULL);
-  gst_start_set_state (self->player, GST_STATE_PLAYING, NULL, NULL);
+  if (self->ringing)
+    ring_next (self);
   return G_SOURCE_CONTINUE;
 }
 
@@ -359,15 +526,26 @@ make_player (Ringer *self)
   GstElement *player, *sink;
   g_autoptr(GstBus) bus = NULL;
 
+  /* the tests' step that hangs (played_uri) plays into their sink: it is not to fail on the sound server */
+  gboolean test = played_uri (self->uri) != self->uri;
+  const char *test_sink = test ? g_getenv ("VIBEOS_DIALER_TEST_RING_SINK") : NULL;
+
   player = gst_element_factory_make ("playbin", "ringer");
-  sink = gst_element_factory_make ("pulsesink", NULL);
+  if (test_sink)
+    sink = gst_parse_bin_from_description (test_sink, TRUE, NULL);
+  else
+    sink = gst_element_factory_make (test ? "fakesink" : "pulsesink", NULL);
   bus = gst_element_get_bus (player);
-  if (sink)
+  if (sink && !test)
     {
       g_autoptr(GstStructure) props = gst_structure_new ("props", "media.role", G_TYPE_STRING, "phone",
                                                          "application.id", G_TYPE_STRING, "vibeos.Dialer", NULL);
 
       g_object_set (sink, "stream-properties", props, NULL);
+    }
+  if (sink)
+    {
+      watch_sink (sink);
       g_object_set (player, "audio-sink", sink, NULL);
     }
   g_object_set (player, "flags", PLAY_FLAG_AUDIO | PLAY_FLAG_SOFT_VOLUME, NULL);
@@ -376,16 +554,21 @@ make_player (Ringer *self)
   return player;
 }
 
-/* the ringtone, or the preview, from self->uri; GStreamer is up */
+/* the ringtone, or the preview, from self->uri, in a player of its own (one set to another URI before it had
+ * stopped could take the URI as the one after, and play neither); GStreamer is up. A ring step that hangs is given up
+ * on (RING_STEP_*). */
 static void
 start_player (Ringer *self)
 {
-  if (!self->player)
-    self->player = make_player (self);
+  drop_pipeline (self, &self->player);
+  self->player = make_player (self);
   connect_sound_server (self);
   sync_volume (self);
-  g_object_set (self->player, "uri", self->uri, "volume", 1.0, NULL);
+  g_object_set (self->player, "uri", played_uri (self->uri), "volume", 1.0, NULL);
   gst_start_set_state (self->player, GST_STATE_PLAYING, NULL, NULL);
+  g_clear_handle_id (&self->player_watch.id, g_source_remove);
+  if (self->ringing && !self->previewing)
+    watch_step (&self->player_watch, on_player_limit, self);
 }
 
 static void
@@ -457,8 +640,7 @@ ringer_preview (Ringer *self, const char *uri)
   if (self->previewing)
     {
       cancel_player_wait (self);
-      if (self->player)
-        gst_start_set_state (self->player, GST_STATE_NULL, NULL, NULL);
+      drop_pipeline (self, &self->player);
       self->previewing = FALSE;
       sync_volume (self);
     }
@@ -773,8 +955,8 @@ ringer_stop (Ringer *self)
     return;
   self->ringing = FALSE;
   cancel_player_wait (self);
-  if (self->player)
-    gst_start_set_state (self->player, GST_STATE_NULL, NULL, NULL);
+  g_clear_handle_id (&self->player_watch.id, g_source_remove);
+  drop_pipeline (self, &self->player);
   stop_ring_tone (self);
   g_clear_handle_id (&self->vibrate_id, g_source_remove);
   sync_volume (self);

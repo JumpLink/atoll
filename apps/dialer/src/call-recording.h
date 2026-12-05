@@ -25,6 +25,21 @@ char *call_recording_folder_display (const char *folder);
  * a memory card (/ \ : * ? " < > | and control characters) becomes "_", and a long name is cut short */
 char *call_recording_file_name (const char *party, GDateTime *when);
 
+/* when the recording a file is named for started (its name's date and time, local), in Unix ms; 0 for a name that is
+ * not a recording's ("<party>_<yyMMdd_HHmmssSSS>.opus") */
+gint64 call_recording_time (const char *file_name);
+
+/* of a call's recordings (more than one when Record was tapped again), the one to play: the longest whose file is
+ * there; NULL for none */
+char *call_recording_longest (const char * const *paths, guint n_paths);
+
+/* each call in @entries (CallLogEntry, newest first, as call_log_list has them) with the recording to play, the
+ * path of its file, or NULL: the one the service kept with the call while its file is there (a recording the user
+ * deleted is no more), and for a call logged before the log kept them, the longest file in @folder made while it was
+ * up: one that started after the call began, before it could have ended (its length after up to 3 min of ringing),
+ * and before the next call began */
+void call_recording_match (GPtrArray *entries, const char *folder);
+
 /* the announcement "This call is now being recorded" (call-recording-<language>.opus in vibeos-dialer/sounds) in
  * the first of @languages (g_get_language_names: "fr_FR.UTF-8", "fr_FR", "fr", "C") it is there in, under the first
  * of @data_dirs that has it; else the English one; NULL when there is none */

@@ -87,6 +87,11 @@ run() {
 		VIBEOS_SESSION_END_STEP=0.05 sh "$src/vibeos-wait-session-end")
 	took=$(($(date +%s) - start))
 }
+# the "at once" and "after 2 s" checks allow this many seconds more: 0, and 10 under emulation (VIBEOS_TEST_EMULATED:
+# the arm64 package build under qemu-user, where starting the helper's few processes alone can take a second, and
+# took 5 s on a loaded desk with four tests at once, 12-05). Waiting wrongly takes the 30 s limit: still told apart
+slack=0
+[ -z "${VIBEOS_TEST_EMULATED:-}" ] || slack=10
 fail=0
 check() {
 	if [ "$1" = ok ]; then echo "ok - $2"; else echo "not ok - $2"; fail=1; fi
@@ -95,7 +100,7 @@ check() {
 # boot: no user manager
 reset
 run
-[ -z "$out" ] && [ "$took" -le 1 ] && r=ok || r=bad
+[ -z "$out" ] && [ "$took" -le $((1 + slack)) ] && r=ok || r=bad
 check $r "no user manager: at once, nothing said ($out)"
 
 # a session that has ended, and an unrelated job
@@ -104,7 +109,7 @@ manager 1000
 echo s > "${t:?}/users/1000/steps"
 step 1000 s "job tracker-miner-fs-3.service start"
 run
-[ -z "$out" ] && [ "$took" -le 1 ] && r=ok || r=bad
+[ -z "$out" ] && [ "$took" -le $((1 + slack)) ] && r=ok || r=bad
 check $r "the session over, an unrelated job queued: at once, nothing said ($out)"
 
 # what the S20 went through (11-30): the shell stopping, the manager's stop job, restart-dbus running, the user's
@@ -157,7 +162,7 @@ yes s | head -n 10000 > "${t:?}/users/1000/steps"
 step 1000 s graphical-session.target=active
 limit=2 run
 echo "$out" | grep -q "not ended after 2 s, GDM starts anyway: user 1000: graphical-session.target(active)" &&
-	[ "$took" -ge 2 ] && [ "$took" -le 4 ] && r=ok || r=bad
+	[ "$took" -ge 2 ] && [ "$took" -le $((4 + slack)) ] && r=ok || r=bad
 check $r "never ends: given up after 2 s ($took s: $out)"
 
 exit $fail

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- The Weather's preferences: the city chosen in Set City. The place shown and the forecast are kept in
-     ~/.cache/vibeos-launcher/ (main.c), where the home screen can read them. -->
+<!-- The Weather's preferences: the city chosen in Set City, and the temperatures' unit chosen in Settings. The place
+     shown and the forecast are kept in ~/.cache/vibeos-launcher/ (main.c), where the home screen can read them. -->
 <schemalist>
   <schema id="vibeos.Weather" path="/vibeos/Weather/">
     <key name="city" type="(sdd)">
@@ -8,6 +8,24 @@
       <summary>The city chosen in Set City: its name, latitude and longitude (degrees); no name: none chosen</summary>
       <description>A chosen city is shown instead of GNOME Weather's first city and of where the phone is, until
         "Use my location" clears it.</description>
+    </key>
+    <key name="city-language" type="s">
+      <default>''</default>
+      <summary>The language the chosen city's name is in ("de", "uk"): the interface's when it was chosen</summary>
+      <description>A name in another language than the interface's (the language changed since) is looked up again in
+        the interface's. Empty: not known.</description>
+    </key>
+    <key name="temperature-unit" type="s">
+      <choices>
+        <choice value="automatic"/>
+        <choice value="celsius"/>
+        <choice value="fahrenheit"/>
+      </choices>
+      <default>'automatic'</default>
+      <summary>The temperatures' unit: automatic (the region's), celsius or fahrenheit</summary>
+      <description>Automatic is degrees Fahrenheit where the region tells the weather in them (the United States and a
+        few others) and Celsius elsewhere. The region is the Formats region when one is set, else the country of the
+        time zone, else the language's.</description>
     </key>
   </schema>
 </schemalist>

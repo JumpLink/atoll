@@ -29,7 +29,6 @@ void       incall_view_set_locked (InCallView *self, gboolean locked);
 gboolean   incall_view_get_dialpad_shown (InCallView *self);
 void       incall_view_show_dialpad (InCallView *self, gboolean shown);
 
-/* Signals: "add-call" (): Add call was tapped; the window opens the Phone app for the second number.
- *          "notice" (s): something to tell the user in a snackbar (the keypad closed: the modem sends no tones) */
+/* Signals: "add-call" (): Add call was tapped; the window opens the Phone app for the second number */
 
 G_END_DECLS

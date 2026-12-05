@@ -146,15 +146,18 @@ async function showing() {
     const client = Gio.DBusConnection.new_for_address_sync(GLib.getenv('DBUS_SESSION_BUS_ADDRESS'),
         Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, null, null);
     const announced = [];
+    const intervals = [];
     client.signal_subscribe('vibeos.Shell', 'org.freedesktop.DBus.Properties', 'PropertiesChanged', '/vibeos/Shell',
         null, Gio.DBusSignalFlags.NONE, (_c, _sender, _path, _iface, _signal, params) => {
             const [iface, changed] = params.deepUnpack();
             if (iface === 'vibeos.Shell' && 'AodShowing' in changed)
                 announced.push(changed.AodShowing.deepUnpack());
+            if (iface === 'vibeos.Shell' && 'AodInterval' in changed)
+                intervals.push(changed.AodInterval.deepUnpack());
         });
-    const get = async () => {
+    const get = async (prop = 'AodShowing') => {
         const reply = await client.call('vibeos.Shell', '/vibeos/Shell', 'org.freedesktop.DBus.Properties', 'Get',
-            new GLib.Variant('(ss)', ['vibeos.Shell', 'AodShowing']), new GLib.VariantType('(v)'),
+            new GLib.Variant('(ss)', ['vibeos.Shell', prop]), new GLib.VariantType('(v)'),
             Gio.DBusCallFlags.NO_AUTO_START, 2000, null);
         return reply.deepUnpack()[0].deepUnpack();
     };
@@ -186,6 +189,16 @@ async function showing() {
     power.emit('state-changed');
     await wait(100);
     check('each change announced once', JSON.stringify(announced) === '[true,false,true]', JSON.stringify(announced));
+
+    // AodInterval: Settings' aod-interval, 15 minutes unless set; a change announced, for the sleep daemon's next sleep
+    check('AodInterval: 15 by default', await get('AodInterval') === 15, `${await get('AodInterval')}`);
+    const vibeos = new Gio.Settings({schema_id: 'vibeos.Shell'});
+    vibeos.set_uint('aod-interval', 5);
+    await wait(100);
+    check('AodInterval: 5 when Settings says 5', await get('AodInterval') === 5, `${await get('AodInterval')}`);
+    check('AodInterval: the change announced', JSON.stringify(intervals) === '[5]', JSON.stringify(intervals));
+    vibeos.reset('aod-interval');
+    await wait(100);
 
     service.destroy();
     check('the service gone: its handler too', power.handlerCount === 0, `${power.handlerCount}`);

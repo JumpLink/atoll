@@ -130,6 +130,9 @@ With it go JumpLink's ModemManager and NetworkManager changes for deep sleep wit
 measurements on the 6T, 4 of 4 suspends of 120 s reached deep sleep with both. VoLTE stays off (`mask 81voltd.service`).
 The release also has its own builds of these (ModemManager as +fajita7, #32 on top), libcamera 0.7.2-1+surya21+fajita10
 (#33 to #42) and tuning files for the three sensors; the zip does not carry the last two yet.
+A `+fajita` libcamera reaches a 6T only through its own device zip (`--device-debs`), together with kernel release
+fajita-7.4.0-rc2-3 or later, and never through the VibeOS archive: rc2-3 takes the sensors' own 4x digital gain off
+imx371 and imx376, which `+fajita14`'s `maxDigitalGain` counts on.
 
 ```sh
 image/nura/nura-to-vibeos --kernel KDIR --device-debs DEBS --cmdline-add fw_devlink.sync_state=timeout \

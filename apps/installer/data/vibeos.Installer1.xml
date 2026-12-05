@@ -45,6 +45,13 @@
     "parent-window"  s   the caller's window, as an xdg-foreign handle: "wayland:" and the handle
                          gdk_wayland_toplevel_export_handle (GTK 4) gives. App Installer's sheet is made transient
                          for it. Without it the sheet is a window of its own.
+  And for InstallPackage:
+    "version"        s   the version the caller means to install (Software: the store's, which can be newer than
+                         the package lists for a while). When the software sources have only an older one, the
+                         lists are refreshed first ("refreshing"), whatever their age; when they still have nothing
+                         newer than what is installed, the job finishes "failed": "This update is not available yet.
+                         Try again in a few minutes." (never "done" with nothing changed). After an update the
+                         installed version is checked against it the same way.
 
   Status, in Progress (what the job is doing now):
     "reading"           reading the file, or looking the package up
@@ -124,6 +131,15 @@
       <arg name="state" type="s" direction="out"/>
       <arg name="installed_version" type="s" direction="out"/>
       <arg name="available_version" type="s" direction="out"/>
+    </method>
+    <!-- Refresh the package lists if they are behind `packages` (name -> version: what the caller has seen offered,
+         Software: the store's updates). One Resolve of them all: when the software sources' newest version of any
+         is older (or there is none), and the lists were not refreshed in the last ten minutes, PackageKit refreshes
+         them (no prompt: the active session may). One refresh at a time: a call while one runs joins it. Answers
+         once it knows, before the refresh ends, with whether a refresh runs; the refresh goes on in App Installer. -->
+    <method name="RefreshSources">
+      <arg name="packages" type="a{ss}" direction="in"/>
+      <arg name="refreshing" type="b" direction="out"/>
     </method>
     <signal name="Progress">
       <arg name="job" type="u"/>

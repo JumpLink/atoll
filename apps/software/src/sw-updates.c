@@ -70,6 +70,26 @@ on_network_known (gpointer data)
 }
 
 static void
+on_sources (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
+
+  if (!reply && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    g_debug ("RefreshSources: %s", error->message);
+}
+
+/* the package lists catch up with the store's updates (sw-check.h): an Update tapped later then finds them */
+static void
+refresh_sources (SwUpdates *self)
+{
+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+  g_autoptr (GPtrArray) entries = g_hash_table_get_values_as_ptr_array (self->entries);
+
+  sw_check_refresh_sources (bus, entries, self->cancellable, on_sources, NULL);
+}
+
+static void
 on_checked (SwApiResult *result, const SwApiError *error, gpointer data)
 {
   SwUpdates *self = data;
@@ -107,6 +127,7 @@ on_checked (SwApiResult *result, const SwApiError *error, gpointer data)
         }
       self->checked = TRUE;
       self->answered_at = g_get_real_time ();
+      refresh_sources (self);
     }
   g_signal_emit (self, changed_signal, 0);
   if (self->again)
@@ -251,6 +272,28 @@ on_package_changed (SwInstaller *installer, const char *package, const char *old
       g_hash_table_remove (self->entries, package);
       g_signal_emit (self, changed_signal, 0);
     }
+  /* the same for the System update, when one of its packages moved without it (while it runs, it ends first) */
+  if (self->system && !sw_installer_system_busy (installer) && sw_check_system_moved (self->system, package, now))
+    {
+      g_clear_pointer (&self->system, json_object_unref);
+      g_signal_emit (self, changed_signal, 0);
+    }
+}
+
+/* whether the System update's entry was made for versions the phone no longer has */
+static gboolean
+system_stale (SwUpdates *self, SwInstaller *installer)
+{
+  JsonArray *packages = sw_json_array (self->system, "packages");
+
+  for (guint i = 0; packages && i < json_array_get_length (packages); i++)
+    {
+      const char *package = sw_json_string (sw_json_array_object (packages, i), "package");
+
+      if (sw_check_system_moved (self->system, package, sw_installer_get_installed (installer, package)))
+        return TRUE;
+    }
+  return FALSE;
 }
 
 /* the System update ended (or was learnt at start, ended already): what is left to update now */
@@ -264,6 +307,13 @@ on_system_changed (SwInstaller *installer, SwUpdates *self)
       if (self->system_ended)
         return;
       self->system_ended = TRUE;
+      /* installed: its entry goes now, not at the next answer (with no restart to offer, it would show Update
+       * again until then); one the store made after it stays */
+      if (system->phase == SW_SYSTEM_DONE && self->system && system_stale (self, installer))
+        {
+          g_clear_pointer (&self->system, json_object_unref);
+          g_signal_emit (self, changed_signal, 0);
+        }
       g_clear_handle_id (&self->recheck, g_source_remove);
       self->recheck = g_timeout_add (RECHECK_MS, on_recheck, self);
     }

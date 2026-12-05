@@ -34,6 +34,18 @@
 // instead: set while held, and given back as the user had it when let go. The user's own setting is kept in a file
 // meanwhile, so a shell that dies holding the lock gives it back as it starts again, and Android's Auto-rotate
 // (state.js) reads and sets the user's setting, not the hold.
+//
+// With the user's orientation lock on (auto-rotate off), turning the phone the other way shows Android's rotation
+// suggestion: a small round button with a phone in it (rotatebutton.js), in the corner that is bottom-right as the phone
+// is held then, for SUGGEST_MS, then it fades out. Turning back, or laying the phone flat, takes it away at once. A tap
+// turns the panel the way the phone is held at once, and the lock stays on: it holds the panel there, as Android's
+// holds the rotation tapped, and auto-rotate is not turned on. From then on every app that follows the phone opens that
+// way, as Android's user rotation holds (a phone's home stays upright), until a tap turns it back upright or the lock
+// is turned off; a shell started again has forgotten it. It shows only where the panel would have followed the
+// phone (an app with no orientation of its own in front; on a tablet, home too), with the screen on and unlocked, on
+// the phone's own panel alone (not on a TV, nor beside one), in touch mode, and never for a phone upside down. The
+// accelerometer is claimed for it on a connection of its own (as for a tag's turn) only then: never while the screen
+// is off, locked, or the lock is off (mutter's own claim follows the phone then).
 import Gio from 'gi://Gio';
 import GIRepository from 'gi://GIRepository?version=3.0';
 import GLib from 'gi://GLib';
@@ -43,12 +55,12 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {onPhone} from './screens.js';
+import {RotateButton} from './rotatebutton.js';
 import {coveredTurn, dropCover} from './turn.js';
+import {isNaturalLandscape, LANDSCAPE, NORMAL, panelTransform, phoneTurn, SEASCAPE} from './turns.js';
 import {TABLET} from './units.js';
 
-const NORMAL = 0;               // MtkMonitorTransform
-const SEASCAPE = 1;             // 90: the phone turned right, its left side up
-const LANDSCAPE = 3;            // 270: turned left, its right side up (what an app asking for landscape gets)
 const FOLLOW = -1;              // not a transform: the panel follows the phone
 const TAG = 'vibeos-orientation:';      // a window's toplevel tag asking for an orientation: TAG + landscape|portrait
 // A tag is safe only with VibeOS's mutter patch 0007: without it a tag set on a toplevel that has no window just then
@@ -118,6 +130,8 @@ const SETTLE_MS = 400;
 // and the Xiaomi Pad 5 turned 81 times in 105 s, 0.4-0.8 s apart, often to upside down and back (2026-11-26; the
 // owner: "it is rotating quite willfully"). A reading that goes back meanwhile turns nothing.
 const TURN_SETTLE_MS = 450;
+// how long the rotation suggestion shows before it fades out, as Android's does
+const SUGGEST_MS = 3000;
 
 export const STATE_TYPE = '(ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv})';
 
@@ -206,19 +220,20 @@ export function displayConfig(method, params, type = null) {
         }));
 }
 
-// The first turn of the phone from the way it is held now: ONTURN(transform) once, with the transform of its new
-// way. The accelerometer is claimed on a system bus connection of the watch's own: iio-sensor-proxy keeps claims per
-// connection, and the shell's own (mutter's, released while its tracking is held, claimed again as it is let go)
-// must not be released with the watch's. Closing the connection releases it.
-class TurnWatch {
-    constructor(onTurn) {
-        this._onTurn = onTurn;
-        this._from = null;              // the first reading: the way the phone was held as the watch began
+// The accelerometer's readings while the watch runs: ONREADING(reading) with each, iio-sensor-proxy's
+// AccelerometerOrientation ('normal', 'left-up', 'bottom-up', 'right-up', or 'undefined' lying flat), the first as it
+// is once claimed. The accelerometer is claimed on a system bus connection of the watch's own: iio-sensor-proxy keeps
+// claims per connection, and the shell's own (mutter's, released while its tracking is held, claimed again as it is
+// let go) must not be released with the watch's. Closing the connection releases it. @what: what it is for, for the
+// journal when there is no accelerometer.
+class SensorWatch {
+    constructor(onReading, what) {
+        this._onReading = onReading;
         this._cancellable = new Gio.Cancellable();
         this._bus = null;
         this._open().catch(e => {
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                console.log(`vibeos: rotation: no accelerometer for a tag's turn (${e.message})`);
+                console.log(`vibeos: rotation: no accelerometer for ${what} (${e.message})`);
         });
     }
 
@@ -265,6 +280,31 @@ class TurnWatch {
     }
 
     _read(reading) {
+        this._onReading?.(reading);
+    }
+
+    _close() {
+        this._bus?.close(null, null);
+        this._bus = null;
+    }
+
+    stop() {
+        this._onReading = null;
+        this._cancellable.cancel();
+        this._close();
+    }
+}
+
+// The first turn of the phone from the way it is held now: ONTURN(transform) once, with the transform of its new
+// way, from the readings of a SensorWatch of its own
+class TurnWatch {
+    constructor(onTurn) {
+        this._onTurn = onTurn;
+        this._from = null;              // the first reading: the way the phone was held as the watch began
+        this._watch = new SensorWatch(reading => this._read(reading), 'a tag\'s turn');
+    }
+
+    _read(reading) {
         if (!READINGS.has(reading) || !this._onTurn)
             return;
         if (this._from === null) {
@@ -276,16 +316,29 @@ class TurnWatch {
         }
     }
 
-    _close() {
-        this._bus?.close(null, null);
-        this._bus = null;
-    }
-
     stop() {
         this._onTurn = null;
-        this._cancellable.cancel();
-        this._close();
+        this._watch.stop();
     }
+}
+
+// The rotation suggestion's corner and the turn of the phone in it, from the panel's transform now (@current) to the
+// one the phone is held for (@target, another): the screen's corner that is bottom-right as the phone is held
+// (rotatebutton.js: 0 top left, clockwise to 3 bottom left), and the turn of the screen's content that gets there, in
+// degrees clockwise. A phone turned to the left (its right side up, t3 from t0) has its bottom-right corner at the
+// screen's bottom left, and the screen turns clockwise.
+export function suggestion(current, target) {
+    const turn = (target - current + 4) % 4;
+    return {corner: (2 - turn + 4) % 4, angle: turn === 1 ? -90 : turn === 3 ? 90 : 180};
+}
+
+// one screen, the phone's own panel (with the phone's panel off, a TV alone is not)
+function phonePanelOnly() {
+    if (Main.layoutManager.monitors.length !== 1)
+        return false;
+    const manager = global.backend.get_monitor_manager();
+    return manager.get_monitors().some(monitor => monitor.is_builtin() &&
+        manager.get_monitor_for_connector(monitor.get_connector()) >= 0);
 }
 
 export class Rotation {
@@ -314,9 +367,25 @@ export class Rotation {
         this._spent = new WeakMap();    // window -> its tag that a turn of the phone ended
         this._turns = null;             // {win, tag, watch}: the turn ending the tag that holds the panel
         this._power = null;             // the screen's state (power.js): no turn watched while it is off
-        this._followTo = null;          // the transform a turn that ended a tag is to turn the panel to
+        // where a turn that ended a tag is to turn the panel: a phone's turn (turns.js), a tablet's transform
+        this._followTo = null;
         this._turnSettleId = 0;
         this._turnQueue = Promise.resolve();    // the sensor's turns, one at a time
+        this._naturalLandscape = false;     // the panel's natural shape (turns.js), from its mode
+        // the rotation suggestion: its accelerometer watch while it may show, the last reading, the panel's transform
+        // now (null: not read yet), the transform it was offered for (shown, timed out or tapped: not again until the
+        // reading changes), the button and its timeout
+        this._suggestWatch = null;
+        this._reading = null;
+        this._panelNow = null;
+        this._panelReads = 0;
+        this._offered = null;
+        this._button = null;
+        this._suggestId = 0;
+        // the way a tap on it turned the panel (a phone's turn, turns.js; a tablet's transform), which the orientation
+        // lock holds for every app that follows the phone from then on; null: upright (a tablet: as it is)
+        this._lockedTo = null;
+        this._learnPanel();
         // a shell that died holding the orientation lock: the user's own setting back first
         const saved = lockHolders.size ? null : readSavedLock();
         if (saved !== null) {
@@ -359,6 +428,11 @@ export class Rotation {
         this._prompts = prompts;
         keyguard.connectObject('changed', () => this._sync(), this);
         prompts?.connectObject('changed', () => this._sync(), this);
+        // the rotation suggestion: the user's orientation lock (the hold's with it is not theirs: userOrientationLock),
+        // touch mode
+        this._touchscreen.connectObject(`changed::${LOCK_KEY}`, () => this._lockChanged(), this);
+        global.backend.get_monitor_manager().connectObject('notify::panel-orientation-managed',
+            () => this._syncSuggest(), this);
         const queue = () => this._queueSync();
         global.display.connectObject('restacked', queue, 'notify::focus-window', queue, this);
         if (TAGS) {
@@ -418,11 +492,11 @@ export class Rotation {
     }
 
     // the top app window over the launcher on this workspace (going home minimizes them all), as the status bar has
-    // it; null at home
+    // it; null at home. The phone's: an app on a TV does not turn the phone (screens.js)
     _frontApp() {
         const workspace = global.workspace_manager.get_active_workspace();
         const windows = workspace.list_windows().filter(w =>
-            !w.minimized && !this._home.isHome(w) && w.get_window_type() === Meta.WindowType.NORMAL);
+            !w.minimized && !this._home.isHome(w) && w.get_window_type() === Meta.WindowType.NORMAL && onPhone(w));
         return global.display.sort_windows_by_stacking(windows).at(-1) ?? null;
     }
 
@@ -465,6 +539,11 @@ export class Rotation {
     _sync() {
         if (!this._keyguard)
             return;
+        this._syncHolds();
+        this._syncSuggest();
+    }
+
+    _syncHolds() {
         const front = this._bouncer ? null : this._frontApp();
         const wanted = front ? this._wantedOrientation(front) : null;
         const awake = !this._power || this._power.interactive;
@@ -501,7 +580,8 @@ export class Rotation {
             this._turns = null;
             watch.stop();
             this._spent.set(win, tag);
-            this._followTo = transform;
+            // the reading is the panel's transform; a phone's panel is turned by the phone's turn (_turnTo)
+            this._followTo = TABLET ? transform : phoneTurn(transform, this._naturalLandscape);
             this._note(`turned: ${tag} ends, to ${turnName(transform)}`);
             this._sync();
         });
@@ -560,7 +640,8 @@ export class Rotation {
         }
         if (this._wanted === LANDSCAPE || this._wanted === SEASCAPE)
             return;
-        const turnedRight = !this._held && this._sensor.get_orientation() === Meta.Orientation.LEFT_UP;
+        const turnedRight = !this._held &&
+            phoneTurn(this._sensorTransform(), this._naturalLandscape) === SEASCAPE;
         this._want(turnedRight ? SEASCAPE : LANDSCAPE);
     }
 
@@ -607,10 +688,13 @@ export class Rotation {
                     // held sideways for an app: upright first, as the phone lying flat has no way of its own; a
                     // tablet turns the way it is held (mutter turns the panel on the sensor's next change only).
                     // A turn of the phone that ended a tag: the way it was turned to.
+                    // With the orientation lock on, after a tap on the rotation suggestion: the way it turned the
+                    // panel, which the lock holds for apps (home, the lock screen or an app's own way held it).
                     const turned = this._followTo;
                     this._followTo = null;
-                    const back = (this._forced || turned !== null) && this._held;
-                    const to = turned ?? (TABLET ? this._sensorTransform() : NORMAL);
+                    const locked = turned === null ? this._lockedWay() : null;
+                    const back = (this._forced || turned !== null || locked !== null) && this._held;
+                    const to = turned ?? locked ?? (TABLET ? this._sensorTransform() : NORMAL);
                     this._note(`converge: wanted follow, ${back ? `held for an app: back to ${turnName(to)} first`
                         : 'nothing held for an app'}; ${this._where()}`);
                     if (back)
@@ -651,6 +735,8 @@ export class Rotation {
         // mutter claims the sensor again and turns the panel on the next change of its reading only
         this._inhibit(false);
         this._cancelResync();
+        // ... or, with the user's orientation lock on, nothing does: the rotation suggestion may show now
+        this._syncSuggest();
     }
 
     // call back once the panel is upright (at once if it is): the id to cancel it with, 0 if called already
@@ -678,6 +764,10 @@ export class Rotation {
     }
 
     _monitorsChanged() {
+        // a turn, a TV plugged in or out: the suggestion's panel read again, or none
+        this._syncSuggest();
+        if (this._suggestWatch)
+            this._readPanel();
         if (!this.upright)
             return;
         const waits = [...this._waits.values()];
@@ -732,11 +822,12 @@ export class Rotation {
     }
 
     // where the sensor's reading turns a panel that follows it: none lying flat, none for a phone held upside down
-    // (Android's default: a phone's screen has three ways, a tablet's four), none while mutter does not manage the
+    // (Android's default: a phone's screen has three ways, a tablet's four; upside down as the phone's turn, turns.js,
+    // which on a panel that is landscape in its natural orientation is t3), none while mutter does not manage the
     // panel's way (a keyboard or mouse in use: no touch mode), as mutter's own turn checked
     _followTarget() {
         const target = this._sensorTransform();
-        if (target === null || (!TABLET && target === 2))
+        if (target === null || (!TABLET && phoneTurn(target, this._naturalLandscape) === 2))
             return null;
         if (!global.backend.get_monitor_manager().panel_orientation_managed)
             return null;
@@ -762,7 +853,31 @@ export class Rotation {
         return global.get_window_actors().map(a => a.meta_window).filter(w => this._home.isHome(w));
     }
 
-    // @target: a transform, null for none, or a tablet's PORTRAIT or LANDSCAPE_ANY; @follow: the sensor's turn of a
+    // the single panel's current mode and transform, null docked or without one
+    _panelState(monitors, logical) {
+        if (logical.length !== 1)
+            return null;
+        const [, , scale, current, , specs] = logical[0];
+        const connector = specs[0][0];
+        const mode = monitors.find(([spec]) => spec[0] === connector)?.[1].find(m => m[6]['is-current']);
+        return mode ? {scale, current, connector, mode} : null;
+    }
+
+    // the panel's natural shape, before the first turn needs it (which way a landscape game is turned)
+    async _learnPanel() {
+        try {
+            const [, monitors, logical] = (await displayConfig('GetCurrentState', null, STATE_TYPE))
+                .recursiveUnpack();
+            const panel = this._panelState(monitors, logical);
+            if (panel)
+                this._naturalLandscape = isNaturalLandscape(panel.mode[1], panel.mode[2]);
+        } catch (e) {
+            logError(e, 'vibeos: reading the panel\'s mode');
+        }
+    }
+
+    // @target: a phone's turn (turns.js), a tablet's transform, or with @follow the transform the sensor's reading
+    // turns the panel to; null for none, or a tablet's PORTRAIT or LANDSCAPE_ANY; @follow: the sensor's turn of a
     // panel nothing holds
     async _turnTo(target, follow = false) {
         if (target === null) {
@@ -771,21 +886,22 @@ export class Rotation {
         }
         const [serial, monitors, logical] = (await displayConfig('GetCurrentState', null, STATE_TYPE))
             .recursiveUnpack();
-        if (logical.length !== 1 || logical[0][3] === target || this._held === follow) {
+        if (logical.length !== 1 || this._held === follow) {
             this._note(`turnTo: target ${turnName(target)}${follow ? ' (the sensor)' : ''}, no turn: ${
-                logical.length !== 1 ? `${logical.length} logical monitors` : this._held === follow
-                    ? follow ? 'held meanwhile' : 'let go meanwhile' : `at t${logical[0][3]} already`}`);
+                logical.length !== 1 ? `${logical.length} logical monitors` : follow ? 'held meanwhile'
+                    : 'let go meanwhile'}`);
             return;
         }
-        const [, , scale, current, , specs] = logical[0];
-        const connector = specs[0][0];
-        const mode = monitors.find(([spec]) => spec[0] === connector)?.[1].find(m => m[6]['is-current']);
-        if (!mode) {
-            this._note(`turnTo: target ${turnName(target)}, current t${current}, no turn: ${connector} has no ` +
+        const panel = this._panelState(monitors, logical);
+        if (!panel) {
+            this._note(`turnTo: target ${turnName(target)}, current t${logical[0][3]}, no turn: the panel has no ` +
                 'current mode');
             return;
         }
-        const transform = typeof target === 'number' ? target : this._resolve(target, mode, current);
+        const {scale, current, connector, mode} = panel;
+        this._naturalLandscape = isNaturalLandscape(mode[1], mode[2]);
+        const transform = typeof target !== 'number' ? this._resolve(target, mode, current)
+            : TABLET || follow ? target : panelTransform(target, this._naturalLandscape);
         this._note(`turnTo: target ${turnName(target)}${follow ? ' (the sensor)' : ''}, current t${current}, mode ${
             mode[1]}x${mode[2]}: ${transform === current ? 'stays' : `to t${transform}`}; sensor ${
             turnName(this._sensorTransform())}`);
@@ -794,6 +910,157 @@ export class Rotation {
         await coveredTurn(() => displayConfig('ApplyMonitorsConfig', new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})',
             [serial, TEMPORARY, [[0, 0, scale, transform, true, [[connector, mode[0], {}]]]], {}])),
         current, transform, this._turnWindows());
+    }
+
+    // The rotation suggestion may show: the user's orientation lock on, the panel following the phone (nothing holds
+    // it: no app with an orientation of its own, no game starting, not home on a phone, and let go: not while it is
+    // still turned back from a hold), unlocked, the screen on, the phone's own panel alone, in touch mode (mutter
+    // turns the panel with the phone in it only)
+    _suggesting() {
+        return !!this._keyguard && this._wanted === FOLLOW && !this._held && !this._starting && !this._bouncer &&
+            userOrientationLock(this._touchscreen) && (!this._power || this._power.interactive) && phonePanelOnly() &&
+            global.backend.get_monitor_manager().panel_orientation_managed;
+    }
+
+    // the accelerometer claimed while the suggestion may show, released (and the button gone) as soon as it may not
+    _syncSuggest() {
+        const on = this._suggesting();
+        if (on === !!this._suggestWatch) {
+            if (on)
+                this._offer();
+            return;
+        }
+        if (on) {
+            this._reading = null;
+            this._offered = null;
+            this._panelNow = null;
+            this._note('suggestion: watching the accelerometer');
+            this._suggestWatch = this._watchReadings(reading => this._suggestReading(reading));
+            this._readPanel();
+        } else {
+            this._note('suggestion: the accelerometer let go');
+            this._suggestWatch.stop();
+            this._suggestWatch = null;
+            this._reading = null;
+            this._offered = null;
+            this._hideSuggestion(false);
+        }
+    }
+
+    // the accelerometer's readings: ONREADING(reading); stop() on what it returns
+    _watchReadings(onReading) {
+        return new SensorWatch(onReading, 'the rotation suggestion');
+    }
+
+    _suggestReading(reading) {
+        if (!this._suggestWatch)
+            return;
+        if (reading !== this._reading) {
+            this._reading = reading;
+            this._offered = null;
+        }
+        this._offer();
+    }
+
+    // the panel's transform now, for the suggestion (the lock holds it: it changes only as it is turned)
+    async _readPanel() {
+        const read = ++this._panelReads;
+        try {
+            const [, monitors, logical] = (await displayConfig('GetCurrentState', null, STATE_TYPE))
+                .recursiveUnpack();
+            if (read !== this._panelReads || !this._suggestWatch)
+                return;
+            const panel = this._panelState(monitors, logical);
+            if (panel)
+                this._naturalLandscape = isNaturalLandscape(panel.mode[1], panel.mode[2]);
+            this._panelNow = panel?.current ?? null;
+            this._offer();
+        } catch (e) {
+            logError(e, 'vibeos: reading the panel for the rotation suggestion');
+        }
+    }
+
+    // where the phone as it is held would turn the panel: none lying flat, none for a phone upside down
+    _suggestTarget() {
+        const target = READINGS.get(this._reading) ?? null;
+        if (target === null || (!TABLET && phoneTurn(target, this._naturalLandscape) === 2))
+            return null;
+        return target;
+    }
+
+    // the button for the phone as it is held now: none held as the panel is (turned back: gone at once), lying flat or
+    // upside down; shown once for each new way it is held
+    _offer() {
+        if (!this._suggestWatch)
+            return;
+        const target = this._suggestTarget();
+        if (target === null || this._panelNow === null || target === this._panelNow) {
+            this._hideSuggestion(false);
+            return;
+        }
+        if (this._offered === target)
+            return;
+        this._offered = target;
+        const {corner, angle} = suggestion(this._panelNow, target);
+        this._note(`suggestion: t${this._panelNow} held for t${target}: the button in corner ${corner}`);
+        this._button ??= this._makeButton(() => this._tapped());
+        this._button.show(corner, angle);
+        this._cancelSuggestTimeout();
+        this._suggestId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SUGGEST_MS, () => {
+            this._suggestId = 0;
+            this._button?.hide(true);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // the user's orientation lock changed: turned off (auto-rotate on), a tapped way is forgotten
+    _lockChanged() {
+        if (this._lockedTo !== null && !userOrientationLock(this._touchscreen)) {
+            this._note('the orientation lock off: the way a tap left the panel is forgotten');
+            this._lockedTo = null;
+        }
+        this._syncSuggest();
+    }
+
+    // the way a tap on the suggestion turned the panel while the user's orientation lock still holds it, else null
+    // (forgotten: the lock turned off while a hold of ours had it, which changes no setting, is seen only here)
+    _lockedWay() {
+        if (this._lockedTo !== null && !userOrientationLock(this._touchscreen))
+            this._lockedTo = null;
+        return this._lockedTo;
+    }
+
+    // the button (rotatebutton.js): ONTAP() on a tap
+    _makeButton(onTap) {
+        return new RotateButton(onTap);
+    }
+
+    _hideSuggestion(fade) {
+        this._cancelSuggestTimeout();
+        this._button?.hide(fade);
+    }
+
+    _cancelSuggestTimeout() {
+        if (this._suggestId)
+            GLib.source_remove(this._suggestId);
+        this._suggestId = 0;
+    }
+
+    // The button tapped: the panel turned the way the phone is held, at once, as the sensor turns a panel that follows
+    // it; the orientation lock stays on and holds it there
+    _tapped() {
+        const target = this._suggestWatch ? this._suggestTarget() : null;
+        this._hideSuggestion(false);
+        if (target === null || target === this._panelNow)
+            return;
+        this._offered = target;
+        // the lock holds it there from now on, for every app that follows the phone; a phone's upright is no hold
+        const turn = TABLET ? target : phoneTurn(target, this._naturalLandscape);
+        this._lockedTo = !TABLET && turn === NORMAL ? null : turn;
+        this._note(`suggestion: tapped, to t${target}; the orientation lock stays on${
+            this._lockedTo === null ? '' : ` and holds ${turnName(this._lockedTo)} for apps`}`);
+        this._turnQueue = this._turnQueue.then(() => this._turnTo(target, true)).catch(e =>
+            logError(e, 'vibeos: turning the panel to the rotation suggestion'));
     }
 
     // mutter's tracking, held or let go: with its own call where mutter exports it (VibeOS's mutter patch 0004),
@@ -853,6 +1120,12 @@ export class Rotation {
         this._setStarting(null);
         this._turns?.watch.stop();
         this._turns = null;
+        this._suggestWatch?.stop();
+        this._suggestWatch = null;
+        this._cancelSuggestTimeout();
+        this._button?.destroy();
+        this._button = null;
+        this._touchscreen.disconnectObject(this);
         this._power?.disconnectObject(this);
         if (this._turnSettleId)
             GLib.source_remove(this._turnSettleId);

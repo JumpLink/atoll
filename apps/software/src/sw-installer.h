@@ -46,6 +46,9 @@ typedef struct {
   int         percent;           /* 0 to 100, -1 when not known */
   char       *status;            /* App Installer's status id ("downloading"), or NULL */
   gboolean    cancelling;
+  char       *version;           /* an update's: the store's version it is to reach (App Installer's "version"), or
+                                  * NULL. When the package lists do not have it yet, App Installer refreshes them, and
+                                  * when they still do not the job fails as "not available yet", never "done" */
 } SwJob;
 
 #define SW_TYPE_INSTALLER (sw_installer_get_type ())
@@ -68,7 +71,7 @@ const SwJob  *sw_installer_get_job       (SwInstaller *self, const char *package
 GPtrArray    *sw_installer_get_jobs      (SwInstaller *self);
 
 /* installs (or updates, when it is installed) `package`; `name` names it in messages; App Installer's questions go
- * over `parent`'s window */
+ * over `parent`'s window. An update goes to the store's version of it (sw_updates_get), the job's `version`. */
 void          sw_installer_install       (SwInstaller *self, const char *package, const char *name,
                                           GtkWidget *parent);
 void          sw_installer_remove        (SwInstaller *self, const char *package, const char *name,

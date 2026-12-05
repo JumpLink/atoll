@@ -269,6 +269,10 @@ const nav = {
     scale: 3, locked: false, taskbar: null, icons: new Map(),
     home: {window: null, isHome: w => !!w.home, markHome() {}},
     isTask: w => !w.home && w.get_window_type() === NORMAL && !w.skip_taskbar && !w.get_transient_for(),
+    // one screen: every task is the phone's (navigation.js isPhoneTask, screens.js)
+    isPhoneTask(w) {
+        return this.isTask(w);
+    },
     launcherState() {}, statusBarOverApp() {}, watchBack() {},
     recentsClosed: r => closed.push(r),
 };

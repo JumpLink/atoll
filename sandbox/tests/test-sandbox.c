@@ -3,6 +3,7 @@
  * PackageKit's history. */
 #include "vs-bwrap.h"
 #include "vs-exec.h"
+#include "vs-input.h"
 #include "vs-perms.h"
 #include "vs-registry.h"
 
@@ -290,6 +291,7 @@ fill (VsSandbox *sb)
   static const char *const media[] = { "/media/user", NULL };
   static const char *const gpu[] = { "/dev/dri", NULL };
   static const char *const cams[] = { "/dev/video0", "/dev/media0", NULL };
+  static const char *const controllers[] = { "/dev/input/event7", "/dev/input/js0", NULL };
   static const char *const home_files[] = { "/home/user/.config/gtk-4.0/gtk.css", NULL };
   static const char *const own[] = { "org.example.Foo.Helper", "org.example.Other", "not a name", NULL };
   static const char *const command[] = { "foo", "--bar", NULL };
@@ -313,6 +315,7 @@ fill (VsSandbox *sb)
   sb->media_dirs = media;
   sb->gpu_devices = gpu;
   sb->camera_devices = cams;
+  sb->controller_devices = controllers;
   sb->home_files = home_files;
   sb->disable_userns = TRUE;
   sb->own_names = own;
@@ -360,11 +363,42 @@ test_bwrap_defaults (void)
   g_assert_true (has3 (a, "--bind", "/run/user/1000/doc/by-app/org.example.Foo", "/run/user/1000/doc"));
   g_assert_true (has3 (a, "--ro-bind-data", "3", "/.flatpak-info"));
   g_assert_true (has3 (a, "--tmpfs", "/tmp", "--dir") || has (a, "/tmp"));
-  /* the GPU, no camera without the permission, never the sound cards or the input devices */
+  /* the GPU, no camera without the permission, never the sound cards */
   g_assert_true (has3 (a, "--dev-bind", "/dev/dri", "/dev/dri"));
   g_assert_false (has (a, "/dev/video0"));
   g_assert_false (has_prefix (a, "/dev/snd"));
-  g_assert_false (has_prefix (a, "/dev/input"));
+  /* the game controllers without a permission, and of /dev/input only them: in a /dev/input of its own (a mount, so
+   * the app cannot move them), there without one too, and the directory those plugged in later go in */
+  g_assert_true (has3 (a, "--dev-bind-try", "/dev/input/event7", "/dev/input/event7"));
+  g_assert_true (has3 (a, "--dev-bind-try", "/dev/input/js0", "/dev/input/js0"));
+  for (guint i = 1; i < a->len; i++) {
+    if (!a->pdata[i] || !g_str_has_prefix (a->pdata[i], "/dev/input"))
+      continue;
+    if (!g_strcmp0 (a->pdata[i], "/dev/input"))
+      g_assert_cmpstr (a->pdata[i - 1], ==, "--tmpfs");
+    else
+      g_assert_true (!g_strcmp0 (a->pdata[i], "/dev/input/event7") || !g_strcmp0 (a->pdata[i], "/dev/input/js0"));
+  }
+  g_assert_true (has (a, VS_INPUT_HOTPLUG_DIR));
+  {
+    /* the directories before the nodes, and the nodes after /dev */
+    int dev = -1, input = -1, hotplug = -1, event7 = -1;
+    for (guint i = 0; i < a->len; i++) {
+      if (dev < 0 && !g_strcmp0 (a->pdata[i], "--dev"))
+        dev = i;
+      if (input < 0 && !g_strcmp0 (a->pdata[i], "/dev/input"))
+        input = i;
+      if (hotplug < 0 && !g_strcmp0 (a->pdata[i], VS_INPUT_HOTPLUG_DIR))
+        hotplug = i;
+      if (event7 < 0 && !g_strcmp0 (a->pdata[i], "/dev/input/event7"))
+        event7 = i;
+    }
+    g_assert_cmpint (dev, >=, 0);
+    g_assert_cmpint (dev, <, input);
+    g_assert_cmpint (input, <, event7);
+    g_assert_cmpint (hotplug, <, event7);
+    g_assert_cmpstr (a->pdata[hotplug - 1], ==, "--tmpfs");
+  }
   /* which device this is (/proc/device-tree links to /sys/firmware/devicetree/base): the model and the compatible
    * list, read-only, and nothing else of /sys/firmware */
   g_assert_true (has3 (a, "--ro-bind-try", "/sys/firmware/devicetree/base/compatible",
@@ -388,6 +422,33 @@ test_bwrap_defaults (void)
   /* nothing of the system bus */
   g_assert_false (has_prefix (a, "/run/dbus"));
   g_assert_false (has_prefix (a, "/var/run/dbus"));
+}
+
+/* which of the devices udev reports the sandbox has: game controllers' event and js nodes, nothing else */
+static void
+test_controllers (void)
+{
+  g_assert_true (vs_input_is_controller ("/dev/input/event7", "1"));
+  g_assert_true (vs_input_is_controller ("/dev/input/event12", "1"));
+  g_assert_true (vs_input_is_controller ("/dev/input/js0", "1"));
+  /* not a controller: a keyboard, the touch screen, the power and volume keys have no ID_INPUT_JOYSTICK */
+  g_assert_false (vs_input_is_controller ("/dev/input/event3", NULL));
+  g_assert_false (vs_input_is_controller ("/dev/input/event3", "0"));
+  g_assert_false (vs_input_is_controller ("/dev/input/event3", ""));
+  g_assert_false (vs_input_is_controller ("/dev/input/event3", "1 "));
+  /* a controller's other nodes, or not in /dev/input */
+  g_assert_false (vs_input_is_controller ("/dev/input/mouse0", "1"));
+  g_assert_false (vs_input_is_controller ("/dev/input/mice", "1"));
+  g_assert_false (vs_input_is_controller ("/dev/input/by-id/usb-Pad-event-joystick", "1"));
+  g_assert_false (vs_input_is_controller ("/dev/hidraw0", "1"));
+  g_assert_false (vs_input_is_controller ("/dev/js0", "1"));
+  g_assert_false (vs_input_is_controller ("/dev/input/../snd/event1", "1"));
+  g_assert_false (vs_input_is_controller ("/dev/input/event", "1"));
+  g_assert_false (vs_input_is_controller ("/dev/input/js", "1"));
+  g_assert_false (vs_input_is_controller ("/dev/input/event7x", "1"));
+  g_assert_false (vs_input_is_controller ("/dev/input/event7/", "1"));
+  g_assert_false (vs_input_is_controller ("/dev/input/jsx0", "1"));
+  g_assert_false (vs_input_is_controller (NULL, "1"));
 }
 
 static void
@@ -1077,6 +1138,7 @@ main (int argc, char **argv)
   g_test_add_func ("/exec/forward", test_exec_forward);
   g_test_add_func ("/bwrap/defaults", test_bwrap_defaults);
   g_test_add_func ("/bwrap/grants", test_bwrap_grants);
+  g_test_add_func ("/bwrap/controllers", test_controllers);
   g_test_add_func ("/bwrap/env", test_environment);
   g_test_add_func ("/proxy/rules", test_proxy_rules);
   g_test_add_func ("/flatpak-info", test_flatpak_info);

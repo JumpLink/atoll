@@ -10,13 +10,22 @@
 //   E  three digits or fewer are no attempt
 //   F  Cancel, the back gesture: dismissed, the helper's session cancelled
 //   G  polkit's cancel (the program went): the prompt goes, complete(not dismissed)
-//   H  Swipe: no prompt and no session, the "Needs a screen lock" alert; its answer dismisses
+//   H  Swipe (a package from a file, which polkit still asks for): the password from before Swipe in its form as
+//      root keeps it (the PIN pad, the pattern), or a password field without root's record; "Use the ... you had
+//      before Swipe" over polkit's message, no auto-confirm, one character an attempt; the right one authorizes and
+//      keeps the lock screen's PIN length; no "Needs a screen lock" alert any more
 //   I  an identity that is not the phone's user: the "Needs an administrator" alert, no session
 //   J  locked when polkit asks: nothing until the unlock; locking with a prompt up puts it away, the unlock brings it
 //      back, the request still the same
 //   K  the agent off (drop()): dismissed; its current request is what language.js waits for
 //   L  the helper asking a second time, or ending without asking: "Could not check", no attempt counted
 //   M  the pattern, and auto-confirm from the lock screen's last 6-digit PIN
+//   N  root's record of the password's form over lock-type: a PIN while lock-type says pattern, and the other way
+//      round (the S20, 12-05: lock-type said PIN over a pattern)
+//   O  Settings' SSH switch (org.vibeos.ssh.on, pkexec of vibeos-ssh), as an install: the PIN pad, the pattern, the
+//      right one authorizes; with Swipe 45-vibeos-swipe.rules answers and the agent is never asked (auth/tests/
+//      swipe-rules.js), and should polkit ask all the same (rules older than the extension) the secret from before
+//      Swipe in its form, never a bare password field while root keeps the form (the owner's S10e, 12-05)
 import GLib from 'gi://GLib';
 import System from 'system';
 
@@ -119,7 +128,8 @@ class View {
         this.wrongs = 0;
         this.lockouts = [];
         this.destroyed = false;
-        this.strings = {prompt: 'Enter PIN', wrong: 'Wrong PIN. Try again.', tooMany: 'Too many'};
+        this.strings = {prompt: 'Enter PIN', wrong: 'Wrong PIN. Try again.', tooMany: 'Too many',
+            beforeSwipe: 'Before Swipe.'};
         views.push(this);
     }
 
@@ -171,6 +181,9 @@ const settings = {type: 'pin', get_string() {
     return this.type;
 }, connect: () => 1, disconnect() {}};
 GLib.file_set_contents(path('group'), 'sudo:x:27:user\nvibeos-swipe:x:990:\n');
+// root's record of the password's form (vibeos-set-own-password's /var/lib/vibeos/screen-lock), none at first
+GLib.mkdir_with_parents(path('forms'), 0o755);
+const form = kind => kind ? GLib.file_set_contents(path('forms/user'), `${kind}\n`) : GLib.unlink(path('forms/user'));
 
 function makeFlow(secret, keyguard = new Keyguard()) {
     const completed = [];
@@ -186,7 +199,7 @@ const ask = (flow, names = ['user'], id = 'org.freedesktop.packagekit.package-in
 
 function main() {
     const secret = new OwnerSecret({groupFile: path('group'), stateFile: path('keyguard.json'), helpers: [],
-        user: 'user', settings});
+        user: 'user', settings, formDir: path('forms')});
 
     // A
     {
@@ -325,15 +338,38 @@ function main() {
     {
         GLib.file_set_contents(path('group'), 'sudo:x:27:user\nvibeos-swipe:x:990:user\n');
         secret.refresh();
-        const {flow, completed} = makeFlow(secret);
-        const before = sessions.length;
+        secret.succeeded('123456', 'pin');
+        let {flow, completed} = makeFlow(secret);
         ask(flow);
-        check('H Swipe: no session', sessions.length === before);
-        check('H the "Needs a screen lock" alert, with polkit\'s message', view().type === 'alert' &&
-            view().kind === 'screen-lock' && view().params.message === MESSAGE && view().showing);
-        view().answer(true);
-        check('H its answer dismisses', completed.join() === 'true' && view().destroyed);
+        let s = last();
+        check('H Swipe, no record of the form: a password field, a session', view().type === 'prompt' &&
+            view().kind === 'password' && view().swipe === true && s.initiated && !views.some(v => v.type === 'alert'));
+        check('H "before Swipe" over polkit\'s message, no auto-confirm',
+            view().message?.[1] === `Before Swipe. ${MESSAGE}` && view().autoConfirm === 0);
+        s.emit('request', 'Password: ', false);
+        view().submit('x');
+        check('H one character is an attempt', s.responses.join() === 'x');
+        s.emit('completed', false);
+        check('H a wrong one: counted, "before Swipe" still said', secret.failures === 1 && view().wrongs === 1 &&
+            view().message?.[1] === `Before Swipe. ${MESSAGE}`);
+        s = last();
+        s.emit('request', 'Password: ', false);
+        view().submit('old password');
+        s.emit('completed', true);
+        check('H the right one authorizes, the count starts again, the lock screen\'s PIN length kept',
+            completed.join() === 'false' && secret.failures === 0 && secret.pinLength === 6);
         flow.destroy();
+
+        for (const kind of ['pin', 'pattern']) {
+            form(kind);
+            ({flow, completed} = makeFlow(secret));
+            ask(flow);
+            check(`H Swipe, root's record a ${kind}: its ${kind === 'pin' ? 'PIN pad' : 'pattern'}, no auto-confirm`,
+                view().kind === kind && view().swipe === true && view().autoConfirm === 0 &&
+                view().message?.[1] === `Before Swipe. ${MESSAGE}`);
+            flow.destroy();
+        }
+        form(null);
         GLib.file_set_contents(path('group'), 'sudo:x:27:user\nvibeos-swipe:x:990:\n');
         secret.refresh();
     }
@@ -418,6 +454,64 @@ function main() {
         ask(second.flow);
         check('M auto-confirm by the lock screen\'s last PIN', view().autoConfirm === 6);
         second.flow.destroy();
+    }
+
+    // N
+    {
+        settings.type = 'pattern';
+        form('pin');
+        let {flow} = makeFlow(secret);
+        ask(flow);
+        check('N root says PIN, lock-type pattern: the PIN pad', view().kind === 'pin' && view().swipe === false &&
+            view().message?.[1] === MESSAGE);
+        flow.destroy();
+        settings.type = 'pin';
+        form('pattern');
+        ({flow} = makeFlow(secret));
+        ask(flow);
+        check('N root says pattern, lock-type pin: the pattern', view().kind === 'pattern');
+        flow.destroy();
+        form('nonsense');
+        ({flow} = makeFlow(secret));
+        ask(flow);
+        check('N root\'s record unreadable: lock-type', view().kind === 'pin');
+        flow.destroy();
+        form(null);
+    }
+
+    // O
+    {
+        const SSH = 'Turning on SSH lets anyone who knows your password log in to this device over the network';
+        const askSsh = flow => flow.initiate('org.vibeos.ssh.on', SSH, 'dialog-password', 'cookie-ssh', ['user']);
+        for (const [kind, entered] of [['pin', '1478'], ['pattern', '14789']]) {
+            settings.type = kind;
+            const {flow, completed} = makeFlow(secret);
+            askSsh(flow);
+            const s = last();
+            check(`O SSH on, a ${kind}: the ${kind === 'pin' ? 'PIN pad' : 'pattern'}, SSH's message under it`,
+                view().type === 'prompt' && view().kind === kind && view().swipe === false &&
+                view().message?.[1] === SSH && s.initiated && s.cookie === 'cookie-ssh');
+            s.emit('request', 'Password: ', false);
+            view().submit(entered);
+            s.emit('completed', true);
+            check(`O SSH on, a ${kind}: the right one authorizes`, s.responses.join() === entered &&
+                completed.join() === 'false' && flow.current === null);
+            flow.destroy();
+        }
+        settings.type = 'pin';
+        GLib.file_set_contents(path('group'), 'sudo:x:27:user\nvibeos-swipe:x:990:user\n');
+        secret.refresh();
+        for (const kind of ['pin', 'pattern']) {
+            form(kind);
+            const {flow} = makeFlow(secret);
+            askSsh(flow);
+            check(`O SSH on, Swipe from a ${kind}, polkit asking all the same: the ${kind} from before Swipe`,
+                view().kind === kind && view().swipe === true && view().message?.[1] === `Before Swipe. ${SSH}`);
+            flow.destroy();
+        }
+        form(null);
+        GLib.file_set_contents(path('group'), 'sudo:x:27:user\nvibeos-swipe:x:990:\n');
+        secret.refresh();
     }
     secret.destroy();
 }

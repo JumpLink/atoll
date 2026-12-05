@@ -8,6 +8,8 @@
  * translucent rounded fill, outlined on the page under the drag. The hotseat stays as it is. */
 #include <math.h>
 
+#include <xkbcommon/xkbcommon-keysyms.h>
+
 #include "vibeos.h"
 #include "vibeos-locale.h"
 
@@ -64,7 +66,15 @@ static struct {
   /* the clock widget */
   TextFont   *time_font, *date_font;
   TextLayout *time, *date;
+
+  /* a TV's keyboard focus (home_focus_key): a cell of the current page or, in the dock, a slot */
+  bool        focus, focus_dock;
+  int         focus_index;
 } H;
+
+#define FOCUS_PAD_DP          8
+#define FOCUS_RING_DP         3
+#define FOCUS_RGB             0xE0E0E0
 
 static int
 n_pages (void)
@@ -98,6 +108,15 @@ tablet_layout (void)
   const TabletGrid *g = H.tab = N.W > N.H ? &TABLET_LAND : &TABLET_PORT;
   H.cell_w = dp (g->pitch_x);
   H.cell_h = dp (g->pitch_y);
+  /* a TV's: the phone's own grid (its columns and rows, as one block in the middle), at the landscape grid's pitch
+   * where it fits between the sides and above the page dots, closer where the phone's grid has more cells */
+  if (N.external) {
+    float room_w = N.W - 2 * dp (TV_SIDE_DP);
+    float room_h = N.H - dp (g->dots_above_bottom) - dp (g->first_icon_top) - dp (TAB_CONTENT_DP) - dp (TV_DOTS_GAP_DP);
+    H.cell_w = MIN (H.cell_w, floorf (room_w / N.model->cols));
+    if (N.model->rows > 1)
+      H.cell_h = MIN (H.cell_h, floorf (room_h / (N.model->rows - 1)));
+  }
   H.cell_x0 = roundf ((N.W - N.model->cols * H.cell_w) / 2);
   H.dock_w = H.cell_w;
   H.dock_x0 = roundf ((N.W - N.model->dock_size * H.dock_w) / 2);
@@ -282,11 +301,30 @@ home_icon_rect (const char *id, float r[4])
 
 /* ---- drawing -------------------------------------------------------------------------------------------------- */
 
+static void draw_focus (void);
+
+/* the box an icon at x, y takes with its label (a TV's hover and keyboard focus) */
+static void
+cell_box (float x, float y, bool label, float r[4])
+{
+  bool l = label && N.labels;
+  float w = l ? MAX (H.icon, home_label_width ()) : H.icon;
+  r[0] = x + H.icon / 2 - w / 2;
+  r[1] = y;
+  r[2] = w;
+  r[3] = l ? H.label_y + dp (6) : H.icon;
+}
+
 static void
 draw_icon_and_label (Tile *t, float x, float y, bool label)
 {
   if (!t)
     return;
+  if (t == N.hover) {
+    float r[4];
+    cell_box (x, y, label, r);
+    tile_hover_draw (r[0], r[1], r[2], r[3]);
+  }
   tile_draw_icon (t, x, y, H.icon, 1);
   if (label && N.labels) {
     float lw = home_label_width ();
@@ -405,6 +443,7 @@ home_draw (float content_scale)
     draw_cell (-1, i, N.model->dock->pdata[i], false);
   drag_draw_cells (-1);
   gfx_restore ();
+  draw_focus ();
 }
 
 /* ---- for a drag ----------------------------------------------------------------------------------------------- */
@@ -738,4 +777,189 @@ home_snap (int page, double ms)
   snap_to (page, 0);
   if (H.snapping && ms > 0)
     H.snap_ms = ms;
+}
+
+/* ---- a TV's keyboard ------------------------------------------------------------------------------------------- */
+
+/* the apps the arrows go over: a page's icons and the dock's, at their icons' centres on screen (the page at rest) */
+typedef struct {
+  bool  dock;
+  int   index;
+  float x, y;
+} Cell;
+
+#define MAX_CELLS (16 * 16 + 16)
+
+static int
+focus_cells (int page, bool dock, Cell *out)
+{
+  int n = 0;
+  GPtrArray *cells = page_cells (page);
+  for (guint i = 0; cells && i < cells->len && n < MAX_CELLS; i++)
+    if (cells->pdata[i] && tiles_get (cells->pdata[i])) {
+      float x, y;
+      slot_rect (page, i, &x, &y);
+      out[n++] = (Cell) { false, i, x - page * H.pitch + H.icon / 2, y + H.icon / 2 };
+    }
+  for (guint i = 0; dock && i < N.model->dock->len && n < MAX_CELLS; i++)
+    if (N.model->dock->pdata[i] && tiles_get (N.model->dock->pdata[i])) {
+      float x, y;
+      dock_rect (i, &x, &y);
+      out[n++] = (Cell) { true, i, x + H.icon / 2, y + H.icon / 2 };
+    }
+  return n;
+}
+
+static void
+focus_box (float r[4])
+{
+  float x, y;
+  if (H.focus_dock) {
+    dock_rect (H.focus_index, &x, &y);
+  } else {
+    slot_rect (H.page, H.focus_index, &x, &y);
+    x -= H.page * H.pitch;
+  }
+  cell_box (x, y, !H.focus_dock, r);
+}
+
+static Tile *
+focus_tile (void)
+{
+  GPtrArray *cells = H.focus_dock ? N.model->dock : page_cells (H.page);
+  if (!cells || H.focus_index < 0 || H.focus_index >= (int) cells->len || !cells->pdata[H.focus_index])
+    return NULL;
+  return tiles_get (cells->pdata[H.focus_index]);
+}
+
+static void
+draw_focus (void)
+{
+  if (!H.focus || H.snapping || H.dragging || drawer_progress () > 0 || !focus_tile ())
+    return;
+  float r[4], pad = dp (FOCUS_PAD_DP);
+  focus_box (r);
+  gfx_ring (r[0] - pad, r[1] - pad, r[2] + 2 * pad, r[3] + 2 * pad, dp (16), dp (FOCUS_RING_DP),
+            GFX_RGBA (FOCUS_RGB, 0.9f));
+}
+
+void
+home_focus_off (void)
+{
+  if (!H.focus)
+    return;
+  H.focus = false;
+  wl_schedule (N.wl);
+}
+
+/* the focus on the app nearest to x, y on a page (and the dock with it), weighing the distance across y twice: false
+ * when there is none */
+static bool
+focus_nearest (int page, bool dock, float x, float y)
+{
+  Cell cells[MAX_CELLS];
+  int n = focus_cells (page, dock, cells), best = -1;
+  float best_score = 0;
+  for (int i = 0; i < n; i++) {
+    float score = fabsf (cells[i].x - x) + 2 * fabsf (cells[i].y - y);
+    if (best < 0 || score < best_score) {
+      best = i;
+      best_score = score;
+    }
+  }
+  if (best < 0)
+    return false;
+  H.focus = true;
+  H.focus_dock = cells[best].dock;
+  H.focus_index = cells[best].index;
+  return true;
+}
+
+/* the next app from the focus in a direction (dx, dy one of ±1, 0): along it, the nearest, a step across counting
+ * twice; past a page's side, the next page's nearest app at that side */
+static void
+focus_move (int dx, int dy)
+{
+  float r[4];
+  focus_box (r);
+  float cx = r[0] + r[2] / 2, cy = r[1] + H.icon / 2;
+  Cell cells[MAX_CELLS];
+  int n = focus_cells (H.page, true, cells), best = -1;
+  float best_score = 0;
+  for (int i = 0; i < n; i++) {
+    float along = (cells[i].x - cx) * dx + (cells[i].y - cy) * dy;
+    float across = fabsf ((cells[i].x - cx) * dy) + fabsf ((cells[i].y - cy) * dx);
+    if (along < 1)
+      continue;
+    float score = along + 2 * across;
+    if (best < 0 || score < best_score) {
+      best = i;
+      best_score = score;
+    }
+  }
+  if (best >= 0) {
+    H.focus_dock = cells[best].dock;
+    H.focus_index = cells[best].index;
+    return;
+  }
+  /* (the dock is the same on every page: its ends turn none) */
+  int to = H.page + dx;
+  if (!dx || H.focus_dock || to < 0 || to >= n_pages ())
+    return;
+  /* into the next page from its side, at the same height */
+  if (focus_nearest (to, false, dx > 0 ? 0 : N.W, cy))
+    snap_to (to, 0);
+}
+
+bool
+home_focus_key (guint32 keysym)
+{
+  switch (keysym) {
+  case XKB_KEY_Page_Up:
+  case XKB_KEY_Page_Down: {
+    int page = CLAMP (H.page + (keysym == XKB_KEY_Page_Down ? 1 : -1), 0, n_pages () - 1);
+    if (page != H.page) {
+      snap_to (page, 0);
+      if (H.focus && !H.focus_dock && !focus_nearest (page, false, 0, 0))
+        focus_nearest (page, true, 0, 0);
+    }
+    wl_schedule (N.wl);
+    return true;
+  }
+  case XKB_KEY_Return:
+  case XKB_KEY_KP_Enter:
+  case XKB_KEY_space: {
+    Tile *t = H.focus ? focus_tile () : NULL;
+    if (t) {
+      float r[4];
+      focus_box (r);
+      tile_launch (t, r[0] + r[2] / 2 - H.icon / 2, r[1], H.icon, false);
+    }
+    return t != NULL;
+  }
+  case XKB_KEY_Left:
+    if (H.focus && focus_tile ())
+      focus_move (-1, 0);
+    break;
+  case XKB_KEY_Right:
+    if (H.focus && focus_tile ())
+      focus_move (1, 0);
+    break;
+  case XKB_KEY_Up:
+    if (H.focus && focus_tile ())
+      focus_move (0, -1);
+    break;
+  case XKB_KEY_Down:
+    if (H.focus && focus_tile ())
+      focus_move (0, 1);
+    break;
+  default:
+    return false;
+  }
+  /* the first arrow shows the focus, on the page's first app (the dock's without one) */
+  if (!H.focus || !focus_tile ()) {
+    H.focus = focus_nearest (H.page, false, 0, 0) || focus_nearest (H.page, true, 0, 0);
+  }
+  wl_schedule (N.wl);
+  return true;
 }

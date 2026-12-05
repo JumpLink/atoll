@@ -209,7 +209,7 @@ export class Taskbar {
         const tracker = Shell.WindowTracker.get_default();
         const ids = [];
         for (const win of global.display.get_tab_list(Meta.TabList.NORMAL, null)) {
-            if (!this._nav.isTask(win))
+            if (!this._nav.isPhoneTask(win))
                 continue;
             const id = tracker.get_window_app(win)?.get_id();
             if (id && !dock.has(id) && !ids.includes(id))

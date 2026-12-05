@@ -69,7 +69,7 @@ export function chosenThemeDir(confs = PLYMOUTH_CONFS, themes = '/usr/share/plym
 }
 
 // a picture of the theme as content to draw, and its size in screen pixels; null when it is not there (or unreadable)
-function loadPicture(path) {
+export function loadPicture(path) {
     try {
         const pixbuf = GdkPixbuf.Pixbuf.new_from_file(path);
         const content = St.ImageContent.new_with_preferred_size(pixbuf.width, pixbuf.height);

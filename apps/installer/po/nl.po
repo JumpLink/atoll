@@ -801,3 +801,13 @@ msgid ""
 msgstr ""
 "Ook Software gebruikt deze app om apps uit de softwarebronnen te installeren "
 "en te verwijderen."
+
+#: src/inst-job.c
+msgid "Not available yet"
+msgstr "Nog niet beschikbaar"
+
+#: src/inst-job.c
+msgid "This update is not available yet. Try again in a few minutes."
+msgstr ""
+"Deze update is nog niet beschikbaar. Probeer het over een paar minuten "
+"opnieuw."

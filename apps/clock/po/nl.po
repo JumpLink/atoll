@@ -69,7 +69,7 @@ msgid "Label"
 msgstr "Label"
 
 # android: DeskClock timer_cancel (several translations, short)
-#: src/alarm-card.c src/clock-dialogs.c src/ringtone-picker.c src/timer-card.c
+#: src/alarm-card.c src/ringtone-picker.c src/timer-card.c
 #: src/timer-page.c
 msgid "Cancel"
 msgstr "Annuleren"

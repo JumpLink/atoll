@@ -3,9 +3,10 @@
 // PackageKit, Settings' own, any other program's) asks as the lock screen does. A PIN on the lock screen's PIN pad, a
 // pattern on its grid, over the screen blurred and shaded as the lock screen's bouncer is, the action's message under
 // the prompt and Cancel below. With Swipe, polkit asks for nothing it allows without a secret (45-vibeos-swipe.rules),
-// and for the rest an alert says it needs a screen lock. What it does is authflow.js's; the secret and the count of
-// wrong attempts are the lock screen's own (secret.js). A terminal's pkexec or sudo is not this agent's (polkit's text
-// agent and sudo's own prompt, as before).
+// and the rest asks for the password the phone had before Swipe, in its form (the PIN pad, the pattern, or a password
+// field where root has no record of it), never sending the owner off to set a screen lock. What it does is
+// authflow.js's; the secret and the count of wrong attempts are the lock screen's own (secret.js). A terminal's pkexec
+// or sudo is not this agent's (polkit's text agent and sudo's own prompt, as before).
 //
 // The agent goes in place of the shell's in the shell's ComponentManager (Main.componentManager._allComponents
 // .polkitAgent), so the session mode turns it on and off as it did the shell's, and anything that looks for the agent
@@ -15,6 +16,7 @@
 // waits until the unlock), over the windows and under the status bar. On a phone it is upright, as the lock screen's
 // bouncer is (rotation.js holds the panel upright while it shows); a tablet's lays out as its bouncer does, either way.
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Polkit from 'gi://Polkit';
 import PolkitAgent from 'gi://PolkitAgent';
@@ -25,14 +27,13 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {AuthFlow} from './authflow.js';
-import {belowKeys, PatternView, PinView, Strings, tryAgainIn} from './bouncer.js';
-import {_} from './l10n.js';
+import {belowKeys, PasswordView, PatternView, PinView, Strings, tryAgainIn} from './bouncer.js';
+import {_, N_} from './l10n.js';
 import {animate, LINEAR} from './motion.js';
 import {Dialog} from './pairdialog.js';
 import {Color, rgba, SHADE_PANEL} from './palette.js';
 import {wholeFrames} from './redraws.js';
 import {overWindows} from './scanout.js';
-import {openSettings} from './settings.js';
 import {AndroidText} from './text.js';
 import {geometry, HEIGHT, px, TABLET, WIDTH} from './units.js';
 
@@ -41,11 +42,26 @@ import {geometry, HEIGHT, px, TABLET, WIDTH} from './units.js';
 const BLUR_MAX = 102;
 const FADE_MS = 200;
 const CANCEL_PAD = [48, 24];        // the Cancel button's padding around its word, px of the reference
+// an agent that did not register tries again this many seconds later: after the 1st, 2nd, ... failure, the last for
+// every one after that
+const REGISTER_RETRY_S = [1, 2, 5, 10, 30];
 
-// One prompt on the screen: the lock screen's bouncer for @kind ('pin', 'pattern'), @message under its prompt
+// with Swipe, under the prompt and before polkit's message: which secret it is, the one the password still is
+const BEFORE_SWIPE = {
+    /* TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN" */
+    pin: N_('Use the PIN you had before Swipe.'),
+    /* TRANSLATORS: as above, under "Draw pattern" */
+    pattern: N_('Use the pattern you had before Swipe.'),
+    /* TRANSLATORS: as above, under "Enter password", where the phone does not know which it was */
+    password: N_('Use the PIN or password you had before Swipe.'),
+};
+
+// One prompt on the screen: the lock screen's bouncer for @kind ('pin', 'pattern'), or a password field ('password',
+// with Swipe only), @message under its prompt
 class PromptView {
     constructor({kind, message, autoConfirm, submit, cancel}) {
         this.strings = Object.fromEntries(Object.entries(Strings[kind]).map(([k, v]) => [k, _(v)]));
+        this.strings.beforeSwipe = _(BEFORE_SWIPE[kind]);
         this._cancel = cancel;
         this._grab = null;
         this._fade = null;
@@ -59,7 +75,8 @@ class PromptView {
         this._scrim = new St.Widget({style: TABLET ? `background-color: rgb(${flat.join(', ')});`
             : `background-color: ${rgba(SHADE_PANEL[0].map(Math.round), SHADE_PANEL[1])};`});
         this.layer.add_child(this._scrim);
-        this._view = kind === 'pattern' ? new PatternView({messageLines: 3}) : new PinView({messageLines: 3});
+        this._view = kind === 'pattern' ? new PatternView({messageLines: 3})
+            : kind === 'password' ? new PasswordView({messageLines: 3}) : new PinView({messageLines: 3});
         this._view.autoConfirm = autoConfirm;
         this._view.connect('submit', (_v, secret) => submit(secret));
         this.layer.add_child(this._view);
@@ -167,14 +184,10 @@ class PromptView {
     }
 }
 
-// An alert in place of a prompt (pairdialog.js's dialog): @kind 'screen-lock' (Swipe) or 'admin' (another account)
+// An alert in place of a prompt (pairdialog.js's dialog): @kind 'admin' (another account's password)
 class AlertView {
     constructor({kind, message, answer}) {
-        this._dialog = new Dialog({kind, message}, value => {
-            if (kind === 'screen-lock' && value)
-                openSettings('lock-screen');
-            answer(value);
-        });
+        this._dialog = new Dialog({kind, message}, value => answer(value));
         this.layer = this._dialog.layer;
     }
 
@@ -208,10 +221,14 @@ function newSession(user, cookie) {
 // polkit's agent for the session (Shell.PolkitAuthenticationAgent: one request at a time, the rest queued)
 const LockAuthAgent = GObject.registerClass(
 class LockAuthAgent extends Shell.PolkitAuthenticationAgent {
-    // flow: AuthFlow's parameters but `complete`, which is this agent's
-    constructor(flow) {
+    // flow: AuthFlow's parameters but `complete`, which is this agent's; freePath: called before each register() after
+    // a failure
+    constructor(flow, freePath = () => {}) {
         super();
         this._registered = false;
+        this._freePath = freePath;
+        this._retryId = 0;
+        this._failures = 0;
         this._flow = new AuthFlow({...flow, complete: dismissed => this.complete(dismissed)});
         this.connect('initiate', (_agent, actionId, message, iconName, cookie, userNames) =>
             this._flow.initiate(actionId, message, iconName, cookie, userNames));
@@ -227,14 +244,33 @@ class LockAuthAgent extends Shell.PolkitAuthenticationAgent {
         return this._flow;
     }
 
+    // An agent that does not register (polkit's object path still another's, polkitd not answering) tries again
+    // until it does, REGISTER_RETRY_S apart, while it is on: without it, GNOME's dialog or none at all would ask
     enable() {
-        if (this._registered)
+        if (this._registered || this._retryId)
             return;
+        this._failures = 0;
+        this._register();
+    }
+
+    _register() {
         try {
+            if (this._failures)
+                this._freePath();
             this.register();
             this._registered = true;
+            if (this._failures)
+                log(`vibeos: the lock screen's polkit agent registered after ${this._failures} failure(s)`);
         } catch (e) {
-            logError(e, "vibeos: the lock screen's polkit agent did not register");
+            const delay = REGISTER_RETRY_S[Math.min(this._failures, REGISTER_RETRY_S.length - 1)];
+            if (!this._failures)
+                logError(e, `vibeos: the lock screen's polkit agent did not register: again in ${delay} s`);
+            this._failures++;
+            this._retryId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, delay, () => {
+                this._retryId = 0;
+                this._register();
+                return GLib.SOURCE_REMOVE;
+            });
         }
     }
 
@@ -242,6 +278,9 @@ class LockAuthAgent extends Shell.PolkitAuthenticationAgent {
     // the flow lets it go first, answering polkit itself
     disable() {
         this._flow.drop();
+        if (this._retryId)
+            GLib.source_remove(this._retryId);
+        this._retryId = 0;
         if (!this._registered)
             return;
         this._registered = false;
@@ -266,13 +305,22 @@ export class AuthPrompts extends Signals.EventEmitter {
         super();
         this._manager = manager;
         this._mode = mode;
+        this._stock = null;
         this._agent = new LockAuthAgent({secret, keyguard, ui, session: newSession,
-            changed: () => this.emit('changed')});
+            changed: () => this.emit('changed')}, () => this._stock?.disable());
         this._takeOver();
     }
 
     // the shell's agent off and set aside, this one in its place; one the manager makes later is set aside too, and
     // never turned on while this one is in
+    // The shell's is turned off whatever the manager's record of the components that are on says: the record is
+    // written only once every component of the mode has loaded (ui/components.js, _sessionModeUpdated()), and the
+    // extension can start before that, with the shell's agent on already, on polkit's one object path for an agent.
+    // Turned off only when the record listed it, it stayed on there, this one's register() found the path taken
+    // ("An object is already exported for the interface org.freedesktop.PolicyKit1.AuthenticationAgent"), and GNOME's
+    // password dialog asked for every admin prompt until the shell started again (a Galaxy S10e, 0.1.7). Turning off
+    // one that is not on does nothing (its unregister() without a registration); it is turned off again before each
+    // try of this one's after a failure.
     _takeOver() {
         const all = this._manager._allComponents;
         const wanted = (this._mode.components ?? []).includes('polkitAgent');
@@ -284,10 +332,8 @@ export class AuthPrompts extends Signals.EventEmitter {
             // (an instance's own, over the class's: gone again with `delete`)
             agent.enable = () => {};
         };
-        const stock = all.polkitAgent;
-        if (stock && (this._manager._enabledComponents ?? []).includes('polkitAgent'))
-            stock.disable();
-        setAside(stock);
+        setAside(all.polkitAgent);
+        this._stock?.disable();
         Object.defineProperty(all, 'polkitAgent', {
             configurable: true,
             enumerable: true,

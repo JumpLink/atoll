@@ -3,6 +3,7 @@
 #include "vs-run.h"
 #include "vs-bwrap.h"
 #include "vs-exec.h"
+#include "vs-input.h"
 #include "vs-registry.h"
 
 #include <errno.h>
@@ -459,6 +460,8 @@ vs_run (const char *app_id, gboolean forward_files, char **argv)
   add_if_exists (gpu, "/dev/mali0");
   g_autoptr (GPtrArray) cameras = strv_new ();
   glob_dev (cameras, (const char *const[]) { "video", "media", "v4l-subdev", NULL });
+  /* the game controllers plugged in now; udev is followed from here on, for the ones plugged in and out later */
+  g_autoptr (VsControllers) controllers = vs_controllers_new ();
   g_autoptr (GPtrArray) home_files = strv_new ();
   static const char *const read_through[] = {
     ".config/gtk-3.0/gtk.css", ".config/gtk-3.0/settings.ini", ".config/gtk-4.0/gtk.css",
@@ -498,6 +501,7 @@ vs_run (const char *app_id, gboolean forward_files, char **argv)
   sb.media_dirs = strv_end (media);
   sb.gpu_devices = strv_end (gpu);
   sb.camera_devices = strv_end (cameras);
+  sb.controller_devices = controllers ? vs_controllers_nodes (controllers) : NULL;
   sb.home_files = strv_end (home_files);
   sb.has_opt = g_file_test ("/opt", G_FILE_TEST_IS_DIR);
   sb.disable_userns = bwrap_has ("--disable-userns");
@@ -597,6 +601,10 @@ vs_run (const char *app_id, gboolean forward_files, char **argv)
     g_file_set_contents (bwrapinfo_path, bwrapinfo, -1, NULL);
     if (write (block_pipe[1], "x", 1) != 1)
       g_printerr ("vibeos-sandbox: %s\n", g_strerror (errno));
+    /* the controllers plugged in and out from now on, once bubblewrap has made the sandbox: it has when it has read
+     * the go */
+    if (controllers)
+      vs_controllers_follow (controllers, read_child_pid (bwrapinfo_path), g_steal_fd (&block_pipe[1]));
     g_clear_fd (&block_pipe[1], NULL);
 
     guint sigs[3] = {
@@ -608,6 +616,7 @@ vs_run (const char *app_id, gboolean forward_files, char **argv)
     g_main_loop_run (s.loop);
     for (guint i = 0; i < G_N_ELEMENTS (sigs); i++)
       g_source_remove (sigs[i]);
+    g_clear_pointer (&controllers, vs_controllers_free);
     status = s.status;
     g_clear_object (&s.app);
     g_main_loop_unref (s.loop);

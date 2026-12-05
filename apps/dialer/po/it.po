@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dialer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-12-05 01:38+0100\n"
 "PO-Revision-Date: 2026-11-24 20:16+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Italian\n"
@@ -232,7 +232,7 @@ msgid "Back"
 msgstr "Indietro"
 
 # android: Dialer toolbar_close (several translations, short)
-#: src/call-details.c src/call-stats.c
+#: src/call-details.c src/call-stats.c src/recording-player.c
 msgid "Close"
 msgstr "Chiudi"
 
@@ -355,8 +355,8 @@ msgid "Failed to start call recording"
 msgstr "Impossibile avviare la registrazione della chiamata"
 
 #: src/calls.c
-msgid "Call not recorded: the announcement could not be played into the call"
-msgstr "Chiamata non registrata: non è stato possibile riprodurre l’annuncio nella chiamata"
+msgid "This phone can't send keypad tones"
+msgstr "Questo telefono non può inviare i toni del tastierino"
 
 #: src/calls.c
 #, c-format
@@ -680,12 +680,6 @@ msgid "This device can't record calls"
 msgstr "Questo dispositivo non può registrare le chiamate"
 
 #: src/dialer-settings.c
-msgid "To record calls on this device, turn off Announce recording"
-msgstr ""
-"Per registrare le chiamate su questo dispositivo, disattiva Annuncia "
-"registrazione"
-
-#: src/dialer-settings.c
 msgid "This device can't play it to the other person"
 msgstr "Questo dispositivo non può riprodurlo per l'altra persona"
 
@@ -968,10 +962,6 @@ msgstr ""
 "norme applicabili all'uso della funzione di registrazione delle chiamate e "
 "all'uso o alla distribuzione di tali registrazioni."
 
-#: src/incall-view.c
-msgid "This phone can't send keypad tones"
-msgstr "Questo telefono non può inviare i toni del tastierino"
-
 # android: Framework bg_user_sound_notification_button_mute (several translations, short)
 #. the grid's buttons, then the keypad over them, then the end-call button over that
 #: src/incall-view.c
@@ -1088,6 +1078,11 @@ msgstr "Dettagli chiamata per %s"
 msgid "Call %s"
 msgstr "Chiama %s"
 
+#: src/recents-page.c
+#, c-format
+msgid "Play the recording of the call with %s"
+msgstr "Riproduci la registrazione della chiamata con %s"
+
 # android: Dialer block_number_failed_toast
 #: src/recents-page.c
 msgid "Problem blocking this number"
@@ -1128,6 +1123,22 @@ msgstr "Nessuna chiamata persa."
 #: src/recents-page.c
 msgid "Make a call"
 msgstr "Fai una chiamata"
+
+#: src/recording-player.c
+msgid "Pause"
+msgstr "Metti in pausa"
+
+#: src/recording-player.c
+msgid "Play"
+msgstr "Riproduci"
+
+#: src/recording-player.c
+msgid "Playback position"
+msgstr "Posizione di riproduzione"
+
+#: src/recording-player.c
+msgid "Can't play this recording"
+msgstr "Impossibile riprodurre questa registrazione"
 
 # android: Dialer dialer_hint_find_contact
 #: src/search-bar.c

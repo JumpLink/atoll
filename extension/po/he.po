@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:33+0100\n"
+"POT-Creation-Date: 2026-12-05 04:14+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -128,6 +128,32 @@ msgstr "לא ניתן לפתוח את %s"
 msgid "It's turned off on this phone"
 msgstr "האפליקציה מושבתת בטלפון הזה"
 
+#: media.js
+msgid "Media output"
+msgstr "פלט מדיה"
+
+#: media.js
+msgid "Previous track"
+msgstr "הרצועה הקודמת"
+
+#: media.js
+msgctxt "media"
+msgid "Play"
+msgstr "הפעלה"
+
+#: media.js
+msgid "Next track"
+msgstr "הרצועה הבאה"
+
+#: media.js
+msgid "Nothing playing"
+msgstr "שום דבר לא מתנגן"
+
+#: media.js
+msgctxt "media"
+msgid "Pause"
+msgstr "השהיה"
+
 # android: Framework now_string_shortest (short)
 #. TRANSLATORS: how long ago a notification came, shortest: under a minute
 #: notifications.js
@@ -163,12 +189,12 @@ msgid "%dy"
 msgstr "%d שנים"
 
 # android: Framework expand_button_content_description_collapsed (several translations, short)
-#: notifications.js
+#: notifications.js qs.js
 msgid "Expand"
 msgstr "הרחבה"
 
 # android: SystemUI privacy_dialog_collapse_action (several translations, short)
-#: notifications.js
+#: notifications.js qs.js
 msgid "Collapse"
 msgstr "כיווץ"
 
@@ -184,13 +210,13 @@ msgid "Notification history"
 msgstr "היסטוריית ההתראות"
 
 # android: SystemUI clear_all_notifications_text (several translations, short)
-#: notifications.js
+#: notifications.js notifpage.js
 msgctxt "notifications"
 msgid "Clear all"
 msgstr "מחיקת כל ההתראות"
 
 # android: SystemUI notification_settings_button_description
-#: notifications.js
+#: notifications.js notifpage.js
 msgid "Notification settings"
 msgstr "הגדרות של התראות"
 
@@ -199,10 +225,32 @@ msgstr "הגדרות של התראות"
 msgid "No notifications"
 msgstr "אין התראות"
 
-#. TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe
-#: pairdialog.js
-msgid "Needs a screen lock"
-msgstr "נדרשת נעילת מסך"
+#. TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN"
+#: authprompt.js
+msgid "Use the PIN you had before Swipe."
+msgstr "יש להשתמש בקוד האימות שהיה לפני ההחלקה."
+
+#. TRANSLATORS: as above, under "Draw pattern"
+#: authprompt.js
+msgid "Use the pattern you had before Swipe."
+msgstr "יש להשתמש בקו פתיחת הנעילה שהיה לפני ההחלקה."
+
+#. TRANSLATORS: as above, under "Enter password", where the phone does not know which it was
+#: authprompt.js
+msgid "Use the PIN or password you had before Swipe."
+msgstr "יש להשתמש בקוד האימות או בסיסמה שהיו לפני ההחלקה."
+
+#: bouncer.js
+msgid "Enter password"
+msgstr "יש להזין סיסמה"
+
+#: bouncer.js
+msgid "Wrong password. Try again."
+msgstr "סיסמה שגויה. יש לנסות שוב."
+
+#: bouncer.js
+msgid "Too many attempts with incorrect password"
+msgstr "הקלדת סיסמה שגויה יותר מדי פעמים"
 
 #. TRANSLATORS: an admin prompt that asks for another account's password
 #: pairdialog.js
@@ -289,25 +337,6 @@ msgstr "הסרה"
 
 #: pairdialog.js
 msgid ""
-"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
-"first."
-msgstr ""
-"עם החלקה, הטאבלט לא יכול לדעת שזה את/ה. יש להגדיר קודם קוד אימות או קו פתיחת "
-"נעילה."
-
-#: pairdialog.js
-msgid ""
-"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first."
-msgstr ""
-"עם החלקה, הטלפון לא יכול לדעת שזה את/ה. יש להגדיר קודם קוד אימות או קו פתיחת "
-"נעילה."
-
-#: pairdialog.js
-msgid "Set screen lock"
-msgstr "הגדרת נעילת מסך"
-
-#: pairdialog.js
-msgid ""
 "It needs the password of another account, which the tablet cannot ask for "
 "here."
 msgstr "נדרשת הסיסמה של חשבון אחר, והטאבלט לא יכול לבקש אותה כאן."
@@ -387,7 +416,7 @@ msgid "Do Not Disturb"
 msgstr "נא לא להפריע"
 
 # android: SystemUI quick_settings_modes_label
-#. a phone's is Android's Modes tile, Do Not Disturb its one mode
+#. a phone's is Android's Modes tile, Do Not Disturb its one mode; turned sideways it is Do Not Disturb again
 #: qs.js
 msgid "Modes"
 msgstr "מצבים"
@@ -402,7 +431,23 @@ msgstr "מצב טיסה"
 msgid "Mobile data"
 msgstr "חבילת גלישה"
 
+# android: SystemUI zen_mode_on (several translations, short)
+#: qs.js
+msgctxt "mobile data"
+msgid "On"
+msgstr "מצב פעיל"
+
+# android: SystemUI cell_data_off (several translations, short)
+#: qs.js
+msgctxt "mobile data"
+msgid "Off"
+msgstr "כבוי"
+
 # android: SystemUI ethernet_label, its wording (the pinned tree has no such language)
+#. a USB Ethernet adapter (a hub's), while one is in. Its icon is the status bar's LAN (Font Awesome Free's
+#. network-wired). On and off as Wi-Fi's, off kept across a replug and a restart (state.js setEthernet); on
+#. while it is up, a connection started by hand too. Its details: Settings' Network and VPN, at the adapter's
+#. own page.
 #: qs.js
 msgid "Ethernet"
 msgstr "אתרנט"
@@ -416,18 +461,6 @@ msgstr "מחובר"
 #: qs.js
 msgid "Connecting…"
 msgstr "מתחבר…"
-
-# android: SystemUI zen_mode_on (several translations, short)
-#: qs.js
-msgctxt "mobile data"
-msgid "On"
-msgstr "מצב פעיל"
-
-# android: SystemUI cell_data_off (several translations, short)
-#: qs.js
-msgctxt "mobile data"
-msgid "Off"
-msgstr "כבוי"
 
 # android: SystemUI quick_settings_rotation_unlocked_label
 #: qs.js
@@ -484,6 +517,11 @@ msgstr "הגדרות"
 #: qs.js
 msgid "Power menu"
 msgstr "תפריט הפעלה"
+
+#. the title's row stays where it is
+#: qs.js tileedit.js
+msgid "Edit tiles"
+msgstr "עריכת אריחים"
 
 #. TRANSLATORS: an amount of memory; %s is the number of gigabytes ("1.5")
 #: recents.js
@@ -544,6 +582,12 @@ msgctxt "recent apps"
 msgid "Clear"
 msgstr "ניקוי"
 
+#. the rotation suggestion's button (Android's), with auto-rotate off: a tap turns the screen the way the
+#. phone is held
+#: rotatebutton.js
+msgid "Rotate screen"
+msgstr "סיבוב המסך"
+
 # android: Keyguard keyguard_plugged_in_charging_slowly
 #. TRANSLATORS: the lock screen's charging line; %s is the battery's level ("75%")
 #: state.js
@@ -588,6 +632,38 @@ msgstr "%s • בטעינה"
 #, javascript-format
 msgid "%s A"
 msgstr "%s A"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that adds a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Add %s"
+msgstr "הוספת %s"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that removes a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Remove %s"
+msgstr "הסרת %s"
+
+#: tileedit.js
+msgid "Hold and drag to rearrange tiles"
+msgstr "יש ללחוץ לחיצה ארוכה ולגרור כדי לסדר מחדש את האריחים"
+
+#: tileedit.js
+msgid "Hold and drag to add tiles"
+msgstr "יש ללחוץ לחיצה ארוכה ולגרור כדי להוסיף אריחים"
+
+#. TRANSLATORS: the quick settings' edit mode: the default tiles again
+#: tileedit.js
+msgctxt "tiles"
+msgid "Reset"
+msgstr "איפוס"
+
+#. TRANSLATORS: the quick settings' edit mode: leave it
+#: tileedit.js
+msgctxt "tiles"
+msgid "Done"
+msgstr "סיום"
 
 # android: SystemUI stream_ring
 #: volume.js

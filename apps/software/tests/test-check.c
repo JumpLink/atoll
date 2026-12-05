@@ -2,7 +2,9 @@
  * entries, what was suggested and its file, the notification's words, and whole runs of `vibeos-software
  * --check-updates` against a local SoupServer that answers like the store and a notification server of our own on a
  * private session bus: the first run suggests, the same versions again do not, a newer version does, "never" asks
- * nothing, and an empty answer takes the notification away. */
+ * nothing, and an empty answer takes the notification away. A stand-in App Installer on that bus checks that a run
+ * with app updates has the package lists caught up with them (RefreshSources: the apps', never the System update's)
+ * and that a run without asks nothing. */
 #include "sw-check.h"
 #include "sw-json.h"
 
@@ -175,6 +177,27 @@ test_entries (void)
     g_assert_true (sw_check_system_has (system, "libvibeos-1-0"));
     g_assert_false (sw_check_system_has (system, "vibeos-clock"));
     g_assert_false (sw_check_system_has (NULL, "vibeos-dialer"));
+
+    /* the restart: as the entry says; a store before 0.1.7+1 never said, and always restarted */
+    g_assert_true (sw_check_system_restarts (system));
+    g_assert_true (sw_check_system_restarts (NULL));
+
+    /* out of date once a package it moves is no longer at the version it was made for: installed, or removed */
+    g_assert_false (sw_check_system_moved (system, "vibeos-dialer", "1:0.1.6"));
+    g_assert_true (sw_check_system_moved (system, "vibeos-dialer", "1:0.1.7"));
+    g_assert_true (sw_check_system_moved (system, "libvibeos-1-0", NULL));
+    g_assert_false (sw_check_system_moved (system, "vibeos-clock", "1:0.1.7"));
+    g_assert_false (sw_check_system_moved (NULL, "vibeos-dialer", "1:0.1.7"));
+    g_assert_false (sw_check_system_moved (system, NULL, "1:0.1.7"));
+  }
+  {
+    g_autoptr (JsonNode) no_restart = parse ("{\"kind\":\"system\",\"packages\":[],\"restart\":false}");
+    g_autoptr (JsonNode) unsaid = parse ("{\"kind\":\"system\",\"packages\":[]}");
+    g_autoptr (JsonNode) wrong = parse ("{\"kind\":\"system\",\"restart\":\"no\"}");
+
+    g_assert_false (sw_check_system_restarts (json_node_get_object (no_restart)));
+    g_assert_true (sw_check_system_restarts (json_node_get_object (unsaid)));
+    g_assert_true (sw_check_system_restarts (json_node_get_object (wrong)));
   }
 }
 
@@ -393,6 +416,44 @@ test_ask (void)
   }
 }
 
+/* ---- the package lists catching up ------------------------------------------------------------------------------ */
+
+static void
+test_sources_wanted (void)
+{
+  g_autofree char *c = entry_json ("vibeos-clock", "Clock", "1:0.1.1", "1:0.1.2", NULL);
+  g_autofree char *m = entry_json ("meinblox", "Meinblox", "0.2-1", "0.2.1-1", "0.2.1");
+  g_autofree char *w = NULL;
+  g_autofree char *text = NULL;
+  g_autoptr (JsonNode) data = NULL;
+  g_autoptr (GPtrArray) entries = NULL;
+  g_autoptr (GVariant) wanted = NULL;
+  const char *version;
+
+  /* Weather waits for the System update: not an update the lists can have yet */
+  w = entry_json ("vibeos-weather", "Weather", "1:0.1.1", "1:0.1.3", NULL);
+  w[strlen (w) - 1] = '\0';
+  text = g_strdup_printf ("[%s,%s,%s,%s,\"needs_system_update\":true}]", SYSTEM_JSON, c, m, w);
+  data = parse (text);
+  entries = sw_check_entries (data);
+  g_assert_cmpuint (entries->len, ==, 4);
+  wanted = g_variant_ref_sink (sw_check_sources_wanted (entries));
+  g_assert_cmpstr (g_variant_get_type_string (wanted), ==, "a{ss}");
+  g_assert_cmpuint (g_variant_n_children (wanted), ==, 2);
+  g_assert_true (g_variant_lookup (wanted, "vibeos-clock", "&s", &version));
+  g_assert_cmpstr (version, ==, "1:0.1.2");
+  g_assert_true (g_variant_lookup (wanted, "meinblox", "&s", &version));
+  g_assert_cmpstr (version, ==, "0.2.1-1");
+  /* the System update's packages are its helper's to refresh */
+  g_assert_false (g_variant_lookup (wanted, "vibeos", "&s", &version));
+  g_assert_false (g_variant_lookup (wanted, "vibeos-weather", "&s", &version));
+
+  /* nothing but the System update: nothing to compare, no call */
+  g_ptr_array_set_size (entries, 1);
+  g_assert_null (sw_check_sources_wanted (entries));
+  g_assert_false (sw_check_refresh_sources (NULL, entries, NULL, NULL, NULL));
+}
+
 /* ---- whole runs, with a notification server ------------------------------------------------------------------- */
 
 typedef struct {
@@ -434,6 +495,42 @@ on_notifications_call (GDBusConnection *bus, const char *sender, const char *pat
 }
 
 static const GDBusInterfaceVTable notifications_vtable = { on_notifications_call, NULL, NULL };
+
+/* the stand-in App Installer: what RefreshSources was asked, and how often */
+static int sources_calls;
+static GVariant *sources_asked;
+
+static const char installer_xml[] =
+  "<node><interface name='vibeos.Installer1'>"
+  "<method name='RefreshSources'><arg type='a{ss}' direction='in'/><arg type='b' direction='out'/></method>"
+  "</interface></node>";
+
+static void
+on_installer_call (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
+                   const char *method, GVariant *params, GDBusMethodInvocation *invocation, gpointer data)
+{
+  sources_calls++;
+  g_clear_pointer (&sources_asked, g_variant_unref);
+  sources_asked = g_variant_get_child_value (params, 0);
+  g_dbus_method_invocation_return_value (invocation, g_variant_new ("(b)", TRUE));
+}
+
+static const GDBusInterfaceVTable installer_vtable = { on_installer_call, NULL, NULL };
+
+static void
+own_name (GDBusConnection *bus, const char *name)
+{
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                            "org.freedesktop.DBus", "RequestName",
+                                                            g_variant_new ("(su)", name, 0), G_VARIANT_TYPE ("(u)"),
+                                                            G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error);
+  guint owner;
+
+  g_assert_no_error (error);
+  g_variant_get (reply, "(u)", &owner);
+  g_assert_cmpuint (owner, ==, 1);
+}
 
 static void
 spin (int ms)
@@ -479,6 +576,7 @@ test_run (void)
   g_autoptr (GTestDBus) dbus = NULL;
   g_autoptr (GDBusConnection) bus = NULL;
   g_autoptr (GDBusNodeInfo) info = NULL;
+  g_autoptr (GDBusNodeInfo) installer_info = NULL;
   g_autoptr (GSettings) settings = NULL;
   g_autoptr (GError) error = NULL;
   g_autofree char *status_path = NULL;
@@ -489,8 +587,9 @@ test_run (void)
   g_autofree char *daemon = g_find_program_in_path ("dbus-daemon");
   g_autoptr (GSettingsSchema) schema = g_settings_schema_source_lookup (g_settings_schema_source_get_default (),
                                                                          "vibeos.Software", TRUE);
-  guint registration, owner;
-  int hits;
+  guint registration, installer_registration, owner;
+  int hits, calls;
+  const char *version;
 
   if (!daemon)
     {
@@ -540,11 +639,27 @@ test_run (void)
     g_assert_cmpuint (owner, ==, 1);
   }
 
+  /* the stand-in App Installer */
+  installer_info = g_dbus_node_info_new_for_xml (installer_xml, &error);
+  g_assert_no_error (error);
+  installer_registration = g_dbus_connection_register_object (bus, "/vibeos/Installer", installer_info->interfaces[0],
+                                                              &installer_vtable, NULL, NULL, &error);
+  g_assert_no_error (error);
+  own_name (bus, "vibeos.Installer");
+
   /* Clock and Weather are new: one notification, by name, and both remembered */
   g_free (check_answer);
   check_answer = g_strdup_printf ("{\"data\":[%s,%s]}", w1, c1);
   hits = check_hits;
+  calls = sources_calls;
   run_once (1, 0);
+  /* and the package lists asked to catch up with both, before the run ended */
+  g_assert_cmpint (sources_calls, ==, calls + 1);
+  g_assert_cmpuint (g_variant_n_children (sources_asked), ==, 2);
+  g_assert_true (g_variant_lookup (sources_asked, "vibeos-clock", "&s", &version));
+  g_assert_cmpstr (version, ==, "1:0.1.2");
+  g_assert_true (g_variant_lookup (sources_asked, "vibeos-weather", "&s", &version));
+  g_assert_cmpstr (version, ==, "1:0.1.2");
   g_assert_cmpint (check_hits, ==, hits + 1);
   g_assert_nonnull (strstr (check_body, "{\"package\":\"vibeos-clock\",\"version\":\"1:0.1.1\"}"));
   g_assert_cmpstr (shown.app_id, ==, "vibeos.Software");
@@ -579,10 +694,12 @@ test_run (void)
   g_assert_cmpint (check_hits, ==, hits);
   g_settings_set_string (settings, "update-mode", "always");
 
-  /* everything updated meanwhile: the notification goes, and so does the list */
+  /* everything updated meanwhile: the notification goes, and so does the list; App Installer is not asked */
   g_free (check_answer);
   check_answer = g_strdup ("{\"data\":[]}");
+  calls = sources_calls;
   run_once (0, 1);
+  g_assert_cmpint (sources_calls, ==, calls);
   contents = suggested_file ();
   g_assert_cmpstr (contents, ==, "# the updates Software has suggested: package version\n");
   g_clear_pointer (&contents, g_free);
@@ -596,6 +713,8 @@ test_run (void)
 
   g_settings_reset (settings, "update-mode");
   g_dbus_connection_unregister_object (bus, registration);
+  g_dbus_connection_unregister_object (bus, installer_registration);
+  g_clear_pointer (&sources_asked, g_variant_unref);
   g_unsetenv ("VIBEOS_SOFTWARE_DPKG_STATUS");
   g_unlink (status_path);
   g_clear_object (&bus);
@@ -628,6 +747,7 @@ main (int argc, char **argv)
   g_test_add_func ("/check/suggested", test_suggested);
   g_test_add_func ("/check/text", test_text);
   g_test_add_func ("/check/ask", test_ask);
+  g_test_add_func ("/check/sources-wanted", test_sources_wanted);
   g_test_add_func ("/check/run", test_run);
   return g_test_run ();
 }

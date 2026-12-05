@@ -28,17 +28,18 @@ typedef struct {
   GFileMonitor *groups;         /* root's state for Swipe changes with /etc/group */
 } Lock;
 
-/* the keyguard's own reading: Swipe as root has it (lock-type "swipe" only without the group vibeos-swipe), then
- * "pattern" by name, anything else is the PIN pad */
+/* the keyguard's own reading: Swipe as root has it (lock-type "swipe" only without the group vibeos-swipe), then the
+ * password's form as root keeps it (ns_screen_lock_form ()), then "pattern" by name, anything else is the PIN pad */
 static guint
 lock_index (Lock *l)
 {
   int swipe = ns_screen_lock_swipe ();
   g_autofree char *t = g_settings_get_string (l->vibeos, "lock-type");
+  const char *form = ns_screen_lock_form ();
 
   if (swipe > 0 || (swipe < 0 && !g_strcmp0 (t, "swipe")))
     return 0;
-  return !g_strcmp0 (t, "pattern") ? 1 : 2;
+  return !g_strcmp0 (form ? form : t, "pattern") ? 1 : 2;
 }
 
 static void
@@ -56,14 +57,13 @@ typedef struct {
   GtkWidget *row;
 } LockSet;
 
-/* the pattern (or PIN) dialog is done: the type changes only once the new secret is the password. Swipe keeps the
- * type as it is, the secret's kind (the password stays, and a PIN or pattern set again later asks for it). */
+/* the pattern (or PIN) dialog is done. The type changed only once the new secret is the password, and the dialog
+ * wrote it itself the moment it was (ns-pattern.c: nothing that becomes of this page can leave it behind). Swipe
+ * keeps the type as it is, the secret's kind (the password stays, and a PIN or pattern set again later asks for it). */
 static void
 secret_done (gboolean ok, gpointer data)
 {
   LockSet *ls = data;
-  if (ok && ls->i != 0)
-    g_settings_set_string (ls->l->vibeos, "lock-type", lock_types[ls->i]);
   lock_show (ls->l);
   g_object_unref (ls->row);
   g_free (ls);
@@ -93,7 +93,9 @@ lock_picked (GtkWidget *row, guint i, gpointer data)
    * lock screen's PIN pad types digits only, and a password with a letter in it could not be typed there to unlock.
    * Without the group vibeos-swipe, Swipe is lock-type alone, as it was. */
   if (i != 0 || ns_screen_lock_swipe () >= 0) {
-    ns_pop (row);
+    /* the picker goes first, so that the dialog closes onto the Lock screen page: Screen lock type and its Change
+     * row as they now are (the row is on that page, under the picker: ns_pop (row) closed nothing) */
+    ns_pop_to (ns_page_of (row));
     secret_dialog (l, row, i);
     lock_show (l);
     return;

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dialer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-12-05 01:38+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -239,7 +239,7 @@ msgid "Back"
 msgstr "Назад"
 
 # android: Dialer toolbar_close
-#: src/call-details.c src/call-stats.c
+#: src/call-details.c src/call-stats.c src/recording-player.c
 msgid "Close"
 msgstr "Закрити"
 
@@ -363,8 +363,8 @@ msgid "Failed to start call recording"
 msgstr "Не вдалося почати запис виклику"
 
 #: src/calls.c
-msgid "Call not recorded: the announcement could not be played into the call"
-msgstr "Виклик не записано: не вдалося відтворити повідомлення про запис у виклику"
+msgid "This phone can't send keypad tones"
+msgstr "Цей телефон не може надсилати тональні сигнали"
 
 #: src/calls.c
 #, c-format
@@ -682,12 +682,6 @@ msgid "This device can't record calls"
 msgstr "Цей пристрій не може записувати виклики"
 
 #: src/dialer-settings.c
-msgid "To record calls on this device, turn off Announce recording"
-msgstr ""
-"Щоб записувати виклики на цьому пристрої, вимкніть параметр «Повідомляти про "
-"запис»"
-
-#: src/dialer-settings.c
 msgid "This device can't play it to the other person"
 msgstr "Цей пристрій не може відтворити його для співрозмовника"
 
@@ -966,10 +960,6 @@ msgstr ""
 "правил, що стосуються використання функції запису викликів, а також "
 "використання чи поширення таких записів."
 
-#: src/incall-view.c
-msgid "This phone can't send keypad tones"
-msgstr "Цей телефон не може надсилати тональні сигнали"
-
 # android: Framework bg_user_sound_notification_button_mute (several translations, short)
 #. the grid's buttons, then the keypad over them, then the end-call button over that
 #: src/incall-view.c
@@ -1083,6 +1073,11 @@ msgstr "Деталі виклику: %s"
 msgid "Call %s"
 msgstr "Зателефонувати: %s"
 
+#: src/recents-page.c
+#, c-format
+msgid "Play the recording of the call with %s"
+msgstr "Відтворити запис виклику: %s"
+
 # android: Dialer block_number_failed_toast
 #: src/recents-page.c
 msgid "Problem blocking this number"
@@ -1121,6 +1116,22 @@ msgstr "Немає пропущених дзвінків."
 #: src/recents-page.c
 msgid "Make a call"
 msgstr "Телефонувати"
+
+#: src/recording-player.c
+msgid "Pause"
+msgstr "Пауза"
+
+#: src/recording-player.c
+msgid "Play"
+msgstr "Відтворити"
+
+#: src/recording-player.c
+msgid "Playback position"
+msgstr "Позиція відтворення"
+
+#: src/recording-player.c
+msgid "Can't play this recording"
+msgstr "Не вдається відтворити цей запис"
 
 # android: Dialer dialer_hint_find_contact (several translations, short)
 #: src/search-bar.c

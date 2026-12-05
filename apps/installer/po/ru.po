@@ -798,3 +798,12 @@ msgid ""
 msgstr ""
 "«Центр приложений» тоже использует его для установки и удаления приложений "
 "из источников программ."
+
+#: src/inst-job.c
+msgid "Not available yet"
+msgstr "Пока недоступно"
+
+#: src/inst-job.c
+msgid "This update is not available yet. Try again in a few minutes."
+msgstr ""
+"Это обновление пока недоступно. Повторите попытку через несколько минут."

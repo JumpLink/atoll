@@ -16,6 +16,7 @@
 #include "presentation-time-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
+#include "cursor-shape-v1-client-protocol.h"
 
 #define POINTER_ID 1000
 /* the self-heal's wait after a configure before it acts: the shell fits the window first (home.js _fitWindow) */
@@ -27,6 +28,7 @@ typedef struct {
   struct Wl        *wl;
   struct wl_output *output;
   guint32           name;                      /* the registry's */
+  char             *connector;                 /* its name (wl_output 4): the connector, "HDMI-A-1" */
   int32_t           mode_w, mode_h, transform;
   int32_t           next_w, next_h, next_transform;
   bool              done;
@@ -57,6 +59,8 @@ struct Wl {
   struct wp_presentation *presentation;
   struct zwp_text_input_manager_v3 *ti_manager;
   guint32            ti_version;
+  struct wp_cursor_shape_manager_v1 *cursor_mgr;
+  struct wp_cursor_shape_device_v1  *cursor_dev;
   int                output_scale;             /* the outputs' integer scale: a guess until the surface is shown */
   bool               frac_known;
 
@@ -71,6 +75,7 @@ struct Wl {
   bool               pending_suspended, suspended;
   bool               pending_fullscreen, fullscreen;
   bool               windowed;                 /* VIBEOS_WINDOWED: not fullscreen, nothing to heal */
+  char              *fullscreen_on;            /* the output to be fullscreen on, by its connector; NULL: any */
   GPtrArray         *outputs;                  /* WlOutput */
   struct wl_output  *entered;                  /* the output the surface last entered */
   HealState          heal;
@@ -94,6 +99,10 @@ struct Wl {
   /* the pointer, as a touch */
   double             px, py;
   bool               pressed;
+  /* a TV's desktop (wl_set_desktop): a mouse's pointer, and the wheel's events of one frame */
+  bool               desktop;
+  double             axis_dy;
+  int                axis_v120;
 
   /* keys: the compositor's keymap and its state (the modifiers) */
   struct xkb_context *xkb;
@@ -266,6 +275,23 @@ static const struct xdg_toplevel_listener toplevel_listener = {
   toplevel_configure, toplevel_close, toplevel_bounds, toplevel_caps,
 };
 
+/* The output to ask to be fullscreen on: the one wl_open named (a TV's), so that the window is placed and sized there
+ * from its first configure and its first frame is drawn for it, not for the screen mutter would choose (the phone's,
+ * where the TV's launcher showed for a frame before the shell moved it); NULL, mutter's choice, when none was named
+ * or it is not there */
+static struct wl_output *
+fullscreen_output (Wl *wl)
+{
+  if (!wl->fullscreen_on)
+    return NULL;
+  for (guint i = 0; i < wl->outputs->len; i++) {
+    WlOutput *o = g_ptr_array_index (wl->outputs, i);
+    if (!g_strcmp0 (o->connector, wl->fullscreen_on))
+      return o->output;
+  }
+  return NULL;
+}
+
 /* The output the window is on, as it lies now (its mode turned by its transform: 90 and 270, flipped or not, swap the
  * sides); false while that is not known */
 static bool
@@ -349,7 +375,7 @@ heal_check (gpointer data)
                wl->logical_w, wl->logical_h, shape_name (wl->logical_w, wl->logical_h), shape_name (ow, oh),
                ow, oh, ot, HEAL_DELAY_MS);
     xdg_toplevel_unset_fullscreen (wl->toplevel);
-    xdg_toplevel_set_fullscreen (wl->toplevel, NULL);
+    xdg_toplevel_set_fullscreen (wl->toplevel, fullscreen_output (wl));
     wl_display_flush (wl->display);
     wl->heal = HEAL_ASKED;
     wl->heal_unset = true;
@@ -543,7 +569,17 @@ pointer_enter (void *data, struct wl_pointer *p, uint32_t serial, struct wl_surf
   Wl *wl = data;
   wl->px = wl_fixed_to_double (x) * wl->scale;
   wl->py = wl_fixed_to_double (y) * wl->scale;
-  wl_pointer_set_cursor (p, serial, NULL, 0, 0);
+  if (!wl->desktop) {
+    wl_pointer_set_cursor (p, serial, NULL, 0, 0);
+    return;
+  }
+  /* a TV's: the arrow (the compositor's own where it has no cursor shapes) */
+  if (wl->cursor_mgr && !wl->cursor_dev)
+    wl->cursor_dev = wp_cursor_shape_manager_v1_get_pointer (wl->cursor_mgr, p);
+  if (wl->cursor_dev)
+    wp_cursor_shape_device_v1_set_shape (wl->cursor_dev, serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+  if (wl->cb->hover)
+    wl->cb->hover (wl->data, wl->px, wl->py, true);
 }
 
 static void
@@ -554,6 +590,8 @@ pointer_leave (void *data, struct wl_pointer *p, uint32_t serial, struct wl_surf
     wl->pressed = false;
     wl->cb->touch (wl->data, WL_TOUCH_CANCEL, -1, 0, 0, 0);
   }
+  if (wl->desktop && wl->cb->hover)
+    wl->cb->hover (wl->data, -1, -1, false);
 }
 
 static void
@@ -564,24 +602,57 @@ pointer_motion (void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, w
   wl->py = wl_fixed_to_double (y) * wl->scale;
   if (wl->pressed)
     wl->cb->touch (wl->data, WL_TOUCH_MOTION, POINTER_ID, wl->px, wl->py, time);
+  else if (wl->desktop && wl->cb->hover)
+    wl->cb->hover (wl->data, wl->px, wl->py, true);
 }
 
 static void
 pointer_button (void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state)
 {
   Wl *wl = data;
+  if (wl->desktop && button == BTN_RIGHT && state == WL_POINTER_BUTTON_STATE_PRESSED && !wl->pressed &&
+      wl->cb->secondary) {
+    wl->cb->secondary (wl->data, wl->px, wl->py, time);
+    return;
+  }
   if (button != BTN_LEFT)
     return;
   wl->pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
   wl->cb->touch (wl->data, wl->pressed ? WL_TOUCH_DOWN : WL_TOUCH_UP, POINTER_ID, wl->px, wl->py, time);
 }
 
-static void pointer_axis (void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t v) {}
-static void pointer_frame (void *data, struct wl_pointer *p) {}
+/* the wheel (a TV's desktop only): the vertical axis's pixels and notches of one pointer frame, told at its end */
+static void
+pointer_axis (void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t v)
+{
+  Wl *wl = data;
+  if (wl->desktop && axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
+    wl->axis_dy += wl_fixed_to_double (v) * wl->scale;
+}
+
+static void
+pointer_frame (void *data, struct wl_pointer *p)
+{
+  Wl *wl = data;
+  double dy = wl->axis_dy;
+  int steps = wl->axis_v120 / 120;
+  wl->axis_dy = 0;
+  wl->axis_v120 -= steps * 120;      /* a high-resolution wheel's part of a notch waits for the rest */
+  if (wl->desktop && wl->cb->scroll && (dy != 0 || steps != 0))
+    wl->cb->scroll (wl->data, dy, steps);
+}
+
 static void pointer_axis_source (void *data, struct wl_pointer *p, uint32_t s) {}
 static void pointer_axis_stop (void *data, struct wl_pointer *p, uint32_t time, uint32_t axis) {}
 static void pointer_axis_discrete (void *data, struct wl_pointer *p, uint32_t axis, int32_t d) {}
-static void pointer_axis_value120 (void *data, struct wl_pointer *p, uint32_t axis, int32_t v) {}
+
+static void
+pointer_axis_value120 (void *data, struct wl_pointer *p, uint32_t axis, int32_t v)
+{
+  Wl *wl = data;
+  if (wl->desktop && axis == WL_POINTER_AXIS_VERTICAL_SCROLL)
+    wl->axis_v120 += v;
+}
 static void pointer_axis_relative_direction (void *data, struct wl_pointer *p, uint32_t axis, uint32_t d) {}
 
 static const struct wl_pointer_listener pointer_listener = {
@@ -728,7 +799,14 @@ output_scale (void *data, struct wl_output *o, int32_t factor)
   out->wl->output_scale = MAX (out->wl->output_scale, factor);
 }
 
-static void output_name (void *data, struct wl_output *o, const char *name) {}
+static void
+output_name (void *data, struct wl_output *o, const char *name)
+{
+  WlOutput *out = data;
+  g_free (out->connector);
+  out->connector = g_strdup (name);
+}
+
 static void output_description (void *data, struct wl_output *o, const char *d) {}
 
 static const struct wl_output_listener output_listener = {
@@ -779,8 +857,18 @@ ti_apply (Wl *wl)
 }
 
 void
+wl_set_desktop (Wl *wl)
+{
+  wl->desktop = true;
+}
+
+void
 wl_text_input (Wl *wl, bool on, const char *text, int cursor, float x, float y, float w, float h)
 {
+  /* a TV's desktop asks for no input method: its typing is a hardware keyboard's (wl_keyboard), and the on-screen
+   * keyboard is the phone's */
+  if (wl->desktop)
+    on = false;
   g_free (wl->ti_text);
   wl->ti_text = g_strdup (text);
   wl->ti_cursor = cursor;
@@ -915,6 +1003,8 @@ registry_global (void *data, struct wl_registry *r, uint32_t name, const char *i
     /* version 2 (show_input_panel, the submit action) where both sides have it */
     wl->ti_version = MIN (version, (guint32) zwp_text_input_v3_interface.version);
     wl->ti_manager = wl_registry_bind (r, name, &zwp_text_input_manager_v3_interface, wl->ti_version);
+  } else if (!strcmp (iface, wp_cursor_shape_manager_v1_interface.name)) {
+    wl->cursor_mgr = wl_registry_bind (r, name, &wp_cursor_shape_manager_v1_interface, 1);
   }
 }
 
@@ -926,6 +1016,7 @@ output_free (gpointer data)
     wl_output_release (out->output);
   else
     wl_output_destroy (out->output);
+  g_free (out->connector);
   g_free (out);
 }
 
@@ -1014,7 +1105,7 @@ static GSourceFuncs source_funcs = { source_prepare, source_check, source_dispat
 /* ---- open/close ----------------------------------------------------------------------------------------------- */
 
 Wl *
-wl_open (const char *app_id, const WlCallbacks *cb, gpointer data)
+wl_open (const char *app_id, const char *output, const WlCallbacks *cb, gpointer data)
 {
   Wl *wl = g_new0 (Wl, 1);
   wl->cb = cb;
@@ -1024,6 +1115,7 @@ wl_open (const char *app_id, const WlCallbacks *cb, gpointer data)
   wl->refresh = 16666667;
   wl->outputs = g_ptr_array_new_with_free_func (output_free);
   wl->windowed = g_getenv ("VIBEOS_WINDOWED") != NULL;
+  wl->fullscreen_on = g_strdup (output);
   wl->xkb = xkb_context_new (XKB_CONTEXT_NO_FLAGS);
   wl->display = wl_display_connect (NULL);
   if (!wl->display) {
@@ -1058,8 +1150,12 @@ wl_open (const char *app_id, const WlCallbacks *cb, gpointer data)
   xdg_toplevel_add_listener (wl->toplevel, &toplevel_listener, wl);
   xdg_toplevel_set_app_id (wl->toplevel, app_id);
   xdg_toplevel_set_title (wl->toplevel, _("Home"));
-  if (!wl->windowed)
-    xdg_toplevel_set_fullscreen (wl->toplevel, NULL);
+  if (!wl->windowed) {
+    struct wl_output *on = fullscreen_output (wl);
+    if (wl->fullscreen_on)
+      g_message ("wl: fullscreen on %s%s", wl->fullscreen_on, on ? "" : ": not an output here, wherever mutter puts it");
+    xdg_toplevel_set_fullscreen (wl->toplevel, on);
+  }
   wl_surface_commit (wl->surface);
   wl_display_roundtrip (wl->display);        /* the first configure, and the scale with it */
 
@@ -1125,6 +1221,7 @@ wl_close (Wl *wl)
   if (wl->viewport)
     wp_viewport_destroy (wl->viewport);
   g_ptr_array_unref (wl->outputs);
+  g_free (wl->fullscreen_on);
   xdg_toplevel_destroy (wl->toplevel);
   xdg_surface_destroy (wl->xdg_surface);
   wl_surface_destroy (wl->surface);

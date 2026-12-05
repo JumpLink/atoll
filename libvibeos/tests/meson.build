@@ -1,11 +1,13 @@
-# vibeos.Theme, vibeos.Interface and the interface and accessibility keys they go with, in a schema directory of the
-# tests' own; the settings in memory only
+# vibeos.Theme, vibeos.Interface and the interface and accessibility keys they go with, and the Formats region, in a
+# schema directory of the tests' own; the settings in memory only
 test_schemas = custom_target('test-schemas',
   input: ['../../libtonal/data/vibeos.Theme.gschema.xml', 'org.gnome.desktop.interface.gschema.xml',
-          '../data/vibeos.Interface.gschema.xml', 'org.gnome.desktop.a11y.interface.gschema.xml'],
+          '../data/vibeos.Interface.gschema.xml', 'org.gnome.desktop.a11y.interface.gschema.xml',
+          'org.gnome.system.locale.gschema.xml'],
   output: 'gschemas.compiled',
   command: [find_program('glib-compile-schemas'), '--strict', '--targetdir=@OUTDIR@',
-            '--schema-file=@INPUT0@', '--schema-file=@INPUT1@', '--schema-file=@INPUT2@', '--schema-file=@INPUT3@'])
+            '--schema-file=@INPUT0@', '--schema-file=@INPUT1@', '--schema-file=@INPUT2@', '--schema-file=@INPUT3@',
+            '--schema-file=@INPUT4@'])
 test_theme = executable('test-theme', 'test-theme.c', test_schemas, dependencies: vibeos_dep)
 # no system or user schemas at all (XDG_DATA_DIRS, XDG_DATA_HOME), so that what is installed on the build machine plays no part
 test_env = ['GSETTINGS_BACKEND=memory', 'XDG_DATA_DIRS=/nonexistent', 'XDG_DATA_HOME=/nonexistent',
@@ -53,6 +55,6 @@ test('restart', find_program('python3'), args: [files('test-restart.py'), meson.
 
 # VibeosFitLabel's scale, measured in the font in libvibeos/fonts
 test_fit = executable('test-fit', 'test-fit.c',
-  dependencies: [vibeos_dep, dependency('fontconfig'), dependency('pangocairo')],
+  dependencies: [vibeos_dep, dependency('fontconfig'), dependency('pangocairo'), libm],
   c_args: ['-DFONT="@0@"'.format(meson.current_source_dir() / '..' / 'fonts' / 'VibeosRoboto.ttf')])
 test('fit', test_fit, env: test_env)

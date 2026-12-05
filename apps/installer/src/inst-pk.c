@@ -473,11 +473,18 @@ demo_id (const char *name, const char *version, const char *data)
   return g_strdup_printf ("%s;%s;%s;%s", name, version, inst_dpkg_native_arch (), data);
 }
 
+/* a demo refresh has run in this process: the lists have fresh= now */
+static gboolean demo_refreshed;
+int inst_pk_demo_refreshes;
+
 static const char *
 demo_candidate (const char *name)
 {
   const char *candidate = inst_demo_get_for ("candidate", name);
+  const char *fresh = inst_demo_get_for ("fresh", name);
 
+  if (demo_refreshed && fresh)
+    return fresh;
   return candidate ? candidate : "1.3-1";
 }
 
@@ -677,6 +684,38 @@ demo_run (InstPkTx *tx)
   return G_SOURCE_REMOVE;
 }
 
+const char *
+inst_pk_newest_version (GPtrArray *packages, const char *name)
+{
+  const char *newest = NULL;
+
+  for (guint i = 0; packages && i < packages->len; i++)
+    {
+      InstPkPackage *p = g_ptr_array_index (packages, i);
+
+      if (!g_strcmp0 (p->name, name) && p->version && (!newest || inst_version_compare (p->version, newest) > 0))
+        newest = p->version;
+    }
+  return newest;
+}
+
+gboolean
+inst_pk_sources_behind (GPtrArray *packages, GHashTable *wanted)
+{
+  GHashTableIter iter;
+  gpointer name, version;
+
+  g_hash_table_iter_init (&iter, wanted);
+  while (g_hash_table_iter_next (&iter, &name, &version))
+    {
+      const char *newest = inst_pk_newest_version (packages, name);
+
+      if (!newest || inst_version_compare (newest, version) < 0)
+        return TRUE;
+    }
+  return FALSE;
+}
+
 static gboolean
 demo_resolve (InstPkTx *tx)
 {
@@ -742,6 +781,8 @@ demo_refresh (InstPkTx *tx)
       demo_set (tx, INST_PK_STATUS_REFRESH_CACHE, 50, TRUE);
       return G_SOURCE_CONTINUE;
     }
+  demo_refreshed = TRUE;
+  g_atomic_int_inc (&inst_pk_demo_refreshes);
   finish (tx, INST_PK_EXIT_SUCCESS);
   return G_SOURCE_REMOVE;
 }

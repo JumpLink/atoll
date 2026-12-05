@@ -1,6 +1,8 @@
 /* SwInstaller: see sw-installer.h */
 #include "sw-installer.h"
 #include "sw-dpkg.h"
+#include "sw-json.h"
+#include "sw-updates.h"
 
 #include <gio/gdesktopappinfo.h>
 #include <glib/gi18n.h>
@@ -53,6 +55,7 @@ job_free (gpointer data)
   g_free (job->package);
   g_free (job->name);
   g_free (job->status);
+  g_free (job->version);
   g_free (job);
 }
 
@@ -342,6 +345,8 @@ call_job (SwInstaller *self, SwJob *job, const char *handle)
 
       g_variant_builder_add (&options, "{sv}", "parent-window", g_variant_new_string (parent));
     }
+  if (job->version && job->kind != SW_JOB_REMOVE)
+    g_variant_builder_add (&options, "{sv}", "version", g_variant_new_string (job->version));
   call->self = g_object_ref (self);
   call->package = g_strdup (job->package);
   /* App Installer is D-Bus activatable: the call starts it */
@@ -430,6 +435,14 @@ add_job (SwInstaller *self, const char *package, const char *name, SwJobKind kin
   job->kind = kind;
   job->state = SW_JOB_QUEUED;
   job->percent = -1;
+  if (kind == SW_JOB_UPDATE)
+    {
+      /* the store's version: the store can know it before the package lists do (App Installer catches up) */
+      JsonObject *entry = sw_updates_get (sw_updates_get_default (), package);
+      const char *version = entry ? sw_json_string (entry, "version") : NULL;
+
+      job->version = version && *version ? g_strdup (version) : NULL;
+    }
   g_ptr_array_add (self->jobs, job);
   if (GTK_IS_WINDOW (root))
     g_hash_table_replace (self->parents, g_strdup (package), root);
@@ -612,8 +625,13 @@ system_end (SwInstaller *self, const char *result, const char *message)
   g_clear_pointer (&self->system.status, g_free);
   if (!strcmp (result, "done"))
     {
-      /* a restart until App Installer says otherwise (nothing was to be done) */
-      self->system.restart = TRUE;
+      g_autofree char *state = NULL, *version = NULL;
+      gboolean restart;
+
+      /* whether what it changed needs a restart: the helper's state says so once it is done (one before 0.1.7+2
+       * always said yes); without it, a restart until App Installer says otherwise */
+      system_file (&state, &version, &restart);
+      self->system.restart = !strcmp (state, "done") ? restart : TRUE;
       system_set (self, SW_SYSTEM_DONE, message);
       /* whether the phone should restart, and the version: App Installer's GetSystemUpdate */
       ask_system_state (self);

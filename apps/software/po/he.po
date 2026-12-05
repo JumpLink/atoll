@@ -1179,14 +1179,6 @@ msgstr "הדירוג שלך"
 msgid "Your review (if you want to say more)"
 msgstr "הביקורת שלך (אם יש לך מה להוסיף)"
 
-#: src/sw-reviews.c
-msgid ""
-"Your review shows with your account's name. Be kind, and say what you think "
-"of the app."
-msgstr ""
-"הביקורת שלך מוצגת עם השם של החשבון שלך. כדאי לכתוב בנימוס ולומר מה דעתך על "
-"האפליקציה."
-
 # android: Settings save (several translations, short)
 #: src/sw-reviews.c
 msgid "Save"
@@ -1430,3 +1422,41 @@ msgstr "מובחרים"
 #: src/sw-window.c
 msgid "Games"
 msgstr "משחקים"
+
+#: src/sw-license.c
+msgid "Free licence"
+msgstr "רישיון חופשי"
+
+#: src/sw-license.c
+msgid "Proprietary"
+msgstr "קניינית"
+
+#. TRANSLATORS: between two licences an app comes under both of
+#: src/sw-license.c
+msgctxt "licence"
+msgid "and"
+msgstr "וגם"
+
+#. TRANSLATORS: between two licences an app comes under either of, as its user chooses
+#: src/sw-license.c
+msgctxt "licence"
+msgid "or"
+msgstr "או"
+
+#. TRANSLATORS: between a licence and an exception to it ("GPLv2+ with Classpath exception")
+#: src/sw-license.c
+msgctxt "licence"
+msgid "with"
+msgstr "עם"
+
+#: src/sw-reviews.c
+msgid "Your picture and name are shown with your review"
+msgstr "התמונה והשם שלך מוצגים עם הביקורת שלך"
+
+#: src/sw-reviews.c
+msgid "Your name is shown with your review"
+msgstr "השם שלך מוצג עם הביקורת שלך"
+
+#: src/sw-reviews.c
+msgid "Be kind, and say what you think of the app."
+msgstr "כדאי לכתוב בנימוס ולומר מה דעתך על האפליקציה."

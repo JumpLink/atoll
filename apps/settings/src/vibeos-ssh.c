@@ -1,8 +1,8 @@
 /*
  * vibeos-ssh on|off: OpenSSH's server on or off for good, through systemd's D-Bus API: VibeOS Settings' SSH switch
  * (Network and internet), run through pkexec. polkit's actions (org.vibeos.ssh.policy, by this program's path and its
- * argument): turning it on asks for the screen lock's PIN or pattern (the shell's prompt; with Swipe the shell says
- * it needs a screen lock first), turning it off asks for nothing in the active local session.
+ * argument): turning it on asks for the screen lock's PIN or pattern (the shell's prompt; with Swipe nothing, as an
+ * install: 45-vibeos-swipe.rules), turning it off asks for nothing in the active local session.
  *
  *   on    the host keys this device lacks are made first: vibeos-ssh-keygen.service where the image has it, else
  *         ssh-keygen -A. Each device's keys are its own, made on it once and kept; an image ships none. Then
