@@ -199,6 +199,27 @@ nb_navigator_size_allocate (GtkWidget *widget, int width, int height, int baseli
     place (self->leaving, width, height, self->closing ? SLIDE * t : -SLIDE * t);
 }
 
+/* A page drawn at `alpha`, on a floor of the window's colour: a page that paints no background of its own still covers
+ * the page under it, as an Android activity's window does. Without it the page under showed through the new one all
+ * the way across the slide (and Settings, which has no background of its own, looked like a ghost of the tab under
+ * it). */
+static void
+snapshot_page (GtkWidget *widget, GtkWidget *page, GtkSnapshot *snapshot, double alpha)
+{
+  graphene_rect_t bounds;
+  GdkRGBA floor = vibeos_color (VIBEOS_SURFACE);
+
+  if (!page || alpha <= 0)
+    return;
+  if (alpha < 1)
+    gtk_snapshot_push_opacity (snapshot, alpha);
+  if (gtk_widget_compute_bounds (page, widget, &bounds))
+    gtk_snapshot_append_color (snapshot, &floor, &bounds);
+  gtk_widget_snapshot_child (widget, page, snapshot);
+  if (alpha < 1)
+    gtk_snapshot_pop (snapshot);
+}
+
 static void
 nb_navigator_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 {
@@ -208,27 +229,19 @@ nb_navigator_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 
   if (!moving)
     {
-      if (top)
-        gtk_widget_snapshot_child (widget, top, snapshot);
+      snapshot_page (widget, top, snapshot, 1);
       return;
     }
   if (self->closing)
     {
       /* the page coming back is under the one leaving, which fades out */
-      gtk_widget_snapshot_child (widget, top, snapshot);
-      gtk_snapshot_push_opacity (snapshot, 1 - fade (self->progress, CLOSE_FADE_DELAY));
-      gtk_widget_snapshot_child (widget, self->leaving, snapshot);
-      gtk_snapshot_pop (snapshot);
+      snapshot_page (widget, top, snapshot, 1);
+      snapshot_page (widget, self->leaving, snapshot, 1 - fade (self->progress, CLOSE_FADE_DELAY));
       return;
     }
   /* an open: the page it covers (or the one it replaces) under the new one, which fades in */
-  if (self->leaving)
-    gtk_widget_snapshot_child (widget, self->leaving, snapshot);
-  else if (under)
-    gtk_widget_snapshot_child (widget, under, snapshot);
-  gtk_snapshot_push_opacity (snapshot, fade (self->progress, OPEN_FADE_DELAY));
-  gtk_widget_snapshot_child (widget, top, snapshot);
-  gtk_snapshot_pop (snapshot);
+  snapshot_page (widget, self->leaving ? self->leaving : under, snapshot, 1);
+  snapshot_page (widget, top, snapshot, fade (self->progress, OPEN_FADE_DELAY));
 }
 
 static gboolean
