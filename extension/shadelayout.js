@@ -172,6 +172,8 @@ function phoneShade(barHeight) {
             trackEnd: left + width - AUTO_SIZE - AUTO_GAP, autoSize: AUTO_SIZE,
             qqsRows: 2, qqsTop, gridTop: PHONE_GRID_TOP, brightnessCY: PHONE_BRIGHTNESS_CY,
             footerCY: H - PHONE_FOOTER_UP, powerCX, settingsCX: powerCX - PHONE_FOOTER_PITCH,
+            // the edit mode's pencil at the column's start, as the power button is at its end
+            editCX: columnX + PHONE_POWER_END,
         },
         panel: {x: columnX, top: panelTop, width: columnW, height: H, radius: PANEL_RADIUS, roundBottom: false},
         rows: {
@@ -224,6 +226,7 @@ function phoneLandShade(barHeight, insets) {
             large: 4, perRow: 8, toggle: LAND_TOGGLE, cardPad: LAND_CARD_PAD,
             autoSize: AUTO_SIZE, autoGap: AUTO_GAP,
             actionsCY: LAND_ACTIONS_CY, powerCX, settingsCX: powerCX - LAND_ACTION_PITCH,
+            editCX: powerCX - 2 * LAND_ACTION_PITCH,
         },
         panel: {x: 0, top: barHeight, width: W, height: H, radius: PANEL_RADIUS, roundBottom: false},
         rows: {

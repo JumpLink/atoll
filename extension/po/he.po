@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-05 03:54+0100\n"
+"POT-Creation-Date: 2026-12-05 04:14+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -515,6 +515,11 @@ msgstr "הגדרות"
 msgid "Power menu"
 msgstr "תפריט הפעלה"
 
+#. the title's row stays where it is
+#: qs.js tileedit.js
+msgid "Edit tiles"
+msgstr "עריכת אריחים"
+
 #. TRANSLATORS: an amount of memory; %s is the number of gigabytes ("1.5")
 #: recents.js
 #, javascript-format
@@ -624,6 +629,38 @@ msgstr "%s • בטעינה"
 #, javascript-format
 msgid "%s A"
 msgstr "%s A"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that adds a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Add %s"
+msgstr "הוספת %s"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that removes a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Remove %s"
+msgstr "הסרת %s"
+
+#: tileedit.js
+msgid "Hold and drag to rearrange tiles"
+msgstr "יש ללחוץ לחיצה ארוכה ולגרור כדי לסדר מחדש את האריחים"
+
+#: tileedit.js
+msgid "Hold and drag to add tiles"
+msgstr "יש ללחוץ לחיצה ארוכה ולגרור כדי להוסיף אריחים"
+
+#. TRANSLATORS: the quick settings' edit mode: the default tiles again
+#: tileedit.js
+msgctxt "tiles"
+msgid "Reset"
+msgstr "איפוס"
+
+#. TRANSLATORS: the quick settings' edit mode: leave it
+#: tileedit.js
+msgctxt "tiles"
+msgid "Done"
+msgstr "סיום"
 
 # android: SystemUI stream_ring
 #: volume.js

@@ -287,13 +287,16 @@ export const Shade = GObject.registerClass({
     _beginDrag(gesture, open, startP = null, toQs = false) {
         this._qsAfterOpen = false;
         // on the open shade a drag on a long stack scrolls it first (NPVC: canCollapsePanelOnTouch, QS expands
-        // only from the stack's top); sideways, the page shown scrolls first, the quick settings or the stack
-        if (open && this._f === 1 && this._q === 0 && !this._anim && !this._pageTracking && this._pageDrag === 0) {
+        // only from the stack's top); sideways, the page shown scrolls first, the quick settings or the stack. In the
+        // tiles' edit mode every drag is its page's: it neither closes the shade nor folds the quick settings.
+        const editing = this._qs.editing;
+        if (open && this._f === 1 && (this._q === 0 || editing) && !this._anim && !this._pageTracking &&
+            this._pageDrag === 0) {
             const begin = gesture.get_begin_centroid_abs().y;
             const up = gesture.get_centroid_abs().y < begin;
             const x = this._layout ? (gesture.get_begin_centroid_abs().x - this.x) * SCALE : null;
-            const scroller = this._layout?.pages && this._page === QS_PAGE ? this._qs : this._stack;
-            if (scroller.canScroll(begin * SCALE, up, x)) {
+            const scroller = editing || (this._layout?.pages && this._page === QS_PAGE) ? this._qs : this._stack;
+            if (editing || scroller.canScroll(begin * SCALE, up, x)) {
                 this._scrolling = true;
                 this._scroller = scroller;
                 this._dragStartY = gesture.get_centroid_abs().y;
@@ -374,7 +377,7 @@ export const Shade = GObject.registerClass({
     // only on the open shade, sideways, while nothing else moves it; on the notifications page not from a card
     _mayTurnPage(gesture) {
         if (!this._layout?.pages || this._f !== 1 || this._tracking || this._scrolling || this._anim ||
-            this._qs.brightnessDragging)
+            this._qs.brightnessDragging || this._qs.editing)
             return false;
         if (this._page === NOTIFICATIONS_PAGE && this._pageDrag === 0) {
             const p = gesture.get_begin_centroid_abs();

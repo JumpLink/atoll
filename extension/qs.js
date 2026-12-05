@@ -24,6 +24,8 @@ import {Color, cogl, font, fontName, mix, rgba, setSource, SurfaceEffect, Tablet
 import {openSettings} from './settings.js';
 import {SpongyList} from './spongy.js';
 import {BAR_HEIGHT, inkBox, SYSTEM_SPAN, SystemIcons} from './statusbar.js';
+import {TileEditPage} from './tileedit.js';
+import {sized, TileOrder} from './tileorder.js';
 import {px, screenPixels, SCALE, SCREEN_H, SCREEN_W, TABLET} from './units.js';
 import {FEEDBACKD_SCHEMA, RINGER_MODES} from './volume.js';
 
@@ -128,19 +130,18 @@ const PHONE_TOGGLE_COLORS = {
     inactive: {bg: SurfaceEffect[2], fg: [Color.onSurface, 1]},
     unavailable: {bg: PHONE_UNAVAILABLE, fg: TABLET_DIM},
 };
-// a phone's tiles in their order: the large ones (the first two rows on the first pull), then the small ones. Ethernet
-// only while an adapter is in (spec.present): Wi-Fi, Bluetooth, Mobile data and Ethernet are then the first pull's,
-// the owner's order, and Modes moves to the third row.
-const PHONE_LARGE = ['wifi', 'bluetooth', 'mobile', 'ethernet', 'dnd'];
-const PHONE_SMALL = ['airplane', 'rotation', 'flashlight', 'saver', 'location', 'dark', 'nightlight'];
+// A phone's tiles are in the order the owner sets in the edit mode (tileorder.js, tileedit.js): the first four shown
+// large (the first two rows on the first pull), then the small ones. Ethernet only while an adapter is in
+// (spec.present): by default Wi-Fi, Bluetooth, Mobile data and Ethernet are then the first pull's, the owner's order,
+// and Modes is the first small tile.
 
 const MOBILE_ICONS = ['ic_signal_cellular_0_4_bar', 'ic_signal_cellular_1_4_bar', 'ic_signal_cellular_2_4_bar',
     'ic_signal_cellular_3_4_bar', 'ic_signal_cellular_4_4_bar'];
 
-// The tiles, in a tablet's order (a phone's is PHONE_LARGE, PHONE_SMALL; no power-profiles-daemon: battery saver shows
-// unavailable). state: 'active' | 'inactive' | 'unavailable'. A wide tile's second line is secondary; a phone's large
-// tile shows phoneLabel and phoneSecondary instead where a spec has them, and landLabel and landSecondary while the
-// phone is turned sideways. A spec with present() is shown only while it says so.
+// The tiles, in a tablet's order (a phone's is the edit mode's, tileorder.js; no power-profiles-daemon: battery saver
+// shows unavailable). state: 'active' | 'inactive' | 'unavailable'. A wide tile's second line is secondary; a phone's
+// large tile shows phoneLabel and phoneSecondary instead where a spec has them, and landLabel and landSecondary while
+// the phone is turned sideways. A spec with present() is shown only while it says so.
 const TILES = [
     {
         id: 'wifi', label: N_('Wi-Fi'), panel: 'wifi',
@@ -1195,24 +1196,25 @@ class QSPanel extends St.Widget {
         // they open at their top each time
         this._land = null;
         shade.connectObject?.('notify::visible', () => {
-            if (!shade.visible && this._land) {
+            if (shade.visible)
+                return;
+            // the edit mode ends as the shade closes
+            this.exitEdit(false);
+            if (this._land) {
                 this.stopScroll();
                 this._land.scroll = 0;
                 this._land.list.offset = 0;
             }
         }, this);
 
-        // the tiles: in a tablet's order, or a phone's large ones and then its small ones
-        const byId = id => TILES.find(spec => spec.id === id);
-        const specs = TABLET ? TILES.map(spec => [spec, 'tablet'])
-            : [...PHONE_LARGE.map(id => [byId(id), 'large']), ...PHONE_SMALL.map(id => [byId(id), 'small'])];
-        this._tiles = specs.map(([spec, kind]) => {
-            const tile = new Tile(spec, state, (t, longPress) => shade.onTileActivated?.(t, longPress), kind);
-            tile.kind = kind;
-            tile.spec = spec;
-            this.add_child(tile);
-            return tile;
-        });
+        // the tiles: in a tablet's order, or a phone's as the owner set them (_phoneTiles), made again as one
+        // becomes large or small
+        this._order = TABLET ? null : new TileOrder();
+        this._tileById = new Map();
+        this._tiles = TABLET ? TILES.map(spec => this._makeTile(spec, 'tablet')) : [];
+        if (!TABLET)
+            this._phoneTiles();
+        this._order?.connectChanged(() => this._refit());
         // a tile that comes and goes (Ethernet): the grid laid out again without it
         this._present = this._presentKey();
         state.connectObject('changed', () => {
@@ -1220,11 +1222,7 @@ class QSPanel extends St.Widget {
             if (key === this._present)
                 return;
             this._present = key;
-            if (this._layout) {
-                this.setLayout(this._layout);
-                if (this._lastFor)
-                    this.layoutFor(this._lastFor);
-            }
+            this._refit();
         }, this);
 
         this._footer = new St.Widget({width: px(SCREEN_W), height: px(FOOTER_BUTTON)});
@@ -1244,6 +1242,13 @@ class QSPanel extends St.Widget {
         this._footer.add_child(power);
         this._settingsButton = settings;
         this._powerButton = power;
+        // a phone's: the tiles' edit mode
+        if (!TABLET) {
+            this._editButton = new FooterButton('qs_edit', SurfaceEffect[1], Color.onSurface, 0, _('Edit tiles'));
+            this._editButton.connect('clicked', () => this.enterEdit());
+            this._footer.add_child(this._editButton);
+        }
+        this._edit = null;
         if (TABLET) {
             this._activeApps = new ActiveAppsPill(() => {
                 shade.close?.();
@@ -1259,7 +1264,57 @@ class QSPanel extends St.Widget {
     }
 
     _presentKey() {
-        return this._tiles.map(tile => tile.spec.present?.(this._state) ?? true).join();
+        return TILES.map(spec => spec.present?.(this._state) ?? true).join();
+    }
+
+    _makeTile(spec, kind) {
+        const tile = new Tile(spec, this._state, (t, longPress) => this._shade.onTileActivated?.(t, longPress), kind);
+        tile.kind = kind;
+        tile.spec = spec;
+        // over the sideways cards, under the footer (before it is there: in order)
+        if (this._footer)
+            this.insert_child_below(tile, this._footer);
+        else
+            this.add_child(tile);
+        return tile;
+    }
+
+    // A phone's tiles as the owner set them, in order, each made again when it turns large or small; the ones taken
+    // out are destroyed. this._tiles: the ones shown (whether there now or not), in order.
+    _phoneTiles() {
+        const {shown} = this._order.get();
+        const present = id => TILES.find(spec => spec.id === id).present?.(this._state) ?? true;
+        const kinds = new Map(sized(shown, present));
+        const tiles = [];
+        for (const id of shown) {
+            const kind = kinds.get(id) ?? 'small';
+            let tile = this._tileById.get(id);
+            if (tile && tile.kind !== kind) {
+                tile.destroy();
+                tile = null;
+            }
+            tile ??= this._makeTile(TILES.find(spec => spec.id === id), kind);
+            this._tileById.set(id, tile);
+            tiles.push(tile);
+        }
+        for (const [id, tile] of this._tileById) {
+            if (!shown.includes(id)) {
+                tile.destroy();
+                this._tileById.delete(id);
+            }
+        }
+        this._tiles = tiles;
+    }
+
+    // the order or the tiles there changed: laid out again
+    _refit() {
+        if (!TABLET)
+            this._phoneTiles();
+        if (this._layout) {
+            this.setLayout(this._layout);
+            if (this._lastFor)
+                this.layoutFor(this._lastFor);
+        }
     }
 
     // the tiles shown now; the others hidden
@@ -1271,6 +1326,47 @@ class QSPanel extends St.Widget {
                 tile.visible = false;
             return shown;
         });
+    }
+
+    // --- a phone's edit mode (tileedit.js)
+
+    get editing() {
+        return !!this._edit?.isOpen;
+    }
+
+    enterEdit() {
+        if (TABLET || !this._layout || this.editing)
+            return;
+        this._edit ??= this._makeEdit();
+        this.set_child_above_sibling(this._edit, null);
+        this._edit.setLayout(this._layout);
+        this._edit.open();
+        this._relayout();
+    }
+
+    exitEdit(animated = true) {
+        if (!this._edit?.isOpen)
+            return;
+        this._edit.close(animated);
+        // what the edit mode hid that the layouts leave as they find it
+        this._header.visible = !this._layout?.pages;
+        this._relayout();
+    }
+
+    _makeEdit() {
+        const edit = new TileEditPage({
+            specs: TILES,
+            state: this._state,
+            order: this._order,
+            look: {
+                tileH: TILE_H, radius: TILE_RADIUS, icon: ICON, largeIcon: LARGE_ICON, largeIconCX: LARGE_ICON_CX,
+                textX: LARGE_TEXT_X, textEnd: TABLET_TEXT_END, target: TABLET_TARGET, targetInset: TABLET_TARGET_INSET,
+                targetRadius: TABLET_TARGET_RADIUS, tile: PHONE_TILE, toggle: SurfaceEffect[2],
+            },
+            onDone: () => this.exitEdit(),
+        });
+        this.add_child(edit);
+        return edit;
     }
 
     get brightnessDragging() {
@@ -1292,6 +1388,9 @@ class QSPanel extends St.Widget {
         else
             this._setTablet(layout);
         this._q = -1;
+        // the edit mode turns with the phone
+        if (this._edit?.isOpen)
+            this._edit.setLayout(layout);
     }
 
     _setTablet(layout) {
@@ -1345,6 +1444,7 @@ class QSPanel extends St.Widget {
         this._footer.set_size(px(layout.width), px(FOOTER_BUTTON));
         this._settingsButton.x = px(qs.settingsCX - FOOTER_BUTTON / 2);
         this._powerButton.x = px(qs.powerCX - FOOTER_BUTTON / 2);
+        this._editButton.x = px(qs.editCX - FOOTER_BUTTON / 2);
     }
 
     // @contentAlpha: the header's; @mirror: all but the brightness slider fade while it is dragged; @slide: a tablet's
@@ -1359,6 +1459,14 @@ class QSPanel extends St.Widget {
             this._layoutPhone(q, contentAlpha, 1 - mirror);
         else
             this._layoutTablet(q, contentAlpha, 1 - mirror, slide);
+        // in the edit mode only its page shows
+        if (this.editing) {
+            for (const child of this.get_children()) {
+                if (child !== this._edit)
+                    child.visible = false;
+            }
+            this._edit.layoutFor({alpha: contentAlpha, slide: this._layout.pages ? slide : 0});
+        }
     }
 
     // A phone's quick settings on the first pull are the first two rows of tiles, where they stay as the notification
@@ -1514,6 +1622,7 @@ class QSPanel extends St.Widget {
         this._footer.set_size(px(layout.width), px(FOOTER_BUTTON));
         this._settingsButton.x = px(qs.settingsCX - FOOTER_BUTTON / 2);
         this._powerButton.x = px(qs.powerCX - FOOTER_BUTTON / 2);
+        this._editButton.x = px(qs.editCX - FOOTER_BUTTON / 2);
         land.list.offset = land.scroll = clamp(land.scroll, 0, this._maxScroll());
     }
 
@@ -1599,8 +1708,10 @@ class QSPanel extends St.Widget {
     // --- the sideways column's scroll: the shade hands over a drag that would scroll it (canScroll), as it does the
     // notification stack's (spongy.js's physics, without the stretch's picture)
 
-    // a drag up (or down) at screen y would scroll the column
+    // a drag up (or down) at screen y would scroll the column; in the edit mode every drag is its page's
     canScroll(y, up) {
+        if (this.editing)
+            return this._edit.canScroll();
         const land = this._land;
         if (!this._layout?.pages || !land || y < this._layout.qs.viewTop)
             return false;
@@ -1610,6 +1721,10 @@ class QSPanel extends St.Widget {
     }
 
     beginScroll() {
+        if (this.editing) {
+            this._edit.beginScroll();
+            return;
+        }
         this.stopScroll();
         this._syncRange();
         this._land.list.begin(0, this._land.scroll, this._now());
@@ -1617,6 +1732,10 @@ class QSPanel extends St.Widget {
 
     // the finger @dy px from where it went down (down positive)
     dragScroll(dy) {
+        if (this.editing) {
+            this._edit.dragScroll(dy);
+            return;
+        }
         this._syncRange();
         this._land.list.move(dy, this._now());
         this._showScroll();
@@ -1624,17 +1743,26 @@ class QSPanel extends St.Widget {
 
     // let go at @velocity px/s (down positive)
     flingScroll(velocity) {
+        if (this.editing) {
+            this._edit.flingScroll(velocity);
+            return;
+        }
         this._syncRange();
         this._land.list.end(velocity, this._now());
         this._showScroll();
     }
 
     cancelScroll() {
+        if (this.editing) {
+            this._edit.cancelScroll();
+            return;
+        }
         this._land.list.cancel(this._now());
         this._showScroll();
     }
 
     stopScroll() {
+        this._edit?.stopScroll();
         const land = this._land;
         if (!land)
             return;

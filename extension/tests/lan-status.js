@@ -8,7 +8,8 @@ import PangoCairo from 'gi://PangoCairo';
 
 import NM from './gi-NM.js';
 import {Color, font, fontName, setSource, Type} from './palette.js';
-import {_PHONE_LARGE, _PHONE_SMALL, _TILES, QSPanel} from './qs.js';
+import {_TILES, QSPanel} from './qs.js';
+import {DEFAULT_ORDER, sized} from './tileorder.js';
 import {SystemState} from './state.js';
 import {fitSystemIcons, paintSystemIcons, StatusBar, SYSTEM_SPAN} from './statusbar.js';
 
@@ -394,7 +395,10 @@ check(noGateway.length === 4, `a LAN that is not the default: Wi-Fi stays (${noG
 
 // --- the quick settings' Ethernet tile
 
-check(_PHONE_LARGE.join() === 'wifi,bluetooth,mobile,ethernet,dnd', `a phone's large tiles: ${_PHONE_LARGE.join()}`);
+const largeOnes = present => sized(DEFAULT_ORDER, id => id !== 'ethernet' || present)
+    .filter(([, kind]) => kind === 'large').map(([id]) => id).join();
+check(largeOnes(true) === 'wifi,bluetooth,mobile,ethernet' && largeOnes(false) === 'wifi,bluetooth,mobile,dnd',
+    `a phone's large tiles by default: ${largeOnes(true)}; without an adapter ${largeOnes(false)}`);
 const ids = _TILES.map(spec => spec.id);
 check(ids.indexOf('ethernet') === ids.indexOf('mobile') + 1, 'a tablet\'s: Ethernet right after Mobile data');
 const eth = _TILES.find(spec => spec.id === 'ethernet');
@@ -420,14 +424,13 @@ check(eth.panel === 'ethernet' && eth.icon() === 'fa_network_wired', 'long press
 // the phone's grid with and without the tile
 function grid(present) {
     const byId = id => _TILES.find(spec => spec.id === id);
-    const tiles = [..._PHONE_LARGE.map(id => ({spec: byId(id), kind: 'large'})),
-        ..._PHONE_SMALL.map(id => ({spec: byId(id), kind: 'small'}))].map(t => Object.assign(t, {
-        visible: true, setWidthPx() {},
-    }));
+    const kinds = new Map(sized(DEFAULT_ORDER, id => id !== 'ethernet' || present));
+    const tiles = DEFAULT_ORDER.map(id => ({spec: byId(id), kind: kinds.get(id) ?? 'small', visible: true,
+        setWidthPx() {}}));
     const panel = {
         _tiles: tiles, _state: {ethernet: {present}},
         _header: {setPhone() {}}, _brightness: {setSpan() {}}, _footer: {set_size() {}},
-        _settingsButton: {}, _powerButton: {}, set_size() {}, _leaveLand() {},
+        _settingsButton: {}, _powerButton: {}, _editButton: {}, set_size() {}, _leaveLand() {},
     };
     panel._shownTiles = QSPanel.prototype._shownTiles;
     const layout = {qs: {width: 984, columns: 2, smallColumns: 4, gap: 24, left: 48, trackEnd: 0, autoSize: 0,
@@ -436,8 +439,9 @@ function grid(present) {
     return Object.fromEntries(tiles.filter(t => !t._hidden).map(t => [t.spec.id, t._row]));
 }
 const withLan = grid(true), without = grid(false);
-check(withLan.ethernet === 1 && withLan.mobile === 1 && withLan.dnd === 2 && withLan.airplane === 3,
-    `with an adapter: Mobile data and Ethernet on the second row, Modes on the third (${JSON.stringify(withLan)})`);
+check(withLan.ethernet === 1 && withLan.mobile === 1 && withLan.dnd === 2 && withLan.airplane === 2,
+    `with an adapter: Mobile data and Ethernet on the second row, Modes the first small tile ${
+        JSON.stringify(withLan)}`);
 check(!('ethernet' in without) && without.dnd === 1 && without.airplane === 2,
     `without one: no tile, the grid as before (${JSON.stringify(without)})`);
 

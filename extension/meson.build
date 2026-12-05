@@ -156,6 +156,12 @@ if gjs.found()
   test('shade-pages', find_program('tests/shade-pages.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# the quick settings tiles' order as the edit mode sets it, against the real vibeos.Shell schema, and the edit mode's
+# grid and drops (tests/tile-order.sh); needs gjs
+if gjs.found()
+  test('tile-order', find_program('tests/tile-order.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the shell's components kept to the session mode, the keyring's dialog off under the lock (tests/componentsync.sh)
 if gjs.found()
   test('componentsync', find_program('tests/componentsync.sh'), args: [meson.current_source_dir()], timeout: 60)

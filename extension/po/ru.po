@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-05 03:54+0100\n"
+"POT-Creation-Date: 2026-12-05 04:14+0100\n"
 "PO-Revision-Date: 2026-11-24 19:46+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Russian\n"
@@ -479,6 +479,11 @@ msgstr "Настройки"
 msgid "Power menu"
 msgstr "Меню кнопки питания"
 
+#. the title's row stays where it is
+#: qs.js tileedit.js
+msgid "Edit tiles"
+msgstr "Изменить плитки"
+
 #. TRANSLATORS: an amount of memory; %s is the number of gigabytes ("1.5")
 #: recents.js
 #, javascript-format
@@ -580,6 +585,38 @@ msgstr "Идет зарядка (%s)"
 #, javascript-format
 msgid "%s A"
 msgstr "%s А"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that adds a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Add %s"
+msgstr "Добавить: %s"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that removes a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Remove %s"
+msgstr "Удалить: %s"
+
+#: tileedit.js
+msgid "Hold and drag to rearrange tiles"
+msgstr "Удерживайте и перетаскивайте плитки, чтобы изменить порядок"
+
+#: tileedit.js
+msgid "Hold and drag to add tiles"
+msgstr "Удерживайте и перетаскивайте, чтобы добавить плитки"
+
+#. TRANSLATORS: the quick settings' edit mode: the default tiles again
+#: tileedit.js
+msgctxt "tiles"
+msgid "Reset"
+msgstr "Сбросить"
+
+#. TRANSLATORS: the quick settings' edit mode: leave it
+#: tileedit.js
+msgctxt "tiles"
+msgid "Done"
+msgstr "Готово"
 
 #: volume.js
 msgctxt "ringer mode"
