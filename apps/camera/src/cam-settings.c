@@ -1,6 +1,8 @@
 /* cam-settings: see cam-settings.h. Settings' own look (libvibeos's settings pages): the small bar with ← and the
  * large title that collapses into it, cards titled in the accent, a switch at the end of each row, and a choice
- * opening a page of its choices with a check mark at the one picked. */
+ * opening a page of its choices with a check mark at the one picked. The pages open and close as Settings' do
+ * (VibeosPageStack's shared axis): the page going has faded out before the one coming shows, so neither shows
+ * through the other. */
 #include "cam-settings.h"
 
 #include <glib/gi18n.h>
@@ -19,9 +21,9 @@ struct _CamSettings {
   GtkWidget        parent;
   GSettings       *settings;
   CamSettingsRows  rows;
-  GtkWidget       *stack;
+  GtkWidget       *stack;        /* VibeosPageStack: the first page, and those opened over it */
   GtkWidget       *root;         /* the first page */
-  GPtrArray       *open;         /* the pages over it, the last on top */
+  GtkWidget       *gestures_page; /* kept for the next time while it is closed */
   GtkWidget       *invert_row;
   GPtrArray       *lists;        /* ListRow * */
   GtkWidget       *bright, *location, *leveler, *gestures, *photos, *video;
@@ -48,36 +50,21 @@ page_new (CamSettings *self, const char *title, GtkWidget **content)
   GtkWidget *page = vibeos_settings_page_new (title, content);
 
   g_signal_connect (vibeos_settings_page_get_bar (page), "back", G_CALLBACK (on_bar_back), self);
-  gtk_stack_add_child (GTK_STACK (self->stack), page);
   return page;
 }
 
-/* `page` (in the stack already) over the page on top */
+/* `page` over the page on top. A page closed leaves the stack: a picker goes, the Gestures page stays for the next
+ * time (self->gestures_page) */
 static void
 open_page (CamSettings *self, GtkWidget *page)
 {
-  g_ptr_array_add (self->open, page);
-  gtk_stack_set_visible_child (GTK_STACK (self->stack), page);
-}
-
-/* the page on top closed: a picker goes, the Gestures page stays for the next time */
-static void
-close_page (CamSettings *self)
-{
-  GtkWidget *top = g_ptr_array_steal_index (self->open, self->open->len - 1);
-
-  gtk_stack_set_visible_child (GTK_STACK (self->stack),
-                               self->open->len ? self->open->pdata[self->open->len - 1] : self->root);
-  if (g_object_get_data (G_OBJECT (top), "cam-picker"))
-    gtk_stack_remove (GTK_STACK (self->stack), top);
+  vibeos_page_stack_push (VIBEOS_PAGE_STACK (self->stack), page);
 }
 
 static void
 go_back (CamSettings *self)
 {
-  if (self->open->len)
-    close_page (self);
-  else
+  if (!vibeos_page_stack_pop (VIBEOS_PAGE_STACK (self->stack)))
     g_signal_emit (self, signals[SIG_CLOSED], 0);
 }
 
@@ -154,9 +141,7 @@ on_list_row (VibeosListRow *row, CamSettings *self)
                                                   list_index (self, list), on_picked, list);
 
   g_object_set_data (G_OBJECT (picker), "cam-settings", self);
-  g_object_set_data (G_OBJECT (picker), "cam-picker", GINT_TO_POINTER (1));
   g_signal_connect (vibeos_settings_page_get_bar (picker), "back", G_CALLBACK (on_bar_back), self);
-  gtk_stack_add_child (GTK_STACK (self->stack), picker);
   open_page (self, picker);
 }
 
@@ -183,7 +168,7 @@ list_row (CamSettings *self, GtkWidget *group, const char *key, const char *titl
 static void
 on_gestures (VibeosListRow *row, CamSettings *self)
 {
-  open_page (self, g_object_get_data (G_OBJECT (self), "cam-gestures-page"));
+  open_page (self, self->gestures_page);
 }
 
 static gboolean
@@ -260,8 +245,8 @@ cam_settings_dispose (GObject *object)
   while ((child = gtk_widget_get_first_child (GTK_WIDGET (self))))
     gtk_widget_unparent (child);
   g_clear_object (&self->settings);
+  g_clear_object (&self->gestures_page);
   g_clear_pointer (&self->lists, g_ptr_array_unref);
-  g_clear_pointer (&self->open, g_ptr_array_unref);
   G_OBJECT_CLASS (cam_settings_parent_class)->dispose (object);
 }
 
@@ -281,7 +266,6 @@ static void
 cam_settings_init (CamSettings *self)
 {
   self->lists = g_ptr_array_new_with_free_func (g_free);
-  self->open = g_ptr_array_new ();
   gtk_widget_set_focusable (GTK_WIDGET (self), TRUE);
 }
 
@@ -305,9 +289,9 @@ build (CamSettings *self)
   action_labels[4] = _("System default");
   action_labels[5] = _("Nothing");
 
-  self->stack = gtk_stack_new ();
-  gtk_stack_set_transition_type (GTK_STACK (self->stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
-  gtk_stack_set_transition_duration (GTK_STACK (self->stack), 150);
+  /* the pages fade over their own colour, as Settings' do over its window */
+  self->stack = vibeos_page_stack_new ();
+  vibeos_page_stack_set_backdrop (VIBEOS_PAGE_STACK (self->stack), VIBEOS_SURFACE_CONTAINER);
   gtk_widget_add_css_class (self->stack, "cam-settings");
 
   /* the root page */
@@ -335,7 +319,7 @@ build (CamSettings *self)
   link_row (group, _("About Camera"), G_CALLBACK (on_about), self);
 
   /* Gestures: one card per key the phone has; a GNOME phone has the volume keys */
-  g_object_set_data (G_OBJECT (self), "cam-gestures-page", page_new (self, _("Gestures"), &content));
+  self->gestures_page = g_object_ref_sink (page_new (self, _("Gestures"), &content));
   group = vibeos_settings_group (content, _("Volume buttons"));
   list_row (self, group, "volume-buttons-action", _("Volume buttons action"), action_labels, action_values, 6);
   self->invert_row = switch_row (self, group, "volume-buttons-invert", _("Invert volume buttons"),
@@ -343,7 +327,7 @@ build (CamSettings *self)
   on_changed (self->settings, "volume-buttons-action", self);
   g_signal_connect (self->settings, "changed", G_CALLBACK (on_changed), self);
 
-  gtk_stack_set_visible_child (GTK_STACK (self->stack), self->root);
+  vibeos_page_stack_push (VIBEOS_PAGE_STACK (self->stack), self->root);
   gtk_widget_set_parent (self->stack, GTK_WIDGET (self));
   g_signal_connect (keys, "key-pressed", G_CALLBACK (on_key), self);
   gtk_widget_add_controller (GTK_WIDGET (self), keys);
@@ -375,7 +359,7 @@ cam_settings_set_rows (CamSettings *self, CamSettingsRows rows)
 void
 cam_settings_reset (CamSettings *self)
 {
-  while (self->open->len)
-    close_page (self);
+  /* (hidden, Settings is not on screen: the pages close at once) */
+  vibeos_page_stack_pop_to_root (VIBEOS_PAGE_STACK (self->stack));
   vibeos_settings_page_scroll_to_top (self->root);
 }
