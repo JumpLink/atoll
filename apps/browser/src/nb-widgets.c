@@ -281,69 +281,6 @@ nb_dialog_add_button (NbDialog *self, const char *label, int response)
   return button;
 }
 
-/* ---- the list dialog ---- */
-
-typedef struct {
-  NbListPicked picked;
-  gpointer     data;
-  NbDialog    *dialog;
-} ListPick;
-
-static void
-on_list_row (VibeosPressable *row, ListPick *pick)
-{
-  int index = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (row), "nb-index"));
-  GtkWidget *rows = gtk_widget_get_parent (GTK_WIDGET (row));
-
-  for (GtkWidget *r = gtk_widget_get_first_child (rows); r; r = gtk_widget_get_next_sibling (r))
-    nb_mark_set_active (g_object_get_data (G_OBJECT (r), "nb-mark"), r == GTK_WIDGET (row));
-  if (pick->picked)
-    pick->picked (index, pick->data);
-  pick->picked = NULL;
-  nb_dialog_close (pick->dialog);
-}
-
-NbDialog *
-nb_list_dialog_present (GtkWidget *parent, const char *title, const char *const *items, int selected,
-                        NbListPicked picked, gpointer data)
-{
-  NbDialog *d = nb_dialog_new (title);
-  GtkWidget *rows = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  ListPick *pick = g_new0 (ListPick, 1);
-
-  pick->picked = picked;
-  pick->data = data;
-  pick->dialog = d;
-  g_object_set_data_full (G_OBJECT (d), "nb-pick", pick, g_free);
-  /* one row a choice: the radio, then the text */
-  for (int i = 0; items[i]; i++) {
-    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-    GtkWidget *mark = nb_mark_new (NB_MARK_RADIO);
-    /* the choices are static and marked for translation: the search engines and suggestions providers */
-    GtkWidget *text = nb_label (_(items[i]), 16, "nb-list-text", TRUE);
-    gtk_widget_add_css_class (box, "nb-list-row");
-    nb_mark_set_active (NB_MARK (mark), i == selected);
-    gtk_widget_set_valign (mark, GTK_ALIGN_CENTER);
-    gtk_widget_set_hexpand (text, TRUE);
-    gtk_box_append (GTK_BOX (box), mark);
-    gtk_box_append (GTK_BOX (box), text);
-    GtkWidget *row = vibeos_pressable_new (box);
-    g_object_set_data (G_OBJECT (row), "nb-index", GINT_TO_POINTER (i));
-    g_object_set_data (G_OBJECT (row), "nb-mark", mark);
-    g_signal_connect (row, "clicked", G_CALLBACK (on_list_row), pick);
-    gtk_box_append (GTK_BOX (rows), row);
-  }
-  gtk_widget_add_css_class (rows, "nb-list");
-  /* the list: as tall as the rows, scrolled when the window is shorter */
-  GtkWidget *scroll = spongy_scroll_view_new ();
-  spongy_scroll_view_set_child (SPONGY_SCROLL_VIEW (scroll), rows);
-  gtk_widget_set_vexpand (scroll, TRUE);
-  nb_dialog_set_content (d, scroll);
-  nb_dialog_add_button (d, _("Cancel"), NB_RESPONSE_CANCEL);
-  nb_dialog_present (d, parent);
-  return d;
-}
-
 /* ==== NbSheet ====================================================================================================
  *
  * A bottom sheet: the content at the bottom, full width, sliding up from below its own height while the 32 % dim

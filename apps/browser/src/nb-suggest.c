@@ -7,7 +7,7 @@
 #include <string.h>
 
 const char *const nb_suggest_ids[] = { "BAIDU", "BING", "BRAVE", "DUCK", "GOOGLE", "YAHOO", "HISTORY", "NONE", NULL };
-/* the names as the list shows them, translated there (nb_list_dialog_present): History and None are words */
+/* the names as the picker shows them, translated there (nb-settings.c): History and None are words */
 const char *const nb_suggest_names[] = { "Baidu", "Bing", "Brave", "DuckDuckGo", "Google", "Yahoo", N_("History"),
                                          N_("None"), NULL };
 

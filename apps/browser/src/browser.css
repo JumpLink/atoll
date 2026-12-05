@@ -284,21 +284,6 @@ entry.nb-field-entry selection {
   padding: 16dp 24dp 0 24dp;
 }
 
-/* a single-choice list: a radio, then the text */
-.nb-list {
-  margin-top: 16dp;
-}
-
-.nb-list-row {
-  min-height: 48dp;
-  padding: 0 24dp 0 26dp;
-}
-
-.nb-list-text {
-  color: @vibeos_on_surface_variant;
-  margin-left: 26dp;
-}
-
 .nb-cert-heading {
   font-weight: 600;
   color: @vibeos_on_surface;
@@ -566,53 +551,6 @@ window.nb .vibeos-snackbar .vibeos-text-button {
 .nb-shortcut-name {
   color: @vibeos_on_surface;
   margin: 0 15dp 5dp 15dp;
-}
-
-/* ==== Settings ==== */
-
-.nb-settings-header {
-  background-color: @vibeos_surface;
-}
-
-.nb-settings-big-title {
-  color: @vibeos_on_surface;
-}
-
-.nb-settings-bar {
-  background-color: transparent;
-  transition: background-color 300ms;
-}
-
-.nb-settings-bar.collapsed {
-  background-color: @vibeos_surface_container;
-}
-
-.nb-pref-list {
-  margin-left: 8dp;
-}
-
-.nb-pref-row {
-  padding: 16dp;
-  min-height: 16dp;
-}
-
-.nb-pref-title {
-  color: @vibeos_on_surface;
-}
-
-.nb-pref-summary {
-  color: @vibeos_on_surface_variant;
-}
-
-/* a preference category's title, in the secondary colour */
-.nb-pref-category {
-  color: @vibeos_secondary;
-  font-weight: 500;
-}
-
-.nb-pref-category-row {
-  margin-top: 16dp;
-  padding: 8dp 16dp;
 }
 
 /* ==== the tab count and the tab switcher (nb-switcher.c) ==== */
