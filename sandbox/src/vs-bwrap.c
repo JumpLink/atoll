@@ -1,5 +1,6 @@
 /* The sandbox's command lines (vs-bwrap.h) */
 #include "vs-bwrap.h"
+#include "vs-input.h"
 
 #include <string.h>
 
@@ -239,6 +240,15 @@ vs_bwrap_args (const VsSandbox *sb)
   bind_list (a, "--dev-bind", sb->gpu_devices);
   if (vs_grants_allowed (&sb->grants, VS_PERM_CAMERA))
     bind_list (a, "--dev-bind", sb->camera_devices);
+  /* the game controllers, whatever the permissions: their nodes and nothing else of the host's /dev/input, in a
+   * /dev/input of its own that is there even without one (an app watches it for one plugged in later); those come
+   * through VS_INPUT_HOTPLUG_DIR (vs-input.h). Both are mounts, which the app cannot rename. -try: one unplugged
+   * since it was found is simply not there */
+  add (a, "--tmpfs");
+  add (a, "/dev/input");
+  add (a, "--tmpfs");
+  add (a, VS_INPUT_HOTPLUG_DIR);
+  bind_list (a, "--dev-bind-try", sb->controller_devices);
   /* what GPU drivers and device lookups read */
   static const char *const sys[] = { "/sys/block", "/sys/bus", "/sys/class", "/sys/dev", "/sys/devices", NULL };
   for (guint i = 0; sys[i]; i++)

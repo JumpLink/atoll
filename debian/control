@@ -37,6 +37,7 @@ Build-Depends: debhelper-compat (= 13),
                libdrm-dev,
                libgmp-dev,
                libsqlite3-dev,
+               libudev-dev,
                libecal2.0-dev (>= 3.62),
                libebook1.2-dev (>= 3.62),
                libgstreamer1.0-dev,
@@ -750,7 +751,9 @@ Description: sandbox for the apps installed from Software on VibeOS
  Each app's permissions (network, location, camera, microphone, contacts,
  calendar, phone, SMS, files, running in the background) are kept in the
  desktop's permission store, and set in Settings, Apps. WirePlumber hides the
- microphones and cameras from an app without the permission.
+ microphones and cameras from an app without the permission. Game controllers
+ need no permission: an app has the ones plugged in, also while it runs, and
+ none of the other input devices (keyboards, touch, buttons).
  .
  VibeOS's own apps do not run sandboxed.
 

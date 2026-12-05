@@ -11,8 +11,9 @@
  *   /tmp, /var/tmp       its own, empty at each start
  *   /run/user/<uid>      its own, with the compositor's socket, PipeWire's and PulseAudio's, the filtered session
  *                        bus and the documents the user gave it (the document portal)
- *   /dev                 null, zero, random…, a terminal, and the GPU; the cameras only with the camera permission.
- *                        Never the sound cards, the input devices or anything else
+ *   /dev                 null, zero, random…, a terminal, the GPU, and the game controllers (vs-input.h: their nodes
+ *                        only, the ones plugged in while it runs too); the cameras only with the camera permission.
+ *                        Never the sound cards, the other input devices (keyboards, touch, buttons) or anything else
  *   /proc                its own processes only; /sys the parts GPU drivers read
  *   the network          only with the network permission
  * and no system bus at all: ModemManager, GeoClue, NetworkManager, BlueZ, logind are out of reach. */
@@ -50,6 +51,7 @@ typedef struct {
   const char *const *media_dirs;   /* /media/<user>, /run/media/<user> */
   const char *const *gpu_devices;  /* /dev/dri */
   const char *const *camera_devices;  /* /dev/video*, /dev/media*, /dev/v4l-subdev* */
+  const char *const *controller_devices;  /* the game controllers' /dev/input/event* and /dev/input/js* (vs-input.h) */
   const char *const *home_files;   /* the user's files read through to the app, read-only: GTK's settings and CSS,
                                     * fonts */
   gboolean has_opt;
