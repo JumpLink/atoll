@@ -3,9 +3,11 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!--
   VibeOS Settings' SSH switch (Network and internet): pkexec runs vibeos-ssh, and the action is chosen by its argument.
-  Turning SSH on opens a way in over the network, so it is an administrator's action: the shell asks for the screen
-  lock's PIN or pattern on its own prompt (with Swipe it says a screen lock is needed first: 45-vibeos-swipe.rules
-  never answers for pkexec). Turning it off only closes that way, and asks for nothing in the active local session.
+  Turning SSH on opens a way in over the network, so it is an administrator's action, asked for as an install is: the
+  shell asks for the screen lock's PIN or pattern on its own prompt, and with Swipe 45-vibeos-swipe.rules lets it
+  through for this helper alone, asking nothing (the owner, 12-05: "same as installing apps"). A login over SSH still
+  needs the password (Swipe keeps the PIN or pattern from before it), and root's a key. Turning it off only closes
+  that way, and asks for nothing in the active local session.
   The messages are in Settings' translations (src/ns-ssh.c carries a copy of each for xgettext).
 -->
 <policyconfig>

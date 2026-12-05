@@ -15,11 +15,12 @@ install_data('data/45-vibeos-swipe.rules', 'data/50-vibeos-set-screen-lock.rules
              install_dir: get_option('datadir') / 'polkit-1' / 'rules.d')
 install_data('vibeos-swipe-migrate', install_dir: get_option('libexecdir'), install_mode: 'rwxr-xr-x')
 
-# the two rules as polkitd runs them, against stand-ins of its subjects (tests/swipe-rules.js); node (the build has it
-# for TypeScript) or gjs
+# the two rules as polkitd runs them, against stand-ins of its subjects, and every org.vibeos.* policy in the tree
+# against the Swipe rule (tests/swipe-rules.js); node (the build has it for TypeScript) or gjs
 js = find_program('node', 'nodejs', 'gjs', required: false)
 if js.found()
-  test('swipe-rules', js, args: [files('tests/swipe-rules.js'), meson.current_source_dir() / 'data'])
+  test('swipe-rules', js, args: [files('tests/swipe-rules.js'), meson.current_source_dir() / 'data',
+                                 meson.project_source_root()])
 endif
 # the helper and the migration for real, in a user and mount namespace with an /etc of the test's own (skipped where
 # unshare cannot make one)

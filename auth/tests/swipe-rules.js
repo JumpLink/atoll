@@ -1,10 +1,16 @@
-// swipe-rules.js RULES_DIR: 45-vibeos-swipe.rules and 50-vibeos-set-screen-lock.rules as polkitd runs them, against a
-// stand-in of its polkit object and of its subjects. Runs under node or gjs (meson runs whichever it finds).
+// swipe-rules.js RULES_DIR [SOURCE_ROOT]: 45-vibeos-swipe.rules and 50-vibeos-set-screen-lock.rules as polkitd runs
+// them, against a stand-in of its polkit object and of its subjects. Runs under node or gjs (meson runs whichever it
+// finds).
 //
 //   - with Swipe (the user in vibeos-swipe and in sudo, in the active local session on seat0), install, uninstall and
 //     the Settings actions are YES, at once and without a prompt;
-//   - every exception is left to polkit as before (NOT_HANDLED), pkexec running a program too (but the system update's
-//     own helper under its own action), and so is any action the rule does not list;
+//   - every exception is left to polkit as before (NOT_HANDLED), pkexec running a program too (but VibeOS's own
+//     helpers, each under its own action: the system update, the SSH switch), and so is any action the rule does not
+//     list;
+//   - every admin action of VibeOS's own: each org.vibeos.* action in the policies under SOURCE_ROOT (its */data and
+//     */*/data) that polkit would ask for in the active session (allow_active auth_*) is YES with Swipe, for the
+//     program its policy names (pkexec's), and only for that one; the walk finds at least the system update's and
+//     the SSH switch's (the owner, 12-05: the SSH switch asked for a password with Swipe, "same as installing apps");
 //   - the same for a process outside any session (no seat, no session: App Installer started by D-Bus activation, an
 //     app from the launcher), which polkit counts as the user's graphical session, local and active as that is;
 //   - nothing is granted to an ssh login (not local), a session in the background (not active), another seat, root, a
@@ -156,6 +162,27 @@ exceptions.forEach(function (id) {
 check('swipe: pkexec running a program is still asked for',
     swipe(action('org.freedesktop.timedate1.set-time', {program: '/usr/bin/bash'}), subject({})) === Result.NOT_HANDLED);
 
+// the SSH switch (Settings' vibeos-ssh, on and off): its own helper only, as the system update's below
+['on', 'off'].forEach(function (how) {
+    var id = 'org.vibeos.ssh.' + how;
+    check('swipe: SSH ' + how + ' needs no prompt',
+        swipe(action(id, {program: '/usr/libexec/vibeos-ssh', command_line: '/usr/libexec/vibeos-ssh ' + how}),
+            subject({})) === Result.YES);
+    check('swipe: SSH ' + how + ' outside any session (Settings started from the launcher) needs no prompt',
+        swipe(action(id, {program: '/usr/libexec/vibeos-ssh'}), subject({seat: undefined, session: undefined})) ===
+            Result.YES);
+    check('swipe: the SSH ' + how + ' action running another program is still asked for',
+        swipe(action(id, {program: '/usr/bin/bash'}), subject({})) === Result.NOT_HANDLED);
+    check('swipe: SSH ' + how + ' over ssh is still asked for',
+        swipe(action(id, {program: '/usr/libexec/vibeos-ssh'}), subject({local: false})) === Result.NOT_HANDLED);
+    check('swipe: SSH ' + how + ' with a PIN or pattern is asked for (the shell\'s PIN pad or pattern)',
+        swipe(action(id, {program: '/usr/libexec/vibeos-ssh'}), subject({groups: ['user', 'sudo']})) ===
+            Result.NOT_HANDLED);
+});
+check('swipe: another action naming the SSH helper is still asked for',
+    swipe(action('org.freedesktop.policykit.exec', {program: '/usr/libexec/vibeos-ssh'}), subject({})) ===
+        Result.NOT_HANDLED);
+
 // the system update: its own helper only
 check('swipe: the system update needs no prompt',
     swipe(action('org.vibeos.system-update', {program: '/usr/libexec/vibeos-system-update'}), subject({})) === Result.YES);
@@ -207,6 +234,86 @@ Object.keys(others).forEach(function (who) {
     check('swipe: nothing for ' + who,
         swipe(action('org.freedesktop.packagekit.package-install'), subject(others[who])) === Result.NOT_HANDLED);
 });
+
+// every admin action of VibeOS's own, from its policy as polkitd reads it: what polkit would ask for in the active
+// session asks nothing with Swipe, as an install
+var root = args[1];
+var isDir, list;
+if (isNode) {
+    isDir = function (p) { try { return fs.statSync(p).isDirectory(); } catch (e) { return false; } };
+    list = function (p) { try { return fs.readdirSync(p); } catch (e) { return []; } };
+} else {
+    isDir = function (p) { return GLib.file_test(p, GLib.FileTest.IS_DIR); };
+    list = function (p) {
+        var names = [];
+        var d;
+        try {
+            d = GLib.Dir.open(p, 0);
+        } catch (e) {
+            return names;
+        }
+        for (var n = d.read_name(); n !== null; n = d.read_name())
+            names.push(n);
+        d.close();
+        return names;
+    };
+}
+// the policies in ROOT/*/data and ROOT/*/*/data: org.vibeos.*.policy(.in)
+function policies(top) {
+    var found = [];
+    function look(d) {
+        list(d).sort().forEach(function (n) {
+            if (/^org\.vibeos\..*\.policy(\.in)?$/.test(n))
+                found.push(d + '/' + n);
+        });
+    }
+    list(top).sort().forEach(function (a) {
+        if (a.charAt(0) === '.' || !isDir(top + '/' + a))
+            return;
+        if (isDir(top + '/' + a + '/data'))
+            look(top + '/' + a + '/data');
+        list(top + '/' + a).sort().forEach(function (b) {
+            if (b.charAt(0) !== '.' && isDir(top + '/' + a + '/' + b + '/data'))
+                look(top + '/' + a + '/' + b + '/data');
+        });
+    });
+    return found;
+}
+if (root) {
+    var seen = {};
+    policies(root).forEach(function (file) {
+        var text = readFile(file);
+        var name = file.slice(root.length + 1);
+        var re = /<action id="([^"]+)">([\s\S]*?)<\/action>/g;
+        for (var m = re.exec(text); m !== null; m = re.exec(text)) {
+            var id = m[1], body = m[2];
+            var active = (/<allow_active>\s*([^<\s]*)\s*<\/allow_active>/.exec(body) || [])[1];
+            var path = (/key="org\.freedesktop\.policykit\.exec\.path">\s*([^<\s]*)\s*</.exec(body) || [])[1];
+            if (path)
+                path = path.replace('@libexecdir@', '/usr/libexec');
+            seen[id] = true;
+            if (id.indexOf('org.vibeos.') !== 0 || !/^auth_/.test(active || '')) {
+                out('INFO ' + name + ': ' + id + ' is ' + active + ' in the active session, polkit asks nothing');
+                continue;
+            }
+            check('policies, swipe: ' + id + ' (' + name + ', ' + active + ') asks nothing, as an install',
+                swipe(action(id, path ? {program: path} : undefined), subject({})) === Result.YES,
+                path ? 'for ' + path : '');
+            check('policies, a PIN or pattern: ' + id + ' is asked for on the shell\'s prompt',
+                swipe(action(id, path ? {program: path} : undefined), subject({groups: ['user', 'sudo']})) ===
+                    Result.NOT_HANDLED);
+            if (path) {
+                check('policies, swipe: ' + id + ' for another program is still asked for',
+                    swipe(action(id, {program: '/usr/bin/bash'}), subject({})) === Result.NOT_HANDLED);
+            }
+        }
+    });
+    ['org.vibeos.system-update', 'org.vibeos.ssh.on', 'org.vibeos.ssh.off'].forEach(function (id) {
+        check('policies: ' + id + ' found under ' + root, seen[id] === true);
+    });
+} else {
+    out('INFO no SOURCE_ROOT: the policies not checked');
+}
 
 var setLock = load('50-vibeos-set-screen-lock.rules');
 check('set-screen-lock: the active local session without a prompt',
