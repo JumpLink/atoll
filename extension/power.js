@@ -293,6 +293,11 @@ export class Power extends Signals.EventEmitter {
         return this._state === State.AWAKE;
     }
 
+    // a sleep's lock waits for the screen to be dark (_lockWhenDark): locksound.js sounds it as the sleep starts
+    get lockPending() {
+        return !!this._lockId;
+    }
+
     // the screen is off with the AOD on it, from the start of its fade-in to the start of the wake (vibeos.Shell
     // AodShowing, service.js). A panel with a low power mode stays lit for black too, so only this tells them apart
     get aodShowing() {

@@ -57,8 +57,9 @@ if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
 endif
 
 # a tablet's lock and unlock sounds (locksound.js) and units.js's deviceIsTablet(): none for the lock the session starts
-# in or for waking to the lock screen, one per lock and per unlock, none on a phone (a docked one too), the switch and
-# the silence rules, on a stand-in keyguard (tests/lock-sound.sh); needs gjs and a D-Bus daemon
+# in or for waking to the lock screen, one per lock and per unlock as each starts, held ready while they can be wanted,
+# none on a phone (a docked one too), the switch and the silence rules, on a stand-in keyguard and power
+# (tests/lock-sound.sh); needs gjs and a D-Bus daemon
 if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
   test('lock-sound', find_program('tests/lock-sound.sh'), args: [meson.current_source_dir()], timeout: 120)
 endif
@@ -69,13 +70,21 @@ if gjs.found()
   test('scale-class', find_program('tests/scale-class.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
-# the click, the volume sound and a tablet's lock sound (6 dB down) really played, through a PipeWire of the test's own
-# with two null sinks, each recorded (tests/sounds-pipewire.sh); needs PipeWire, WirePlumber, pipewire-pulse,
-# libcanberra-pulse and GSound, and is skipped without them. Alone: what it records and how long a play takes are what
-# it checks
+# the click and the volume sound really played, through a PipeWire of the test's own with two null sinks, each
+# recorded (tests/sounds-pipewire.sh); needs PipeWire, WirePlumber, pipewire-pulse, libcanberra-pulse and GSound, and
+# is skipped without them. Alone: what it records and how long a play takes are what it checks
 if gjs.found() and dbus_run_session.found()
   test('sounds-pipewire', find_program('tests/sounds-pipewire.sh'), args: [meson.current_source_dir()], timeout: 180,
     is_parallel: false)
+endif
+
+# a tablet's lock sound held ready (readysound.js) through the same private PipeWire (tests/lock-sound-pipewire.js):
+# the output still suspends while it is held, making and playing it do not wait on the main loop, its first sample
+# soon after play(), 6 dB down; needs GStreamer (pulsesink, pulsesrc, the Ogg and Vorbis decoders) too, and is skipped
+# without it. Alone, as sounds-pipewire
+if gjs.found() and dbus_run_session.found()
+  test('lock-sound-pipewire', find_program('tests/sounds-pipewire.sh'),
+    args: [meson.current_source_dir(), 'lock-sound-pipewire.js'], timeout: 180, is_parallel: false)
 endif
 
 # how long the keyboard's click takes to be heard, before and after the keyboard's stream of silence (sounds.js

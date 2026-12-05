@@ -336,9 +336,10 @@ export default class VibeosExtension extends Extension {
         this._keyLaunch = new KeyLaunch({service: this._service, keyguard: this._keyguard, power: this._power,
             shade: this._shade});
         this._power.doublePress = this._keyLaunch;
-        // a tablet's lock and unlock sounds, LineageOS's (locksound.js): from after the lock the session starts in
-        this._lockSounds = new LockSounds({keyguard: this._keyguard, sounds: sounds(), tablet: () => deviceIsTablet(),
-            interactive: () => this._power?.interactive ?? true});
+        // a tablet's lock and unlock sounds, LineageOS's (locksound.js): from after the lock the session starts in, as
+        // the sleep or the unlock starts
+        this._lockSounds = new LockSounds({keyguard: this._keyguard, power: this._power, sounds: sounds(),
+            tablet: () => deviceIsTablet()});
         this._appSwitch = new AppSwitchKey(() => this._keyLaunch.sideKey());
         // ... and in recents, which takes the keys while it is open
         this._service.navigation.sideKey = () => this._keyLaunch.sideKey();

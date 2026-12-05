@@ -2,25 +2,34 @@
 // shell or a device.
 //
 //   files     the lock and unlock sounds found in vibeos-sounds' ui/ of made-up data dirs (the first that has one),
-//             none where it is not installed; what libcanberra is handed: the file, an event sound, cached, at -6 dB.
+//             none where it is not installed; the stream they play as: an event sound, named for each, at -6 dB.
 //   silence   a phone, the switch off, Vibrate, Mute, Do Not Disturb, a call, a muted output, one at zero and no output
 //             each keep it silent; a tablet with none of them plays.
 //   tablet    deviceIsTablet(): the built-in panel's smallest width by units.js's rule (VIBEOS_DENSITY too), whichever
 //             monitor is primary: a tablet, a phone, a phone docked to a TV (a phone), a desktop with no built-in
 //             panel and a panel that is off (the primary monitor's rule).
-//   keyguard  LockSounds on a stand-in keyguard, the real vibeos.Shell schema (memory backend) and stand-ins for
-//             feedbackd's and GNOME's notification schemas: nothing for the lock the session starts in; nothing for
-//             waking to the lock screen or going dark over it; one lock sound per lock and one unlock sound per unlock,
-//             sent after the lock or unlock has returned; the unlock with the screen off is silent; an unlock right
-//             after a lock stops the lock's sound; a phone, the switch, Do Not Disturb, feedbackd's modes, a call and
-//             a muted output keep it silent and the switch is read live; nothing goes into the server's cache;
-//             destroy lets go of the keyguard.
+//   keyguard  LockSounds on a stand-in keyguard and power (power.js's sleep: the lock at once or pending till the
+//             screen is dark), stand-in ready sounds (readysound.js), the real vibeos.Shell schema (memory backend) and
+//             stand-ins for feedbackd's and GNOME's notification schemas:
+//               when: nothing for the lock the session starts in, for waking to the lock screen or going dark over it;
+//               the unlock sound as the unlock starts (keyguard 'unlocking'), the lock sound as the sleep starts (its
+//               lock at once, or still to come: then not again as it comes, and none for the unlock when a double
+//               press took it back), a lock with the screen on (Lockdown) as it shows; each sent before the call that
+//               decided it returns, once; an unlock right after a lock stops the lock's sound; the unlock with the
+//               screen off is silent.
+//               held: the unlock sound held ready while the screen is on over the lock screen, the lock sound while it
+//               is on and unlocked, made from an idle and never during the unlock's animation; let go as the screen
+//               goes off (the connection to the server kept) and made again as it comes on; a sound not ready yet plays
+//               once it is; a held sound that failed is made again; a sound's error lets go of the connection.
+//               rules: a phone, the switch (read live: off lets go of everything), Do Not Disturb, feedbackd's modes, a
+//               call and a muted output keep it silent; no GStreamer and no vibeos-sounds are silent and say so;
+//               destroy lets go of the keyguard, the power, the sounds and the connection.
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import System from 'system';
 
-import {LOCK, LOCK_SOUND_DB, LOCK_SOUNDS_KEY, LockSounds, UNLOCK, lockSilence, lockSoundAttrs, lockSoundFile}
-    from './locksound.js';
+import {LOCK, LOCK_SOUND_DB, LOCK_SOUND_VOLUME, LOCK_SOUNDS_KEY, LockSounds, UNLOCK, lockSilence, lockSoundFile,
+    lockSoundProps} from './locksound.js';
 
 // units.js reads the primary monitor as it loads: here there is none (its fallback, a phone's size: TABLET false)
 globalThis.global = {display: {get_primary_monitor: () => -1}};
@@ -59,11 +68,11 @@ check('files: the lock sound, from the dir that has it', lockSoundFile(LOCK, dir
 check('files: the unlock sound, from the first dir that has it', lockSoundFile(UNLOCK, dirs) === firstUnlock,
     lockSoundFile(UNLOCK, dirs));
 check('files: none where vibeos-sounds is not installed', lockSoundFile(LOCK, [empty]) === null);
-const attrs = lockSoundAttrs(LOCK, lockFile);
-check('files: libcanberra gets the file, as an event sound, 6 dB down, never from the cache (which plays at full)',
-    attrs['media.filename'] === lockFile && attrs['media.role'] === 'event' &&
-    attrs['canberra.cache-control'] === 'never' && attrs['canberra.volume'] === '-6' && LOCK_SOUND_DB === -6 &&
-    attrs['event.id'] !== lockSoundAttrs(UNLOCK, unlockFile)['event.id'], JSON.stringify(attrs));
+const props = lockSoundProps(LOCK);
+check('files: the stream is an event sound, named for each, 6 dB down (its own volume, 0.501)',
+    props['media.role'] === 'event' && props['media.name'] === 'Screen lock' &&
+    lockSoundProps(UNLOCK)['media.name'] === 'Screen unlock' && props['event.id'] !== lockSoundProps(UNLOCK)['event.id'] &&
+    LOCK_SOUND_DB === -6 && Math.abs(LOCK_SOUND_VOLUME - 0.501) < 0.001, `${JSON.stringify(props)} ${LOCK_SOUND_VOLUME}`);
 
 // ---- silence --------------------------------------------------------------------------------------------------------
 
@@ -137,10 +146,9 @@ GLib.unsetenv('VIBEOS_DENSITY');
 
 // ---- keyguard -------------------------------------------------------------------------------------------------------
 
-// keyguard.js's Keyguard as LockSounds sees it: showing, and 'changed' (emitted for more than a lock or an unlock)
-class StandInKeyguard {
+// a stand-in for keyguard.js's and power.js's signals (connect, disconnect, emit)
+class Emitter {
     constructor() {
-        this.showing = false;
         this._handlers = new Map();
         this._next = 1;
     }
@@ -159,191 +167,373 @@ class StandInKeyguard {
         return this._handlers.size;
     }
 
-    set(showing) {
-        this.showing = showing;
-        for (const {signal, callback} of [...this._handlers.values()]) {
-            if (signal === 'changed')
+    emit(signal) {
+        for (const {signal: s, callback} of [...this._handlers.values()]) {
+            if (s === signal)
                 callback();
         }
     }
 }
 
-// sounds.js's Player as LockSounds uses it: each play is kept, and ends when the test says or when it is cancelled
-class StandInPlayer {
+// keyguard.js's Keyguard as LockSounds sees it: showing, 'changed' (emitted for more than a lock or an unlock) and
+// 'unlocking' (_goingAway: the unlock decided, its animation starting; showing turns false as it ends)
+class StandInKeyguard extends Emitter {
     constructor() {
-        this.plays = [];
-        this.preloads = [];
+        super();
+        this.showing = false;
     }
 
-    load() {
-        return Promise.resolve(true);
+    set(showing) {
+        this.showing = showing;
+        this.emit('changed');
     }
 
-    preload(a) {
-        this.preloads.push(a);
-        return true;
+    startUnlock() {
+        this.emit('unlocking');
     }
 
-    play(a, done, cancellable) {
-        const play = {attrs: a, done, cancellable, ended: false};
-        this.plays.push(play);
-        // (GJS's Gio.Cancellable.connect is g_cancellable_connect: the callback alone)
-        cancellable?.connect(() => {
-            if (!play.ended) {
-                play.ended = true;
-                play.cancelled = true;
-                done(new Gio.IOErrorEnum({code: Gio.IOErrorEnum.CANCELLED, message: 'cancelled'}));
-            }
-        });
-        return true;
-    }
-
-    finish() {
-        for (const play of this.plays) {
-            if (!play.ended) {
-                play.ended = true;
-                play.done(null);
-            }
-        }
+    // the whole unlock: its start, then its end
+    unlock() {
+        this.startUnlock();
+        this.set(false);
     }
 }
+
+// power.js's Power as LockSounds sees it: interactive, lockPending and 'state-changed'; sleep() as goToSleep (the
+// state first, then the lock at once or pending, then 'state-changed'), wake() as wakeUp (a pending lock first)
+class StandInPower extends Emitter {
+    constructor(keyguard) {
+        super();
+        this.keyguard = keyguard;
+        this.interactive = true;
+        this.lockPending = false;
+    }
+
+    sleep({pending = false} = {}) {
+        this.interactive = false;
+        if (pending)
+            this.lockPending = true;
+        else
+            this.keyguard.set(true);
+        this.emit('state-changed');
+    }
+
+    lockNow() {
+        this.lockPending = false;
+        this.keyguard.set(true);
+    }
+
+    wake() {
+        if (this.lockPending)
+            this.lockNow();
+        this.interactive = true;
+        this.emit('state-changed');
+    }
+}
+
+// readysound.js as LockSounds uses it: connect() the server's connection, make() a sound that pre-rolls (ready once
+// the test says), plays (done once the test says, or stopped) and can fail
+class StandInMaker {
+    constructor() {
+        this.sounds = [];
+        this.connections = [];
+    }
+
+    connect() {
+        const c = {ok: true, destroyed: false, destroy() {
+            this.destroyed = true;
+            this.ok = false;
+        }};
+        this.connections.push(c);
+        return c;
+    }
+
+    make(what, file) {
+        const sound = {
+            what, file, ready: false, over: false, playing: false, playedAt: null, done: null, stopped: false,
+            play(done) {
+                if (this.over || this.playing)
+                    return false;
+                this.playing = true;
+                this.done = done;
+                this.playedAt = order.length;
+                order.push(`play ${what}`);
+                return true;
+            },
+            stop() {
+                if (this.over)
+                    return;
+                const was = this.playing;
+                this.over = true;
+                this.stopped = true;
+                this.playing = false;
+                if (was)
+                    this.done?.(new Error('stopped'));
+            },
+            finish(error = null) {
+                if (!this.playing)
+                    return;
+                this.over = true;
+                this.playing = false;
+                this.done?.(error);
+            },
+        };
+        this.sounds.push(sound);
+        return sound;
+    }
+
+    // the ones held: made, not played, not over
+    held(what) {
+        return this.sounds.filter(s => s.what === what && !s.playing && !s.over && s.playedAt === null);
+    }
+
+    played(what = null) {
+        return this.sounds.filter(s => s.playedAt !== null && (!what || s.what === what));
+    }
+
+    prerolled() {
+        for (const s of this.sounds)
+            s.ready = true;
+    }
+
+    finishAll() {
+        for (const s of this.sounds)
+            s.finish();
+    }
+}
+
+// what happened, in order: the plays and the test's own marks
+const order = [];
 
 const shell = new Gio.Settings({schema_id: 'vibeos.Shell'});
 const notifications = new Gio.Settings({schema_id: 'org.gnome.desktop.notifications'});
 const feedbackd = new Gio.Settings({schema_id: 'org.sigxcpu.feedbackd'});
 check('keyguard: the switch is on by default', shell.get_boolean(LOCK_SOUNDS_KEY) === true);
 
-function setup({tablet = true, interactive = true} = {}) {
+function setup({tablet = true, maker} = {}) {
     const keyguard = new StandInKeyguard();
-    const player = new StandInPlayer();
-    const state = {tablet, interactive, inCall: false, streams: [{is_muted: false, volume: 40000}]};
+    const power = new StandInPower(keyguard);
+    const made = maker === undefined ? new StandInMaker() : maker;
+    const state = {tablet, inCall: false, streams: [{is_muted: false, volume: 40000}]};
     const log = [];
     const sounds = {
-        player,
         get inCall() {
             return state.inCall;
         },
         streams: () => state.streams,
     };
-    const lock = new LockSounds({keyguard, sounds, settings: shell, notifications, feedbackd,
-        tablet: () => state.tablet, interactive: () => state.interactive, dirs, log: line => log.push(line)});
-    return {keyguard, player, state, log, lock};
-}
-const what = play => play.attrs['event.id'];
-const idle = () => sleep(30);
-
-{
+    const lock = new LockSounds({keyguard, power, sounds, settings: shell, notifications, feedbackd,
+        tablet: () => state.tablet, dirs, log: line => log.push(line), maker: made});
     // the extension's order: LockSounds made, the startup lock, then started()
-    const {keyguard, player, log, lock} = setup();
     keyguard.set(true);
     lock.started();
+    return {keyguard, power, maker: made, state, log, lock};
+}
+const idle = () => sleep(30);
+const plays = (maker, n) => maker.played().slice(n).map(s => s.what).join(' ');
+
+{
+    const {keyguard, power, maker, log, lock} = setup();
     await idle();
-    check('keyguard: the lock the session starts in is silent', player.plays.length === 0, log.join(' | '));
-    check('keyguard: nothing goes into the server\'s cache (a cached sample would play at full)',
-        player.preloads.length === 0, JSON.stringify(player.preloads));
+    check('keyguard: the lock the session starts in is silent', maker.played().length === 0, log.join(' | '));
+    check('keyguard: the lock screen up with the screen on: the unlock sound held, made from an idle, and the ' +
+        'connection to the server', maker.held(UNLOCK).length === 1 && maker.held(LOCK).length === 0 &&
+        maker.sounds[0].file === firstUnlock && maker.connections.length === 1 && maker.connections[0].ok,
+    `${maker.sounds.map(s => s.what)} ${maker.connections.length}`);
     // the screen waking to the lock screen, the clock ticking on it, the screen going off over it: 'changed', still
     // showing
     keyguard.set(true);
     keyguard.set(true);
     await idle();
-    check('keyguard: waking to the lock screen is silent', player.plays.length === 0, log.join(' | '));
+    check('keyguard: changes over the lock screen play nothing and make nothing more',
+        maker.played().length === 0 && maker.sounds.length === 1, log.join(' | '));
 
-    keyguard.set(false);
-    check('keyguard: the unlock returns before its sound is sent', player.plays.length === 0);
+    maker.prerolled();
+    keyguard.startUnlock();
+    check('keyguard: the unlock sound starts as the unlock starts, before the unlock call returns, the one held',
+        maker.played().length === 1 && maker.played()[0] === maker.sounds[0] &&
+        log.some(l => /^unlock t=\d+ play sent \(ready\)/.test(l)), log.join(' | '));
     await idle();
-    check('keyguard: the first unlock after the start sounds once, the unlock sound',
-        player.plays.length === 1 && what(player.plays[0]) === 'vibeos-unlock' &&
-        player.plays[0].attrs['media.filename'] === firstUnlock && player.plays[0].attrs['canberra.volume'] === '-6',
-        JSON.stringify(player.plays.map(p => p.attrs)));
+    check('keyguard: during the unlock\'s animation nothing is made', maker.sounds.length === 1,
+        `${maker.sounds.map(s => s.what)}`);
     keyguard.set(false);
+    check('keyguard: its end sounds nothing more', maker.played().length === 1);
     await idle();
-    check('keyguard: a change while unlocked plays nothing more', player.plays.length === 1);
-    player.finish();
+    check('keyguard: unlocked with the screen on: the lock sound held (from an idle), and only it',
+        maker.held(LOCK).length === 1 && maker.held(UNLOCK).length === 0, `${maker.sounds.map(s => s.what)}`);
+    maker.finishAll();
+    maker.prerolled();
 
+    // the screen timeout or the power key with no double press: the lock at once, in the sleep
+    order.length = 0;
+    power.sleep();
+    order.push('sleep returned');
+    check('keyguard: a sleep that locks at once sounds the held lock sound in it, as the sleep starts',
+        order.join(', ') === 'play lock, sleep returned' && log.some(l => /^lock t=\d+ play sent \(ready\)/.test(l)),
+        order.join(', '));
+    await idle();
+    check('keyguard: the screen off: nothing held (the lock sound still playing), the connection kept',
+        maker.held(LOCK).length === 0 && maker.held(UNLOCK).length === 0 && maker.played(LOCK)[0].playing &&
+        maker.connections.filter(c => c.ok).length === 1, log.slice(-3).join(' | '));
+    maker.finishAll();
+    await idle();
+    check('keyguard: and nothing made when it has played', maker.held(LOCK).length === 0 &&
+        maker.held(UNLOCK).length === 0);
+    power.wake();
+    await idle();
+    check('keyguard: woken to the lock screen: the unlock sound held again, no new connection',
+        maker.held(UNLOCK).length === 1 && maker.connections.length === 1, `${maker.connections.length}`);
+
+    // the screen off over the bouncer and on again: still locked, nothing played
+    const n = maker.played().length;
+    power.sleep();
+    power.wake();
+    await idle();
+    check('keyguard: going dark over the lock screen and waking again is silent', maker.played().length === n,
+        plays(maker, n));
+
+    // unlocked, then locked right away (Lockdown): the lock's sound, then the unlock's, the first one stopped
+    maker.prerolled();
+    keyguard.unlock();
+    await idle();
+    maker.prerolled();
     keyguard.set(true);
-    check('keyguard: the lock returns before its sound is sent', player.plays.length === 1);
+    const lockSound = maker.played().at(-1);
+    keyguard.unlock();
+    check('keyguard: a lock with the screen on (Lockdown) sounds as it shows; an unlock right after it stops the ' +
+        'lock\'s sound and plays its own', lockSound.what === LOCK && lockSound.stopped &&
+        maker.played().at(-1).what === UNLOCK, plays(maker, n));
+    check('keyguard: a stopped sound is logged as stopped', log.some(l => l.startsWith('lock') && l.includes('stopped')),
+        log.join(' | '));
+    maker.finishAll();
     await idle();
-    check('keyguard: a lock sounds once, the lock sound',
-        player.plays.length === 2 && what(player.plays[1]) === 'vibeos-lock' &&
-        player.plays[1].attrs['media.filename'] === lockFile, JSON.stringify(player.plays.map(p => p.attrs)));
-    // unlocked while the lock sound still plays: it stops, the unlock sound starts
-    keyguard.set(false);
-    await idle();
-    check('keyguard: an unlock right after a lock stops the lock\'s sound and plays its own',
-        player.plays.length === 3 && player.plays[1].cancelled === true && what(player.plays[2]) === 'vibeos-unlock',
-        JSON.stringify(player.plays.map(p => [what(p), !!p.cancelled])));
-    check('keyguard: a stopped sound is logged as stopped',
-        log.some(l => l.startsWith('lock') && l.includes('stopped')), log.join(' | '));
-    player.finish();
-
-    // a lock and an unlock in one go (before the main loop runs): the lock's sound is never sent
-    keyguard.set(true);
-    keyguard.set(false);
-    await idle();
-    check('keyguard: a lock taken back before its sound was sent sends only the unlock\'s',
-        player.plays.length === 4 && what(player.plays[3]) === 'vibeos-unlock',
-        JSON.stringify(player.plays.map(what)));
-    player.finish();
 
     lock.destroy();
-    check('keyguard: destroy lets go of the keyguard', keyguard.connections === 0);
+    check('keyguard: destroy lets go of the keyguard, the power, the sounds and the connection',
+        keyguard.connections === 0 && power.connections === 0 && maker.held(LOCK).length === 0 &&
+        maker.held(UNLOCK).length === 0 && maker.connections.every(c => !c.ok),
+    `${keyguard.connections} ${power.connections} ${maker.connections.map(c => c.ok)}`);
+    const m = maker.played().length;
+    keyguard.set(false);
     keyguard.set(true);
     await idle();
-    check('keyguard: nothing after destroy', player.plays.length === 4);
+    check('keyguard: nothing after destroy', maker.played().length === m && maker.held(LOCK).length === 0);
+}
+
+{
+    // the power key while its double press opens an app: the lock waits for the screen to be dark
+    const {keyguard, power, maker, log, lock} = setup();
+    keyguard.unlock();
+    await idle();
+    maker.prerolled();
+    order.length = 0;
+    power.sleep({pending: true});
+    order.push('sleep returned');
+    check('keyguard: a sleep whose lock is still to come sounds the lock sound as it starts',
+        order.join(', ') === 'play lock, sleep returned' && !keyguard.showing &&
+        log.some(l => l.includes('the sleep\'s start')), log.slice(-2).join(' | '));
+    power.lockNow();
+    await idle();
+    check('keyguard: and not again as its lock comes', maker.played(LOCK).length === 1, plays(maker, 0));
+    maker.finishAll();
+    power.wake();
+    await idle();
+    keyguard.unlock();
+    await idle();
+    check('keyguard: then an unlock sounds as usual', maker.played().at(-1)?.what === UNLOCK, plays(maker, 0));
+    maker.finishAll();
+
+    // the double press opened its app before the lock: the lock is taken back
+    const n = maker.played().length;
+    power.sleep({pending: true});
+    power.lockPending = false;
+    power.wake();
+    await idle();
+    check('keyguard: a lock taken back by the double press sounded once, and no unlock follows',
+        plays(maker, n) === 'lock' && !keyguard.showing, plays(maker, n));
+    maker.finishAll();
+    maker.prerolled();
+    keyguard.set(true);
+    check('keyguard: the next lock sounds again', plays(maker, n) === 'lock lock', plays(maker, n));
+    lock.destroy();
 }
 
 {
     // the screen off as the keyguard goes (an unlock with no one looking: Android's mDeviceInteractive)
-    const {keyguard, player, state, log, lock} = setup();
-    keyguard.set(true);
-    lock.started();
-    state.interactive = false;
-    keyguard.set(false);
+    const {keyguard, power, maker, log, lock} = setup();
+    power.sleep();
+    keyguard.unlock();
     await idle();
-    check('keyguard: an unlock with the screen off is silent', player.plays.length === 0 &&
-        log.some(l => l.includes('silent (screen off)')), log.join(' | '));
-    keyguard.set(true);
-    await idle();
-    check('keyguard: a lock with the screen going off sounds', player.plays.length === 1 &&
-        what(player.plays[0]) === 'vibeos-lock', log.join(' | '));
+    check('keyguard: an unlock with the screen off is silent', maker.played().length === 0 &&
+        log.some(l => l.includes('unlock') && l.includes('silent (screen off)')), log.join(' | '));
     lock.destroy();
 }
 
 {
-    // a phone: no cache, no sound
-    const {keyguard, player, log, lock} = setup({tablet: false});
-    keyguard.set(true);
-    lock.started();
+    // a sound not ready yet: it plays once it is (the stand-in plays it as asked); one that failed is made again
+    const {keyguard, maker, log, lock} = setup();
     await idle();
-    keyguard.set(false);
+    keyguard.unlock();
+    check('keyguard: an unlock before its sound has pre-rolled plays it anyway, said so',
+        maker.played(UNLOCK).length === 1 && log.some(l => l.includes('play sent (held, not ready yet)')),
+        log.join(' | '));
+    maker.finishAll();
+    await idle();
+    const held = maker.held(LOCK)[0];
+    held.over = true;
+    keyguard.emit('changed');
+    await idle();
+    check('keyguard: a held sound that failed is let go and made again', maker.held(LOCK).length === 1 &&
+        maker.held(LOCK)[0] !== held, `${maker.held(LOCK).length}`);
+    // a sound that ends in an error (the server gone): its connection is let go, another made
+    keyguard.set(true);
+    maker.played(LOCK).at(-1).finish(new Error('server gone'));
+    await idle();
+    check('keyguard: a sound\'s error lets go of the connection, and a new one is made', maker.connections[0].ok === false &&
+        maker.connections.at(-1).ok === true && maker.connections.length === 2, `${maker.connections.map(c => c.ok)}`);
+    lock.destroy();
+}
+
+{
+    // a phone: nothing held, no connection, no sound
+    const {keyguard, maker, log, lock} = setup({tablet: false});
+    await idle();
+    keyguard.unlock();
     keyguard.set(true);
     await idle();
-    check('keyguard: a phone plays nothing', player.plays.length === 0 &&
+    check('keyguard: a phone holds nothing, connects to nothing and plays nothing', maker.played().length === 0 &&
+        maker.sounds.length === 0 && maker.connections.length === 0 &&
         log.every(l => l.includes('silent (not a tablet)')), log.join(' | '));
     lock.destroy();
 }
 
 {
     // the rules, read at each lock and unlock
-    const {keyguard, player, state, log, lock} = setup();
-    keyguard.set(true);
-    lock.started();
+    const {keyguard, maker, state, log, lock} = setup();
+    await idle();
     const cycle = async () => {
-        const n = player.plays.length;
-        keyguard.set(false);
+        const n = maker.played().length;
+        keyguard.unlock();
         await idle();
-        player.finish();
+        maker.finishAll();
         keyguard.set(true);
         await idle();
-        player.finish();
-        return player.plays.length - n;
+        maker.finishAll();
+        return maker.played().length - n;
     };
     check('keyguard: unlocked and locked again: two sounds', await cycle() === 2, log.join(' | '));
     shell.set_boolean(LOCK_SOUNDS_KEY, false);
+    await idle();
+    check('keyguard: the switch turned off lets go of the held sound and the connection at once',
+        maker.sounds.every(s => s.over) && maker.connections.every(c => !c.ok),
+        `${maker.sounds.map(s => s.over)} ${maker.connections.map(c => c.ok)}`);
     check('keyguard: the switch off: none', await cycle() === 0 && log.at(-1).includes('switched off'),
         log.slice(-2).join(' | '));
     shell.reset(LOCK_SOUNDS_KEY);
-    check('keyguard: the switch back on: two', await cycle() === 2);
+    await idle();
+    check('keyguard: the switch back on: held again', maker.held(UNLOCK).length === 1 &&
+        maker.connections.at(-1).ok, `${maker.held(UNLOCK).length}`);
+    check('keyguard: and two sounds', await cycle() === 2);
     notifications.set_boolean('show-banners', false);
     check('keyguard: Do Not Disturb: none', await cycle() === 0, log.slice(-2).join(' | '));
     notifications.reset('show-banners');
@@ -369,18 +559,28 @@ const idle = () => sleep(30);
 }
 
 {
-    // vibeos-sounds not installed: silent, said why
+    // no GStreamer: silent, said why; nothing connected
+    const {keyguard, log, lock} = setup({maker: false});
+    keyguard.unlock();
+    await idle();
+    check('keyguard: no GStreamer: silent', log.some(l => l.includes('silent (no GStreamer)')), log.join(' | '));
+    lock.destroy();
+}
+
+{
+    // vibeos-sounds not installed: silent, said why; nothing held
     const keyguard = new StandInKeyguard();
-    const player = new StandInPlayer();
+    const maker = new StandInMaker();
     const log = [];
-    const sounds = {player, inCall: false, streams: () => [{is_muted: false, volume: 1}]};
+    const sounds = {inCall: false, streams: () => [{is_muted: false, volume: 1}]};
     const lock = new LockSounds({keyguard, sounds, settings: shell, notifications, feedbackd, tablet: () => true,
-        dirs: [empty], log: line => log.push(line)});
+        dirs: [empty], log: line => log.push(line), maker});
     keyguard.set(true);
     lock.started();
-    keyguard.set(false);
     await idle();
-    check('keyguard: vibeos-sounds not installed: silent', player.plays.length === 0 &&
+    keyguard.unlock();
+    await idle();
+    check('keyguard: vibeos-sounds not installed: silent, nothing held', maker.sounds.length === 0 &&
         log.some(l => l.includes('silent (not installed)')), log.join(' | '));
     lock.destroy();
 }

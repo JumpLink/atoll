@@ -1,6 +1,7 @@
 #!/bin/sh
 # sounds-pipewire.sh SOURCE_DIR [SCRIPT]: the keyboard's click and the volume sound really played, through a PipeWire of
-# the test's own (SCRIPT, by default sounds-pipewire.js; key-click-latency.js times the click): a private runtime
+# the test's own (SCRIPT, by default sounds-pipewire.js; key-click-latency.js times the click, lock-sound-pipewire.js
+# plays the lock sound held ready): a private runtime
 # directory and session bus, pipewire, wireplumber (with no hardware: no sound card, Bluetooth or camera is opened) and
 # pipewire-pulse, and two null sinks, each recorded at its monitor. The host's own PipeWire and WirePlumber are neither
 # used nor touched: every process here is started by this script, its pid kept, and ended by that pid.
@@ -33,7 +34,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$t/ext/sounds" "$t/ext/ui" "$t/config/wireplumber/wireplumber.conf.d" "$t/state" "$t/cache" "$t/home"
 mkdir -m 700 "$t/run"
-cp "$src/sounds.js" "$src/flagfile.js" "$src/locksound.js" "$src/notifysound.js" "$t/ext/"
+cp "$src/sounds.js" "$src/flagfile.js" "$src/locksound.js" "$src/readysound.js" "$src/notifysound.js" "$t/ext/"
 cp "$src/sounds/key-tap.oga" "$t/ext/sounds/"
 # a tablet's lock sound, vibeos-sounds' own file
 cp "$src/../sounds/ui/Lock.ogg" "$t/ext/ui/"

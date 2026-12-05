@@ -442,8 +442,9 @@ export class Sounds {
         return this._motor;
     }
 
-    // for the lock screen's sounds (locksound.js): the player, whether a call is on, and the streams a sound would play
-    // on (the default sink, and the event stream when there is one), as the click's silence goes by them
+    // the player (libcanberra); and for the lock screen's sounds (locksound.js, which play through GStreamer):
+    // whether a call is on, and the streams a sound would play on (the default sink, and the event stream when there
+    // is one), as the click's silence goes by them
     get player() {
         return this._player;
     }
