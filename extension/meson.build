@@ -120,6 +120,14 @@ if gjs.found() and dbus_run_session.found()
     timeout: 180)
 endif
 
+# the apps' idle inhibitors as the screen's timeout counts them (an app's only while it is in front; a film playing,
+# the Phone, Navi, the shell's own always) and the shell's org.freedesktop.ScreenSaver (forwarded in the caller's
+# app's name), against a stand-in gnome-session and MPRIS player on a bus of the test's own (tests/idle-inhibit.sh);
+# needs gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found()
+  test('idle-inhibit', find_program('tests/idle-inhibit.sh'), args: [meson.current_source_dir()], timeout: 120)
+endif
+
 # the charging label's rule on fake power supply trees (tests/charge-power.sh); needs gjs
 if gjs.found()
   test('charge-power', find_program('tests/charge-power.sh'), args: [meson.current_source_dir()], timeout: 60)

@@ -26,6 +26,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {Aod, Panel} from './aod.js';
+import {IdleInhibitors, serveScreenSaver} from './idleinhibit.js';
 import {keyRepeat} from './keyrepeat.js';
 import {HardwareKeys} from './keys.js';
 import {animate, bezier, LINEAR} from './motion.js';
@@ -58,8 +59,6 @@ const MIN_AWAKE_MS = TABLET ? 1000 : 300;
 // and 2.2 s (Galaxy Tab S5e, 11-19): a wake sooner than this after its outputs went off waits until then. It counts
 // from mutter putting the outputs in power save, about 0.2 s after they were asked to go off.
 const WAKE_FLOOR_MS = 1500;
-// gnome-session's inhibitor flag for idle (video playback, a presentation)
-const INHIBIT_IDLE = 8;
 // org.gnome.Mutter.DisplayConfig's PowerSaveMode (META_POWER_SAVE_ON, META_POWER_SAVE_OFF)
 const POWER_SAVE_ON = 0;
 const POWER_SAVE_OFF = 3;
@@ -635,8 +634,8 @@ export class Power extends Signals.EventEmitter {
             this._grab = Main.pushModal(this.layer, {actionMode: Main.actionMode});
     }
 
-    // --- the screen timeout: the lock screen's own, else the session's idle delay (0: never) unless an app inhibits
-    // idle; after any input. None while docked.
+    // --- the screen timeout: the lock screen's own, else the session's idle delay (0: never) unless an app in front
+    // inhibits idle (idleinhibit.js: a few count wherever they are); after any input. None while docked.
 
     _syncTimeout() {
         if (this._idleWatch)
@@ -683,27 +682,17 @@ export class Power extends Signals.EventEmitter {
         this._syncTimeout();
     }
 
+    // the apps' idle inhibitors that count now (idleinhibit.js: an app's only while it is in front, a few always);
+    // org.freedesktop.ScreenSaver is the shell's, so that its inhibitors have their app
     _watchInhibitors() {
-        this._sessionManager = Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES,
-            null, 'org.gnome.SessionManager', '/org/gnome/SessionManager', 'org.gnome.SessionManager', null);
-        this._sessionManager.connectObject('g-signal', (proxy, sender, signal) => {
-            if (signal === 'InhibitorAdded' || signal === 'InhibitorRemoved')
-                this._checkInhibited();
-        }, this);
-        this._checkInhibited();
-    }
-
-    async _checkInhibited() {
-        try {
-            const [inhibited] = (await this._sessionManager.call('IsInhibited',
-                new GLib.Variant('(u)', [INHIBIT_IDLE]), Gio.DBusCallFlags.NONE, 2000, null)).deepUnpack();
-            if (inhibited !== this._inhibited) {
-                this._inhibited = inhibited;
+        serveScreenSaver();
+        this._idleInhibitors = new IdleInhibitors();
+        this._idleInhibitors.connectObject('changed', () => {
+            if (this._idleInhibitors.inhibited !== this._inhibited) {
+                this._inhibited = this._idleInhibitors.inhibited;
                 this._syncTimeout();
             }
-        } catch (e) {
-            logError(e, 'vibeos: idle inhibitors');
-        }
+        }, this);
     }
 
     // --- the cover
@@ -861,7 +850,8 @@ export class Power extends Signals.EventEmitter {
         if (this._idleWatch)
             this._idleMonitor.remove_watch(this._idleWatch);
         Main.layoutManager.disconnectObject(this);
-        this._sessionManager?.disconnectObject(this);
+        this._idleInhibitors?.disconnectObject(this);
+        this._idleInhibitors?.destroy();
         this._keyguard.disconnectObject(this);
         geometry.disconnectObject(this);
         this._keys.destroy();
