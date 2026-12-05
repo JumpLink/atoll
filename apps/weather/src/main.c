@@ -1,8 +1,9 @@
 /* VibeOS Weather: the page behind the home screen's weather widget, laid out like One UI's Weather: the place and the
  * temperature over the sky, the next 24 hours as a curve, today against yesterday, the week, and the details.
  * GTK4, so scrolling is the GPU moving what is already drawn; the page scrolls in libspongy's view (a fling, and
- * a stretch at the ends), like the other VibeOS apps. Its window, ⋮ menu, Set City and About are libvibeos's, as
- * theirs, and so are its colours (the theme's, light or dark) and its text, which follows Font size and Bold text.
+ * a stretch at the ends), like the other VibeOS apps. Its window, ⋮ menu, Set City, Settings and About are
+ * libvibeos's, as theirs, and so are its colours (the theme's, light or dark) and its text, which follows Font size
+ * and Bold text.
  *
  * On a phone the page is one column. On a tablet, and on a phone turned on its side, it is a column of at most
  * COLUMN_MAX dp in the middle of the window; on a window as wide as a turned tablet, two columns side by side.
@@ -16,17 +17,27 @@
  * place.
  * What: one Open-Meteo forecast (no key) with yesterday in it (past_days=1), for the place rounded to 0.1°, fetched in
  * curl and kept in ~/.cache/vibeos-launcher/forecast.json; the page shows that at once and asks again when it is 15
- * minutes old. */
+ * minutes old.
+ *
+ * In what: the interface's language (vibeos_interface_language), for the page's own text and for what comes from the
+ * services, places' names too. A name is kept with the language it is in (weather.json's lang, vibeos.Weather's
+ * city-language), and a name in another one (the language changed since) is asked for again at once; a name a service
+ * has only in a script the interface's language is not written in is romanized (vibeos_locale_place_name). The
+ * temperatures are in the unit chosen in Settings (⋮), or by default in the region's: the Formats region, else the
+ * time zone's country, else the language's (vibeos_locale_uses_fahrenheit), so English (United States) in Germany is
+ * °C. */
 #include <glib/gi18n.h>
 #include <json-glib/json-glib.h>
 #include <locale.h>
 #include <math.h>
 #include <stdarg.h>
+#include <string.h>
 #include <spongy-gtk.h>
 #include <vibeos.h>
 
 #include "wx-menu.h"
 #include "wx-place.h"
+#include "wx-units.h"
 
 #define STALE_S (15 * 60)
 #define UA "vibeos-weather/1.0 (VibeOS)"
@@ -43,6 +54,8 @@ typedef struct {
   gboolean         two_columns;
   double           lat, lon;
   char            *place;
+  char            *place_lang;   /* the language place is in (vibeos_interface_language's when it was named); "" for a
+                                    name kept from before the language was kept with it */
   gboolean         have_place;
   gboolean         shown;        /* the body shows a forecast (not a message) */
   char            *city;         /* the city chosen in Set City, while there is one */
@@ -51,6 +64,7 @@ typedef struct {
   char            *geo_client;   /* the GeoClue client object, while it looks */
   guint            geo_signal, geo_timeout;
   gboolean         geo_asked;
+  GtkWidget       *marks[WX_UNITS];   /* Settings' check marks, while it shows */
 } Page;
 
 /* ---- what the weather codes (WMO) look like and are called ---- */
@@ -218,10 +232,13 @@ parse_local (const char *t)
   return g_date_time_new_from_iso8601 (full, tz);
 }
 
-/* degrees Fahrenheit, where the user's region tells the weather in them (the forecast comes in Celsius); asked once,
- * since an app keeps the language and region it started in */
+/* the temperatures' unit chosen in Settings (vibeos.Weather's temperature-unit), Automatic by default */
+static WxUnit unit = WX_UNIT_AUTOMATIC;
+
+/* the user's region tells the weather in degrees Fahrenheit; asked once, since an app keeps the language and region it
+ * started in */
 static gboolean
-fahrenheit (void)
+region_fahrenheit (void)
 {
   static int f = -1;
   if (f < 0)
@@ -229,14 +246,18 @@ fahrenheit (void)
   return f;
 }
 
-/* a temperature given in °C, in the region's degrees, whole, with the degree sign alone ("22°", "72°") */
+/* degrees Fahrenheit: chosen, or the region's (the forecast comes in Celsius) */
+static gboolean
+fahrenheit (void)
+{
+  return wx_unit_fahrenheit (unit, region_fahrenheit ());
+}
+
+/* a temperature given in °C, in the unit's degrees, whole, with the degree sign alone ("22°", "72°") */
 static char *
 fmt_temp (double t)
 {
-  if (isnan (t))
-    return g_strdup ("–");
-  double r = round (fahrenheit () ? t * 9 / 5 + 32 : t);
-  return g_strdup_printf ("%.0f°", r == 0 ? 0 : r);     /* never "-0°" */
+  return wx_unit_temperature (t, fahrenheit ());
 }
 
 static GtkWidget *
@@ -863,6 +884,8 @@ load_place (Page *p)
   p->lat = json_object_get_double_member_with_default (o, "lat", 0);
   p->lon = json_object_get_double_member_with_default (o, "lon", 0);
   p->place = g_strdup (json_object_get_string_member_with_default (o, "place", ""));
+  g_free (p->place_lang);
+  p->place_lang = g_strdup (json_object_get_string_member_with_default (o, "lang", ""));
   return p->have_place = p->lat || p->lon;
 }
 
@@ -886,6 +909,8 @@ save_place (Page *p)
   json_builder_add_double_value (b, p->lon);
   json_builder_set_member_name (b, "place");
   json_builder_add_string_value (b, p->place ? p->place : "");
+  json_builder_set_member_name (b, "lang");
+  json_builder_add_string_value (b, p->place_lang ? p->place_lang : "");
   json_builder_end_object (b);
   g_autoptr (JsonGenerator) gen = json_generator_new ();
   g_autoptr (JsonNode) root = json_builder_get_root (b);
@@ -898,9 +923,10 @@ save_place (Page *p)
 }
 
 /* a place found: kept, and its forecast fetched unless the page shows this place's already (about 2 km) and that is
- * fresh; a new name alone is shown from the forecast on file. name NULL keeps the name, "" clears it. */
+ * fresh; a new name alone is shown from the forecast on file. name NULL keeps the name (and its language), "" clears
+ * it; lang is the language a name is in. */
 static void
-use_place (Page *p, double lat, double lon, const char *name)
+use_place (Page *p, double lat, double lon, const char *name, const char *lang)
 {
   gboolean moved = !p->have_place || fabs (lat - p->lat) > 0.02 || fabs (lon - p->lon) > 0.02;
   p->lat = lat;
@@ -908,6 +934,8 @@ use_place (Page *p, double lat, double lon, const char *name)
   if (name) {                     /* NULL: the name stays */
     g_free (p->place);
     p->place = g_strdup (name);
+    g_free (p->place_lang);
+    p->place_lang = g_strdup (*name && lang ? lang : "");
   }
   p->have_place = TRUE;
   save_place (p);
@@ -927,16 +955,26 @@ nowhere (Page *p, WxNowhere why)
 }
 
 typedef struct {
-  Page  *p;
-  double lat, lon;
+  Page    *p;
+  double   lat, lon;
+  char    *lang;      /* the language the name was asked in */
+  gboolean again;     /* a new name for the place shown, in the interface's language: no new place */
 } Naming;
+
+static void
+naming_free (Naming *n)
+{
+  g_free (n->lang);
+  g_free (n);
+}
 
 static void
 named (GObject *src, GAsyncResult *res, gpointer data)
 {
   Naming *n = data;
-  g_autofree char *out = NULL;
-  const char *name = NULL;
+  Page *p = n->p;
+  g_autofree char *out = NULL, *shown = NULL;
+  const char *name = NULL, *country = NULL;
   g_autoptr (JsonParser) jp = json_parser_new ();
   if (g_subprocess_communicate_utf8_finish (G_SUBPROCESS (src), res, &out, NULL, NULL) && out &&
       json_parser_load_from_data (jp, out, -1, NULL) && JSON_NODE_HOLDS_OBJECT (json_parser_get_root (jp))) {
@@ -946,42 +984,50 @@ named (GObject *src, GAsyncResult *res, gpointer data)
     for (guint i = 0; a && !name && i < G_N_ELEMENTS (keys); i++)
       if (json_object_has_member (a, keys[i]))
         name = json_object_get_string_member (a, keys[i]);
+    country = a ? json_object_get_string_member_with_default (a, "country_code", NULL) : NULL;
   }
+  /* Nominatim's name in the language asked, where OpenStreetMap has it; else the place's own, romanized for a
+   * Latin interface */
+  shown = vibeos_locale_place_name (name, country);
+  gboolean near = p->have_place && fabs (n->lat - p->lat) <= 0.02 && fabs (n->lon - p->lon) <= 0.02;
   /* a city chosen while the phone was being found wins over where it is */
-  if (n->p->city) {
-    g_free (n);
+  if (p->city) {
+    naming_free (n);
+    return;
+  }
+  /* a new name for the place shown: only while the page still shows that place, under a name in another language */
+  if (n->again) {
+    if (shown && near && wx_name_in_other_language (p->place, p->place_lang, n->lang)) {
+      g_message ("place: named again in %s", n->lang);
+      use_place (p, p->lat, p->lon, shown, n->lang);
+    }
+    naming_free (n);
     return;
   }
   /* unnamed: the old name only if the phone is still there */
-  gboolean near = n->p->have_place && fabs (n->lat - n->p->lat) <= 0.02 && fabs (n->lon - n->p->lon) <= 0.02;
-  use_place (n->p, n->lat, n->lon, name ? name : near ? NULL : "");
-  g_free (n);
+  use_place (p, n->lat, n->lon, shown ? shown : near ? NULL : "", n->lang);
+  naming_free (n);
 }
 
-/* the user's language, two letters, for places' names ("en" in the C locale) */
-static char *
-user_language (void)
-{
-  g_autofree char *lang = g_strndup (g_get_language_names ()[0], 2);
-  return g_strdup (g_strcmp0 (lang, "C") ? lang : "en");
-}
-
-/* the place's name from Nominatim, in the user's language */
+/* the place's name from Nominatim, in the interface's language; again: a new name for the place shown */
 static void
-name_place (Page *p, double lat, double lon)
+name_place (Page *p, double lat, double lon, gboolean again)
 {
-  g_autofree char *lang = user_language ();
+  g_autofree char *lang = vibeos_interface_language ();
   g_autofree char *url = wx_reverse_url (lat, lon, lang);      /* at 0.1°, the city's name */
   const char *argv[] = { "curl", "-sf", "--max-time", "15", "-A", UA, url, NULL };
   GSubprocess *sp = g_subprocess_newv (argv, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL);
   if (!sp) {
-    use_place (p, lat, lon, NULL);
+    if (!again)
+      use_place (p, lat, lon, NULL, NULL);
     return;
   }
   Naming *n = g_new0 (Naming, 1);
   n->p = p;
   n->lat = lat;
   n->lon = lon;
+  n->lang = g_steal_pointer (&lang);
+  n->again = again;
   g_subprocess_communicate_utf8_async (sp, NULL, NULL, named, n);
   g_object_unref (sp);
 }
@@ -1040,7 +1086,7 @@ on_location (GDBusConnection *bus, const char *sender, const char *path, const c
   lat = wx_round_deg (lat);
   lon = wx_round_deg (lon);
   geo_stop (p);                   /* one fix is enough for a forecast */
-  name_place (p, lat, lon);
+  name_place (p, lat, lon, FALSE);
 }
 
 static gboolean
@@ -1152,7 +1198,9 @@ weather_app_city (Page *p)
   double lat, lon;
   if (!g_variant_iter_next (own, "(dd)", &lat, &lon) && !g_variant_iter_next (parent, "(dd)", &lat, &lon))
     return FALSE;
-  use_place (p, lat * 180 / G_PI, lon * 180 / G_PI, name);
+  /* the name as GNOME Weather has it, which is the one it shows */
+  g_autofree char *lang = vibeos_interface_language ();
+  use_place (p, lat * 180 / G_PI, lon * 180 / G_PI, name, lang);
   return TRUE;
 }
 
@@ -1164,6 +1212,18 @@ where (Page *p)
     return;
   if (!weather_app_city (p))
     locate (p);
+}
+
+/* vibeos.Weather has the key: a schema compiled before it was added has not */
+static gboolean
+has_key (Page *p, const char *key)
+{
+  g_autoptr (GSettingsSchema) schema = NULL;
+
+  if (!p->settings)
+    return FALSE;
+  g_object_get (p->settings, "settings-schema", &schema, NULL);
+  return schema && g_settings_schema_has_key (schema, key);
 }
 
 /* the city chosen in Set City, from vibeos.Weather: the page is for it, at once */
@@ -1182,6 +1242,8 @@ load_city (Page *p)
   p->city = g_strdup (name);
   g_free (p->place);
   p->place = g_strdup (name);
+  g_free (p->place_lang);
+  p->place_lang = has_key (p, "city-language") ? g_settings_get_string (p->settings, "city-language") : g_strdup ("");
   p->lat = lat;
   p->lon = lon;
   p->have_place = TRUE;
@@ -1200,14 +1262,18 @@ choose_city (Page *p, const char *name, double lat, double lon)
   gtk_spinner_stop (GTK_SPINNER (p->spinner));
   g_free (p->city);
   p->city = g_strdup (name);
+  /* named in the search, in the interface's language */
+  g_autofree char *lang = vibeos_interface_language ();
   if (p->settings)
     g_settings_set (p->settings, "city", "(sdd)", name, lat, lon);
+  if (has_key (p, "city-language"))
+    g_settings_set_string (p->settings, "city-language", lang);
   /* another place's forecast does not stay up while this one's comes */
   if (far) {
     g_autofree char *text = g_strdup_printf (_("Getting the weather for %s…"), name);
     waiting (p, text);
   }
-  use_place (p, lat, lon, name);
+  use_place (p, lat, lon, name, lang);
 }
 
 /* "Use my location": no chosen city; the page goes back to GNOME Weather's first city or to where the phone is */
@@ -1217,6 +1283,8 @@ use_my_location (Page *p)
   g_clear_pointer (&p->city, g_free);
   if (p->settings)
     g_settings_reset (p->settings, "city");
+  if (has_key (p, "city-language"))
+    g_settings_reset (p->settings, "city-language");
   where (p);
 }
 
@@ -1231,6 +1299,7 @@ page_free (Page *p)
   g_clear_object (&p->settings);
   g_free (p->city);
   g_free (p->place);
+  g_free (p->place_lang);
   g_free (p);
 }
 
@@ -1417,10 +1486,14 @@ show_cities (CitySearch *s, JsonObject *answer)
     const char *name = json_object_get_string_member_with_default (o, "name", "");
     if (!*name)
       continue;
-    City c = { g_strdup (name), json_object_get_double_member (o, "latitude"),
+    /* the search's name in the interface's language, where it has one; else the city's own, romanized for a Latin
+     * interface */
+    const char *country = json_object_get_string_member_with_default (o, "country_code", NULL);
+    g_autofree char *shown = vibeos_locale_place_name (name, country);
+    City c = { g_strdup (shown), json_object_get_double_member (o, "latitude"),
                json_object_get_double_member (o, "longitude") };
     g_autofree char *where = city_where (o, name);
-    GtkWidget *row = vibeos_list_row_new (name, *where ? where : NULL);
+    GtkWidget *row = vibeos_list_row_new (shown, *where ? where : NULL);
     g_object_set_data (G_OBJECT (row), "wx-city", GUINT_TO_POINTER (s->cities->len));
     g_array_append_val (s->cities, c);
     g_signal_connect (row, "clicked", G_CALLBACK (on_city_row), s);
@@ -1447,15 +1520,23 @@ on_cities (GObject *src, GAsyncResult *res, gpointer data)
   g_free (q);
 }
 
+/* Open-Meteo's place search for @typed, the names in the interface's language */
+static char *
+search_url (const char *typed)
+{
+  g_autofree char *name = g_uri_escape_string (typed, NULL, FALSE);
+  g_autofree char *lang = vibeos_interface_language ();
+  g_autofree char *l = g_uri_escape_string (lang, NULL, FALSE);
+  return g_strdup_printf ("https://geocoding-api.open-meteo.com/v1/search?name=%s&count=%d&language=%s&format=json",
+                          name, SEARCH_COUNT, l);
+}
+
 static gboolean
 search_now (gpointer data)
 {
   CitySearch *s = data;
   g_autofree char *typed = g_strstrip (g_strdup (gtk_editable_get_text (GTK_EDITABLE (s->text))));
-  g_autofree char *name = g_uri_escape_string (typed, NULL, FALSE);
-  g_autofree char *lang = user_language ();
-  g_autofree char *url = g_strdup_printf ("https://geocoding-api.open-meteo.com/v1/search?name=%s&count=%d"
-                                          "&language=%s&format=json", name, SEARCH_COUNT, lang);
+  g_autofree char *url = search_url (typed);
   const char *argv[] = { "curl", "-sf", "--max-time", "15", "-A", UA, url, NULL };
 
   s->delay = 0;
@@ -1575,6 +1656,161 @@ set_city (gpointer data)
   vibeos_sheet_present (VIBEOS_SHEET (s->sheet), p->win);
   /* typing at once: the keyboard comes up for a field focused right after a tap */
   gtk_widget_grab_focus (s->text);
+}
+
+/* ---- a name kept in another language than the interface's (the language changed since): asked for again ----
+ *
+ * The place GeoClue found is named again by Nominatim, at its position; a chosen city is looked up again by its name
+ * in Open-Meteo's search, and its name taken from the result at its position (a name the search does not find again
+ * stays as it is, and is asked for again the next time the app starts). */
+
+typedef struct {
+  Page *p;
+  char *city, *lang;    /* the chosen city's name as it was looked up, and the language asked */
+} Renaming;
+
+static void
+city_renamed (GObject *src, GAsyncResult *res, gpointer data)
+{
+  Renaming *r = data;
+  Page *p = r->p;
+  g_autofree char *out = NULL;
+  g_autoptr (JsonParser) jp = json_parser_new ();
+  JsonObject *found = NULL;
+
+  if (g_subprocess_communicate_utf8_finish (G_SUBPROCESS (src), res, &out, NULL, NULL) && out &&
+      json_parser_load_from_data (jp, out, -1, NULL) && JSON_NODE_HOLDS_OBJECT (json_parser_get_root (jp)))
+    found = wx_city_at (arr (json_node_get_object (json_parser_get_root (jp)), "results"), p->lat, p->lon);
+  /* the same city still chosen: its name in the interface's language */
+  if (found && !g_strcmp0 (p->city, r->city)) {
+    g_autofree char *name = vibeos_locale_place_name (json_object_get_string_member (found, "name"),
+                                                      json_object_get_string_member_with_default (found, "country_code",
+                                                                                                  NULL));
+    g_message ("city: named again in %s", r->lang);
+    g_free (p->city);
+    p->city = g_strdup (name);
+    if (p->settings)
+      g_settings_set (p->settings, "city", "(sdd)", name, p->lat, p->lon);
+    if (has_key (p, "city-language"))
+      g_settings_set_string (p->settings, "city-language", r->lang);
+    use_place (p, p->lat, p->lon, name, r->lang);
+  }
+  g_free (r->city);
+  g_free (r->lang);
+  g_free (r);
+}
+
+static void
+name_again (Page *p)
+{
+  g_autofree char *lang = vibeos_interface_language ();
+
+  if (!p->have_place || !wx_name_in_other_language (p->place, p->place_lang, lang))
+    return;
+  g_message ("place: the name kept is in %s, the interface in %s: asked for again",
+             p->place_lang && *p->place_lang ? p->place_lang : "a language not kept", lang);
+  if (!p->city) {
+    name_place (p, p->lat, p->lon, TRUE);
+    return;
+  }
+  g_autofree char *url = search_url (p->city);
+  const char *argv[] = { "curl", "-sf", "--max-time", "15", "-A", UA, url, NULL };
+  GSubprocess *sp = g_subprocess_newv (argv, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL);
+  if (!sp)
+    return;
+  Renaming *r = g_new0 (Renaming, 1);
+  r->p = p;
+  r->city = g_strdup (p->city);
+  r->lang = g_steal_pointer (&lang);
+  g_subprocess_communicate_utf8_async (sp, NULL, NULL, city_renamed, r);
+  g_object_unref (sp);
+}
+
+/* ---- Settings: the temperatures' unit, on libvibeos's cards as VibeOS Settings has its choices ---- */
+
+static void
+show_marks (Page *p)
+{
+  for (guint i = 0; i < WX_UNITS; i++)
+    if (p->marks[i])
+      gtk_widget_set_opacity (p->marks[i], i == unit);
+}
+
+/* a unit chosen, here or by temperature-unit changing: the page in it at once */
+static void
+set_unit (Page *p, WxUnit u)
+{
+  unit = u;
+  show_marks (p);
+  if (p->forecast)
+    fill (p, json_node_get_object (p->forecast));
+}
+
+static void
+on_unit_changed (GSettings *settings, const char *key, Page *p)
+{
+  g_autofree char *value = g_settings_get_string (settings, key);
+  set_unit (p, wx_unit_from_key (value));
+}
+
+static void
+on_unit_row (VibeosListRow *row, Page *p)
+{
+  WxUnit u = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (row), "wx-unit"));
+
+  /* kept, and shown by on_unit_changed; without the key, for as long as the app runs */
+  if (has_key (p, "temperature-unit"))
+    g_settings_set_string (p->settings, "temperature-unit", wx_unit_key (u));
+  else
+    set_unit (p, u);
+}
+
+static void
+on_settings_destroy (GtkWidget *sheet, Page *p)
+{
+  memset (p->marks, 0, sizeof p->marks);
+}
+
+/* the ⋮ menu's Settings: a sheet with the unit's three choices, the one in use checked */
+static void
+open_settings (gpointer data)
+{
+  static const char *const titles[WX_UNITS] = {
+    /* TRANSLATORS: Weather's Settings, the temperatures' unit: the region's */
+    N_("Automatic"), N_("Celsius (°C)"), N_("Fahrenheit (°F)") };
+  Page *p = data;
+  GtkWidget *sheet = vibeos_sheet_new (_("Settings"));
+  GtkWidget *list = vibeos_card_list_new ();
+
+  vibeos_card_list_set_margins (VIBEOS_CARD_LIST (list), 8, 16);
+  /* TRANSLATORS: Weather's Settings, over the choice of °C or °F */
+  vibeos_card_list_add_group (VIBEOS_CARD_LIST (list), _("Temperature unit"));
+  for (WxUnit u = 0; u < WX_UNITS; u++) {
+    /* TRANSLATORS: under Automatic in Weather's Settings; %s is °C or °F, the unit of the user's region */
+    g_autofree char *region = u == WX_UNIT_AUTOMATIC ? g_strdup_printf (_("Your region's unit: %s"),
+                                                                        region_fahrenheit () ? "°F" : "°C")
+                                                     : NULL;
+    GtkWidget *row = vibeos_list_row_new (_(titles[u]), region);
+    GtkWidget *mark = gtk_image_new_from_icon_name ("object-select-symbolic");
+
+    gtk_image_set_pixel_size (GTK_IMAGE (mark), 24);
+    gtk_widget_add_css_class (mark, "wx-mark");
+    vibeos_list_row_set_end_widget (VIBEOS_LIST_ROW (row), mark);
+    p->marks[u] = mark;
+    g_object_set_data (G_OBJECT (row), "wx-unit", GUINT_TO_POINTER (u));
+    g_signal_connect (row, "clicked", G_CALLBACK (on_unit_row), p);
+    vibeos_card_list_append (VIBEOS_CARD_LIST (list), row);
+  }
+  show_marks (p);
+  vibeos_sheet_set_content (VIBEOS_SHEET (sheet), list);
+  g_signal_connect (sheet, "destroy", G_CALLBACK (on_settings_destroy), p);
+  vibeos_sheet_present (VIBEOS_SHEET (sheet), p->win);
+}
+
+static void
+on_settings_action (GSimpleAction *action, GVariant *parameter, gpointer data)
+{
+  open_settings (data);
 }
 
 /* ---- About ---- */
@@ -1750,6 +1986,7 @@ more_clicked (GtkWidget *button, Page *p)
   WxMenu *menu = wx_menu_new ();
 
   wx_menu_append (menu, _("Set City"), set_city, p);
+  wx_menu_append (menu, _("Settings"), open_settings, p);
   wx_menu_append (menu, _("About"), about, p);
   wx_menu_present (menu, button);
 }
@@ -1784,6 +2021,15 @@ activate (GtkApplication *app, gpointer data)
                                                : NULL;
   /* without its schema (run from the build tree) a chosen city lasts as long as the app */
   p->settings = schema ? g_settings_new_full (schema, NULL, NULL) : NULL;
+  if (has_key (p, "temperature-unit")) {
+    g_autofree char *u = g_settings_get_string (p->settings, "temperature-unit");
+    unit = wx_unit_from_key (u);
+    g_signal_connect (p->settings, "changed::temperature-unit", G_CALLBACK (on_unit_changed), p);
+  }
+  /* the ⋮ menu's Settings, as the app's action too (gapplication action vibeos.Weather settings) */
+  g_autoptr (GSimpleAction) settings_action = g_simple_action_new ("settings", NULL);
+  g_signal_connect (settings_action, "activate", G_CALLBACK (on_settings_action), p);
+  g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (settings_action));
   GtkWidget *win = p->win = vibeos_window_new (app);
   g_object_set_data_full (G_OBJECT (win), "page", p, (GDestroyNotify) page_free);
   gtk_window_set_title (GTK_WINDOW (win), _("Weather"));
@@ -1840,6 +2086,8 @@ activate (GtkApplication *app, gpointer data)
       fetch (p);
   } else
     waiting (p, _("Finding where you are…"));
+  /* a name kept from before the language changed: in the interface's, as soon as it comes */
+  name_again (p);
   where (p);
 }
 

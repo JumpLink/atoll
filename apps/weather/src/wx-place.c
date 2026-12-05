@@ -40,6 +40,26 @@ wx_reverse_url (double lat, double lon, const char *lang)
                           "&lat=%s&lon=%s&accept-language=%s", la, lo, l);
 }
 
+gboolean
+wx_name_in_other_language (const char *name, const char *name_lang, const char *language)
+{
+  return name && *name && g_strcmp0 (name_lang ? name_lang : "", language);
+}
+
+JsonObject *
+wx_city_at (JsonArray *results, double lat, double lon)
+{
+  for (guint i = 0; results && i < json_array_get_length (results); i++) {
+    JsonObject *o = json_array_get_object_element (results, i);
+    const char *name = o ? json_object_get_string_member_with_default (o, "name", "") : "";
+    if (*name && json_object_has_member (o, "latitude") && json_object_has_member (o, "longitude") &&
+        fabs (json_object_get_double_member (o, "latitude") - lat) <= WX_SAME_CITY_DEG &&
+        fabs (json_object_get_double_member (o, "longitude") - lon) <= WX_SAME_CITY_DEG)
+      return o;
+  }
+  return NULL;
+}
+
 const char *
 wx_nowhere_message (WxNowhere why)
 {

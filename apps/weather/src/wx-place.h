@@ -5,6 +5,7 @@
 #pragma once
 
 #include <glib.h>
+#include <json-glib/json-glib.h>
 
 #define WX_STEP_DEG 0.1
 /* how long the page waits for GeoClue's first fix: a GNSS fix takes seconds when it was on lately, under a minute
@@ -26,5 +27,16 @@ char *wx_forecast_url (double lat, double lon);
 /* Nominatim's name for the rounded position, at city level (zoom 10: a suburb's name means nothing for a point
  * rounded to 0.1°), in language lang */
 char *wx_reverse_url (double lat, double lon, const char *lang);
+/* TRUE when a place's name @name, in the language @name_lang ("" or NULL: not known, a name kept from before that was
+ * kept with it), is to be asked for again in the interface's @language: there is a name, in another language */
+gboolean wx_name_in_other_language (const char *name, const char *name_lang, const char *language);
+
+/* how near a result of Open-Meteo's place search is to a chosen city's position (kept as the search gave it) to be
+ * that city */
+#define WX_SAME_CITY_DEG 0.01
+/* the result of an Open-Meteo place search (its results: {name, latitude, longitude, country_code, ...}) at @lat,
+ * @lon: the chosen city again, under its name in the language searched in; NULL for none */
+JsonObject *wx_city_at (JsonArray *results, double lat, double lon);
+
 /* the page's message when it has no place at all, untranslated (the caller translates it): what to do next */
 const char *wx_nowhere_message (WxNowhere why);

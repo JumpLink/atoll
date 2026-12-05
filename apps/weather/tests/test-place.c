@@ -1,5 +1,6 @@
-/* wx-place: a position is rounded to 0.1° before anything uses it, and the requests carry only that (the
- * coordinates here are made up) */
+/* wx-place: a position is rounded to 0.1° before anything uses it, and the requests carry only that; a name kept in
+ * another language is asked for again, and a chosen city found again at its position (the coordinates here are made
+ * up) */
 #include <locale.h>
 #include <math.h>
 #include <string.h>
@@ -84,6 +85,37 @@ test_reverse_url (void)
   g_assert_true (g_str_has_suffix (odd, "&accept-language=x%26y"));
 }
 
+/* a name kept in another language than the interface's, or from before the language was kept with it, is asked for
+ * again; no name, none */
+static void
+test_name_language (void)
+{
+  g_assert_false (wx_name_in_other_language ("Kyiv", "en", "en"));
+  g_assert_true (wx_name_in_other_language ("Київ", "uk", "en"));
+  g_assert_true (wx_name_in_other_language ("Київ", "", "en"));
+  g_assert_true (wx_name_in_other_language ("Київ", NULL, "en"));
+  g_assert_false (wx_name_in_other_language ("", "uk", "en"));
+  g_assert_false (wx_name_in_other_language (NULL, NULL, "en"));
+}
+
+/* a chosen city found again by its name in another language: the result at its position, not a namesake */
+static void
+test_city_at (void)
+{
+  g_autoptr (JsonParser) jp = json_parser_new ();
+  g_assert_true (json_parser_load_from_data (jp,
+    "{\"results\": [{\"name\": \"Vyshneve\", \"latitude\": 48.95, \"longitude\": 30.1, \"country_code\": \"UA\"},"
+    " {\"name\": \"\", \"latitude\": 50.38, \"longitude\": 30.37},"
+    " {\"name\": \"Vyshneve\", \"latitude\": 50.385, \"longitude\": 30.365, \"country_code\": \"UA\"},"
+    " {\"name\": \"No position\"}]}", -1, NULL));
+  JsonArray *results = json_object_get_array_member (json_node_get_object (json_parser_get_root (jp)), "results");
+  JsonObject *o = wx_city_at (results, 50.38, 30.37);
+  g_assert_nonnull (o);
+  g_assert_cmpfloat (json_object_get_double_member (o, "latitude"), ==, 50.385);
+  g_assert_null (wx_city_at (results, 49.5, 30.1));
+  g_assert_null (wx_city_at (NULL, 50.38, 30.37));
+}
+
 /* a GeoClue wait that ends with no fix is a message that says what to do, not a spinner: and a different one from
  * Location being off */
 static void
@@ -109,5 +141,7 @@ main (int argc, char **argv)
   g_test_add_func ("/place/forecast-url", test_forecast_url);
   g_test_add_func ("/place/reverse-url", test_reverse_url);
   g_test_add_func ("/place/nowhere", test_nowhere);
+  g_test_add_func ("/place/name-language", test_name_language);
+  g_test_add_func ("/place/city-at", test_city_at);
   return g_test_run ();
 }

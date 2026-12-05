@@ -12,10 +12,15 @@ deps = [dependency('gtk4', version: '>= 4.14'), dependency('json-glib-1.0'), dep
         meson.get_compiler('c').find_library('m')]
 resources = gnome.compile_resources('wx-resources', 'src/vibeos-weather.gresource.xml', source_dir: 'src')
 
-executable('vibeos-weather', 'src/main.c', 'src/wx-menu.c', 'src/wx-place.c', resources, dependencies: deps,
-           install: true)
-# the phone's position is rounded to 0.1° before use, and the requests carry only that
+executable('vibeos-weather', 'src/main.c', 'src/wx-menu.c', 'src/wx-place.c', 'src/wx-units.c', resources,
+           dependencies: deps, install: true)
+# the phone's position is rounded to 0.1° before use, and the requests carry only that; a place's name kept in another
+# language is asked for again, a chosen city's found at its position
 test('place', executable('test-place', 'tests/test-place.c', 'src/wx-place.c',
+                         dependencies: [dependency('glib-2.0'), dependency('json-glib-1.0'),
+                                        meson.get_compiler('c').find_library('m')]))
+# the temperatures' unit, chosen in Settings or the region's
+test('units', executable('test-units', 'tests/test-units.c', 'src/wx-units.c',
                          dependencies: [dependency('glib-2.0'), meson.get_compiler('c').find_library('m')]))
 i18n.merge_file(input: 'data/vibeos.Weather.desktop.in', output: 'vibeos.Weather.desktop', type: 'desktop', po_dir: 'po',
                 install: true, install_dir: get_option('datadir') / 'applications')
@@ -24,7 +29,7 @@ configure_file(input: 'data/vibeos.Weather.service.in', output: 'vibeos.Weather.
                configuration: {'bindir': get_option('prefix') / get_option('bindir')},
                install_dir: get_option('datadir') / 'dbus-1/services')
 install_data('data/vibeos.Weather.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')
-# vibeos.Weather: the city chosen in Set City
+# vibeos.Weather: the city chosen in Set City, and the temperatures' unit
 install_data('data/vibeos.Weather.gschema.xml', install_dir: get_option('datadir') / 'glib-2.0/schemas')
 gnome.post_install(glib_compile_schemas: true, gtk_update_icon_cache: true, update_desktop_database: true)
 
