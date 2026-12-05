@@ -81,7 +81,7 @@ const IFACE = `<node>
          backlight the shell drives. For Agent, which sets it when asked ("brightness to 50 percent") -->
     <property name="Brightness" type="d" access="readwrite"/>
     <!-- the always-on display shows: the screen is off with vibeos.Shell aod on (power.js). For the sleep daemon
-         (s10e-sleepd), which wakes a sleeping phone at every minute for the AOD's time. A panel with a low power mode
+         (s10e-sleepd), which wakes a sleeping phone every aod_interval minutes (15) for the AOD's time. A panel with a low power mode
          (the S10e's) is lit for black as well, so the panel cannot tell the AOD from black. Changes are announced -->
     <property name="AodShowing" type="b" access="read"/>
     <!-- the apps open now, the ones recents shows a card for, the most recently used first: each app's id (its

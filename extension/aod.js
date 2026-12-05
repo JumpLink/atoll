@@ -11,7 +11,7 @@
 // video group write `self_clock` or not (the S10e's no longer does, so its AOD is digital, as the S20's: the hands'
 // upload into the panel's side RAM came with every display stall it had). Without the clock, or if the panel refuses
 // it, the AOD shows the time instead and wanders a little every minute, in the panel's low power mode where the panel
-// has one; the sleep daemon wakes the phone at every minute for it while vibeos.Shell AodShowing says it shows.
+// has one; while it shows, the sleep daemon wakes the phone every 15 minutes (its aod_interval) to bring it up to date.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
