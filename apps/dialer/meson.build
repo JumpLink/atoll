@@ -134,3 +134,7 @@ test('ringtone', find_program('python3'), timeout: 240, env: test_env,
 # the same with a GStreamer whose start never finishes (a plugin scanner that sleeps for good)
 test('calls-gst-hang', find_program('python3'), timeout: 180, env: test_env,
      args: [files('tests/test-calls-gst-hang.py'), meson.current_build_dir(), meson.current_source_dir()])
+# a ring step that hangs (the test seams'): one that does not open within 2 s, and one open that does not start
+# within 8 s more, given up on, the next one ringing, nothing from them afterwards; one that starts 4 s late, kept
+test('ring-stall', find_program('python3'), timeout: 240, env: test_env,
+     args: [files('tests/test-ring-stall.py'), meson.current_build_dir(), meson.current_source_dir()])

@@ -2,9 +2,10 @@
 # vibeos-dialer-calls' ringtone: the "ringtone" key read at each call (changed while the service runs), and what rings
 # when the sound chosen cannot: a file that is not there rings the default (Orion, from vibeos-sounds), one that does
 # not play the default and then the sound theme's ring, and with none of them playing a tone of the ringer's own; None
-# rings without a sound. There is no sound server (PULSE_SERVER names none), so every sound fails to play and each
-# step of the fallback shows in the service's log. Buses and mock phone as test-calls.py has them; the data dirs are
-# the test's own: vibeos-sounds' Orion and index, and a sound theme's ring. While each call rings, the Phone's
+# rings without a sound. There is no sound server (PULSE_SERVER names none), so every sound fails to play (or, under
+# emulation now and then, hangs and is given up on after the ringer's limits: test-ring-stall.py), and
+# each step of the fallback shows in the service's log. Buses and mock phone as test-calls.py has them; the data dirs
+# are the test's own: vibeos-sounds' Orion and index, and a sound theme's ring. While each call rings, the Phone's
 # notifications ask for no sound (the mock notification server has the hints): it never rings twice. Each of these
 # calls is missed: its notification asks for the default notification sound once, after the ring stopped, with the
 # Calls property already saying no call is up (what the shell reads: it sounds only then). A call missed while
@@ -90,13 +91,21 @@ def ring(t, log, what, until, timeout=30, hold=0):
 
 
 def order(text, *steps):
+    """@steps in @text in this order; a tuple is any one of its strings"""
     at = 0
     for step in steps:
-        at = text.find(step, at)
-        if at < 0:
+        found = [(text.find(s, at), s) for s in (step if isinstance(step, tuple) else (step,))]
+        found = [(i, s) for i, s in found if i >= 0]
+        if not found:
             return False
-        at += len(step)
+        i, s = min(found)
+        at = i + len(s)
     return True
+
+
+def failed(uri):
+    """a step that did not ring: it failed, or it hung and was given up on (did not open, or did not start)"""
+    return ('cannot play %s' % uri, '%s did not ' % uri)
 
 
 def run(t, log, share):
@@ -110,15 +119,15 @@ def run(t, log, share):
     # the default: Orion, then the theme's ring, then the tone
     text = ring(t, log, 'the default rings, and each fallback after it', lambda s: done in s)
     check('Orion first, then the sound theme\'s ring, then the tone', order(
-        text, 'ringer: ringing (ring)', 'cannot play %s' % orion, 'ringing %s instead' % theme,
-        'cannot play %s' % theme, 'ringing with a tone', done), text[-1500:])
+        text, 'ringer: ringing (ring)', failed(orion), 'ringing %s instead' % theme,
+        failed(theme), 'ringing with a tone', done), text[-1500:])
 
     # a ringtone that is not there: the default instead, changed while the service runs
     t.set_setting('ringtone', "'%s'" % gone)
     time.sleep(1)
     text = ring(t, log, 'a missing ringtone rings the default', lambda s: done in s)
     check('the missing file is not played; Orion is, then the rest', order(
-        text, '%s is not there: the default sound instead' % gone, 'cannot play %s' % orion,
+        text, '%s is not there: the default sound instead' % gone, failed(orion),
         'ringing %s instead' % theme, 'ringing with a tone', done) and 'cannot play %s' % gone not in text,
         text[-1500:])
 
@@ -133,8 +142,8 @@ def run(t, log, share):
     time.sleep(1)
     text = ring(t, log, 'a chosen ringtone rings first', lambda s: done in s)
     check('the chosen one, then Orion, then the tone', order(
-        text, 'cannot play %s' % theme, 'ringing %s instead' % orion, 'cannot play %s' % orion, 'ringing with a tone',
-        done) and text.count('cannot play %s' % theme) == 1, text[-1500:])
+        text, failed(theme), 'ringing %s instead' % orion, failed(orion), 'ringing with a tone',
+        done) and text.count('cannot play %s' % theme) + text.count('%s did not ' % theme) == 1, text[-1500:])
 
     # no vibeos-sounds: the sound theme's ring if the system has one (sound-theme-freedesktop), then the tone; with
     # neither, the tone at once
