@@ -266,6 +266,38 @@ window.vibeos label {
   color: @vibeos_primary;
 }
 
+/* --- an app's settings (vibeos-settings-page.h), as VibeOS Settings shows its own */
+.vibeos-settings-page {
+  background-color: @vibeos_surface_container;
+}
+
+.vibeos-settings-column {
+  padding-bottom: 24dp;
+}
+
+/* the check mark of the choice picked */
+.vibeos-settings-mark {
+  color: @vibeos_primary;
+}
+
+/* a line of text under a card */
+.vibeos-settings-note {
+  font-size: 14sp;
+  color: @vibeos_on_surface_variant;
+  margin: 8dp 32dp 8dp 32dp;
+}
+
+/* Android's footnote at a page's end */
+.vibeos-settings-footnote {
+  font-size: 14sp;
+  color: @vibeos_on_surface_variant;
+  margin: 16dp 24dp 24dp 24dp;
+}
+
+.vibeos-settings-footnote image {
+  margin-bottom: 12dp;
+}
+
 /* --- the top app bar (VibeosTopBar) */
 
 .vibeos-top-bar-title {
