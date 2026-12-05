@@ -2898,6 +2898,26 @@ msgid "Always On Display"
 msgstr "Toujours afficher l'heure et les infos"
 
 #: src/ns-pages.c
+msgid "Update interval"
+msgstr "Fréquence de mise à jour"
+
+#: src/ns-pages.c
+msgid "Every 5 minutes"
+msgstr "Toutes les 5 minutes"
+
+#: src/ns-pages.c
+msgid "Every 15 minutes"
+msgstr "Toutes les 15 minutes"
+
+#: src/ns-pages.c
+msgid "Time and battery every 5 minutes"
+msgstr "Heure et batterie toutes les 5 minutes"
+
+#: src/ns-pages.c
+msgid "Time and battery every 15 minutes"
+msgstr "Heure et batterie toutes les 15 minutes"
+
+#: src/ns-pages.c
 msgid "The time, battery and notifications on a black screen while it is off"
 msgstr ""
 "L'heure, la batterie et les notifications sur un écran noir lorsqu'il est "

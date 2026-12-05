@@ -45,6 +45,23 @@ case "$(readlink -f "$W")" in */research-dl/*) exit 1 ;; esac
 # enable UNIT...: the links "systemctl enable" makes, made in the package's own tree (the zip has no systemctl)
 enable() { systemctl --root="$P" enable "$@" > "$L/enable.txt" 2>&1 || { cat "$L/enable.txt" >&2; exit 1; }; }
 mask() { for u; do mkdir -p "$P/etc/systemd/system"; ln -sfn /dev/null "$P/etc/systemd/system/$u"; done; }
+# sleepd NAME (the S10e: s10e-sleepd, the S20: r8s-sleepd): the phones' sleep daemon from this repository, built for
+# arm64 in the build chroot (sleepd/build.sh, BUILD_CHROOT) once per build, as /usr/local/sbin/NAME, with its settings
+# sleepd/NAME.conf as /etc/NAME.conf (in place of the stage's: from 0.1.8 the AOD's clock alarm, every aod_interval
+# minutes, is in the source and on in both files). gnss below checks that file's hooks. The S10e's before_sleep and
+# after_sleep, s10e-minimal, comes from sleepd/ too, in place of the stage's (from 0.1.8 a second "off" with no "on"
+# between, as after a restart of s10e-sleepd with the screen off, keeps what the first turned off)
+sleepd() {
+	[ -s "$W/sleepd/sleepd.txt" ] || "$T/sleepd/build.sh" "$W/sleepd" > "$L/sleepd.txt" 2>&1 || { cat "$L/sleepd.txt" >&2; exit 1; }
+	install -D -m 755 "$W/sleepd/$1" "$P/usr/local/sbin/$1"
+	install -D -m 644 "$T/sleepd/$1.conf" "$P/etc/$1.conf"
+	m=${1%-sleepd}-minimal
+	if [ -f "$T/sleepd/$m" ]; then
+		install -D -m 755 "$T/sleepd/$m" "$P/usr/local/sbin/$m"
+		log "sleep: /usr/local/sbin/$m <- sleepd/ ($(sha256sum < "$P/usr/local/sbin/$m" | cut -c1-16))"
+	fi
+	log "sleep: /usr/local/sbin/$1 ($(sha256sum < "$P/usr/local/sbin/$1" | cut -c1-16), sleepd/sleepd.c $(sha256sum < "$T/sleepd/sleepd.c" | cut -c1-16)) and /etc/$1.conf <- sleepd/ ($(sha256sum < "$P/etc/$1.conf" | cut -c1-16))"
+}
 # gnss BOX SLEEPCONF (the S10e and the S20, 0.1.6): GNSS_DEBS, the folder of the tested GNSS set (DEBS.SHA256SUMS,
 # vibeos-gnss and this phone's vibeos-gnss-box-BOX, at a release version): both go into debs/, which the first boot
 # installs in one dpkg -i (vibeos-device-setup; the box depends on vibeos-gnss). With them the sleep daemon's file
@@ -382,6 +399,7 @@ s10e)
 		{ echo "the stage's 90-s10e-watchdog.conf does not name /dev/watchdog-s10e" >&2; exit 1; }
 	install -d -m 700 "$P/var/lib/exynos-cp"; install -d "$P/var/lib/s10e"
 	identity s10e "Galaxy S10e" Samsung "Galaxy S10e"
+	sleepd s10e-sleepd
 	gnss s10e "$P/etc/s10e-sleepd.conf"
 	video h264,hevc		# MFC; VP9 not tried yet
 	enable exynos-modem.service s10e-sleepd.service s10e-gpu-load.service s10e-touch-bind.service \
@@ -1011,6 +1029,7 @@ s20)
 	mask console-setup.service keyboard-setup.service exim4.service lm-sensors.service systemd-binfmt.service \
 		proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount neard.service
 	identity r8s "Galaxy S20 FE" Samsung "Galaxy S20 FE"
+	sleepd r8s-sleepd
 	gnss s20 "$P/etc/r8s-sleepd.conf"
 	video h264,hevc		# MFC; VP9 not tried yet
 	cp "$SB" "$W/boot/boot.img"

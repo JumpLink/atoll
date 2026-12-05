@@ -98,11 +98,11 @@ Q=$G/quietboot/rootfs
 (cd "$Q" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
 [ -L "$P/etc/systemd/system/graphical.target.wants/r8s-reached.service" ] || { echo "r8s-reached not enabled" >&2; exit 1; }
 # r8s-sleepd (on the phone since 11-20 11:30): sleep 5 s after the screen goes off; its unit
-# runs only on a kernel with the WFI-s2idle state (#49 and later; #51 has it)
+# runs only on a kernel with the WFI-s2idle state (#49 and later; #51 has it). The daemon and its
+# /etc/r8s-sleepd.conf come from this repository (sleepd/, build-device.sh installs them); its unit
+# and the mem_sleep file from S20_SLEEP
 SL=${S20_SLEEP:?set S20_SLEEP}
-install -D -m 755 "$SL/r8s-sleepd.arm64" "$P/usr/local/sbin/r8s-sleepd"
 install -D -m 644 "$SL/r8s-sleepd.service" "$P/etc/systemd/system/r8s-sleepd.service"
-install -D -m 644 "$SL/r8s-sleepd.conf" "$P/etc/r8s-sleepd.conf"
 install -D -m 644 "$SL/r8s-mem-sleep.conf" "$P/etc/tmpfiles.d/r8s-mem-sleep.conf"
 # (not its README.md: it names the machine it was built on)
 # the S5123 modem stack (G780F/kit/modem, install-modem.sh's set; s5123-cp.ko is in the modules above). It boots

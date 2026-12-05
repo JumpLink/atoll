@@ -2878,6 +2878,26 @@ msgid "Always On Display"
 msgstr "Always-on display"
 
 #: src/ns-pages.c
+msgid "Update interval"
+msgstr "Bijwerkinterval"
+
+#: src/ns-pages.c
+msgid "Every 5 minutes"
+msgstr "Elke 5 minuten"
+
+#: src/ns-pages.c
+msgid "Every 15 minutes"
+msgstr "Elke 15 minuten"
+
+#: src/ns-pages.c
+msgid "Time and battery every 5 minutes"
+msgstr "Tijd en batterij elke 5 minuten"
+
+#: src/ns-pages.c
+msgid "Time and battery every 15 minutes"
+msgstr "Tijd en batterij elke 15 minuten"
+
+#: src/ns-pages.c
 msgid "The time, battery and notifications on a black screen while it is off"
 msgstr ""
 "De tijd, batterij en meldingen op een zwart scherm terwijl het uit staat"

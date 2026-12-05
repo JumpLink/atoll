@@ -1,8 +1,8 @@
 #!/bin/sh
 # aod-showing.sh SOURCE_DIR: the AOD and its panel (aod.js) on fake /sys/bus/mipi-dsi trees: which panel gets the
 # panel's own clock and which the time drawn by the shell, and that time put into the panel's low power mode; and
-# vibeos.Shell AodShowing (service.js, from power.js's state), which the sleep daemon reads before each sleep, on a bus
-# of the test's own; and power.js's AOD on a charger only, for a panel without a low power mode. GNOME Shell's modules
+# vibeos.Shell AodShowing (service.js, from power.js's state) and AodInterval (vibeos.Shell aod-interval, Settings'
+# choice), which the sleep daemon reads before each sleep, on a bus of the test's own; and power.js's AOD on a charger only, for a panel without a low power mode. GNOME Shell's modules
 # are stand-ins, GLib, Gio and GObject are real; no device, no shell.
 set -eu
 src=$1
@@ -54,7 +54,9 @@ printf "export const dismissKeyboard = () => {};\nexport const keyboardOverlays 
 	> "$t/p/keyboard/keyboard.js"
 printf "export class LaunchTransition {\n    cancelSplash() {}\n    destroy() {}\n}\n" > "$t/p/launch.js"
 printf "export class Navigation {\n    setKeyguard() {}\n    destroy() {}\n}\n" > "$t/p/navigation.js"
-printf "export const setExpectWindow = () => {};\nexport const openAppInfo = () => {};\nexport const settingsApp = () => null;\n" > "$t/p/settings.js"
+# (service.js's Settings imports, since its app-info launch: none of them runs here)
+printf "export const setExpectWindow = () => {};\nexport const openAppInfo = () => {};\nexport const settingsApp = () => null;\n" \
+	> "$t/p/settings.js"
 # q/: the same on a tablet (units.js TABLET), for power.js's wake floor
 cp -R "$t/p" "$t/q"
 sed -i 's/TABLET = false/TABLET = true/' "$t/q/units.js"
@@ -86,6 +88,11 @@ printf "export const chargingText = () => '';\n" > "$t/a/state.js"
 printf "export const notificationIcon = () => null;\n" > "$t/a/statusbar.js"
 printf "export const px = v => v;\nexport const screenPixels = () => {};\nexport const SCALE = 1;\n" > "$t/a/units.js"
 
+# vibeos.Shell's schema, for aod-interval, in memory
+mkdir "$t/schemas"
+cp "$src/../vibeos-launcher/data/vibeos.Shell.gschema.xml" "$t/schemas/"
+glib-compile-schemas "$t/schemas"
+
 # nothing of the session's: no GVFS daemon on the test's bus, the runtime directory the test's own
 mkdir -m 700 "$t/run"
-GIO_USE_VFS=local XDG_RUNTIME_DIR="$t/run" AOD_TEST_SYS="$t/sys" dbus-run-session -- gjs -m "$t/aod-showing.js"
+GIO_USE_VFS=local XDG_RUNTIME_DIR="$t/run" AOD_TEST_SYS="$t/sys" GSETTINGS_BACKEND=memory 	GSETTINGS_SCHEMA_DIR="$t/schemas" dbus-run-session -- gjs -m "$t/aod-showing.js"
