@@ -16,6 +16,8 @@
 //      PIN, the PIN pad and "Use the PIN you had before Swipe."
 //   E  another account: "Needs an administrator"
 //   F  locked with a prompt up: gone while locked, back after
+//   G  two fingers on the PIN pad, each landing before the other lifts (owner, 12-05: a fast second finger is never
+//      lost): on two keys, then twice on one key, every digit counts, in the order they lift
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -62,6 +64,15 @@ const centre = actor => {
     const [w, h] = actor.get_transformed_size();
     return [x + w / 2, y + h / 2];
 };
+// finger @slot down on @actor's centre, and up
+async function land(slot, actor) {
+    touchscreen().notify_touch_down(now(), slot, ...centre(actor));
+    await sleep(40);
+}
+async function lift(slot) {
+    touchscreen().notify_touch_up(now(), slot);
+    await sleep(40);
+}
 async function tap(actor) {
     const [x, y] = centre(actor);
     touchscreen().notify_touch_down(now(), 0, x, y);
@@ -376,6 +387,29 @@ export async function run() {
     flow.back();
     await until(() => !promptLayer(), 2000);
     check('F back: dismissed', completed.at(-1) === true);
+
+    // G
+    ask();
+    await until(() => promptLayer(), 3000);
+    await settle();
+    layer = promptLayer();
+    await until(() => sessions.at(-1).responses.length === 0, 500);
+    await land(0, named(layer, '1'));
+    await land(1, named(layer, '4'));
+    await lift(0);
+    await lift(1);
+    await land(0, named(layer, '7'));
+    await land(1, named(layer, '7'));
+    await lift(0);
+    await lift(1);
+    await tap(named(layer, '8'));
+    await tap(named(layer, 'enter'));
+    await until(() => sessions.at(-1).responses.length > 0, 2000);
+    check('G two fingers overlapping, on two keys and on one: every digit',
+        sessions.at(-1).responses.join() === '14778',
+        `${sessions.at(-1).responses.join().length} digits`);
+    sessions.at(-1).emit('completed', true);
+    await until(() => !promptLayer(), 3000);
 
     flow.destroy();
     secret.destroy();

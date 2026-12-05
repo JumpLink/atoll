@@ -42,6 +42,7 @@
 #include "ns-caps.h"
 #include "ns-dots.h"
 #include "ns-lockstep.h"
+#include "ns-touches.h"
 #include "ns-ui.h"
 
 #include <grp.h>
@@ -80,7 +81,7 @@ typedef struct {
   gboolean        text_mode;
   char            typed[128];
   guint           typed_len;
-  int             pressed;      /* the pad's key under the finger, or -1 */
+  NsTouches       touches;      /* the pad's fingers (and the mouse), each on the key it landed on */
   gboolean        current_is_pattern;
   char            current[128];
   GtkWidget      *message;
@@ -814,7 +815,7 @@ pad_draw (GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer dat
 
   for (int k = 0; k < PAD_KEYS; k++) {
     double cx, cy;
-    gboolean action = k == 9 || k == 11, pressed = k == pd->pressed;
+    gboolean action = k == 9 || k == 11, pressed = ns_touches_pressed (&pd->touches, k);
     pad_center (w, k, &cx, &cy);
     squircle (cr, cx, cy, PAD_KEY / 2, pressed ? 5 : 4);
     if (pressed)
@@ -904,11 +905,69 @@ pad_key (PatternDialog *pd, int k)
 }
 
 
+/* The pad's fingers, each its own (ns-touches.h): a second one landing before the first lifts is a press of its own,
+ * where a click gesture, which follows one at a time, lost it. Touches come here; the mouse through the click gesture
+ * below. */
+static char pad_mouse;          /* the mouse's id among the fingers */
+
+/* @event's position over the pad */
+static gboolean
+pad_point (PatternDialog *pd, GdkEvent *event, double *x, double *y)
+{
+  GtkNative *native = gtk_widget_get_native (pd->pad);
+  double ex, ey, sx, sy;
+  graphene_point_t p;
+
+  if (!native || !gdk_event_get_position (event, &ex, &ey))
+    return FALSE;
+  gtk_native_get_surface_transform (native, &sx, &sy);
+  if (!gtk_widget_compute_point (GTK_WIDGET (native), pd->pad, &GRAPHENE_POINT_INIT ((float) (ex - sx),
+                                                                                     (float) (ey - sy)), &p))
+    return FALSE;
+  *x = p.x;
+  *y = p.y;
+  return TRUE;
+}
+
+static gboolean
+pad_touch (GtkEventControllerLegacy *legacy, GdkEvent *event, PatternDialog *pd)
+{
+  GdkEventType type = gdk_event_get_event_type (event);
+  GdkEventSequence *finger = gdk_event_get_event_sequence (event);
+  double x, y;
+  int k = -1;
+
+  if (type != GDK_TOUCH_BEGIN && type != GDK_TOUCH_UPDATE && type != GDK_TOUCH_END && type != GDK_TOUCH_CANCEL)
+    return GDK_EVENT_PROPAGATE;
+  if (type == GDK_TOUCH_UPDATE)
+    return GDK_EVENT_STOP;
+  if (type == GDK_TOUCH_CANCEL) {
+    ns_touches_cancel (&pd->touches, finger);
+    gtk_widget_queue_draw (pd->pad);
+    return GDK_EVENT_STOP;
+  }
+  if (pad_point (pd, event, &x, &y))
+    k = pad_key_at (pd->pad, x, y);
+  if (type == GDK_TOUCH_BEGIN) {
+    if (ns_touches_down (&pd->touches, finger, k))
+      pad_click ();
+    gtk_widget_queue_draw (pd->pad);
+    return GDK_EVENT_STOP;
+  }
+  k = ns_touches_up (&pd->touches, finger, k);
+  gtk_widget_queue_draw (pd->pad);
+  if (k >= 0)
+    pad_key (pd, k);
+  return GDK_EVENT_STOP;
+}
+
+/* the mouse (a touch is pad_touch's: the gesture has a sequence for it) */
 static void
 pad_pressed (GtkGestureClick *click, int n, double x, double y, PatternDialog *pd)
 {
-  pd->pressed = pad_key_at (pd->pad, x, y);
-  if (pd->pressed >= 0)
+  if (gtk_gesture_single_get_current_sequence (GTK_GESTURE_SINGLE (click)))
+    return;
+  if (ns_touches_down (&pd->touches, &pad_mouse, pad_key_at (pd->pad, x, y)))
     pad_click ();
   gtk_widget_queue_draw (pd->pad);
 }
@@ -917,10 +976,13 @@ pad_pressed (GtkGestureClick *click, int n, double x, double y, PatternDialog *p
 static void
 pad_released (GtkGestureClick *click, int n, double x, double y, PatternDialog *pd)
 {
-  int k = pd->pressed;
-  pd->pressed = -1;
+  int k;
+
+  if (gtk_gesture_single_get_current_sequence (GTK_GESTURE_SINGLE (click)))
+    return;
+  k = ns_touches_up (&pd->touches, &pad_mouse, pad_key_at (pd->pad, x, y));
   gtk_widget_queue_draw (pd->pad);
-  if (k >= 0 && k == pad_key_at (pd->pad, x, y))
+  if (k >= 0)
     pad_key (pd, k);
 }
 
@@ -928,7 +990,16 @@ pad_released (GtkGestureClick *click, int n, double x, double y, PatternDialog *
 static void
 pad_cancelled (PatternDialog *pd)
 {
-  pd->pressed = -1;
+  ns_touches_cancel (&pd->touches, &pad_mouse);
+  gtk_widget_queue_draw (pd->pad);
+}
+
+
+/* out of reach (insensitive while root's step runs, or hidden): no finger down on it, none of their ends will come */
+static void
+pad_reset (PatternDialog *pd)
+{
+  ns_touches_clear (&pd->touches);
   gtk_widget_queue_draw (pd->pad);
 }
 
@@ -995,7 +1066,7 @@ present (GtkWidget *parent, gboolean pin, gboolean swipe, NsPatternDone callback
   pd->user_data = user_data;
   pd->pin = pin;
   pd->swipe = swipe;
-  pd->pressed = -1;
+  ns_touches_clear (&pd->touches);
   {
     /* what unlocks the phone now: the dot grid for a pattern, a text field for a PIN or a password. Root's record of
      * the password's form first: lock-type, the user's own, can be wrong (on the S20, 12-05, it said PIN over a
@@ -1059,11 +1130,17 @@ present (GtkWidget *parent, gboolean pin, gboolean swipe, NsPatternDone callback
   g_signal_connect_object (vibeos_text_get_default (), "changed", G_CALLBACK (gtk_widget_queue_draw), pd->pad,
                            G_CONNECT_SWAPPED);
   {
+    GtkEventController *fingers = gtk_event_controller_legacy_new ();
     GtkGesture *click = gtk_gesture_click_new ();
+
+    g_signal_connect (fingers, "event", G_CALLBACK (pad_touch), pd);
+    gtk_widget_add_controller (pd->pad, fingers);
     g_signal_connect (click, "pressed", G_CALLBACK (pad_pressed), pd);
     g_signal_connect (click, "released", G_CALLBACK (pad_released), pd);
     g_signal_connect_swapped (click, "cancel", G_CALLBACK (pad_cancelled), pd);
     gtk_widget_add_controller (pd->pad, GTK_EVENT_CONTROLLER (click));
+    g_signal_connect_swapped (pd->pad, "notify::sensitive", G_CALLBACK (pad_reset), pd);
+    g_signal_connect_swapped (pd->pad, "unmap", G_CALLBACK (pad_reset), pd);
   }
   gtk_box_append (GTK_BOX (box), pd->pad);
 

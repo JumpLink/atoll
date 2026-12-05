@@ -187,29 +187,33 @@ export function touchSlot(event) {
     return event.get_event_sequence()?.get_slot() ?? null;
 }
 
-// Touches and clicks on @actor: onDown(), onUp(inside); a touch that leaves the actor still ends on it
+// Touches and clicks on @actor, each finger its own: onDown(first) as each lands, onUp(inside, last) as each lifts
+// (first: no other was down; last: none is left). A second finger on a key still held is a second press, never lost
+// (owner, 12-05: a fast second finger must never be lost on a PIN pad). A touch that leaves the actor still ends on it
 function pressable(actor, onDown, onUp) {
-    let down = null;
+    const downs = new Set();        // the touches' slots down on it, 'pointer' for the mouse
     actor.reactive = true;
     actor.connect('event', (a, event) => {
         const type = event.type();
-        const seq = touchSlot(event);
-        if ((type === Clutter.EventType.TOUCH_BEGIN || type === Clutter.EventType.BUTTON_PRESS) && down === null) {
-            down = type === Clutter.EventType.TOUCH_BEGIN ? seq : 'pointer';
-            onDown();
+        const id = type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.BUTTON_RELEASE ? 'pointer'
+            : touchSlot(event);
+        if (type === Clutter.EventType.TOUCH_BEGIN || type === Clutter.EventType.BUTTON_PRESS) {
+            if (id === null || downs.has(id))
+                return Clutter.EVENT_STOP;
+            const first = downs.size === 0;
+            downs.add(id);
+            onDown(first);
             return Clutter.EVENT_STOP;
         }
-        const mine = type === Clutter.EventType.BUTTON_RELEASE ? down === 'pointer'
-            : seq !== null && down !== 'pointer' && down === seq;
-        if (!mine)
+        if (id === null || !downs.has(id))
             return Clutter.EVENT_PROPAGATE;
         if (type === Clutter.EventType.TOUCH_END || type === Clutter.EventType.BUTTON_RELEASE ||
             type === Clutter.EventType.TOUCH_CANCEL) {
-            down = null;
+            downs.delete(id);
             const [x, y] = event.get_coords();
             const [ok, lx, ly] = actor.transform_stage_point(x, y);
             onUp(type !== Clutter.EventType.TOUCH_CANCEL && ok && lx >= 0 && ly >= 0 &&
-                lx <= actor.width && ly <= actor.height);
+                lx <= actor.width && ly <= actor.height, downs.size === 0);
             return Clutter.EVENT_STOP;
         }
         return Clutter.EVENT_STOP;
@@ -557,32 +561,39 @@ export const PinView = GObject.registerClass({
             px(KEY_ROWS[Math.floor(i / 3)] + o.keys - KEY / 2)));
     }
 
+    // Each finger on a key is a press of its own: two fingers on one key, the second landing before the first lifts,
+    // are two digits. The key looks pressed from the first finger down until the last is up.
     _wireKey(key) {
-        let longPress = 0;
-        pressable(key, () => {
+        let longPress = 0, cleared = false;
+        pressable(key, first => {
             if (key.hidden)
                 return;
-            // a click as the finger lands, the digits', delete's and enter's alike
+            // a click as each finger lands, the digits', delete's and enter's alike
             click();
+            if (!first)
+                return;
             key.animatePress(true);
             if (key.name === 'delete') {
+                cleared = false;
                 longPress = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
                     longPress = 0;
+                    cleared = true;
                     this.reset(true);
                     click();            // held, delete clears the PIN, with a second click
                     return GLib.SOURCE_REMOVE;
                 });
             }
-        }, inside => {
+        }, (inside, last) => {
             if (key.hidden)
                 return;
-            key.animatePress(false);
-            if (longPress) {
+            if (last)
+                key.animatePress(false);
+            if (longPress && last) {
                 GLib.source_remove(longPress);
                 longPress = 0;
-            } else if (key.name === 'delete') {
-                return;                 // the long press cleared it
             }
+            if (key.name === 'delete' && cleared)
+                return;                 // the long press cleared it
             if (inside)
                 this._click(key.name);
         });

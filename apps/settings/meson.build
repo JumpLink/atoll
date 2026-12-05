@@ -83,6 +83,8 @@ pixbuf = dependency('gdk-pixbuf-2.0')
 avatar = static_library('avatar', 'src/ns-avatar.c', dependencies: [gio, pixbuf])
 # the unlock pattern's dots as the lock screen joins them, and its tick for each: the app's and the tests'
 dots = static_library('dots', 'src/ns-dots.c', dependencies: gio)
+# the PIN pad's fingers, each its own: the app's and the tests'
+touches = static_library('touches', 'src/ns-touches.c', dependencies: gio)
 
 # the sounds to pick from, their names and the defaults (vibeos-sounds, sounds/lib in the source): Sound's pickers
 sounds_inc = include_directories('../../sounds/lib')
@@ -95,8 +97,8 @@ executable('vibeos-settings',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
   'src/ns-perms.c', 'src/ns-buttons.c', 'src/ns-ssh.c',
   resources,
-  link_with: [monitors, motor, mobile_modes, ip, wired, fonts, languages, power_hold, preview, lockstep, dots, sounds,
-              avatar],
+  link_with: [monitors, motor, mobile_modes, ip, wired, fonts, languages, power_hold, preview, lockstep, dots, touches,
+              sounds, avatar],
   include_directories: sounds_inc,
   dependencies: deps,
   install: true)
@@ -142,6 +144,8 @@ test('avatar', find_program('sh'),
      timeout: 300)
 # the pattern's dots and ticks, against a stand-in feedbackd on a D-Bus of the test's own (skipped without dbus-daemon)
 test('dots', executable('test-dots', 'tests/test-dots.c', link_with: dots, dependencies: gio))
+# the PIN pad's fingers: a second one landing before the first lifts is never lost
+test('touches', executable('test-touches', 'tests/test-touches.c', link_with: touches, dependencies: gio))
 i18n.merge_file(input: 'data/vibeos.Settings.desktop.in', output: 'vibeos.Settings.desktop', type: 'desktop',
                 po_dir: 'po', install: true, install_dir: get_option('datadir') / 'applications')
 install_data('data/vibeos.Settings.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')
