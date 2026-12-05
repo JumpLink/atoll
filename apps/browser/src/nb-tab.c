@@ -39,7 +39,9 @@ nb_tab_title (NbTab *t)
 GdkTexture *
 nb_tab_favicon (NbTab *t)
 {
-  return t->view ? webkit_web_view_get_favicon (t->view) : NULL;
+  GdkTexture *favicon = t->view ? webkit_web_view_get_favicon (t->view) : NULL;
+  /* a tab brought back by a start, its page not loaded: the icon the favicon database had for it */
+  return favicon ? favicon : t->saved_favicon;
 }
 
 /* ---- back ---- */
@@ -603,8 +605,12 @@ on_load_changed (WebKitWebView *v, WebKitLoadEvent ev, NbTab *t)
       g_set_object (&t->cert, cert);
       t->tls_errors = errors;
     }
-  } else if (ev == WEBKIT_LOAD_FINISHED && !t->incognito) {
-    nb_store_visit (nb->store, webkit_web_view_get_uri (v), webkit_web_view_get_title (v));
+  } else if (ev == WEBKIT_LOAD_FINISHED) {
+    if (!t->incognito)
+      nb_store_visit (nb->store, webkit_web_view_get_uri (v), webkit_web_view_get_title (v));
+    /* a page that finished behind another tab (or under the switcher): its card had it half loaded, or blank */
+    if (!nb_tab_is_shown (t) && !t->closing)
+      nb_tab_take_thumb (t);
   }
   nb_urlbar_sync (t);
   nb_urlbar_progress (t);
@@ -921,6 +927,11 @@ free_tab (gpointer data)
     g_cancellable_cancel (t->thumb_cancel);
   g_clear_object (&t->thumb_cancel);
   g_clear_object (&t->thumb);
+  if (t->restore_cancel)
+    g_cancellable_cancel (t->restore_cancel);
+  g_clear_object (&t->restore_cancel);
+  g_clear_object (&t->saved_favicon);
+  g_free (t->pic_id);
   g_clear_object (&t->cert);
   g_clear_object (&t->related);
   g_free (t->url);
@@ -943,6 +954,8 @@ on_destroy (GtkWidget *holder, NbTab *t)
     g_cancellable_cancel (t->suggest_cancel);
   if (t->thumb_cancel)
     g_cancellable_cancel (t->thumb_cancel);
+  if (t->restore_cancel)
+    g_cancellable_cancel (t->restore_cancel);
   g_idle_add (free_tab, t);
 }
 
@@ -966,6 +979,7 @@ nb_tab_new (const char *url, gboolean incognito, gboolean desktop, const char *s
 
   t->url = g_strdup (url);
   t->incognito = incognito;
+  t->pic_id = incognito ? NULL : nb_tab_picture_id_new ();
   t->desktop = desktop;
   t->shortcut_id = g_strdup (shortcut_id);
   t->related = related ? g_object_ref (related) : NULL;
@@ -1068,6 +1082,7 @@ nb_tab_close (NbTab *t)
   if (t->menu)
     nb_menu_close (t);
   t->closing = TRUE;
+  nb_tab_drop_picture (t);
   nb_tab_forget (t);
   if (t->view) {
     /* its page says nothing more to a tab that is gone */

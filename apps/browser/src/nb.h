@@ -106,6 +106,9 @@ struct _NbTab {
   /* the switcher's card: the page as it was last left, scaled down (nb-switcher.c) */
   GdkTexture    *thumb;
   GCancellable  *thumb_cancel;
+  char          *pic_id;          /* its picture's name on disk, kept in the session; NULL for an incognito tab */
+  GdkTexture    *saved_favicon;   /* its site's icon from the favicon database, while it has no page */
+  GCancellable  *restore_cancel;  /* a start's loads for it (picture, icon): cancelled when it goes */
 };
 
 /* nb-video.c: web video decodes in software, the list of V4L2 decoders to leave out coming from a child process */
@@ -179,6 +182,11 @@ void        nb_switcher_open      (void);
 void        nb_switcher_close     (void);
 void        nb_tabs_changed       (void);      /* a tab opened, closed or renamed: the counts, the switcher */
 void        nb_tab_take_thumb     (NbTab *t);  /* the switcher's picture of the page, made now (async) */
+char       *nb_tab_picture_id_new (void);
+/* the session restored: its tabs' pictures from disk and their sites' icons (async); pictures of no open tab go */
+void        nb_tab_pictures_restore (void);
+void        nb_tab_drop_picture   (NbTab *t);  /* the tab closed: its picture goes from disk */
+void        nb_tab_pictures_flush (void);      /* the app ends: what is being written is written first */
 
 /* nb-urlbar.c */
 GtkWidget  *nb_urlbar_new         (NbTab *t);

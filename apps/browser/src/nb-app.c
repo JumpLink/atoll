@@ -289,6 +289,9 @@ write_session (void)
     JsonObject *o = json_object_new ();
     json_object_set_string_member (o, "url", url);
     json_object_set_string_member (o, "title", nb_tab_title (t));
+    /* its picture's name on disk (nb-switcher.c) */
+    if (t->pic_id)
+      json_object_set_string_member (o, "id", t->pic_id);
     if (t->desktop)
       json_object_set_boolean_member (o, "desktop", TRUE);
     json_array_add_object_element (tabs, o);
@@ -349,9 +352,16 @@ restore_session (void)
     NbTab *t = nb_tab_new (url, FALSE, json_object_get_boolean_member_with_default (o, "desktop", FALSE), NULL, NULL);
     g_free (t->title);
     t->title = g_strdup (json_object_get_string_member_with_default (o, "title", ""));
+    const char *id = json_object_get_string_member_with_default (o, "id", NULL);
+    if (id && strlen (id) == 16 && strspn (id, "0123456789abcdef") == 16) {
+      g_free (t->pic_id);
+      t->pic_id = g_strdup (id);
+    }
     if (i == current || !top)
       top = t;
   }
+  /* the cards' pictures as they were, and the sites' icons, for the tabs whose pages are not loaded */
+  nb_tab_pictures_restore ();
   /* the one used last is shown; the others load when they are picked in the switcher */
   if (top)
     nb_tab_present (top);
@@ -760,5 +770,6 @@ nb_app_shutdown (void)
     g_clear_handle_id (&nb->session_id, g_source_remove);
     write_session ();
   }
+  nb_tab_pictures_flush ();
   nb_store_free (nb->store);
 }
