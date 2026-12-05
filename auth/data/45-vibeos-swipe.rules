@@ -10,7 +10,12 @@
 //
 // It answers only for a process of a user in vibeos-swipe who is an administrator (in sudo, whose password would be
 // asked for otherwise), in the active session on the phone's own seat: an ssh login is remote (subject.local is false),
-// a session in the background is not active. Never for root, and never for pkexec running a program. Actions not
+// a session in the background is not active. A process outside any session has no seat in polkit's subject, and that
+// is every app the phone runs: App Installer, started by D-Bus activation, and whatever the launcher starts, all under
+// the user's own systemd (user@.service). For those polkit takes local and active from the user's graphical session
+// (sd_uid_get_display), so they count as that session's; only a seat other than the phone's own is refused. Requiring
+// seat0 refused every one of them, and App Installer's every install. Never for root, and never for pkexec running a
+// program. Actions not
 // listed here are asked about as before: with Swipe the shell answers them with "Needs a screen lock". VibeOS's system
 // update is the one pkexec action let through, and only for its own helper: it installs nothing but the newer versions
 // of what is installed, from the configured, signed sources, as a package update does. The exceptions
@@ -130,7 +135,7 @@
     }
 
     polkit.addRule(function (action, subject) {
-        if (!subject.local || !subject.active || subject.seat !== "seat0" || subject.user === "root" ||
+        if (!subject.local || !subject.active || (subject.seat && subject.seat !== "seat0") || subject.user === "root" ||
             !subject.isInGroup(GROUP) || !subject.isInGroup("sudo"))
             return polkit.Result.NOT_HANDLED;
         var id = action.id;
