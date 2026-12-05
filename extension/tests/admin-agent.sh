@@ -6,10 +6,16 @@
 #   in-order      the shell's record of its components on written before the extension starts
 #   late-record   the record still empty as the extension takes over, GNOME's agent on already
 #   refused       in order, and polkitd refuses the lock screen's agent twice before it takes it
+#   ssh           in order, and then Settings' SSH switch (pkexec of /usr/libexec/vibeos-ssh) as polkitd decides it:
+#                 with a PIN, a pattern, and Swipe (the owner, 12-05: "same as installing apps")
 # admin-agent-hooks.js goes in the test's copy of the extension, imported first: it sets the order (the extension's
 # modules wait for the record in-order, the record is held back late-record) and traces the shell's agents.
 # A stand-in polkitd (admin-agent-polkitd.js) is on a system bus of the test's own; polkit finds the shell's session as
-# it always does (logind's files under /run/systemd: on a desk with none for the user, a test rig gives it one).
+# it always does (logind's files under /run/systemd: on a desk with none for the user, a test rig gives it one). For
+# a check (the ssh case) it decides as polkitd does: the tree's 45-vibeos-swipe.rules first, for the test's user in the
+# active local session, then the action's defaults from its policy (org.vibeos.ssh.policy.in), and asks the agent only
+# when they say auth_*. The secret's files are the test's own: the group file (the user in sudo, and in vibeos-swipe
+# only once the ssh case puts it there) and no record of the password's form (lock-type says it).
 # polkit's helper is a stand-in that authorizes 1234 (authprompt.js's newSession() changed in the test's copy), and
 # vibeos-auth one that knows the PIN 1234. SHELL as in auth-prompt.sh (/opt/gnome-mobile/bin/gnome-shell with
 # GSETTINGS_SCHEMA_DIR=/opt/gnome-mobile/share/glib-2.0/schemas on a VibeOS phone); pictures go to SHOTS when given.
@@ -27,7 +33,7 @@ shots=${4:-}
 size=${5:-1080x2280}
 density=${6:-3}
 here=$(cd "$(dirname "$0")" && pwd)
-case $case in in-order | late-record | refused) ;;
+case $case in in-order | late-record | refused | ssh) ;;
 *) echo "admin-agent: no case $case" >&2; exit 2 ;;
 esac
 t=$(mktemp -d)
@@ -45,6 +51,12 @@ cp "$src/../vibeos-launcher/data/vibeos.Shell.gschema.xml" "$t/schemas/"
 glib-compile-schemas "$t/schemas"
 printf '#!/bin/sh\nread -r secret\n[ "$secret" = 1234 ]\n' > "$t/vibeos-auth"
 chmod 755 "$t/vibeos-auth"
+# the secret's group file and root's record of the form, the test's own; the Swipe rule and the SSH switch's policy as
+# installed, for the stand-in polkitd
+printf 'sudo:x:27:%s\nvibeos-swipe:x:990:\n' "$(id -un)" > "$t/group"
+mkdir "$t/forms"
+cp "$src/../auth/data/45-vibeos-swipe.rules" "$t/"
+sed 's#@libexecdir@#/usr/libexec#g' "$src/../apps/settings/data/org.vibeos.ssh.policy.in" > "$t/org.vibeos.ssh.policy"
 
 # FILE OLD NEW: FILE's one line that is OLD, NEW in its place
 swap() {
@@ -66,6 +78,10 @@ sed -i -E 's/^(export const (LOCK_DEADLINE_S|EXIT_AFTER_S) = ).*;$/\1900;/' "$ex
 	{ echo "admin-agent: the start cover's times not set" >&2; exit 1; }
 sed -i -E "s#^const GP_AUTH = \[.*\];\$#const GP_AUTH = ['$t/vibeos-auth'];#" "$ext/secret.js"
 grep -qF "const GP_AUTH = ['$t/vibeos-auth'];" "$ext/secret.js" || { echo "admin-agent: GP_AUTH not set" >&2; exit 1; }
+swap "$ext/secret.js" "const FORM_DIR = '/var/lib/vibeos/screen-lock';" "const FORM_DIR = '$t/forms';"
+swap "$ext/secret.js" \
+	"    constructor({groupFile = '/etc/group', stateFile = null, helpers = GP_AUTH, user = GLib.get_user_name()," \
+	"    constructor({groupFile = '$t/group', stateFile = null, helpers = GP_AUTH, user = GLib.get_user_name(),"
 
 dbus-daemon --session --address="unix:path=$t/run/system_bus" --nofork --nopidfile >/dev/null 2>&1 &
 bus=$!
