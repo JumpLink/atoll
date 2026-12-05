@@ -2148,7 +2148,7 @@ msgid "Private key password"
 msgstr "Wachtwoord van privésleutel"
 
 # android: Settings cdma_system_select_choices[1]
-#: src/ns-net.c src/ns-mobile-modes.c
+#: src/ns-net.c src/ns-mobile-modes.c src/ns-system.c
 msgid "Automatic"
 msgstr "Automatisch"
 
@@ -4476,6 +4476,24 @@ msgstr "Vertraging voor herhalen"
 #: src/ns-system.c
 msgid "Repeat speed"
 msgstr "Herhaalsnelheid"
+
+#: src/ns-system.c
+msgid "Always"
+msgstr "Altijd"
+
+#: src/ns-system.c
+msgid "Windows"
+msgstr "Vensters"
+
+#: src/ns-system.c
+msgid "Close button in app title bars"
+msgstr "Sluitknop in titelbalken"
+
+#: src/ns-system.c
+msgid ""
+"Automatic shows it while a mouse or touchpad is connected or the phone is "
+"docked to a display."
+msgstr "Automatisch toont hem zolang een muis of touchpad is aangesloten of de telefoon aan een scherm is gekoppeld."
 
 #: src/ns-system.c
 msgid "For a Bluetooth or USB mouse, touchpad or keyboard."

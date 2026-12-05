@@ -2147,7 +2147,7 @@ msgid "Private key password"
 msgstr "Пароль приватного ключа"
 
 # android: Settings cdma_system_select_choices[1]
-#: src/ns-net.c src/ns-mobile-modes.c
+#: src/ns-net.c src/ns-mobile-modes.c src/ns-system.c
 msgid "Automatic"
 msgstr "Автоматично"
 
@@ -4465,6 +4465,24 @@ msgstr "Затримка перед повтором"
 #: src/ns-system.c
 msgid "Repeat speed"
 msgstr "Швидкість повтору"
+
+#: src/ns-system.c
+msgid "Always"
+msgstr "Завжди"
+
+#: src/ns-system.c
+msgid "Windows"
+msgstr "Вікна"
+
+#: src/ns-system.c
+msgid "Close button in app title bars"
+msgstr "Кнопка закриття в заголовках застосунків"
+
+#: src/ns-system.c
+msgid ""
+"Automatic shows it while a mouse or touchpad is connected or the phone is "
+"docked to a display."
+msgstr "Автоматично: показується, поки підключено мишу чи тачпад або телефон під’єднано до дисплея."
 
 #: src/ns-system.c
 msgid "For a Bluetooth or USB mouse, touchpad or keyboard."

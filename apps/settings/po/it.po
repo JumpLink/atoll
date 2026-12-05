@@ -2156,7 +2156,7 @@ msgid "Private key password"
 msgstr "Password della chiave privata"
 
 # android: Settings cdma_system_select_choices[1]
-#: src/ns-net.c src/ns-mobile-modes.c
+#: src/ns-net.c src/ns-mobile-modes.c src/ns-system.c
 msgid "Automatic"
 msgstr "Automatico"
 
@@ -4472,6 +4472,24 @@ msgstr "Ritardo prima della ripetizione"
 #: src/ns-system.c
 msgid "Repeat speed"
 msgstr "Velocità di ripetizione"
+
+#: src/ns-system.c
+msgid "Always"
+msgstr "Sempre"
+
+#: src/ns-system.c
+msgid "Windows"
+msgstr "Finestre"
+
+#: src/ns-system.c
+msgid "Close button in app title bars"
+msgstr "Pulsante di chiusura nelle barre del titolo"
+
+#: src/ns-system.c
+msgid ""
+"Automatic shows it while a mouse or touchpad is connected or the phone is "
+"docked to a display."
+msgstr "Automatico lo mostra finché è collegato un mouse o un touchpad o il telefono è collegato a uno schermo."
 
 #: src/ns-system.c
 msgid "For a Bluetooth or USB mouse, touchpad or keyboard."

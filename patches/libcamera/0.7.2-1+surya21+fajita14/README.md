@@ -1,7 +1,7 @@
-# libcamera 0.7.2-1+surya21+fajita12
+# libcamera 0.7.2-1+surya21+fajita14
 
 VibeOS's [+surya20](../0.7.2-1+surya20/) series and [+surya21](../0.7.2-1+surya21/)'s GStreamer patch, unchanged, and
-20 patches that make the OnePlus 6T's three Sony sensors (IMX371 front, IMX376 and IMX519 rear) work with the soft ISP.
+22 patches that make the OnePlus 6T's three Sony sensors (IMX371 front, IMX376 and IMX519 rear) work with the soft ISP.
 Most are by Pascal Garber and Loren Bufanu (Lolren, from
 [lolren/oneplus6t-pmos-fixes](https://github.com/lolren/oneplus6t-pmos-fixes)); five are libcamera's own commits,
 cherry-picked with `-x`.
@@ -30,27 +30,31 @@ cherry-picked with `-x`.
 | `fajita-0018-ipa-simple-awb-Balance-the-frames-too-dark-to-settle.patch` | Pascal Garber | white balance: a frame too dark to settle on is shown with its own grey world estimate once green averages 2 levels above black |
 | `fajita-0019-ipa-simple-agc-Jump-when-the-frame-is-far-darker-tha.patch` | Pascal Garber | exposure: a frame at the mean sample value's floor whose mean is below 80% of the target's jumps towards it |
 | `fajita-0020-ipa-simple-Add-tuning-files-for-the-OnePlus-6T-s-sen.patch` | Pascal Garber | soft ISP: `imx519.yaml`, `imx376.yaml` and `imx371.yaml`, installed next to `uncalibrated.yaml` |
+| `fajita-0021-libcamera-shaders-Read-the-low-bits-of-packed-raw-pi.patch` | Pascal Garber | GPU debayer: the packed raw shader reads all 10 or 12 bits of each pixel, not only the high 8 |
+| `fajita-0022-ipa-simple-agc-Take-the-maximum-digital-gain-from-th.patch` | Pascal Garber | exposure: the most digital gain the soft ISP adds comes from the tuning file's `maxDigitalGain`, 4 without it; 16 for the IMX371 and IMX376 |
 
-`series` lists all 34 in the order they were applied. They go after Debian's own `debian/patches/series`.
+`series` lists all 36 in the order they were applied. They go after Debian's own `debian/patches/series`.
 Patch 0003 did not apply as published, because +surya20's `surya-sensor-helpers.patch` adds helpers right after it;
 here its context is refreshed, and the change is the same.
 
 ## What changes for other cameras
 
 The soft ISP code is shared by every device that uses it, and these patches were only measured on the OnePlus 6T.
-Five of them change its behaviour for every camera, with or without a tuning file:
+Six of them change its behaviour for every camera, with or without a tuning file:
 
 - 0005: the white balance keeps its gains in a frame within a level of black and clamps both gains to 1/4 .. 4;
 - 0006: the GPU debayer's statistics window;
 - 0009: when the white balance settles, and the re-settling from grey world;
 - 0010: the order of gamma and contrast;
-- 0018: the provisional estimate for frames too dark to settle on.
+- 0018: the provisional estimate for frames too dark to settle on;
+- 0021: the GPU debayer of 10- and 12-bit packed raw formats reads each pixel's low bits.
 
 Other patches change behaviour only where a tuning file or a sensor asks for it. 0007 and 0008 read new keys from the
 tuning file (`gamma`, `contrast` and `saturation`; `target`) and keep the old values (gamma 2.2, contrast 1.0,
 saturation unchanged, target 2.0) when a key is missing. 0008 also makes the jumps of the +surya20 auto exposure aim at
 the mean that belongs to the target instead of a fixed 0.3, which is the same mean for the default target of 2.0.
-0016 changes nothing without an `Lsc` section in the tuning file, 0019 only for targets close to the mean sample
+0022 reads `maxDigitalGain` and keeps the
+old limit of 4 without it. 0016 changes nothing without an `Lsc` section in the tuning file, 0019 only for targets close to the mean sample
 value's floor of 1.0 and 0017 only for sensors whose properties list phase-detection pixels (the IMX376).
 
 ## Sensors (0001-0004)
@@ -168,6 +172,53 @@ The front camera's flat field was uneven (its two rotations differ by 29%), and 
 too much. Each file says what in it is provisional. The patch carries a libcamera test,
 `test/ipa/soft_simple_tuning.cpp`, which loads each file through `createAlgorithms()` as the IPA's `init()` does.
 
+## Low bits of packed raw pixels (0021)
+
+The GPU debayer's shader for packed raw formats (`bayer_1x_packed.frag`) read only the byte with each pixel's 8 high
+bits and skipped the byte that holds the low bits of the group (4 pixels in RAW10, 2 in RAW12). Every pixel was
+floored to 8 bits before the black level, the lens shading and the gains were applied, so a dark scene within a few
+10-bit levels of the black level came out black, however much gain followed. With the patch both paths of the shader
+read the low bits too: the full resolution path fetches its nine pixels through `rawpx()`, and the 2x2 binning path
+reads each quad row through `rawpair()`, which shares the low-bits byte between the row's two pixels (six fetches a
+quad instead of four).
+
+Measured on the OnePlus 6T in a dark room at the longest exposure, 16x analogue gain and the soft ISP's 4x digital
+gain, RGB mean of the 1280x960 output on the 0-255 scale, two runs each; "before" is the libcamera installed on the
+phone, the `+fajita12` series with an exposure band patch not in this folder, which changes nothing at the longest exposure
+and highest gain:
+
+| Camera | before | with 0021 |
+| --- | --- | --- |
+| IMX519 (rear, main) | 0.0, 0.0 | 11.4, 12.0 |
+| IMX376 (rear, second; kernel with the sensor's digital gain at 1x) | 1.5, 1.6 | 8.8, 9.0 |
+
+The frame rate stayed the same on all three cameras at 1280x960 and 1920x1080 (30, 25 and 18 fps). At 2304x1728,
+which the front camera (IMX371) bins from its 4656x3456 mode, it gave 23.9 to 27.1 fps against 28.1 to 30.1 before
+(three runs each); the two rear cameras kept 30 and 18 fps there.
+
+## Maximum digital gain from the tuning (0022)
+
+Once the sensor is at its longest exposure and highest analogue gain and the picture is still dark, the soft ISP's
+auto exposure goes on in its own digital gain, up to 4x. 0022 takes that limit from the Agc section's
+`maxDigitalGain` (4 without it, values under 1 rejected) and sets 16 in `imx371.yaml` and `imx376.yaml`. Their digital
+gain register is 8.8 fixed point and their kernel drivers defaulted it to 1024, a 4x gain on every frame; with the
+driver fix that writes 0x0100 ([JumpLink/linux-fajita#17](https://github.com/JumpLink/linux-fajita/issues/17)) the
+sensors give 1x, and the ISP has that 4x to make up. Without the driver fix the two sensors still give 4x and dark
+scenes get up to 16x more on top; ship 0022 with the driver fix.
+The patch extends libcamera's test `test/ipa/soft_simple_agc.cpp`: in a dark room at the longest exposure and highest
+gain the digital gain stops at 4 without the key and at 8 with `maxDigitalGain: 8`, and 0.5 is rejected.
+
+Measured on the OnePlus 6T with the driver fix, in a dark room, RGB mean of the 1280x960 output on the 0-255 scale,
+three runs each, `+fajita13` against this folder:
+
+| Camera | `+fajita13` | with 0022 |
+| --- | --- | --- |
+| IMX376 (rear, second) | 9.0, 8.9, 9.3 (digital 4) | 19.2, 18.4, 18.3 (digital 16) |
+| IMX519 (rear, main; no `maxDigitalGain`) | 11.0, 11.1, 11.4 (digital 4) | 11.6, 11.8, 11.4 (digital 4) |
+
+The front camera (IMX371) saw enough light in that room to stay at 1x digital gain and gave the same picture with
+both.
+
 ## Base
 
 Debian source package `libcamera` 0.7.2-1 (`libcamera_0.7.2-1.dsc`, sha256
@@ -177,9 +228,9 @@ Debian source package `libcamera` 0.7.2-1 (`libcamera_0.7.2-1.dsc`, sha256
 
     apt-get source libcamera=0.7.2-1        # or dget the .dsc from snapshot.debian.org
     cd libcamera-0.7.2
-    cp PATCHES/libcamera/0.7.2-1+surya21+fajita12/*.patch debian/patches/
-    cat PATCHES/libcamera/0.7.2-1+surya21+fajita12/series >> debian/patches/series
-    dch -v 0.7.2-1+surya21+fajita12 -D unstable "VibeOS: OnePlus 6T cameras"
+    cp PATCHES/libcamera/0.7.2-1+surya21+fajita14/*.patch debian/patches/
+    cat PATCHES/libcamera/0.7.2-1+surya21+fajita14/series >> debian/patches/series
+    dch -v 0.7.2-1+surya21+fajita14 -D unstable "VibeOS: OnePlus 6T cameras"
     dpkg-buildpackage -b -uc -us            # on arm64
 
 ## Shipped in
@@ -198,14 +249,15 @@ CC0-1.0, as `uncalibrated.yaml`.
 The packages were built from Debian's 0.7.2-1 source with this series in an arm64 Debian sid container
 (`dpkg-buildpackage -b`). [`image/test/libcamera-fajita-test.sh`](../../../image/test/libcamera-fajita-test.sh) checks
 the whole series with one source tree. It first checks that `series` starts with +surya20's and then +surya21's, that
-every one of those files is byte for byte the image's, that the rest is `fajita-0001` to `fajita-0020`, and that
+every one of those files is byte for byte the image's, that the rest is `fajita-0001` to `fajita-0022`, and that
 `series` and the patch files match. It then unpacks Debian's 0.7.2-1 from snapshot.debian.org, applies Debian's own
-series, and applies this series one patch at a time. Just before the first patch of each of twelve steps (0001, 0005,
-0006, 0007, 0008, 0009, 0010, 0011, 0017, 0018, 0019, 0020) it runs that step's check and requires it to fail, so the
-check sees the gap; after the last patch it runs all twelve and requires them to pass. The checks compile the patched
+series, and applies this series one patch at a time. Just before the first patch of each of fourteen steps (0001,
+0005, 0006, 0007, 0008, 0009, 0010, 0011, 0017, 0018, 0019, 0020, 0021, 0022) it runs that step's check and requires it to
+fail, so the check sees the gap; after the last patch it runs all fourteen and requires them to pass. The checks compile the patched
 code into small harnesses with `c++` and feed them cases (the sensor helpers and properties, the white balance's
 gains, the statistics window, the Adjust and Agc tunings, the settling runs, the contrast table, the lens shading
-interpolation, the phase-detection correction, the exposure jumps), check the shaders for the contrast order and the
+interpolation, the phase-detection correction, the exposure jumps, the maximum digital gain from the tuning, the packed raw shader's pixel reads for RAW10 and
+RAW12 over every combination of low bits), check the shaders for the contrast order and the
 shading code, and check that the three tuning files are installed, that the soft ISP registers every algorithm they
 name and reads every key they set, that the grids are 17x17 per channel and that the exposure targets lie in [1, 5].
 Last, it copies the three tuning files into the tree from before 0001 (the image's libcamera) and requires that the
