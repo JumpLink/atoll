@@ -67,6 +67,9 @@ install_data('logind.conf.d/vibeos-lid.conf', install_dir: prefix / 'lib' / 'sys
 # (see the files); check-bluetooth.py, the image's check of them, run on a made-up system with this machine's BlueZ
 install_data('systemd-system/bluetooth.service.d/50-vibeos.conf', install_dir: systemd_system / 'bluetooth.service.d')
 install_data('systemd-user/obex.service.d/50-vibeos.conf', install_dir: systemd_user / 'obex.service.d')
+# GNOME's org.freedesktop.ScreenSaver proxy skipped where VibeOS's shell serves it (see the file)
+install_data('systemd-user/org.gnome.SettingsDaemon.ScreensaverProxy.service.d/50-vibeos.conf',
+             install_dir: systemd_user / 'org.gnome.SettingsDaemon.ScreensaverProxy.service.d')
 test('bluetooth-dropins', find_program('tests/bluetooth-dropins.sh'), args: [meson.current_source_dir()],
      timeout: 120)  # 13-21 s in an emulated (qemu) arm64 build, more on a loaded host
 # a car's hands-free kit gets the phone's calls from ModemManager (PipeWire's HFP gateway), and an app's call
