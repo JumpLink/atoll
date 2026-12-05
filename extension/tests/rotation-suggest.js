@@ -53,11 +53,17 @@ globalThis.global = {
     window_manager: new Emitter(),
     backend: {get_monitor_manager: () => monitorManager},
     workspace_manager: {get_active_workspace: () => ({list_windows: () => windows.filter(w => !w.minimized)})},
+    // the windows a turn covers (home's; turn.js is a stand-in that covers nothing)
+    get_window_actors: () => [],
 };
 const PHONE = {x: 0, y: 0, width: 1080, height: 2280};
 const TV = {x: 1080, y: 0, width: 1920, height: 1080};
+// mutter's panel (DisplayConfig, below): its transform and the turns applied to it
+const panel = {transform: 0, serial: 1, applied: []};
+// the phone's screen as the shell lays it out: landscape when the panel is turned a quarter (panel, below)
 function layout() {
-    Main.layoutManager.monitors = [...screen.panelOn ? [PHONE] : [], ...screen.tv ? [TV] : []];
+    const phone = panel.transform % 2 ? {...PHONE, width: PHONE.height, height: PHONE.width} : PHONE;
+    Main.layoutManager.monitors = [...screen.panelOn ? [phone] : [], ...screen.tv ? [TV] : []];
     Main.layoutManager.emit('monitors-changed');
 }
 Main.layoutManager.monitors = [PHONE];
@@ -133,7 +139,6 @@ const DISPLAY_XML = `<node><interface name="org.gnome.Mutter.DisplayConfig">
     <arg name="method" type="u" direction="in"/><arg name="logical_monitors" type="a(iiduba(ssa{sv}))" direction="in"/>
     <arg name="properties" type="a{sv}" direction="in"/></method>
 </interface></node>`;
-const panel = {transform: 0, serial: 1, applied: []};
 const SPEC = ['DSI-1', 'vendor', 'product', 'serial'];
 const displayIface = Gio.DBusExportedObject.wrapJSObject(DISPLAY_XML, {
     GetCurrentStateAsync(_params, invocation) {
@@ -341,10 +346,82 @@ await hold('right-up');
 await expect('tap: held as the panel now is: gone', () => !shown());
 await stays('tap: ... and nothing turned', () => panel.applied.length === applied);
 
+// the tapped way kept, as Android's user rotation: home and the lock screen upright on a phone, every app that follows
+// the phone back in it, until a tap turns it upright or the lock is turned off. The holds really turn the panel here.
+const holds = {};
+for (const m of ['hold', 'holdPortrait', 'holdSideways', 'release', 'holdHome']) {
+    holds[m] = r[m];
+    delete r[m];
+}
+Object.assign(r, {_canInhibit: true});
+Object.assign(r._sensor, {inhibit_tracking() {}, uninhibit_tracking() {}});
+const lastTurn = () => panel.applied.at(-1)?.transform;
+check('locked: the tap left the panel landscape (t3), held for apps', panel.transform === 3 && r._lockedTo === 3,
+    `t${panel.transform}, ${r._lockedTo}`);
+let turns = panel.applied.length;
+const turnedTo = (to, held) => () => panel.applied.length === turns + 1 && lastTurn() === to && r._held === held;
+windows[0].minimized = true;                     // home
+display.emit('restacked');
+await expect('locked: home on a phone: upright', turnedTo(0, true));
+turns = panel.applied.length;
+windows[0].minimized = false;                    // back to the app
+display.emit('restacked');
+await expect('locked: the app again: back in the tapped way, landscape (t3), let go', turnedTo(3, false));
+turns = panel.applied.length;
+lockScreen(r, true);
+await expect('locked: the lock screen: upright', turnedTo(0, true));
+turns = panel.applied.length;
+lockScreen(r, false);
+await expect('locked: unlocked: landscape again', turnedTo(3, false));
+const before = panel.applied.length;
+windows.push(new Win('a mail app', app()));
+display.emit('restacked');
+await stays('locked: another app that follows the phone: opens landscape, nothing turned', () =>
+    panel.transform === 3 && panel.applied.length === before);
+windows.pop();
+display.emit('restacked');
+const game2 = new Win('a game', app('portrait'));
+windows.push(game2);
+display.emit('restacked');
+turns = panel.applied.length;
+await expect('locked: an app that wants portrait: upright', turnedTo(0, true));
+turns = panel.applied.length;
+windows.pop();
+display.emit('restacked');
+await expect('locked: closed: back to landscape for the app behind it', turnedTo(3, false));
+await hold('normal');                            // the phone upright: offered, tapped: upright, nothing held for apps
+await expect('locked: held upright: offered', at(1, -90));
+button().onTap();
+await expect('locked: tapped: upright, the tapped way forgotten', () => panel.transform === 0 &&
+    r._lockedTo === null);
+const upright = panel.applied.length;
+windows[0].minimized = true;
+display.emit('restacked');
+await stays('locked: home after that: nothing turned', () => panel.applied.length === upright);
+windows[0].minimized = false;
+display.emit('restacked');
+await stays('locked: the app after that: upright, nothing turned', () => panel.applied.length === upright &&
+    panel.transform === 0);
+await hold('right-up');                          // tapped landscape again, then auto-rotate on
+await expect('locked: turned left again: offered', at(3, 90));
+button().onTap();
+await expect('locked: tapped: landscape, held for apps', () => panel.transform === 3 && r._lockedTo === 3);
+
 r._touchscreen.set_boolean('orientation-lock', false);  // auto-rotate on: mutter follows the phone
 await expect('claim: the lock turned off: let go, no button', () => claimed() === 0 && !shown());
+check('locked: the lock turned off: the tapped way forgotten', r._lockedTo === null, `${r._lockedTo}`);
 r._touchscreen.set_boolean('orientation-lock', true);
 await expect('claim: on again', () => claimed() === 1);
+turns = panel.applied.length;
+windows[0].minimized = true;
+display.emit('restacked');
+await expect('locked: lock on again, home: upright', turnedTo(0, true));
+const home = panel.applied.length;
+windows[0].minimized = false;
+display.emit('restacked');
+await stays('locked: ... and the app upright: nothing turned back', () => panel.applied.length === home &&
+    panel.transform === 0);
+Object.assign(r, holds);
 r.destroy();
 await expect('off: destroyed: nothing claimed, the button destroyed', () => claimed() === 0 && button().destroyed);
 
