@@ -1250,15 +1250,17 @@ main (int argc, char **argv)
   static const WlCallbacks cb = { on_resize, on_frame,  on_touch, on_key,   on_close,
                                   on_shown,  on_suspended, on_text, on_erase, on_submit,
                                   on_hover,  on_secondary, on_scroll };
-  /* vibeos-launcher --external: the home screen on a TV plugged in (vibeos.h) */
+  /* vibeos-launcher --external [CONNECTOR]: the home screen on a TV plugged in (vibeos.h), fullscreen on the output
+   * of that connector (the shell's tvhome.js names the TV's) */
   N.external = argc > 1 && !strcmp (argv[1], "--external");
+  const char *tv = N.external && argc > 2 ? argv[2] : NULL;
   A.loop = g_main_loop_new (NULL, FALSE);
   N.settings = g_settings_new ("vibeos.Shell");
   A.bg = g_settings_new ("org.gnome.desktop.background");
   A.iface = g_settings_new ("org.gnome.desktop.interface");
   g_autofree char *flag = g_build_filename (g_get_user_config_dir (), "vibeos-launcher", "debug-touch", NULL);
   A.debug_touch = g_getenv ("VIBEOS_DEBUG_TOUCH") || g_file_test (flag, G_FILE_TEST_EXISTS);
-  N.wl = wl_open (N.external ? "vibeos.Launcher.External" : "vibeos.Launcher", &cb, NULL);
+  N.wl = wl_open (N.external ? "vibeos.Launcher.External" : "vibeos.Launcher", tv, &cb, NULL);
   if (!N.wl)
     return 1;
   if (N.external) {

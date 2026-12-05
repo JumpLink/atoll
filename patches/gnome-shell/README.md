@@ -13,7 +13,7 @@ at tag 51.1.mobile.22 (commit c602286053f9e06b3493decb4a9dabe8ba20ad9c), the GNO
 | `0005-screenShield-connect-the-power-save-handler-only-where-mutter-exports-the-mode.patch` | screenShield: the power-save handler is connected only where mutter exports the mode |
 | `0006-layout-never-show-the-stage-of-a-locked-startup-on-a-timeout.patch` | layout: a session mode with `lockedStartup` (vibeos) never shows a held stage on a timeout; with no lock screen it shows nothing and ends the session |
 | `0007-brightnessManager-save-the-brightness-of-a-monitor-without-EDID.patch` | brightnessManager: a monitor without EDID has its brightness saved (no "Argument string may not be null" at startup) |
-| `0008-workspacesView-connect-monitors-changed-before-building-the-views.patch` | workspacesView: the overview's own `monitors-changed` handler runs before its views' backgrounds, so a monitor just gone gets no background made again (no `meta_display_get_monitor_geometry` criticals at the first monitor change) |
+| `0008-workspacesView-connect-monitors-changed-before-building-the-views.patch` | workspacesView: the overview's own `monitors-changed` handler runs before its views' backgrounds, so a monitor just gone gets no background made again (no `meta_display_get_monitor_geometry` criticals at the first monitor change). Not shipped: in no build yet, and none is made for it alone; it rides the next `/opt/gnome-mobile` build made for another reason, with that build's phone boot check |
 
 `series` lists them in order. [`image/build-mobile.sh`](../../image/build-mobile.sh) applies them (`0*.patch`, in
 name order) with [`patches/mutter`](../mutter/) to mutter-mobile:
@@ -50,4 +50,6 @@ and 0003's comment in `ui/keyboard.js`.
 place of the shipped library, in an emulated (qemu-user) shell.
 
 0008 applies after them with no fuzz (on the tag's `js/` with 0001-0007). It has not been built yet: the next
-libshell build carries it; `lock-fail-closed.sh tv` allows its four criticals until then.
+`/opt/gnome-mobile` build carries it, with mutter's 0008. Until then `lock-fail-closed.sh tv` allows the criticals
+the two fix, and only from a shell whose mutter list (`PREFIX/share/vibeos/mutter-patches`) has not got mutter's
+0008.

@@ -27,7 +27,8 @@
 //                 its launcher on; the power key wakes the phone to its lock screen, and 1234 unlocks it there;
 //                 unplugged while locked, a whole lock again, and plugged in again (at another scale) off until the
 //                 unlock, which gives it back at the mode and scale it came on with. A plug is the TV turned on and an
-//                 unplug turned off (mutter's DisplayConfig): tvhold.js counts a display turned off as unplugged
+//                 unplug turned off (mutter's DisplayConfig): tvhold.js counts a display turned off as unplugged.
+//                 Each time the TV's launcher starts, its first frame painted covers the whole TV.
 //   broken        the extension does not load, so it puts up no cover: with the vibeos session mode's lockedStartup
 //                 (patches/gnome-shell/0006), the shell never shows its stage, nothing is painted, and the session is
 //                 asked to end; the startup never completes, so these checks run from init()
@@ -497,6 +498,31 @@ const monitorsText = () => Main.layoutManager.monitors.map(m => `${m.x},${m.y} $
 const tvLauncherShown = external => !!external._window?.get_compositor_private()?.visible &&
     external._window.get_monitor() === external._tv?.index;
 
+// the first frame painted of each window of the TV's launcher: where its buffer was, and the TV's monitor then
+const tvFirstFrames = [];
+function watchTvFrames(external) {
+    global.display.connect('window-created', (display, win) => {
+        if (!external._client?.owns_window(win))
+            return;
+        win.get_compositor_private()?.connect('first-frame', () => {
+            const m = external._tv ? Main.layoutManager.monitors[external._tv.index] : null;
+            const b = win.get_buffer_rect();
+            tvFirstFrames.push({buffer: [b.x, b.y, b.width, b.height], tv: m ? [m.x, m.y, m.width, m.height] : null,
+                fullscreen: win.is_fullscreen()});
+        });
+    });
+}
+
+// the launcher started after @n first frames: its first frame already over the whole TV, no window-sized frame and
+// no gap (a panel's height) before it is made fullscreen
+async function checkTvFirstFrame(what, n) {
+    await until(() => tvFirstFrames.length > n, 30000);
+    const f = tvFirstFrames[n];
+    check(`${what}: the first frame of its launcher over the whole TV`,
+        !!f?.tv && f.buffer.every((v, i) => v === f.tv[i]),
+        f ? `${f.buffer.join(',')}${f.fullscreen ? ' fullscreen' : ''}; the TV ${f.tv?.join(',')}` : 'none');
+}
+
 async function unlockPin(k, what) {
     const up = await swipeTo(k, padShown);
     check(`${what}: swiped up, the PIN pad`, up, `bouncer ${k.bouncerShowing}`);
@@ -521,6 +547,7 @@ async function tvAtStart() {
     check('tv: plugged in while locked (at the start): turned off until the unlock', off,
         `${monitorsText()}; the TV ${tvMonitor()?.is_active() ? 'on' : 'off'}`);
     check('tv: no launcher for it meanwhile', !external._tv && !external._client);
+    watchTvFrames(external);
     await shot('tv-0-held-at-start');
 }
 
@@ -536,17 +563,20 @@ async function tvRule() {
     check('tv: unlocked: its launcher started at once', await until(() => !!external._tv && !!external._client, 10000));
     const shown = await until(() => tvLauncherShown(external), 150000);
     say('INFO', `the TV's launcher ${shown ? '' : 'not '}shown, ${at()}`);
+    await checkTvFirstFrame('tv: unlocked', 0);
     await shot('tv-0-unlocked');
 
     // 1: unplugged and plugged in again while unlocked: on, its launcher at once
     await setTv(false);
     check('tv 1: unplugged: off, its launcher stopped', await until(() => tvOff() && !external._client, 20000),
         monitorsText());
+    let frames = tvFirstFrames.length;
     await setTv(true);
     await sleep(3000);
     check('tv 1: plugged in while unlocked: on, not held', tvOn() && !hold._held.size, monitorsText());
     check('tv 1: its launcher started at once', await until(() => !!external._tv && !!external._client, 10000));
     check('tv 1: its launcher on the TV', await until(() => tvLauncherShown(external), 150000));
+    await checkTvFirstFrame('tv 1', frames);
     await shot('tv-1-plugged-in-unlocked');
 
     // 2: locked by the power key with the TV on: the phone's panel alone
@@ -597,6 +627,7 @@ async function tvRule() {
     await shot('tv-4-plugged-in-locked');
 
     // 5: unlocked: on again at the mode and scale it came on with, its launcher back
+    frames = tvFirstFrames.length;
     if (await unlockPin(k, 'tv 5')) {
         const on = await until(tvOn, 30000);
         const after = await displays();
@@ -605,6 +636,7 @@ async function tvRule() {
         check('tv 5: ... and its mode', after.current(TV)?.[0] === mode[0], `${after.current(TV)?.[0]}`);
         check('tv 5: its launcher back', await until(() => !!external._client, 10000) &&
             await until(() => tvLauncherShown(external), 150000));
+        await checkTvFirstFrame('tv 5 (at its scale)', frames);
         await shot('tv-5-unlocked-again');
     }
 }

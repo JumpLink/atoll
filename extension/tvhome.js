@@ -96,7 +96,9 @@ export class ExternalHome {
         const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
         let client;
         try {
-            client = Meta.WaylandClient.new_subprocess(global.context, launcher, [...LAUNCHER, '--external']);
+            // fullscreen on the TV's output from its first frame (mutter would put it on the phone's screen first)
+            client = Meta.WaylandClient.new_subprocess(global.context, launcher,
+                [...LAUNCHER, '--external', this._tv.connector]);
         } catch (e) {
             logError(e, 'vibeos: tv: cannot start its launcher');
             return;

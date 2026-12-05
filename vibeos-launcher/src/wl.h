@@ -51,7 +51,9 @@ typedef struct {
 
 typedef struct Wl Wl;
 
-Wl                *wl_open             (const char *app_id, const WlCallbacks *cb, gpointer data);
+/* OUTPUT: the output to be fullscreen on, by its connector ("HDMI-A-1"), or NULL: wherever the compositor puts it */
+Wl                *wl_open             (const char *app_id, const char *output, const WlCallbacks *cb,
+                                        gpointer data);
 struct wl_display *wl_get_display      (Wl *wl);
 struct wl_surface *wl_get_surface      (Wl *wl);
 void               wl_get_size         (Wl *wl, int *width, int *height, double *scale);
