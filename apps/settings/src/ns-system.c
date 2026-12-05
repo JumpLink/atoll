@@ -1,6 +1,7 @@
 /* Language and region, Date and time, Users, Power, Wallpapers and Software information. The system services
  * (AccountsService, localed, timedated) are asked in the background; what needs the administrator's password asks
  * through polkit, whose prompt GNOME Shell shows. */
+#include "ns-avatar.h"
 #include "ns-caps.h"
 #include "ns-bt.h"
 #include "ns-languages.h"
@@ -715,6 +716,128 @@ ns_page_datetime (GtkWidget *row, gpointer data)
 
 /* ---- Users ---- */
 
+/* Your account: the user's picture big and round at the head, as Android's profile header has it, their name under
+ * it, then Name (tapped: the name to change), User name and Account type. A tap on the picture opens the file
+ * chooser at once (pictures only); the picture chosen is cut to its centre square, made 512 px and handed to
+ * AccountsService (ns-avatar.c), which polkit lets the active user do for themselves without asking. Without a
+ * picture of their own the head shows what AccountsService gives instead, ~/.face, which is VibeOS's logo
+ * (vibeos-default-face); Remove photo, under the name while there is one, takes the picture away again. */
+
+typedef struct {
+  GtkWidget *name, *login, *type, *others;
+  GtkWidget *picture, *head_name, *remove;   /* the head */
+  char      *path;                            /* the user in AccountsService */
+  gboolean   busy;                            /* a picture being chosen, made or set */
+} Users;
+
+static void
+users_free (gpointer data)
+{
+  Users *u = data;
+  g_free (u->path);
+  g_free (u);
+}
+
+#define AVATAR_DP 112      /* the picture at the head */
+#define BADGE_DP  36       /* the pencil on it: a tap there changes it */
+
+/* the picture at the head: the picture's centre filling the circle, or the generic one on the primary container's
+ * colour when there is none to show; the pencil badge in its lower end corner */
+#define NS_TYPE_USER_PICTURE (ns_user_picture_get_type ())
+G_DECLARE_FINAL_TYPE (NsUserPicture, ns_user_picture, NS, USER_PICTURE, GtkWidget)
+
+struct _NsUserPicture {
+  GtkWidget   parent_instance;
+  GdkTexture *texture;
+};
+
+G_DEFINE_FINAL_TYPE (NsUserPicture, ns_user_picture, GTK_TYPE_WIDGET)
+
+static void
+ns_user_picture_measure (GtkWidget *widget, GtkOrientation orientation, int for_size, int *minimum, int *natural,
+                         int *minimum_baseline, int *natural_baseline)
+{
+  *minimum = *natural = AVATAR_DP;
+}
+
+static void
+ns_user_picture_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
+{
+  NsUserPicture *self = NS_USER_PICTURE (widget);
+  float w = gtk_widget_get_width (widget), h = gtk_widget_get_height (widget), side = MIN (w, h);
+  graphene_rect_t box = GRAPHENE_RECT_INIT ((w - side) / 2, (h - side) / 2, side, side);
+  GskRoundedRect round;
+
+  gsk_rounded_rect_init_from_rect (&round, &box, side / 2);
+  gtk_snapshot_push_rounded_clip (snapshot, &round);
+  if (self->texture) {
+    float tw = gdk_texture_get_width (self->texture), th = gdk_texture_get_height (self->texture);
+    float k = side / MIN (tw, th);
+    gtk_snapshot_append_scaled_texture (snapshot, self->texture, GSK_SCALING_FILTER_TRILINEAR,
+                                        &GRAPHENE_RECT_INIT (box.origin.x + (side - tw * k) / 2,
+                                                             box.origin.y + (side - th * k) / 2, tw * k, th * k));
+  } else {
+    GdkRGBA fill = vibeos_color (VIBEOS_PRIMARY_CONTAINER), glyph = vibeos_color (VIBEOS_ON_PRIMARY_CONTAINER);
+    gtk_snapshot_append_color (snapshot, &fill, &box);
+    vibeos_snapshot_icon (snapshot, widget, "avatar-default-symbolic", box.origin.x + side * 0.2,
+                          box.origin.y + side * 0.2, side * 0.6, &glyph);
+  }
+  gtk_snapshot_pop (snapshot);
+
+  /* the badge in the box's lower end corner, over the circle's edge, in a ring of the page's colour (all inside the
+   * box: the pressable clips to it) */
+  float cx = box.origin.x + side - BADGE_DP / 2.0 - 3, cy = box.origin.y + side - BADGE_DP / 2.0 - 3;
+  if (gtk_widget_get_direction (widget) == GTK_TEXT_DIR_RTL)
+    cx = w - cx;
+  const struct { float r; VibeosColor color; } discs[] = {
+    { BADGE_DP / 2.0 + 3, VIBEOS_SURFACE_CONTAINER }, { BADGE_DP / 2.0, VIBEOS_PRIMARY },
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (discs); i++) {
+    GdkRGBA fill = vibeos_color (discs[i].color);
+    graphene_rect_t disc = GRAPHENE_RECT_INIT (cx - discs[i].r, cy - discs[i].r, 2 * discs[i].r, 2 * discs[i].r);
+    gsk_rounded_rect_init_from_rect (&round, &disc, discs[i].r);
+    gtk_snapshot_push_rounded_clip (snapshot, &round);
+    gtk_snapshot_append_color (snapshot, &fill, &disc);
+    gtk_snapshot_pop (snapshot);
+  }
+  GdkRGBA glyph = vibeos_color (VIBEOS_ON_PRIMARY);
+  vibeos_snapshot_icon (snapshot, widget, "document-edit-symbolic", cx - 10, cy - 10, 20, &glyph);
+}
+
+static void
+ns_user_picture_dispose (GObject *object)
+{
+  g_clear_object (&NS_USER_PICTURE (object)->texture);
+  G_OBJECT_CLASS (ns_user_picture_parent_class)->dispose (object);
+}
+
+static void
+ns_user_picture_class_init (NsUserPictureClass *klass)
+{
+  G_OBJECT_CLASS (klass)->dispose = ns_user_picture_dispose;
+  GTK_WIDGET_CLASS (klass)->measure = ns_user_picture_measure;
+  GTK_WIDGET_CLASS (klass)->snapshot = ns_user_picture_snapshot;
+}
+
+static void
+ns_user_picture_init (NsUserPicture *self)
+{
+}
+
+/* the picture `file` shows (ns_avatar_shown_file), VibeOS's logo if it cannot be read, the generic one if neither */
+static void
+ns_user_picture_set_file (NsUserPicture *self, const char *file)
+{
+  g_clear_object (&self->texture);
+  if (file)
+    self->texture = gdk_texture_new_from_filename (file, NULL);
+  if (!self->texture && g_strcmp0 (file, NS_FACE))
+    self->texture = gdk_texture_new_from_filename (NS_FACE, NULL);
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+}
+
+static void users_read (GDBusConnection *sys, NsPage *page);
+
 static void
 real_name_set (const char *text, gpointer row)
 {
@@ -725,6 +848,10 @@ real_name_set (const char *text, gpointer row)
                             g_variant_new ("(s)", text), NULL, G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, -1,
                             NULL, NULL, NULL);
     ns_row_set_subtitle (row, text);
+    NsPage *page = ns_page_of (row);
+    Users *u = page ? g_object_get_data (G_OBJECT (page), "ns-users") : NULL;
+    if (u)
+      gtk_label_set_text (GTK_LABEL (u->head_name), *text ? text : g_get_user_name ());
   }
   g_object_unref (row);
 }
@@ -736,17 +863,130 @@ real_name_tapped (GtkWidget *row, gpointer data)
           g_object_ref (row));
 }
 
-typedef struct {
-  GtkWidget *name, *login, *type, *others;
-} Users;
+/* the end of a change of the picture, made or not: the file made for it goes, and the head shows what
+ * AccountsService has now */
+static void
+picture_done (NsPage *page, gboolean failed)
+{
+  Users *u = g_object_get_data (G_OBJECT (page), "ns-users");
+  const char *made = g_object_get_data (G_OBJECT (page), "ns-picture-file");
 
-/* the text's inset in the rows under the one with the picture, so that the card's text lines up (libvibeos's
- * TEXT_AFTER_START, the inset after a row's start) */
-#define AFTER_PICTURE 68
+  if (made)
+    g_unlink (made);
+  g_object_set_data (G_OBJECT (page), "ns-picture-file", NULL);
+  u->busy = FALSE;
+  /* (unless the page was left meanwhile) */
+  if (failed && gtk_widget_get_root (u->picture))
+    ns_confirm (u->picture, _("Could not set the photo"), NULL, _("OK"), FALSE, NULL, NULL);
+  g_autoptr (GDBusConnection) sys = bus (G_BUS_TYPE_SYSTEM);
+  if (sys)
+    users_read (sys, page);
+  g_object_unref (page);
+}
 
-/* the user's picture at the row's start: AccountsService's IconFile (the picture chosen in Settings, or ~/.face for a
- * user who has chosen none), or the generic one when there is none or it cannot be read (another user's home often
- * is not) */
+static void
+picture_set (GObject *src, GAsyncResult *res, gpointer page)
+{
+  g_autoptr (GError) error = NULL;
+  gboolean ok = ns_avatar_set_finish (G_DBUS_CONNECTION (src), res, &error);
+  if (!ok)
+    g_message ("AccountsService SetIconFile: %s", error->message);
+  picture_done (page, !ok);
+}
+
+static void
+picture_made (GObject *src, GAsyncResult *res, gpointer page)
+{
+  Users *u = g_object_get_data (G_OBJECT (page), "ns-users");
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GDBusConnection) sys = NULL;
+
+  if (!ns_avatar_square_png_finish (res, &error)) {
+    g_message ("the chosen picture: %s", error->message);
+    picture_done (page, TRUE);
+    return;
+  }
+  if (!(sys = bus (G_BUS_TYPE_SYSTEM)) || !u->path) {
+    picture_done (page, TRUE);
+    return;
+  }
+  ns_avatar_set (sys, u->path, g_object_get_data (G_OBJECT (page), "ns-picture-file"), NULL, picture_set, page);
+}
+
+static void
+picture_chosen (GObject *src, GAsyncResult *res, gpointer page)
+{
+  Users *u = g_object_get_data (G_OBJECT (page), "ns-users");
+  g_autoptr (GFile) file = gtk_file_dialog_open_finish (GTK_FILE_DIALOG (src), res, NULL);
+
+  if (!file) {
+    /* none chosen: the chooser was closed */
+    u->busy = FALSE;
+    g_object_unref (page);
+    return;
+  }
+  /* made where only the user reads it; AccountsService keeps its own copy, and this one goes */
+  g_autofree char *dir = g_build_filename (g_get_user_cache_dir (), "vibeos-settings", NULL);
+  g_mkdir_with_parents (dir, 0700);
+  g_object_set_data_full (G_OBJECT (page), "ns-picture-file", g_build_filename (dir, "picture.png", NULL), g_free);
+  ns_avatar_square_png_async (file, g_object_get_data (G_OBJECT (page), "ns-picture-file"), NS_AVATAR_SIZE, NULL,
+                              picture_made, page);
+}
+
+/* a tap on the picture: the file chooser, pictures only, in Pictures */
+static void
+picture_tapped (GtkWidget *button, gpointer page)
+{
+  Users *u = g_object_get_data (G_OBJECT (page), "ns-users");
+  g_autoptr (GtkFileDialog) dialog = NULL;
+  g_autoptr (GtkFileFilter) filter = NULL;
+  g_autoptr (GListStore) filters = NULL;
+
+  if (u->busy || !u->path)
+    return;
+  dialog = gtk_file_dialog_new ();
+  filter = gtk_file_filter_new ();
+  filters = g_list_store_new (GTK_TYPE_FILE_FILTER);
+  gtk_file_filter_set_name (filter, _("Images"));
+  /* the pictures ns-avatar.c can read: GdkPixbuf's formats */
+  GSList *formats = gdk_pixbuf_get_formats ();
+  for (GSList *l = formats; l; l = l->next) {
+    g_auto (GStrv) types = gdk_pixbuf_format_get_mime_types (l->data);
+    for (guint i = 0; types && types[i]; i++)
+      gtk_file_filter_add_mime_type (filter, types[i]);
+  }
+  g_slist_free (formats);
+  g_list_store_append (filters, filter);
+  gtk_file_dialog_set_filters (dialog, G_LIST_MODEL (filters));
+  gtk_file_dialog_set_default_filter (dialog, filter);
+  gtk_file_dialog_set_title (dialog, _("Choose photo"));
+  const char *pictures = g_get_user_special_dir (G_USER_DIRECTORY_PICTURES);
+  if (pictures && g_file_test (pictures, G_FILE_TEST_IS_DIR)) {
+    g_autoptr (GFile) folder = g_file_new_for_path (pictures);
+    gtk_file_dialog_set_initial_folder (dialog, folder);
+  }
+  u->busy = TRUE;
+  gtk_file_dialog_open (dialog, GTK_WINDOW (gtk_widget_get_root (button)), NULL, picture_chosen,
+                        g_object_ref (page));
+}
+
+/* Remove photo: AccountsService's copy goes, and it gives ~/.face again */
+static void
+picture_remove (GtkWidget *button, gpointer page)
+{
+  Users *u = g_object_get_data (G_OBJECT (page), "ns-users");
+  g_autoptr (GDBusConnection) sys = bus (G_BUS_TYPE_SYSTEM);
+
+  if (u->busy || !u->path || !sys)
+    return;
+  u->busy = TRUE;
+  g_object_set_data (G_OBJECT (page), "ns-picture-file", NULL);
+  ns_avatar_set (sys, u->path, "", NULL, picture_set, g_object_ref (page));
+}
+
+/* another user's picture at their row's start: AccountsService's IconFile (the picture chosen in Settings, or ~/.face
+ * for a user who has chosen none), or the generic one when there is none or it cannot be read (another user's home
+ * often is not) */
 static void
 user_picture (GtkWidget *row, GVariant *props)
 {
@@ -789,18 +1029,37 @@ me_got (GObject *src, GAsyncResult *res, gpointer page)
   g_autoptr (GVariant) props = NULL;
   if (v) {
     g_variant_get (v, "(@a{sv})", &props);
-    const char *real = "", *login = "";
+    const char *real = "", *login = "", *icon = "", *home = NULL;
     gint32 type = 0;
     g_variant_lookup (props, "RealName", "&s", &real);
     g_variant_lookup (props, "UserName", "&s", &login);
     g_variant_lookup (props, "AccountType", "i", &type);
+    g_variant_lookup (props, "IconFile", "&s", &icon);
+    g_variant_lookup (props, "HomeDirectory", "&s", &home);
     ns_row_set_subtitle (u->name, *real ? real : _("Not set"));
     g_object_set_data_full (G_OBJECT (u->name), "ns-name", g_strdup (real), g_free);
     ns_row_set_subtitle (u->login, login);
     ns_row_set_subtitle (u->type, type == 1 ? _("Administrator") : _("Standard"));
-    user_picture (u->name, props);
+    gtk_label_set_text (GTK_LABEL (u->head_name), *real ? real : login);
+    if (!home || !*home)
+      home = g_get_home_dir ();
+    g_autofree char *shown = ns_avatar_shown_file (icon, home, NS_FACE);
+    ns_user_picture_set_file (NS_USER_PICTURE (u->picture), shown);
+    gtk_widget_set_visible (u->remove, ns_avatar_is_chosen (icon, home));
   }
   g_object_unref (page);
+}
+
+/* what AccountsService has of the user, into the head and the rows */
+static void
+users_read (GDBusConnection *sys, NsPage *page)
+{
+  Users *u = g_object_get_data (G_OBJECT (page), "ns-users");
+
+  if (u->path)
+    g_dbus_connection_call (sys, "org.freedesktop.Accounts", u->path, "org.freedesktop.DBus.Properties", "GetAll",
+                            g_variant_new ("(s)", "org.freedesktop.Accounts.User"), G_VARIANT_TYPE ("(a{sv})"),
+                            G_DBUS_CALL_FLAGS_NONE, 3000, NULL, me_got, g_object_ref (page));
 }
 
 static void
@@ -808,12 +1067,11 @@ users_listed (GObject *src, GAsyncResult *res, gpointer page)
 {
   Users *u = g_object_get_data (page, "ns-users");
   g_autoptr (GVariant) v = g_dbus_connection_call_finish (G_DBUS_CONNECTION (src), res, NULL);
-  const char *me = g_object_get_data (G_OBJECT (u->name), "ns-path");
   if (v) {
     g_autofree const char **paths = NULL;
     g_variant_get (v, "(^a&o)", &paths);
     for (guint i = 0; paths[i]; i++)
-      if (g_strcmp0 (paths[i], me))
+      if (g_strcmp0 (paths[i], u->path))
         g_dbus_connection_call (G_DBUS_CONNECTION (src), "org.freedesktop.Accounts", paths[i],
                                 "org.freedesktop.DBus.Properties", "GetAll",
                                 g_variant_new ("(s)", "org.freedesktop.Accounts.User"), G_VARIANT_TYPE ("(a{sv})"),
@@ -830,11 +1088,9 @@ me_found (GObject *src, GAsyncResult *res, gpointer page)
   if (v) {
     const char *path;
     g_variant_get (v, "(&o)", &path);
+    u->path = g_strdup (path);
     g_object_set_data_full (G_OBJECT (u->name), "ns-path", g_strdup (path), g_free);
-    g_dbus_connection_call (G_DBUS_CONNECTION (src), "org.freedesktop.Accounts", path,
-                            "org.freedesktop.DBus.Properties", "GetAll",
-                            g_variant_new ("(s)", "org.freedesktop.Accounts.User"), G_VARIANT_TYPE ("(a{sv})"),
-                            G_DBUS_CALL_FLAGS_NONE, 3000, NULL, me_got, g_object_ref (page));
+    users_read (G_DBUS_CONNECTION (src), page);
     g_dbus_connection_call (G_DBUS_CONNECTION (src), "org.freedesktop.Accounts", "/org/freedesktop/Accounts",
                             "org.freedesktop.Accounts", "ListCachedUsers", NULL, G_VARIANT_TYPE ("(ao)"),
                             G_DBUS_CALL_FLAGS_NONE, 3000, NULL, users_listed, g_object_ref (page));
@@ -848,15 +1104,37 @@ ns_page_users (GtkWidget *row, gpointer data)
   GtkWidget *c;
   NsPage *page = ns_page_new (_("Users"), &c);
   Users *u = g_new0 (Users, 1);
-  g_object_set_data_full (G_OBJECT (page), "ns-users", u, g_free);
+  g_object_set_data_full (G_OBJECT (page), "ns-users", u, users_free);
+
+  /* the head: the picture (what ~/.face shows until AccountsService answers), the name, Remove photo */
+  GtkWidget *head = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+  gtk_widget_add_css_class (head, "ns-page-head");
+  u->picture = g_object_new (NS_TYPE_USER_PICTURE, NULL);
+  g_autofree char *face = ns_avatar_shown_file (NULL, g_get_home_dir (), NS_FACE);
+  ns_user_picture_set_file (NS_USER_PICTURE (u->picture), face);
+  GtkWidget *button = vibeos_pressable_new (u->picture);
+  vibeos_pressable_set_ripple (VIBEOS_PRESSABLE (button), VIBEOS_RIPPLE_CIRCLE, AVATAR_DP / 2.0);
+  gtk_widget_set_halign (button, GTK_ALIGN_CENTER);
+  gtk_accessible_update_property (GTK_ACCESSIBLE (button), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Change photo"), -1);
+  g_signal_connect (button, "clicked", G_CALLBACK (picture_tapped), page);
+  gtk_box_append (GTK_BOX (head), button);
+  u->head_name = gtk_label_new (g_get_user_name ());
+  gtk_widget_add_css_class (u->head_name, "ns-user-name");
+  gtk_label_set_wrap (GTK_LABEL (u->head_name), TRUE);
+  gtk_label_set_justify (GTK_LABEL (u->head_name), GTK_JUSTIFY_CENTER);
+  gtk_box_append (GTK_BOX (head), u->head_name);
+  u->remove = vibeos_text_button_new (_("Remove photo"));
+  gtk_widget_set_halign (u->remove, GTK_ALIGN_CENTER);
+  gtk_widget_set_visible (u->remove, FALSE);
+  g_signal_connect (u->remove, "clicked", G_CALLBACK (picture_remove), page);
+  gtk_box_append (GTK_BOX (head), u->remove);
+  gtk_box_append (GTK_BOX (c), head);
+
   GtkWidget *g = ns_group (c, _("Your account"));
-  /* the picture on the name's row; the generic one until AccountsService answers */
-  u->name = ns_row (g, "avatar-default-symbolic", _("Name"), NULL);
+  u->name = ns_row (g, NULL, _("Name"), NULL);
   ns_row_on_activate (u->name, real_name_tapped, NULL);
   u->login = ns_row_info (g, _("User name"), g_get_user_name ());
   u->type = ns_row_info (g, _("Account type"), NULL);
-  vibeos_list_row_set_text_inset (VIBEOS_LIST_ROW (u->login), AFTER_PICTURE);
-  vibeos_list_row_set_text_inset (VIBEOS_LIST_ROW (u->type), AFTER_PICTURE);
   g = ns_group (c, NULL);
   GtkWidget *r = ns_row (g, NULL, _("Screen lock and password"), _("A pattern or PIN is also your password"));
   ns_row_on_activate (r, ns_page_lock_screen, NULL);

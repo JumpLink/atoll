@@ -289,6 +289,13 @@ window.ns-window button.ns-wide {
   color: @vibeos_on_surface;
 }
 
+/* the user's name under their picture (Users) */
+.ns-user-name {
+  font-size: 24sp;
+  font-weight: 400;
+  color: @vibeos_on_surface;
+}
+
 .ns-huge {
   font-size: 45sp;
   font-weight: 400;

@@ -15,6 +15,10 @@ add_project_arguments('-DNS_SSH="@0@"'.format(get_option('prefix') / get_option(
 # and the one that makes the screen lock Swipe (through pkexec; vibeos-daemons has it, auth/vibeos-set-screen-lock.c)
 add_project_arguments('-DNS_SET_SCREEN_LOCK="@0@"'.format(get_option('prefix') / get_option('libexecdir') /
                                                           'vibeos-set-screen-lock'), language: 'c')
+# the user's picture while they have chosen none (vibeos-session's, session/faces): Users shows it when it cannot read
+# the one AccountsService gives
+add_project_arguments('-DNS_FACE="@0@"'.format(get_option('prefix') / get_option('datadir') / 'pixmaps' / 'faces' /
+                                               'vibeos.png'), language: 'c')
 
 gnome = import('gnome')
 i18n = import('i18n')
@@ -74,6 +78,9 @@ power_hold = static_library('power-hold', 'src/ns-power-hold.c', dependencies: g
 preview = static_library('preview', 'src/ns-preview.c', dependencies: gio)
 # a change of the screen lock in two steps, the login keyring only once the root side said yes: the app's and the tests'
 lockstep = static_library('lockstep', 'src/ns-lockstep.c', dependencies: gio)
+# the user's picture made the way AccountsService keeps it, and set or taken away there: the app's and the tests'
+pixbuf = dependency('gdk-pixbuf-2.0')
+avatar = static_library('avatar', 'src/ns-avatar.c', dependencies: [gio, pixbuf])
 
 # the sounds to pick from, their names and the defaults (vibeos-sounds, sounds/lib in the source): Sound's pickers
 sounds_inc = include_directories('../../sounds/lib')
@@ -86,7 +93,8 @@ executable('vibeos-settings',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
   'src/ns-perms.c', 'src/ns-buttons.c', 'src/ns-ssh.c',
   resources,
-  link_with: [monitors, motor, mobile_modes, ip, wired, fonts, languages, power_hold, preview, lockstep, sounds],
+  link_with: [monitors, motor, mobile_modes, ip, wired, fonts, languages, power_hold, preview, lockstep, sounds,
+              avatar],
   include_directories: sounds_inc,
   dependencies: deps,
   install: true)
@@ -124,6 +132,12 @@ shell_schema = meson.current_source_dir() / '..' / '..' / 'vibeos-launcher' / 'd
 test('power-hold', executable('test-power-hold', 'tests/test-power-hold.c', link_with: power_hold, dependencies: gio,
                               c_args: '-DTEST_SHELL_SCHEMA="@0@"'.format(fs.exists(shell_schema) ? shell_schema : '')))
 test('lockstep', executable('test-lockstep', 'tests/test-lockstep.c', link_with: lockstep, dependencies: gio))
+# the user's picture: made square and small enough, which file is shown, and set and taken away through the stand-in
+# AccountsService on a D-Bus of the test's own (that part skipped without dbus-daemon or python3-gi)
+test('avatar', find_program('sh'),
+     args: [files('tests/avatar.sh'), executable('test-avatar', 'tests/test-avatar.c', link_with: avatar,
+                                                 dependencies: [gio, pixbuf]), standin],
+     timeout: 300)
 i18n.merge_file(input: 'data/vibeos.Settings.desktop.in', output: 'vibeos.Settings.desktop', type: 'desktop',
                 po_dir: 'po', install: true, install_dir: get_option('datadir') / 'applications')
 install_data('data/vibeos.Settings.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')

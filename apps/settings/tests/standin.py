@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-# standin.py ADDRESS SERVICE...: stand-ins for the system services Settings' network tests talk to, on the D-Bus at
+# standin.py ADDRESS SERVICE...: stand-ins for the system services Settings' tests talk to, on the D-Bus at
 # ADDRESS (a test's own bus, never the system's): SERVICE is
 #   nm                 NetworkManager (org.freedesktop.NetworkManager): the object manager libnm reads, the settings
 #                      and their connections (GetSettings, Update2, AddConnection*, Delete), devices with their IPv4
@@ -9,6 +9,12 @@
 #                      (JobNew, JobRemoved after the answer), Enable/DisableUnitFiles, Reload, Subscribe, and the units'
 #                      LoadState and ActiveState. OPTION: on (SSH running and enabled), no-ssh (no OpenSSH server),
 #                      fail (ssh.service fails to start), no-keygen (no vibeos-ssh-keygen.service)
+#   accounts:OPTIONS   AccountsService (org.freedesktop.Accounts): the user whose uid the caller gives (FindUserById,
+#                      ListCachedUsers) with its properties, SetRealName, and SetIconFile as AccountsService 23 to 26
+#                      does it: a picture over 1 MiB refused, a copy of it kept as ICONS/USER and given as IconFile, ""
+#                      taking the copy away (IconFile "" then); a user who never chose one has ~/.face (HOME/.face).
+#                      OPTIONS, comma-separated: icons=DIR (required), home=DIR (else $HOME), user=NAME ("user"),
+#                      name=REAL ("Alex Doe"), chosen=FILE (a picture chosen already: IconFile FILE)
 # The test reads what was asked of them at /org/vibeos/Test (org.vibeos.Test: Calls, ClearCalls, Units, SetDevice).
 #
 # The network: documentation addresses (RFC 5737, RFC 3849) and made-up MAC addresses (02:00:00:..., locally
@@ -21,6 +27,8 @@
 #                    fits it
 #   enx020000000003  a third adapter without a cable
 #   usb0             the USB port to a computer (g_ether), "USB" (shared, 203.0.113.1/24, IPv6 link-local only)
+import os
+import shutil
 import socket
 import struct
 import sys
@@ -31,6 +39,9 @@ V = GLib.Variant
 NM = 'org.freedesktop.NetworkManager'
 NMP = '/org/freedesktop/NetworkManager'
 SD = 'org.freedesktop.systemd1'
+AC = 'org.freedesktop.Accounts'
+ACP = '/org/freedesktop/Accounts'
+ACU = AC + '.User'
 SDP = '/org/freedesktop/systemd1'
 PROPS = 'org.freedesktop.DBus.Properties'
 OM = 'org.freedesktop.DBus.ObjectManager'
@@ -96,6 +107,12 @@ IFACES = {
                        'Unsubscribe': ([], [])},
                       {'JobNew': ['u', 'o', 's'], 'JobRemoved': ['u', 'o', 's', 's'], 'UnitFilesChanged': []}),
     SD + '.Unit': ({'Id': 's', 'LoadState': 's', 'ActiveState': 's', 'SubState': 's', 'UnitFileState': 's'}, {}, {}),
+    AC: ({'DaemonVersion': 's', 'HasNoUsers': 'b', 'HasMultipleUsers': 'b'},
+         {'FindUserById': (['x'], ['o']), 'FindUserByName': (['s'], ['o']), 'ListCachedUsers': ([], ['ao'])},
+         {'UserAdded': ['o'], 'UserDeleted': ['o']}),
+    ACU: ({'Uid': 't', 'UserName': 's', 'RealName': 's', 'AccountType': 'i', 'HomeDirectory': 's', 'IconFile': 's',
+           'Language': 's', 'Locked': 'b'},
+          {'SetIconFile': (['s'], []), 'SetRealName': (['s'], [])}, {'Changed': []}),
     TEST: ({}, {'Calls': ([], ['as']), 'ClearCalls': ([], []), 'Units': ([], ['a{s(ss)}']),
                 'SetDevice': (['s', 'u', 'b'], [])}, {}),
 }
@@ -557,6 +574,68 @@ def simple(name, sig=None, *values):
     return h
 
 
+
+# ---- AccountsService ----
+
+ACCOUNTS = {}    # the options: icons, home, user, name, chosen
+USER = ACP + '/User1000'
+
+
+def start_accounts(options):
+    for o in options.split(','):
+        k, _, v = o.partition('=')
+        if k:
+            ACCOUNTS[k] = v
+    if not ACCOUNTS.get('icons'):
+        sys.exit('standin.py: accounts needs icons=DIR')
+    home = ACCOUNTS.setdefault('home', os.environ.get('HOME', '/nonexistent'))
+    add(ACP, {AC: {'DaemonVersion': '26.27.3', 'HasNoUsers': False, 'HasMultipleUsers': False}}, announce=False)
+    add(USER, {ACU: {'Uid': os.getuid(), 'UserName': ACCOUNTS.get('user', 'user'),
+                     'RealName': ACCOUNTS.get('name', 'Alex Doe'), 'AccountType': 1, 'HomeDirectory': home,
+                     'IconFile': ACCOUNTS.get('chosen') or os.path.join(home, '.face'), 'Language': '',
+                     'Locked': False}}, announce=False)
+
+
+def user_changed(path, **values):
+    put(path, ACU, **values)
+    emit(path, ACU, 'Changed', None, None)
+
+
+def h_find_by_id(path, args, inv, params):
+    calls.append(f'FindUserById {args[0]}')
+    if args[0] != get(USER, ACU, 'Uid'):
+        raise Failure('org.freedesktop.Accounts.Error.Failed', f'Failed to look up user with uid {args[0]}.')
+    reply(inv, '(o)', USER)
+
+
+def h_set_icon(path, args, inv, params):
+    name = args[0]
+    calls.append(f'SetIconFile {name}')
+    dest = os.path.join(ACCOUNTS['icons'], get(path, ACU, 'UserName'))
+    if not name:
+        try:
+            os.unlink(dest)
+        except FileNotFoundError:
+            pass
+        user_changed(path, IconFile='')
+    else:
+        try:
+            size = os.stat(name).st_size
+        except OSError as e:
+            raise Failure('org.freedesktop.Accounts.Error.Failed', f"couldn't stat {name}: {e.strerror}")
+        if size > 1048576:
+            raise Failure('org.freedesktop.Accounts.Error.Failed', f"file '{name}' is too large to be used as an icon")
+        shutil.copyfile(name, dest)
+        user_changed(path, IconFile=dest)
+    reply(inv)
+
+
+def h_set_real_name(path, args, inv, params):
+    calls.append(f'SetRealName {args[0]}')
+    user_changed(path, RealName=args[0])
+    reply(inv)
+
+
 HANDLERS = {
     (OM, 'GetManagedObjects'): h_managed,
     (NM, 'ActivateConnection'): h_activate,
@@ -587,6 +666,11 @@ HANDLERS = {
     (SD + '.Manager', 'Reload'): simple('Reload'),
     (SD + '.Manager', 'Subscribe'): lambda p, a, inv, x: reply(inv),
     (SD + '.Manager', 'Unsubscribe'): lambda p, a, inv, x: reply(inv),
+    (AC, 'FindUserById'): h_find_by_id,
+    (AC, 'FindUserByName'): lambda p, a, inv, x: reply(inv, '(o)', USER),
+    (AC, 'ListCachedUsers'): lambda p, a, inv, x: reply(inv, '(ao)', [USER]),
+    (ACU, 'SetIconFile'): h_set_icon,
+    (ACU, 'SetRealName'): h_set_real_name,
     (TEST, 'Calls'): lambda p, a, inv, x: reply(inv, '(as)', calls),
     (TEST, 'ClearCalls'): lambda p, a, inv, x: (calls.clear(), reply(inv)),
     (TEST, 'Units'): h_units,
@@ -597,7 +681,7 @@ HANDLERS = {
 def main():
     global bus
     if len(sys.argv) < 3:
-        sys.exit('usage: standin.py ADDRESS nm|systemd[:OPTION,...]...')
+        sys.exit('usage: standin.py ADDRESS nm|systemd[:OPTION,...]|accounts:OPTION,... ...')
     bus = Gio.DBusConnection.new_for_address_sync(
         sys.argv[1], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
         None, None)
@@ -613,6 +697,9 @@ def main():
             SD_OPTIONS.update(o for o in options.split(',') if o)
             add(SDP, {SD + '.Manager': {'Version': '258'}}, announce=False)
             names.append(SD)
+        elif kind == 'accounts':
+            start_accounts(options)
+            names.append(AC)
         else:
             sys.exit(f'standin.py: no stand-in for {kind}')
     # the names last: whoever waits for one finds everything there
