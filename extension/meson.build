@@ -156,6 +156,14 @@ if gjs.found()
   test('componentsync', find_program('tests/componentsync.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# the brightness kept through a monitor change (a scale, a turn), every level saved, never a backlight at 0, over GNOME
+# Shell's own BrightnessManager on a stand-in EDID-less panel (tests/brightness-keep.sh); needs gjs, gresource and
+# glib-compile-schemas, and an installed GNOME Shell of 49 or later to take its brightnessManager.js from, else skipped
+gresource = find_program('gresource', required: false)
+if gjs.found() and gresource.found() and glib_compile_schemas.found()
+  test('brightness-keep', find_program('tests/brightness-keep.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the owner's secret (Swipe as root has it in /etc/group, how it is asked for, the count of wrong attempts kept), and the
 # admin prompts' flow against stand-ins of polkit's helper, the lock screen and the views (tests/owner-secret.sh,
 # tests/auth-flow.sh); need gjs
