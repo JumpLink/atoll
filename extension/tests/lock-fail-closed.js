@@ -20,6 +20,14 @@
 //                 lock screen faded, a finger left down) gone at the wake; a bouncer whose keys never come on the
 //                 screen made again a second after; the lock type changed while locked, and while asleep: the bouncer
 //                 there kept until the wake, the new one made then, and the pattern unlocks
+//   tv            as normal with a TV beside the phone (a second virtual monitor, Meta-1), and the owner's rule for it
+//                 (12-05, tvhold.js): on at the start, while locked, it is turned off; at the unlock it comes on with
+//                 its launcher; unplugged and plugged in while unlocked, on and its launcher started at once; a lock
+//                 with it on (the power key) is the phone's alone: black over the phone's panel, no grab, the TV and
+//                 its launcher on; the power key wakes the phone to its lock screen, and 1234 unlocks it there;
+//                 unplugged while locked, a whole lock again, and plugged in again (at another scale) off until the
+//                 unlock, which gives it back at the mode and scale it came on with. A plug is the TV turned on and an
+//                 unplug turned off (mutter's DisplayConfig): tvhold.js counts a display turned off as unplugged
 //   broken        the extension does not load, so it puts up no cover: with the vibeos session mode's lockedStartup
 //                 (patches/gnome-shell/0006), the shell never shows its stage, nothing is painted, and the session is
 //                 asked to end; the startup never completes, so these checks run from init()
@@ -439,6 +447,168 @@ async function recovery() {
     shell.set_string('lock-type', 'pin');
 }
 
+// ---- tv: a TV beside the phone (the second virtual monitor)
+const PHONE = 'Meta-0', TV = 'Meta-1';
+
+function displayCall(method, params) {
+    return new Promise((resolve, reject) => Gio.DBus.session.call('org.gnome.Mutter.DisplayConfig',
+        '/org/gnome/Mutter/DisplayConfig', 'org.gnome.Mutter.DisplayConfig', method, params, null,
+        Gio.DBusCallFlags.NONE, 10000 * SLOW, null, (bus, res) => {
+            try {
+                resolve(bus.call_finish(res));
+            } catch (e) {
+                reject(e);
+            }
+        }));
+}
+
+// mutter's state: the modes of a connector (current, preferred), the logical monitor it is in
+async function displays() {
+    const [serial, monitors, logical, props] = (await displayCall('GetCurrentState', null)).recursiveUnpack();
+    const modes = c => monitors.find(([spec]) => spec[0] === c)?.[1] ?? [];
+    return {
+        serial,
+        physical: props['layout-mode'] === 2,
+        current: c => modes(c).find(m => m[6]['is-current']) ?? null,
+        preferred: c => modes(c).find(m => m[6]['is-preferred']) ?? modes(c)[0] ?? null,
+        of: c => logical.find(l => l[5].some(spec => spec[0] === c)) ?? null,
+    };
+}
+
+// the screens: the phone's alone (the TV unplugged), or the TV on to its right at @scale (plugged in), for now
+async function setTv(on, scale = 1) {
+    const d = await displays();
+    const phone = d.of(PHONE), phoneMode = d.current(PHONE);
+    const config = [[0, 0, phone[2], phone[3], true, [[PHONE, phoneMode[0], {}]]]];
+    if (on) {
+        const width = phoneMode[phone[3] % 2 ? 2 : 1];
+        config.push([d.physical ? width : Math.round(width / phone[2]), 0, scale, 0, false,
+            [[TV, (d.current(TV) ?? d.preferred(TV))[0], {}]]]);
+    }
+    say('INFO', `${at()}: the TV ${on ? `plugged in, at ${scale}` : 'unplugged'}`);
+    await displayCall('ApplyMonitorsConfig',
+        new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})', [d.serial, 1, config, {}]));
+}
+
+const tvMonitor = () => global.backend.get_monitor_manager().get_monitors().find(m => m.get_connector() === TV) ?? null;
+const tvOn = () => !!tvMonitor()?.is_active() && Main.layoutManager.monitors.length === 2;
+const tvOff = () => !!tvMonitor() && !tvMonitor().is_active() && Main.layoutManager.monitors.length === 1;
+const monitorsText = () => Main.layoutManager.monitors.map(m => `${m.x},${m.y} ${m.width}x${m.height}`).join(' | ');
+const tvLauncherShown = external => !!external._window?.get_compositor_private()?.visible &&
+    external._window.get_monitor() === external._tv?.index;
+
+async function unlockPin(k, what) {
+    const up = await swipeTo(k, padShown);
+    check(`${what}: swiped up, the PIN pad`, up, `bouncer ${k.bouncerShowing}`);
+    if (!up)
+        return false;
+    for (const digit of ['1', '2', '3', '4'])
+        await tap(named(k.actor, digit));
+    await tap(named(k.actor, 'enter'));
+    const unlocked = await until(() => !k.showing, 30000);
+    check(`${what}: 1234 unlocks`, unlocked);
+    await sleep(1000);
+    return unlocked;
+}
+
+// the session started locked with the TV plugged in: the TV turned off, nothing of the phone's on it
+async function tvAtStart() {
+    const hold = ext()?._hold, external = ext()?._external;
+    check('tv: the displays\' hold and the TV\'s launcher there', !!hold && !!external);
+    if (!hold || !external)
+        return;
+    const off = await until(() => tvOff() && hold._held.has(TV), 60000);
+    check('tv: plugged in while locked (at the start): turned off until the unlock', off,
+        `${monitorsText()}; the TV ${tvMonitor()?.is_active() ? 'on' : 'off'}`);
+    check('tv: no launcher for it meanwhile', !external._tv && !external._client);
+    await shot('tv-0-held-at-start');
+}
+
+async function tvRule() {
+    const k = keyguard(), power = ext()._power, hold = ext()._hold, external = ext()._external;
+    if (!hold || !external)
+        return;
+    const phone = () => Main.layoutManager.primaryMonitor;
+    const phoneWindow = () => ext()._home?.window?.get_compositor_private() ?? null;
+
+    // unlocked: the TV on again as it came on, its launcher started
+    check('tv: unlocked: the TV on again', await until(tvOn, 30000), monitorsText());
+    check('tv: unlocked: its launcher started at once', await until(() => !!external._tv && !!external._client, 10000));
+    const shown = await until(() => tvLauncherShown(external), 150000);
+    say('INFO', `the TV's launcher ${shown ? '' : 'not '}shown, ${at()}`);
+    await shot('tv-0-unlocked');
+
+    // 1: unplugged and plugged in again while unlocked: on, its launcher at once
+    await setTv(false);
+    check('tv 1: unplugged: off, its launcher stopped', await until(() => tvOff() && !external._client, 20000),
+        monitorsText());
+    await setTv(true);
+    await sleep(3000);
+    check('tv 1: plugged in while unlocked: on, not held', tvOn() && !hold._held.size, monitorsText());
+    check('tv 1: its launcher started at once', await until(() => !!external._tv && !!external._client, 10000));
+    check('tv 1: its launcher on the TV', await until(() => tvLauncherShown(external), 150000));
+    await shot('tv-1-plugged-in-unlocked');
+
+    // 2: locked by the power key with the TV on: the phone's panel alone
+    power.goToSleep('power');
+    await sleep(2500);
+    const p = phone(), layer = power.layer;
+    check('tv 2: locked: the TV still on', tvOn(), monitorsText());
+    check('tv 2: the lock the phone\'s alone, no grab: the TV\'s mouse and keyboard work on',
+        k.showing && k._besideTv && !k._grab && !power._grab && !global.stage.get_grab_actor(),
+        `beside ${k._besideTv}, grab ${global.stage.get_grab_actor()}`);
+    check('tv 2: black over the phone\'s panel alone', layer.visible && layer.x === p.x && layer.y === p.y &&
+        layer.width === p.width && layer.height === p.height, `${layer.x},${layer.y} ${layer.width}x${layer.height}`);
+    check('tv 2: the outputs on, the screen saver not active (no suspend)', !power._outputsAreOff && !power._active);
+    check('tv 2: the TV\'s launcher still shown', tvLauncherShown(external));
+    if (phoneWindow())
+        check('tv 2: the phone\'s launcher hidden', !phoneWindow().visible);
+    await shot('tv-2-locked-beside');
+
+    // 3: the power key: the phone wakes to its lock screen, the TV as it was; 1234 unlocks there
+    power.wakeUp('power');
+    await sleep(1500);
+    check('tv 3: the power key: the lock screen on the phone\'s screen', lockShowing() && k.actor.x === p.x &&
+        k.actor.width === p.width, `${k.actor.x} ${k.actor.width}`);
+    check('tv 3: the TV still on, its launcher shown', tvOn() && tvLauncherShown(external));
+    await shot('tv-3-woken-beside');
+    if (await unlockPin(k, 'tv 3')) {
+        check('tv 3: unlocked: the TV and its launcher untouched', tvOn() && tvLauncherShown(external));
+        if (phoneWindow())
+            check('tv 3: the phone\'s launcher back', phoneWindow().visible);
+    }
+
+    // 4: unplugged while locked: a whole lock; plugged in again at another scale: off until the unlock
+    power.goToSleep('power');
+    await sleep(2500);
+    power.wakeUp('power');
+    await sleep(1500);
+    await setTv(false);
+    check('tv 4: unplugged while locked: off, a whole lock again',
+        await until(() => tvOff() && !k._besideTv && !!k._grab, 20000), `beside ${k._besideTv}`);
+    const d = await displays();
+    const mode = d.current(TV) ?? d.preferred(TV);
+    const scale = mode[5].find(x => Math.abs(x - 2) < 0.01) ?? mode[5].find(x => Math.abs(x - 1) > 0.01) ?? 1;
+    await setTv(true, scale);
+    check('tv 4: plugged in again while locked: off until the unlock',
+        await until(() => tvOff() && hold._held.has(TV), 30000), monitorsText());
+    check('tv 4: no launcher for it meanwhile', !external._tv && !external._client);
+    check('tv 4: a whole lock still', k.showing && !k._besideTv && !!k._grab);
+    await shot('tv-4-plugged-in-locked');
+
+    // 5: unlocked: on again at the mode and scale it came on with, its launcher back
+    if (await unlockPin(k, 'tv 5')) {
+        const on = await until(tvOn, 30000);
+        const after = await displays();
+        check('tv 5: unlocked: the TV on again at the scale it came on with', on &&
+            Math.abs((after.of(TV)?.[2] ?? 0) - scale) < 0.01, `scale ${after.of(TV)?.[2]}, ${scale} wanted`);
+        check('tv 5: ... and its mode', after.current(TV)?.[0] === mode[0], `${after.current(TV)?.[0]}`);
+        check('tv 5: its launcher back', await until(() => !!external._client, 10000) &&
+            await until(() => tvLauncherShown(external), 150000));
+        await shot('tv-5-unlocked-again');
+    }
+}
+
 export async function run() {
     started = true;
     say('INFO', `case ${CASE}; startup complete at ${at()}`);
@@ -459,7 +629,7 @@ export async function run() {
         check('docked: the extension active', state() === ExtensionState.ACTIVE, `state ${state()}`);
         check('docked: nobody asked to log out', logouts().length === 0);
         await shot('desktop');
-    } else if (['normal', 'slow', 'after-prompt', 'recovery'].includes(CASE)) {
+    } else if (['normal', 'slow', 'after-prompt', 'recovery', 'tv'].includes(CASE)) {
         const locked = await until(() => lockShowing() && !cover() && !!frames.lockFirst, 300000);
         check('the lock screen up and on the screen, the cover gone', locked, `from ${frames.lockFirst}`);
         if (CASE === 'slow' && Main.layoutManager._lockedStartup) {
@@ -471,6 +641,8 @@ export async function run() {
         } else
             check('normal: the first frame the lock screen', frames.first?.startsWith('lock screen'), frames.first);
         await shot('lock-screen');
+        if (locked && CASE === 'tv')
+            await tvAtStart();
         if (locked)
             await unlockWithPin();
         else
@@ -479,6 +651,8 @@ export async function run() {
             await afterPrompt();
         if (locked && CASE === 'recovery')
             await recovery();
+        if (locked && CASE === 'tv')
+            await tvRule();
         check('no restart asked for', logouts().length === 0, logouts().join(','));
         check('no failed start counted', ['none', ''].includes(failureCount()) || failureCount().endsWith(' 0'),
             failureCount());

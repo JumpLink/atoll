@@ -23,6 +23,9 @@ foreach unit : ['vibeos.service', 'gnome-desktop.service', 'vibeos-dock.service'
 endforeach
 
 install_data('vibeos-dock', 'sim-apn', install_dir: sbindir, install_mode: 'rwxr-xr-x')
+# the dock switcher docks only once the phone is unlocked (owner, 12-05), on stand-ins of systemctl, logind's
+# LockedHint and the display's status (tests/vibeos-dock.sh)
+test('vibeos-dock', find_program('tests/vibeos-dock.sh'), args: [meson.current_source_dir()])
 # the session units start gnome-session through it, in the user's language (see the file)
 install_data('vibeos-session-language', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 # logind's record of the logged-in user brought up to date after an automatic login, for polkit (see the file)

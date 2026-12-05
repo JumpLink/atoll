@@ -2,15 +2,66 @@
 # Docked to an external display: the GNOME desktop. Undocked: the phone's session, VibeOS. Run from
 # vibeos-dock.service (udev DRM hotplug, and once at boot). What a device needs on a plug or an unplug (the S10e's HDMI
 # sound module) goes in /etc/vibeos-dock.d/, each run with the state.
+#
+# Docked only once the phone is unlocked (owner, 12-05: a display plugged into a locked phone shows nothing until the
+# unlock): with a display connected and the phone's session locked, or not yet up, the phone's session runs (started
+# if need be) and this waits for its unlock, the display unplugged meanwhile ending the wait. Unlocked is logind's
+# LockedHint of the phone's session (keyguard.js sets it at each lock and unlock), "no" once it has said "yes" since
+# this began waiting, or "no" on a session older than STARTUP seconds: a session just started has not locked yet.
 [ -e /run/vibeos-dock.off ] && exit 0
+STARTUP=120
 sleep 2	# let the alt mode settle; a replug flaps for a second
-state=disconnected
-for f in /sys/class/drm/card*-DP-*/status; do
-	[ -r "$f" ] && [ "$(cat "$f")" = connected ] && state=connected
-done
+
+display_state() {
+	s=disconnected
+	for f in /sys/class/drm/card*-DP-*/status; do
+		[ -r "$f" ] && [ "$(cat "$f")" = connected ] && s=connected
+	done
+	echo $s
+}
+
+# the phone's session: logind's object for vibeos.service's main process (PAMName=login), or nothing
+phone_session() {
+	pid=$(systemctl show -p MainPID --value vibeos.service 2>/dev/null)
+	[ -n "$pid" ] && [ "$pid" != 0 ] || return 1
+	path=$(busctl --system call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager \
+		GetSessionByPID u "$pid" 2>/dev/null) || return 1
+	path=${path#o \"}
+	echo "${path%\"}"
+}
+
+# one of the session's properties, its value alone ("b true" -> true, "t 1733..." -> 1733...)
+session_property() {
+	busctl --system get-property org.freedesktop.login1 "$1" org.freedesktop.login1.Session "$2" 2>/dev/null |
+		cut -d' ' -f2-
+}
+
+seen_locked=
+# unlocked: the phone's session there and passed its lock screen
+phone_unlocked() {
+	path=$(phone_session) || return 1
+	[ -n "$path" ] || return 1
+	case $(session_property "$path" LockedHint) in
+	true)	seen_locked=$path; return 1 ;;
+	false)	[ "$seen_locked" = "$path" ] && return 0
+		born=$(session_property "$path" Timestamp)
+		case $born in ''|*[!0-9]*) return 1 ;; esac
+		[ $(( $(date +%s) - born / 1000000 )) -ge $STARTUP ] ;;
+	*)	return 1 ;;
+	esac
+}
+
+state=$(display_state)
 for hook in /etc/vibeos-dock.d/*; do
 	[ -x "$hook" ] && "$hook" $state
 done
+if [ "$state" = connected ] && ! systemctl is-active -q gnome-desktop.service; then
+	systemctl is-active -q vibeos.service || systemctl start vibeos.service
+	while [ "$state" = connected ] && ! phone_unlocked; do
+		sleep 2
+		state=$(display_state)
+	done
+fi
 if [ "$state" = connected ]; then
 	session=gnome-desktop.service
 else

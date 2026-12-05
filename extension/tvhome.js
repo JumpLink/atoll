@@ -9,22 +9,17 @@
 // grows; it never touches the phone's launcher, nor the phone's launcher (home.js) it. Its window is that display's
 // desktop: under every window, on every workspace, in no window list, fullscreen on it.
 //
-// Locked, it is never seen, and fails closed. Its window stays hidden from the moment it appears until the lock screen
-// has gone up and then down again (the session starts locked: before that first lock, the lock screen's "not showing"
-// is no unlock), and is hidden again as the phone locks. Over that display, a cover with the clock stands in for it,
-// under the lock screen should that display be the main one. The locked shell hides every window anyway (its window
-// group), and the lock screen holds every input: the hiding here is the launcher's own, so that no state the lock
-// screen is unsure of can show it.
-import Clutter from 'gi://Clutter';
+// A display plugged into a locked phone is off until the unlock (tvhold.js), and this launcher starts as it comes on:
+// at once when the phone was unlocked. A lock after that is the phone's alone (owner, 12-05): the launcher stays
+// on the TV as it is, and works, with whatever was opened from it (keyguard.js, power.js). It runs only for a display
+// the hold lets show, so that a display held off black never gets it.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
-import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {LAUNCHER} from './home.js';
-import {DATE_LONG, formatDate} from './l10n.js';
 import {externalMonitor} from './screens.js';
 
 export const EXTERNAL_NAME = 'vibeos.Launcher.External';
@@ -33,10 +28,10 @@ const RESPAWN_MAX_MS = 60000;
 const RAN_LONG_US = 30 * 1000000;      // a run this long: the next crash waits the shortest time again
 
 export class ExternalHome {
-    // home: home.js's Home (told of this one, for isLauncher); keyguard: the lock screen
-    constructor(home, keyguard) {
+    // home: home.js's Home (told of this one, for isLauncher); hold: the displays' hold (tvhold.js)
+    constructor(home, hold) {
         this._home = home;
-        this._keyguard = keyguard;
+        this._hold = hold;
         this._tv = null;                // {index, connector}
         this._client = null;
         this._pid = 0;
@@ -47,14 +42,10 @@ export class ExternalHome {
         this._startedAt = 0;
         this._placeLater = 0;
         this._destroyed = false;
-        // the lock screen has been up since the session started: only its going down after that is an unlock
-        this._lockSeen = !!keyguard.showing;
-        this._unlocked = false;
 
-        this._buildCover();
         global.display.connectObject('window-created', (_d, win) => this._windowCreated(win), this);
         Main.layoutManager.connectObject('monitors-changed', () => this._sync(), this);
-        keyguard.connectObject('changed', () => this._lockChanged(), this);
+        hold.connectObject('changed', () => this._sync(), this);
         this._watchId = Gio.bus_watch_name(Gio.BusType.SESSION, EXTERNAL_NAME, Gio.BusNameWatcherFlags.NONE,
             (_c, _name, owner) => this._nameAppeared(owner), () => {
                 this._owner = null;
@@ -79,7 +70,10 @@ export class ExternalHome {
     _sync() {
         if (this._destroyed)
             return;
-        const tv = externalMonitor();
+        let tv = externalMonitor();
+        // held off: black until the unlock, no launcher
+        if (tv && !this._hold.allows(tv.connector))
+            tv = null;
         const was = this._tv;
         this._tv = tv;
         if (!tv) {
@@ -94,7 +88,6 @@ export class ExternalHome {
         } else if (this._window) {
             this._place(this._window, 'the displays changed');
         }
-        this._syncShown();
     }
 
     // ---- the launcher's process
@@ -180,14 +173,10 @@ export class ExternalHome {
         win.connectObject('unmanaged', () => {
             if (this._window === win)
                 this._window = null;
-        }, 'shown', () => {
-            this._place(win, 'shown');
-            this._syncShown();
-        }, 'notify::fullscreen', () => {
+        }, 'shown', () => this._place(win, 'shown'), 'notify::fullscreen', () => {
             if (!win.is_fullscreen())
                 this._place(win, 'left fullscreen');
         }, this);
-        this._syncShown();
         this._place(win, 'created');
     }
 
@@ -215,126 +204,15 @@ export class ExternalHome {
         });
     }
 
-    // ---- locked
-
-    _lockChanged() {
-        const showing = !!this._keyguard.showing;
-        if (showing) {
-            this._lockSeen = true;
-            if (this._unlocked)
-                this._tellLocked();
-            this._unlocked = false;
-        } else if (this._lockSeen) {
-            this._unlocked = true;
-        }
-        this._syncShown();
-    }
-
-    // the launcher goes back to rest (no menu, no drawer, no search) while nobody sees it
-    _tellLocked() {
-        if (!this._owner)
-            return;
-        Gio.DBus.session.call(this._owner, '/vibeos/Launcher', 'vibeos.Launcher', 'Locked', null, null,
-            Gio.DBusCallFlags.NO_AUTO_START, 1000, null, null);
-    }
-
-    // the window shown only while unlocked; the cover over the TV while locked
-    _syncShown() {
-        const show = this._unlocked && !this._keyguard.showing;
-        const actor = this._window?.get_compositor_private() ?? null;
-        if (actor && actor !== this._actor) {
-            this._actor?.disconnectObject(this);
-            this._actor = actor;
-            // mutter shows a window's actor again as it maps it, and the lock screen's occlusion shows the actors it
-            // hid as it ends: hidden again at once while locked
-            actor.connectObject('notify::visible', () => {
-                if (actor.visible && !(this._unlocked && !this._keyguard.showing))
-                    actor.hide();
-            }, 'destroy', () => {
-                if (this._actor === actor)
-                    this._actor = null;
-            }, this);
-        }
-        if (actor && actor.visible !== show)
-            actor.visible = show;
-        const tv = this._tv;
-        if (tv && !show) {
-            const g = global.display.get_monitor_geometry(tv.index);
-            this._cover.set_position(g.x, g.y);
-            this._cover.set_size(g.width, g.height);
-            this._tickClock();
-            this._cover.show();
-        } else {
-            this._cover.hide();
-        }
-    }
-
-    _buildCover() {
-        this._cover = new St.Widget({
-            name: 'vibeosExternalCover',
-            reactive: true,
-            visible: false,
-            style: 'background-color: black;',
-            layout_manager: new Clutter.BinLayout(),
-        });
-        const box = new St.BoxLayout({
-            orientation: Clutter.Orientation.VERTICAL,
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
-            x_expand: true,
-            y_expand: true,
-        });
-        this._time = new St.Label({style: 'color: #E0E0E0; font-size: 120px; font-weight: 600;',
-            x_align: Clutter.ActorAlign.CENTER});
-        this._date = new St.Label({style: 'color: #E0E0E0; font-size: 32px; font-weight: 700;',
-            x_align: Clutter.ActorAlign.CENTER});
-        box.add_child(this._time);
-        box.add_child(this._date);
-        this._cover.add_child(box);
-        // chrome: over every window, under the lock screen (top chrome) should the TV be the main display
-        Main.layoutManager.addChrome(this._cover);
-        this._clockId = 0;
-        this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
-        this._cover.connectObject('notify::visible', () => this._runClock(), this);
-    }
-
-    _runClock() {
-        if (this._clockId)
-            GLib.source_remove(this._clockId);
-        this._clockId = 0;
-        if (!this._cover.visible)
-            return;
-        this._tickClock();
-        const now = GLib.DateTime.new_now_local();
-        const ms = Math.max(200, 60000 - now.get_second() * 1000 - Math.floor(now.get_microsecond() / 1000));
-        this._clockId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
-            this._clockId = 0;
-            this._runClock();
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    _tickClock() {
-        const now = GLib.DateTime.new_now_local();
-        // as the lock screen's (keyguard.js), the date in the session's language
-        const h24 = this._interface.get_string('clock-format') === '24h';
-        this._time.text = now.format(h24 ? '%H:%M' : '%-I:%M');
-        this._date.text = formatDate(now, DATE_LONG);
-    }
-
     destroy() {
         this._destroyed = true;
         this._stop();
         if (this._placeLater)
             global.compositor.get_laters().remove(this._placeLater);
-        if (this._clockId)
-            GLib.source_remove(this._clockId);
         Gio.bus_unwatch_name(this._watchId);
         global.display.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
-        this._keyguard.disconnectObject(this);
-        this._actor?.disconnectObject(this);
-        this._cover.destroy();
+        this._hold.disconnectObject(this);
         if (this._home.external === this)
             this._home.external = null;
     }
