@@ -13,6 +13,8 @@
 //           the splash brings it), for ATTENTION_MS and no longer.
 //   intent  a window asking within INTENT_MS of a tap in an app comes to the front; not when the phone went home
 //           after that tap (the swipe's own touch is the last one then), and again after a fresh touch.
+//   log     each request in the journal: the app id, what was done and the ms since the last tap or key, never the
+//           window's title.
 //   off     GNOME's handler hears them again once attention.js is destroyed.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -246,7 +248,12 @@ check('fit: a turned screen\'s size after it turns', fitWin.asked.at(-1) === '16
 
 const launch = {app: null, at: 0, splash: null};
 const attention = new Attention(() => launch, home);
-const messages = {name: 'Messages'}, contacts = {name: 'Contacts'};
+const messages = {name: 'Messages', get_id: () => 'vibeos.Messaging.desktop'};
+const contacts = {name: 'Contacts', get_id: () => 'vibeos.Contacts.desktop'};
+// the journal's lines from here on
+const logs = [];
+globalThis.log = line => logs.push(line);
+const logged = () => logs.splice(0).join(' | ');
 const ask = (win, signal = 'window-demands-attention') => {
     const before = Main.activated.length;
     display.emit(signal, win);
@@ -260,6 +267,12 @@ check('no banner: GNOME\'s handler hears nothing', banners.length === 0, banners
 check('no banner: a window that asks gets nothing', !asked);
 asked = ask(new Win('Contacts', {app: contacts}), 'window-marked-urgent');
 check('no banner: nor one marked urgent', banners.length === 0 && !asked, banners.join(', '));
+let lines = logged();
+// (the last tap was the Home tests' swipe home above)
+check('log: a window left where it is, by its app id', lines ===
+    'vibeos: attention: vibeos.Messaging asked; left where it is: Home since the last tap (60000 ms after the last ' +
+    'tap or key) | vibeos: attention: vibeos.Contacts asked; left where it is: Home since the last tap (60000 ms ' +
+    'after the last tap or key)', lines);
 
 launch.app = contacts;
 launch.at = GLib.get_monotonic_time();
@@ -271,6 +284,10 @@ check('launched: a focused window is left alone', !ask(new Win('Contacts', {app:
 check('launched: another app gets nothing', !ask(new Win('Messages', {app: messages})));
 launch.at = GLib.get_monotonic_time() - (ATTENTION_MS + 1000) * 1000;
 check('launched: not after ATTENTION_MS', !ask(new Win('Contacts', {app: contacts})));
+lines = logged();
+check('log: left to its splash, launched, nothing for a focused window', lines.startsWith(
+    'vibeos: attention: vibeos.Contacts asked; left to its splash (') && lines.includes(
+    '| vibeos: attention: vibeos.Contacts asked; to the front: launched (') && lines.split(' | ').length === 4, lines);
 
 // a tap in Contacts on Send SMS: Messages asks a moment later
 display.now += 60000;
@@ -278,6 +295,11 @@ display.userTime = display.now - 400;
 check('intent: a window asking right after a tap comes to the front', ask(new Win('Messages', {app: messages})));
 display.now += INTENT_MS;
 check('intent: not long after it', !ask(new Win('Messages', {app: messages})));
+lines = logged();
+check('log: a tap\'s intent, then too long after it, with the ms', lines ===
+    'vibeos: attention: vibeos.Messaging asked; to the front: a tap\'s intent (400 ms after the last tap or key) | ' +
+    `vibeos: attention: vibeos.Messaging asked; left where it is (${400 + INTENT_MS} ms after the last tap or key)`,
+lines);
 
 // a swipe home: the touch began on the app 300 ms before the launcher was activated; an app asks right after
 display.now += 60000;
@@ -293,6 +315,21 @@ check('intent: nothing comes up by itself after Home', !ask(new Win('Messages', 
 display.now += 300;
 display.userTime = display.now - 50;           // the next touch, on the launcher
 check('intent: after a fresh touch it does again', ask(new Win('Messages', {app: messages})));
+lines = logged();
+check('log: Home since the last tap, then a fresh one', lines ===
+    'vibeos: attention: vibeos.Messaging asked; left where it is: Home since the last tap (500 ms after the last tap ' +
+    'or key) | vibeos: attention: vibeos.Messaging asked; to the front: a tap\'s intent (50 ms after the last tap or ' +
+    'key)', lines);
+// a chat's window, its title a name and a message: the app id alone in the journal; and a window of no app
+const chat = new Win('Alice: see you at 5', {app: messages});
+chat.get_title = () => chat.name;
+ask(chat);
+const loose = new Win('Bob wrote', {app: null});
+loose.get_wm_class = () => 'org.example.Chat';
+ask(loose);
+lines = logged();
+check('log: never the window\'s title', !lines.includes('Alice') && !lines.includes('Bob') &&
+    lines.includes('vibeos.Messaging asked') && lines.includes('org.example.Chat asked'), lines);
 check('no banner: none all along', banners.length === 0, banners.join(', '));
 
 attention.destroy();

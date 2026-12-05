@@ -13,6 +13,8 @@
 //     counts the touch (owner, 11-10). Not when the phone went home after that tap or key: after Home nothing comes
 //     up over the home screen by itself, only what the user opens next.
 // Any other window gets nothing and stays where it is, in recents or behind the app on the screen.
+// Each request is in the journal ("vibeos: attention: <app id> asked; <what was done> (<n> ms after the last tap or
+// key)"): the app id only, never a window's title.
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 
@@ -41,15 +43,31 @@ export class Attention {
             return;
         const app = Shell.WindowTracker.get_default().get_window_app(win);
         const {app: launched, at, splash} = this._launched();
+        const userTime = display.get_last_user_time();
+        const sinceTap = display.get_current_time_roundtrip() - userTime;
         if (app && app === launched && GLib.get_monotonic_time() - at < ATTENTION_MS * 1000) {
             // under the splash it is focused as the splash goes; after it, now
             if (splash !== app)
                 Main.activateWindow(win);
+            this._log(app, win, splash !== app ? 'to the front: launched' : 'left to its splash', sinceTap);
             return;
         }
-        const userTime = display.get_last_user_time();
-        if (display.get_current_time_roundtrip() - userTime < INTENT_MS && userTime !== (this._home?.homeAt ?? 0))
+        if (sinceTap < INTENT_MS && userTime !== (this._home?.homeAt ?? 0)) {
             Main.activateWindow(win);
+            this._log(app, win, 'to the front: a tap\'s intent', sinceTap);
+        } else {
+            const homeAt = this._home?.homeAt ?? 0;
+            this._log(app, win, homeAt && userTime === homeAt ? 'left where it is: Home since the last tap'
+                : 'left where it is', sinceTap);
+        }
+    }
+
+    // Every request in the journal, so that an app that came up over the one in use can be named afterwards (the
+    // owner's Browser "vanished" under an app that asked, 12-05): its app id, never its window's title (a chat's can
+    // hold a name or a message), what was done, and how long after the last tap or key
+    _log(app, win, what, sinceTap) {
+        const id = app?.get_id?.()?.replace(/\.desktop$/, '') || win.get_wm_class?.() || 'a window of no app';
+        log(`vibeos: attention: ${id} asked; ${what} (${sinceTap} ms after the last tap or key)`);
     }
 
     destroy() {
