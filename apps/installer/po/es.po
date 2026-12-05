@@ -804,3 +804,13 @@ msgid ""
 msgstr ""
 "Software también lo usa para instalar y desinstalar aplicaciones desde los "
 "orígenes de software."
+
+#: src/inst-job.c
+msgid "Not available yet"
+msgstr "Aún no disponible"
+
+#: src/inst-job.c
+msgid "This update is not available yet. Try again in a few minutes."
+msgstr ""
+"Esta actualización aún no está disponible. Vuelve a intentarlo dentro de "
+"unos minutos."

@@ -19,6 +19,8 @@
  *   removes=A+B       the check finds packages A and B to remove too
  *   missing=TEXT      the check fails: a dependency cannot be met (TEXT is PackageKit's detail)
  *   refresh           the software sources' lists are old: they are refreshed first
+ *   fresh=VER         the lists are behind: the repositories have VER of NAME once they are refreshed (candidate=
+ *                     until then)
  *   noreinstall       the same version cannot be installed again (PackageKit's apt backend)
  *   notfound          the repositories have no package NAME
  *   fail=WHAT         the real transaction fails: auth, lock, network, broken, space, conflict, cancelled, nopk,

@@ -800,3 +800,12 @@ msgid ""
 msgstr ""
 "Anche Software lo usa per installare e disinstallare app dalle sorgenti "
 "software."
+
+#: src/inst-job.c
+msgid "Not available yet"
+msgstr "Non ancora disponibile"
+
+#: src/inst-job.c
+msgid "This update is not available yet. Try again in a few minutes."
+msgstr ""
+"Questo aggiornamento non è ancora disponibile. Riprova tra qualche minuto."

@@ -6,6 +6,8 @@
  * version that was not suggested before, posts one notification for all the updates. Tapping it opens Software on
  * Mine (the app action "show-updates"). It follows vibeos.Software update-mode as the app does: "never" checks
  * nothing, "wifi" skips a metered network. Without a notification server (no graphical session) it asks nothing.
+ * When the store has app updates it also has App Installer catch the package lists up with them (RefreshSources,
+ * below), and waits for its answer before it ends.
  *
  * What was suggested is kept in ~/.local/share/vibeos-software/suggested-updates, one "package version" per line. A
  * version stays suggested once the notification told it or Mine showed it; a newer version of the same package is
@@ -53,6 +55,19 @@ gboolean    sw_check_system_moved   (JsonObject *system, const char *package, co
 typedef void (*SwCheckCallback) (GPtrArray *entries, const SwApiError *error, gpointer data);
 void        sw_check_ask            (SwApi *api, GHashTable *installed, const char *arch, GCancellable *cancellable,
                                      SwCheckCallback callback, gpointer data);
+
+/* The package lists catching up with the store. The store can offer a version published after apt last looked: the
+ * lists then have only the installed one, and an update would install nothing. After a check, Software asks App
+ * Installer (RefreshSources) to compare the lists with the store's versions of the apps' updates (one Resolve) and
+ * refresh them when they are behind (at most every ten minutes, no prompt).
+ *
+ * The packages to compare, name -> version (a{ss}, floating): every app's update, not the System update's entry
+ * (its own helper refreshes the lists) nor an app update that waits for it. NULL when there is none. */
+GVariant   *sw_check_sources_wanted (GPtrArray *entries);
+/* asks App Installer on `bus` (D-Bus activated); FALSE, and no call, when there is nothing to compare. `callback`
+ * (or NULL) gets the call's result: g_dbus_connection_call_finish, "(b)" whether a refresh runs. */
+gboolean    sw_check_refresh_sources (GDBusConnection *bus, GPtrArray *entries, GCancellable *cancellable,
+                                      GAsyncReadyCallback callback, gpointer data);
 
 /* ~/.local/share/vibeos-software/suggested-updates */
 char       *sw_suggested_path       (void);

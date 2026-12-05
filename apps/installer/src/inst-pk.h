@@ -134,6 +134,13 @@ typedef struct {
 typedef struct _InstPkTx InstPkTx;
 typedef void (*InstPkFunc) (InstPkTx *tx, gpointer data);
 
+/* The newest version of `name` among a Resolve's packages, installed or available (NULL: none). Whether the software
+ * sources are behind `wanted` (name -> version, what the caller has seen offered): some name has nothing as new. */
+const char *inst_pk_newest_version (GPtrArray *packages, const char *name);
+/* with the demo on: the refreshes it played (for the tests) */
+extern int  inst_pk_demo_refreshes;
+gboolean    inst_pk_sources_behind (GPtrArray *packages, GHashTable *wanted);
+
 InstPkTx *inst_pk_tx_new  (InstPkFunc changed, InstPkFunc finished, gpointer data);
 void      inst_pk_tx_free (InstPkTx *tx);
 
