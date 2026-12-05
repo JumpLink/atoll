@@ -245,6 +245,24 @@ on_show_screensaver (GtkWidget *page, Shell *shell)
   screensaver_present (gtk_window_get_application (GTK_WINDOW (shell->window)), shell->settings);
 }
 
+/* a settings page's ←: it goes if it is the one on top */
+static void
+on_settings_page_back (VibeosTopBar *bar, Shell *shell)
+{
+  GtkWidget *top = clock_navigator_get_top (CLOCK_NAVIGATOR (shell->navigator));
+
+  if (top && gtk_widget_is_ancestor (GTK_WIDGET (bar), top))
+    clock_navigator_pop (CLOCK_NAVIGATOR (shell->navigator));
+}
+
+/* a choice of Settings' (libvibeos's picker page), over Settings */
+static void
+on_show_settings_page (GtkWidget *settings_page, GtkWidget *page, Shell *shell)
+{
+  g_signal_connect (vibeos_settings_page_get_bar (page), "back", G_CALLBACK (on_settings_page_back), shell);
+  clock_navigator_push (CLOCK_NAVIGATOR (shell->navigator), page);
+}
+
 /* Settings ▸ Screen saver ▸ Settings: the screen saver's settings, over Settings */
 static void
 on_screensaver_settings (GtkWidget *settings_page, Shell *shell)
@@ -252,6 +270,7 @@ on_screensaver_settings (GtkWidget *settings_page, Shell *shell)
   GtkWidget *page = settings_page_new_screensaver (shell->settings);
 
   g_signal_connect (page, "closed", G_CALLBACK (close_page), shell);
+  g_signal_connect (page, "show-page", G_CALLBACK (on_show_settings_page), shell);
   clock_navigator_push (CLOCK_NAVIGATOR (shell->navigator), page);
 }
 
@@ -265,6 +284,7 @@ show_settings (Shell *shell)
   g_signal_connect (page, "pick-timer-sound", G_CALLBACK (on_pick_timer_sound), shell);
   g_signal_connect (page, "show-screensaver", G_CALLBACK (on_show_screensaver), shell);
   g_signal_connect (page, "show-screensaver-settings", G_CALLBACK (on_screensaver_settings), shell);
+  g_signal_connect (page, "show-page", G_CALLBACK (on_show_settings_page), shell);
   clock_navigator_push (CLOCK_NAVIGATOR (shell->navigator), page);
 }
 
