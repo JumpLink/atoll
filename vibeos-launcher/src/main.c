@@ -58,6 +58,7 @@ static struct {
   GfxTex     *sheet_blur;
   float       sheet_key[9];
   guint       wallpaper_gen, sheet_wallpaper;   /* each wallpaper loaded (a set, a picture, the light or dark one) */
+  guint       sheet_layers;       /* … and its layers' textures (a TV's come in after it shows: parallax_for_tv) */
 
   int         touch;              /* the finger being followed, or -1 */
   Owner       owner;
@@ -281,6 +282,8 @@ wallpaper_load (void)
   A.wallpaper_gen++;
   if (p) {
     parallax_set_wake (p, wake, NULL);
+    if (N.external)
+      parallax_for_tv (p);
     parallax_resize (p, N.W, N.H, N.dp);
     if (N.tablet)
       parallax_keep_turned (p);
@@ -756,7 +759,8 @@ on_frame (gpointer data, gint64 time)
   GfxTex *blurred = NULL, *sheet = NULL;
   bool sheet_new = false;
   float key[9] = { sheet_sigma, zoom, scale, stretch, nav_home_alpha (), nav_home_ty (), N.W, N.H, sharp_home };
-  if (sheet_sigma > 0 && A.sheet_blur && A.sheet_wallpaper == A.wallpaper_gen && !memcmp (key, A.sheet_key, sizeof key))
+  if (sheet_sigma > 0 && A.sheet_blur && A.sheet_wallpaper == A.wallpaper_gen &&
+      A.sheet_layers == parallax_generation (A.par) && !memcmp (key, A.sheet_key, sizeof key))
     sheet = A.sheet_blur;          /* the same picture behind as last frame */
   else
     A.sheet_blur = NULL;
@@ -782,6 +786,7 @@ on_frame (gpointer data, gint64 time)
       sheet_new = true;
       memcpy (A.sheet_key, key, sizeof key);
       A.sheet_wallpaper = A.wallpaper_gen;
+      A.sheet_layers = parallax_generation (A.par);
     }
   }
   drawer_set_backdrop (sheet, sheet_new);
