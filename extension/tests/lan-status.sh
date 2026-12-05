@@ -132,6 +132,13 @@ printf "export class PrivacySwitches {}\n" > "$t/m/privacy.js"
 printf "export const setUserOrientationLock = () => {};\nexport const userOrientationLock = () => false;\n" \
 	> "$t/m/rotation.js"
 printf "export const addEndMark = () => {};\n" > "$t/m/endmark.js"
+printf "export class MediaCard {}\n" > "$t/m/media.js"
+printf "export class SpongyList {}\n" > "$t/m/spongy.js"
+cat > "$t/m/volume.js" <<'EOF'
+export const RINGER_MODES = [{profile: 'full', icon: 'ic_volume_ringer'},
+    {profile: 'silent', icon: 'ic_volume_ringer_mute'}, {profile: 'quiet', icon: 'ic_volume_ringer_vibrate'}];
+export const FEEDBACKD_SCHEMA = 'org.sigxcpu.feedbackd';
+EOF
 cat > "$t/m/l10n.js" <<'EOF'
 export const _ = s => s;
 export const N_ = s => s;
@@ -148,6 +155,7 @@ export const animateSpring = () => ({stop() {}});
 export const clamp = (v, a = 0, b = 1) => Math.min(Math.max(v, a), b);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export class Spring {}
+export class Animator {}
 EOF
 cat > "$t/m/settings.js" <<'EOF'
 export const opened = [];

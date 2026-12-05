@@ -10,7 +10,12 @@
 // panel under them across the screen, its cards 16 dp in from its sides. The second pull takes the panel down off the
 // screen and shows the rest: a big clock with the date under it, the carrier and the icons at the right, the brightness
 // row, the large tiles in two columns, the small ones in four, and the settings and power buttons at the bottom right.
-// Turned sideways a phone's shade is the same column, centred, with no second pull.
+// Turned sideways a phone's shade is two pages side by side, which a sideways swipe moves between (shadepages.js): the
+// quick settings, which the pull opens on, in a column 82 % of the screen's width that scrolls (the power and settings
+// buttons at its top right, the first four tiles large in a row, the others in a card of round toggles, a card with
+// the brightness and volume rows beside the media card); and the notifications, their cards in a column 60 % wide
+// under a big clock and the date, Notification settings and Clear all at the bottom. Both keep clear of a cutout at
+// either end and of the gesture handle at the bottom.
 import {HEIGHT, SCREEN_W, TABLET, WIDTH} from './units.js';
 
 const DP = 3;
@@ -46,9 +51,29 @@ const PHONE_ICONS_CY = 103 * DP;
 const PHONE_FOOTER_PILL_Y = 12 * DP;    // the notification footer's buttons: their top under the last card,
 const PHONE_FOOTER_PILL_H = 48 * DP;    // ... and their height
 
-// The shade's layout: a tablet's, or a phone's whose header row is the status bar's line, @barHeight tall
-export function shadeLayout(barHeight) {
-    return TABLET ? tabletShade() : phoneShade(barHeight);
+// a phone's turned sideways: its two pages
+const LAND_COLUMN = 0.82;               // the quick settings' column, of the screen's width
+const LAND_ROWS = 0.6;                  // the notifications' column
+const LAND_SIDE = 16 * DP;              // the least margin either side, past a cutout
+const LAND_ACTIONS_CY = 26 * DP;        // the settings and power buttons' centre line
+const LAND_ACTION_PITCH = 48 * DP;      // ... between them
+const LAND_ACTION_END = 20 * DP;        // ... the power button's centre from the column's end, as upright
+const LAND_TOP = 52 * DP;               // the first row of tiles
+const LAND_GAP = 8 * DP;                // between tiles and cards, across and down
+const LAND_TOGGLE = 52 * DP;            // a toggle in the toggles card, square
+const LAND_CARD_PAD = 12 * DP;          // in from a card's edges
+const LAND_BOTTOM = 24 * DP;            // over the screen's bottom: the gesture handle's room
+const LAND_CLOCK_INK_TOP = 22 * DP;     // the notifications page: the clock's digits
+const LAND_STACK_TOP = 64 * DP;         // ... the first card
+const LAND_FOOTER_H = 44 * DP;          // ... Notification settings and Clear all
+
+// The shade's layout: a tablet's, or a phone's whose header row is the status bar's line, @barHeight tall. @insets:
+// how far a cutout reaches in from each edge (cutout.js), which a phone's sideways pages keep clear of
+export function shadeLayout(barHeight, insets = null) {
+    if (TABLET)
+        return tabletShade();
+    return WIDTH > HEIGHT ? phoneLandShade(barHeight, insets ?? {top: 0, right: 0, bottom: 0, left: 0})
+        : phoneShade(barHeight);
 }
 
 function tabletShade() {
@@ -114,8 +139,6 @@ function tabletShade() {
 
 function phoneShade(barHeight) {
     const W = WIDTH, H = HEIGHT;
-    const landscape = W > H;
-    // sideways the upright column, centred
     const columnW = Math.min(W, SCREEN_W);
     const columnX = (W - columnW) / 2, columnEnd = columnX + columnW;
     const left = columnX + PHONE_SIDE, width = columnW - 2 * PHONE_SIDE;
@@ -124,11 +147,11 @@ function phoneShade(barHeight) {
     const powerCX = columnEnd - PHONE_POWER_END;
     return {
         phone: true,
-        landscape,
+        landscape: false,
         width: W,
         height: H,
         travel: PHONE_TRAVEL,
-        qsTravel: landscape ? 0 : H - panelTop,
+        qsTravel: H - panelTop,
         header: {
             width: W,
             height: barHeight,
@@ -155,6 +178,61 @@ function phoneShade(barHeight) {
             top: PHONE_SIDE, left, width, end: H, scrollEnd: H - ROW_END_INSET, clipX: columnX, clipW: columnW,
             // translucent cards over the blurred screen, and the footer's taller buttons
             translucent: true, footerPillY: PHONE_FOOTER_PILL_Y, footerPillH: PHONE_FOOTER_PILL_H,
+        },
+    };
+}
+
+// A phone's turned sideways: the pages (pages: true). The pull is the screen's height under the status bar, with no
+// second one. qs: the quick settings' column; notifications: the clock, the cards' column and the pinned buttons.
+// rows: the stack's frame, which ends over those buttons and is cut to the whole screen's width, so a card swiped
+// away goes off its side.
+function phoneLandShade(barHeight, insets) {
+    const W = WIDTH, H = HEIGHT;
+    const side = Math.max(insets.left, insets.right) + LAND_SIDE;
+    const columnW = Math.min(Math.round(W * LAND_COLUMN), W - 2 * side);
+    const columnX = (W - columnW) / 2, columnEnd = columnX + columnW;
+    const rowsW = Math.min(Math.round(W * LAND_ROWS), columnW);
+    const rowsX = (W - rowsW) / 2;
+    const footerY = H - LAND_BOTTOM - LAND_FOOTER_H;
+    const powerCX = columnEnd - LAND_ACTION_END;
+    return {
+        phone: true,
+        landscape: true,
+        pages: true,
+        width: W,
+        height: H,
+        travel: H - barHeight,
+        qsTravel: 0,
+        // the upright header's places, for its clock and icons while it is not shown (qs.js)
+        header: {
+            width: W,
+            height: barHeight,
+            dateGap: PHONE_DATE_GAP,
+            clockX: columnX,
+            clockInkTop: PHONE_CLOCK_INK_TOP,
+            dateX: columnX,
+            dateInkTop: PHONE_DATE_INK_TOP,
+            carrierEnd: columnEnd,
+            carrierInkTop: PHONE_CARRIER_INK_TOP,
+            iconsEnd: columnEnd,
+            iconsCY: PHONE_ICONS_CY,
+        },
+        qs: {
+            left: columnX, width: columnW, gap: LAND_GAP, top: LAND_TOP, end: H - LAND_BOTTOM,
+            // the scroll cuts the column under the buttons
+            viewTop: LAND_TOP - LAND_GAP,
+            large: 4, perRow: 8, toggle: LAND_TOGGLE, cardPad: LAND_CARD_PAD,
+            autoSize: AUTO_SIZE, autoGap: AUTO_GAP,
+            actionsCY: LAND_ACTIONS_CY, powerCX, settingsCX: powerCX - LAND_ACTION_PITCH,
+        },
+        panel: {x: 0, top: barHeight, width: W, height: H, radius: PANEL_RADIUS, roundBottom: false},
+        rows: {
+            top: 0, left: rowsX, width: rowsW, end: footerY - LAND_GAP, scrollEnd: footerY - LAND_GAP,
+            clipX: 0, clipW: W, translucent: true, pinnedFooter: true,
+        },
+        notifications: {
+            left: rowsX, width: rowsW, clockInkTop: LAND_CLOCK_INK_TOP, stackTop: LAND_STACK_TOP,
+            footerY, footerH: LAND_FOOTER_H,
         },
     };
 }

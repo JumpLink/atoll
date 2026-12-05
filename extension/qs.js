@@ -18,11 +18,14 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {addEndMark} from './endmark.js';
 import {Canvas, hasIcon, paintIcon, VectorIcon} from './icons.js';
 import {_, DATE_SHORT, formatDate, N_, ngettext, pgettext} from './l10n.js';
-import {animate, animateSpring, clamp, lerp, Spring} from './motion.js';
+import {animate, animateSpring, Animator, clamp, lerp, Spring} from './motion.js';
+import {MediaCard} from './media.js';
 import {Color, cogl, font, fontName, mix, rgba, setSource, SurfaceEffect, TabletShade, themed} from './palette.js';
 import {openSettings} from './settings.js';
+import {SpongyList} from './spongy.js';
 import {BAR_HEIGHT, inkBox, SYSTEM_SPAN, SystemIcons} from './statusbar.js';
 import {px, screenPixels, SCALE, SCREEN_H, SCREEN_W, TABLET} from './units.js';
+import {FEEDBACKD_SCHEMA, RINGER_MODES} from './volume.js';
 
 // --- geometry, screen px
 export const QQS_HEIGHT = 644;          // a phone's notification panel's top on the first pull: 116 + 2 x 240 - 24 + 72
@@ -51,6 +54,12 @@ const THUMB_GAP = 18;                   // each side of the thumb
 const TRACK_ICON = 84;                  // TRACK_ICON_PAD from the segment's end
 const TRACK_ICON_PAD = 18;
 const AUTO_SIZE = 156;
+
+// a phone's quick settings turned sideways (QSPanel._setLand), the rest of their geometry in the layout's qs
+const LAND_HANDLE_W = 96;               // the toggles card's handle: a bar this wide at its bottom...
+const LAND_HANDLE_BAR = 12;             // ... this thick, in a strip of the card this tall that takes the tap
+const LAND_HANDLE_H = 48;
+const LAND_EXPAND_MS = 300;
 
 const FOOTER_BUTTON = 120;              // circles
 const FOOTER_ICON = 60;
@@ -112,6 +121,13 @@ const PHONE_SMALL_COLORS = {
     inactive: {bg: PHONE_TILE, fg: [Color.onSurface, 1]},
     unavailable: {bg: PHONE_UNAVAILABLE, fg: TABLET_DIM},
 };
+// ... and turned sideways, its small tiles are round toggles in a card (QSPanel._setLand), lighter than the card when
+// off
+const PHONE_TOGGLE_COLORS = {
+    active: {bg: [Color.primary, 1], fg: [Color.onPrimary, 1]},
+    inactive: {bg: SurfaceEffect[2], fg: [Color.onSurface, 1]},
+    unavailable: {bg: PHONE_UNAVAILABLE, fg: TABLET_DIM},
+};
 // a phone's tiles in their order: the large ones (the first two rows on the first pull), then the small ones. Ethernet
 // only while an adapter is in (spec.present): Wi-Fi, Bluetooth, Mobile data and Ethernet are then the first pull's,
 // the owner's order, and Modes moves to the third row.
@@ -123,8 +139,8 @@ const MOBILE_ICONS = ['ic_signal_cellular_0_4_bar', 'ic_signal_cellular_1_4_bar'
 
 // The tiles, in a tablet's order (a phone's is PHONE_LARGE, PHONE_SMALL; no power-profiles-daemon: battery saver shows
 // unavailable). state: 'active' | 'inactive' | 'unavailable'. A wide tile's second line is secondary; a phone's large
-// tile shows phoneLabel and phoneSecondary instead where a spec has them. A spec with present() is shown only while it
-// says so.
+// tile shows phoneLabel and phoneSecondary instead where a spec has them, and landLabel and landSecondary while the
+// phone is turned sideways. A spec with present() is shown only while it says so.
 const TILES = [
     {
         id: 'wifi', label: N_('Wi-Fi'), panel: 'wifi',
@@ -152,9 +168,11 @@ const TILES = [
         id: 'dnd', label: N_('Do Not Disturb'), panel: 'notifications',
         icon: () => 'ic_qs_dnd_on',                 // the filled glyph in both states, as on the device
         state: s => s.dnd ? 'active' : 'inactive',
-        // a phone's is Android's Modes tile, Do Not Disturb its one mode
+        // a phone's is Android's Modes tile, Do Not Disturb its one mode; turned sideways it is Do Not Disturb again
         phoneLabel: N_('Modes'),
         phoneSecondary: s => s.dnd ? _('Do Not Disturb') : '',
+        landLabel: N_('Do Not Disturb'),
+        landSecondary: () => '',
         toggle: s => {
             s.dnd = !s.dnd;
         },
@@ -262,6 +280,8 @@ class Tile extends St.Button {
         this._w = w;
         this.wide = kind !== 'small';
         this._phone = kind !== 'tablet';
+        this._land = false;             // a phone's turned sideways (setLand)
+        this._radius = TILE_RADIUS;
         const label = _(this._phone ? spec.phoneLabel ?? spec.label : spec.label);
         this._secondaryText = (this._phone ? spec.phoneSecondary : null) ?? spec.secondary;
         this.accessible_name = label;
@@ -379,7 +399,7 @@ class Tile extends St.Button {
 
     _applyStyle() {
         const {bg, fg, glyph = fg, target} = this._colors();
-        const r = px(TILE_RADIUS).toFixed(2);
+        const r = px(this._radius).toFixed(2);
         this.style = `background-color: ${colorStyle(bg)}; border-radius: ${r}px;`;
         this._highlight.style = `background-color: ${rgba(Color.onSurface, 0.15)}; border-radius: ${r}px;`;
         if (this._target) {
@@ -391,6 +411,35 @@ class Tile extends St.Button {
             this._label.color = cogl(fg[0], fg[1]);
             this._secondary.color = cogl(fg[0], fg[1]);
         }
+    }
+
+    // A phone turned sideways (QSPanel._setLand), or upright again (@land false). A large tile shows its spec's
+    // landLabel and landSecondary where it has them, its label on two lines when there is no second one; a small one
+    // is a toggle in the toggles card, @size square (screen px), its corners a third of that as a tile's are, in the
+    // toggles' colours.
+    setLand(land, size = TILE_H) {
+        if (land === this._land && (this.wide || !land || size === this._heightPx))
+            return;
+        this._land = land;
+        const spec = this._spec;
+        if (this.wide) {
+            const label = _(land ? spec.landLabel ?? spec.phoneLabel ?? spec.label : spec.phoneLabel ?? spec.label);
+            this._label.text = label;
+            this.accessible_name = label;
+            this._secondaryText = (land ? spec.landSecondary : null) ?? spec.phoneSecondary ?? spec.secondary;
+            this._sync();
+            return;
+        }
+        this._palette = land ? PHONE_TOGGLE_COLORS : PHONE_SMALL_COLORS;
+        this._spring?.stop();
+        this._spring = null;
+        this._from = this._to = this._palette[this._mode];
+        this._colorT = 1;
+        this._heightPx = land ? size : TILE_H;
+        this._radius = land ? size / 3 : TILE_RADIUS;
+        this.height = px(this._heightPx);
+        this._applyStyle();
+        this._layoutContent();
     }
 
     // the tile's width (screen px), from the layout
@@ -417,10 +466,24 @@ class Tile extends St.Button {
         this._label.width = textW;
         this._secondary.width = textW;
         const labelSize = 14 * 3, secondarySize = 12 * 3;
+        // sideways a label alone may take two lines (Do Not Disturb in a quarter of the column)
+        const wrap = this._land && !this._secondary.text;
+        this._label.line_wrap = wrap;
+        this._label.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        this._label.ellipsize = wrap ? Pango.EllipsizeMode.NONE : Pango.EllipsizeMode.END;
+        let wrapped = 0;
+        if (wrap) {
+            const [, oneLine] = this._label.get_preferred_height(-1);
+            const [, h2] = this._label.get_preferred_height(textW);
+            if (h2 > 1.5 * oneLine)
+                wrapped = h2;
+        }
         if (this._secondary.text) {
             // the label and the secondary line, centred together
             placeCapCentered(this._label, px(LARGE_TEXT_X), px(cy - 24), px(labelSize));
             placeCapCentered(this._secondary, px(LARGE_TEXT_X), px(cy + 30), px(secondarySize));
+        } else if (wrapped) {
+            this._label.set_position(px(LARGE_TEXT_X), px(cy) - wrapped / 2);
         } else {
             placeCapCentered(this._label, px(LARGE_TEXT_X), px(cy), px(labelSize));
         }
@@ -440,7 +503,8 @@ class Tile extends St.Button {
 // brightness (a LineageOS addition); volume's, below it, mutes the speaker. @spec:
 //   get(): the level, 0..1, or null while there is none; set(v): sets it from the thumb
 //   icon(v): the track's icon at level v
-//   button: {name, icons: [off, on], on(): whether the option is on, toggle()}
+//   button: {name, icons: [off, on], on(): whether the option is on, toggle()}; name may be a function, and icon() a
+//     button's icon when it has more than two (the sound mode's)
 //   dragging(d): the thumb taken (true) and let go (false), if the shade does something about it
 // sync() takes up the level and the option when they change.
 const LevelSlider = GObject.registerClass(
@@ -475,11 +539,11 @@ class LevelSlider extends St.Widget {
         // the button: a rounded square, in the primary colour when on
         this._auto = new St.Button({
             x: px(AUTO_X), y: px((THUMB_H - AUTO_SIZE) / 2), width: px(AUTO_SIZE), height: px(AUTO_SIZE),
-            reactive: true, can_focus: true, accessible_name: spec.button.name,
+            reactive: true, can_focus: true,
         });
         this._autoIcon = new VectorIcon(spec.button.icons[0], px(72), Color.onSurface);
         this._auto.set_child(this._autoIcon);
-        this._auto.connect('clicked', () => spec.button.toggle());
+        this._auto.connect('clicked', () => this._spec.button.toggle());
         this.add_child(this._auto);
         this._autoOn = !!spec.button.on();
         this._autoT = this._autoOn ? 1 : 0;
@@ -494,6 +558,18 @@ class LevelSlider extends St.Widget {
 
     get dragging() {
         return this._dragging;
+    }
+
+    // the button at the row's end, another one (a phone's sideways rows: Dark theme for adaptive brightness)
+    setButton(button) {
+        if (button === this._spec.button)
+            return;
+        this._spec.button = button;
+        this._autoSpring?.stop();
+        this._autoSpring = null;
+        this._autoOn = !!button.on();
+        this._autoT = this._autoOn ? 1 : 0;
+        this._styleAuto();
     }
 
     // a tablet's row: the track from @x0 to @x1, then the auto button of @autoSize at the row's end @end, the parts
@@ -532,6 +608,9 @@ class LevelSlider extends St.Widget {
             }, () => {
                 this._autoSpring = null;
             });
+        } else if (!this._autoSpring) {
+            // the same on or off in another mode (the sound mode's Mute and Vibrate)
+            this._styleAuto();
         }
     }
 
@@ -541,7 +620,9 @@ class LevelSlider extends St.Widget {
         const fg = mix(Color.onSurface, Color.onPrimary, t);
         this._auto.style = `background-color: ${colorStyle(bg)}; border-radius: ${px(TRACK_RADIUS).toFixed(2)}px;`;
         this._autoIcon.setColor(fg);
-        this._autoIcon.name = this._spec.button.icons[this._autoOn ? 1 : 0];
+        const button = this._spec.button;
+        this._autoIcon.name = button.icon?.() ?? button.icons[this._autoOn ? 1 : 0];
+        this._auto.accessible_name = typeof button.name === 'function' ? button.name() : button.name;
     }
 
     _dragTo(gesture) {
@@ -648,31 +729,62 @@ class LevelSlider extends St.Widget {
     }
 });
 
-// brightness: the backlight through SystemState; dragging it fades the shade around it (the brightness mirror)
+// brightness: the backlight through SystemState; dragging it fades the shade around it (the brightness mirror). Its
+// button is adaptive brightness, or on a phone turned sideways Dark theme (slider.landButton)
 function brightnessSlider(state, shade) {
+    const auto = {
+        name: _('Adaptive brightness'),
+        icons: ['ic_qs_brightness_auto_off', 'ic_qs_brightness_auto_on'],
+        on: () => state.autoBrightness,
+        toggle: () => {
+            state.autoBrightness = !state.autoBrightness;
+        },
+    };
     const slider = new LevelSlider({
         get: () => state.brightness,
         set: v => {
             state.brightness = v;
         },
         icon: v => v <= 0.2 ? 'ic_brightness_low' : v >= 0.8 ? 'ic_brightness_full' : 'ic_brightness_medium',
-        button: {
-            name: _('Adaptive brightness'),
-            icons: ['ic_qs_brightness_auto_off', 'ic_qs_brightness_auto_on'],
-            on: () => state.autoBrightness,
-            toggle: () => {
-                state.autoBrightness = !state.autoBrightness;
-            },
-        },
+        button: auto,
         dragging: d => shade.setBrightnessDragging?.(d),
     });
+    slider.button = auto;
+    slider.landButton = {
+        name: _('Dark theme'),
+        icons: ['qs_light_dark_theme_icon_off', 'qs_light_dark_theme_icon_on'],
+        on: () => state.darkMode,
+        toggle: () => {
+            state.darkMode = !state.darkMode;
+        },
+    };
     state.connectObject('changed', () => slider.sync(), slider);
     return slider;
 }
 
+// The sound mode, feedbackd's profile, as a level row's button: on in Ring (the sound on), off in Vibrate and Mute,
+// with the ringer's icon of each; a tap goes Ring, Vibrate, Mute and round again, as Android's ringer button does.
+// Without feedbackd's schema it stays at Ring.
+const NEXT_RINGER = {full: 'quiet', quiet: 'silent', silent: 'full'};
+
+function soundModeButton(slider) {
+    const source = Gio.SettingsSchemaSource.get_default();
+    const feedback = source?.lookup(FEEDBACKD_SCHEMA, true) ? new Gio.Settings({schema_id: FEEDBACKD_SCHEMA}) : null;
+    const mode = () => RINGER_MODES.find(m => m.profile === feedback?.get_string('profile')) ?? RINGER_MODES[0];
+    feedback?.connectObject('changed::profile', () => slider.sync(), slider);
+    return {
+        name: () => mode().name(),
+        icons: [RINGER_MODES[1].icon, RINGER_MODES[0].icon],
+        icon: () => mode().icon,
+        on: () => mode() === RINGER_MODES[0],
+        toggle: () => feedback?.set_string('profile', NEXT_RINGER[mode().profile] ?? 'full'),
+    };
+}
+
 // volume: the default output's, as the volume keys set it (volume.js); the button mutes it, and a level above none
-// unmutes it again. Below a tablet's brightness row, its look (owner, 11-21); a phone's quick settings have none.
-function volumeSlider() {
+// unmutes it again. Below a tablet's brightness row, its look (owner, 11-21); a phone's upright quick settings have
+// none. A phone's turned sideways has it under the brightness row with the sound mode's button (@soundMode).
+function volumeSlider(soundMode = false) {
     const control = Volume.getMixerControl();
     // "Louder than 100%" (Settings > Sound): the slider's top is PulseAudio's amplified maximum, as in volume.js
     const sound = new Gio.Settings({schema_id: 'org.gnome.desktop.sound'});
@@ -714,6 +826,8 @@ function volumeSlider() {
     control.connectObject('default-sink-changed', syncStream, 'state-changed', syncStream, slider);
     sound.connectObject('changed::allow-volume-above-100-percent', () => slider.sync(), slider);
     slider.connect('destroy', () => stream?.disconnectObject(slider));
+    if (soundMode)
+        slider.setButton(soundModeButton(slider));
     syncStream();
     return slider;
 }
@@ -1077,6 +1191,16 @@ class QSPanel extends St.Widget {
         this._volume = TABLET ? volumeSlider() : null;
         if (this._volume)
             this.add_child(this._volume);
+        // a phone's sideways quick settings: their cards and the volume row, made at the first turn (_makeLand);
+        // they open at their top each time
+        this._land = null;
+        shade.connectObject?.('notify::visible', () => {
+            if (!shade.visible && this._land) {
+                this.stopScroll();
+                this._land.scroll = 0;
+                this._land.list.offset = 0;
+            }
+        }, this);
 
         // the tiles: in a tablet's order, or a phone's large ones and then its small ones
         const byId = id => TILES.find(spec => spec.id === id);
@@ -1161,7 +1285,9 @@ class QSPanel extends St.Widget {
     // the shade's layout (shadelayout.js) for the screen as it is turned now
     setLayout(layout) {
         this._layout = layout;
-        if (layout.phone)
+        if (layout.pages)
+            this._setLand(layout);
+        else if (layout.phone)
             this._setPhone(layout);
         else
             this._setTablet(layout);
@@ -1194,6 +1320,7 @@ class QSPanel extends St.Widget {
     // A phone's: the large tiles two to a row, the small ones four to a row under them
     _setPhone(layout) {
         const {qs} = layout;
+        this._leaveLand();
         this.set_size(px(layout.width), px(layout.height));
         this._header.setPhone(layout.header);
         const largeW = (qs.width - (qs.columns - 1) * qs.gap) / qs.columns;
@@ -1226,7 +1353,9 @@ class QSPanel extends St.Widget {
         this._lastFor = {q, contentAlpha, mirror, slide};
         if (!this._layout)
             return;
-        if (this._layout.phone)
+        if (this._layout.pages)
+            this._layoutLand(contentAlpha, 1 - mirror, slide);
+        else if (this._layout.phone)
             this._layoutPhone(q, contentAlpha, 1 - mirror);
         else
             this._layoutTablet(q, contentAlpha, 1 - mirror, slide);
@@ -1265,6 +1394,282 @@ class QSPanel extends St.Widget {
         this._footer.opacity = Math.round(255 * footer * keep);
         this._footer.visible = footer > 0;
         this._q = q;
+    }
+
+    // --- a phone turned sideways: the quick settings page (shadelayout.js: pages)
+
+    _makeLand() {
+        const card = actor => {
+            themed(actor, () => {
+                actor.style = `background-color: ${colorStyle(SurfaceEffect[1])}; ` +
+                    `border: ${px(3).toFixed(2)}px solid ${rgba(Color.onSurface, 0.12)}; ` +
+                    `border-radius: ${px(TILE_RADIUS).toFixed(2)}px;`;
+            });
+            // under the tiles and the rows
+            this.insert_child_above(actor, this._header);
+            return actor;
+        };
+        const land = {
+            toggles: card(new St.Widget({reactive: true})),
+            levels: card(new St.Widget({reactive: true})),
+            media: card(new MediaCard(() => this._shade.close?.())),
+            handle: new St.Button({reactive: true, can_focus: true, button_mask: St.ButtonMask.PRIMARY,
+                accessible_name: _('Expand')}),
+            volume: volumeSlider(true),
+            big: [], rest: [], small: [], rows: 1,
+            scroll: 0, list: new SpongyList(), scrollAnim: null,
+            expanded: false, expand: 0, expandAnim: null,
+        };
+        const bar = new St.Widget({width: px(LAND_HANDLE_W), height: px(LAND_HANDLE_BAR),
+            x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+        themed(bar, () => {
+            bar.style = `background-color: ${rgba(Color.onSurface, 0.4)}; ` +
+                `border-radius: ${px(LAND_HANDLE_BAR / 2).toFixed(2)}px;`;
+        });
+        const barBox = new St.Widget({layout_manager: new Clutter.BinLayout(), x_expand: true, y_expand: true});
+        barBox.add_child(bar);
+        land.handle.set_child(barBox);
+        land.handle.connect('clicked', () => this._toggleExpanded());
+        this.add_child(land.handle);
+        this.insert_child_above(land.volume, this._brightness);
+        land.actors = [land.toggles, land.levels, land.media, land.handle, land.volume];
+        return land;
+    }
+
+    // upright again: the cards hidden, the tiles and the brightness row as they were
+    _leaveLand() {
+        const land = this._land;
+        if (!land)
+            return;
+        this.stopScroll();
+        land.scroll = 0;
+        land.list.offset = 0;
+        for (const actor of land.actors)
+            actor.visible = false;
+        for (const tile of this._tiles) {
+            tile.setLand(false);
+            tile.remove_clip();
+        }
+        this._brightness.setButton(this._brightness.button);
+        this._brightness.remove_clip();
+        this._header.visible = true;
+    }
+
+    // The first large tiles (qs.large) in a row across the column; the small ones as toggles in a card under them,
+    // qs.perRow to a row, the first row shown and the rest under the card's handle; a card with the brightness row
+    // (its button Dark theme) over the volume row (its button the sound mode) beside the media card; the large tiles
+    // past the first row in a row of their own under those. The settings and power buttons at the column's top right.
+    _setLand(layout) {
+        const {qs} = layout;
+        this.set_size(px(layout.width), px(layout.height));
+        this._header.setPhone(layout.header);
+        this._header.visible = false;
+        const land = this._land ??= this._makeLand();
+        for (const actor of land.actors)
+            actor.visible = true;
+        const tiles = this._shownTiles();
+        const large = tiles.filter(tile => tile.kind === 'large');
+        const small = tiles.filter(tile => tile.kind === 'small');
+        land.big = large.slice(0, qs.large);
+        land.rest = large.slice(qs.large);
+        land.small = small;
+        const tileW = (qs.width - (qs.large - 1) * qs.gap) / qs.large;
+        large.forEach((tile, i) => {
+            tile.setLand(true);
+            tile.setWidthPx(tileW);
+            tile._x = qs.left + i % qs.large * (tileW + qs.gap);
+        });
+        // spread across the card: as many as there are up to a full row
+        const perRow = Math.max(Math.min(qs.perRow, small.length), 1);
+        const slot = (qs.width - 2 * qs.cardPad) / perRow;
+        land.rows = Math.max(Math.ceil(small.length / perRow), 1);
+        small.forEach((tile, i) => {
+            tile.setLand(true, qs.toggle);
+            tile.setWidthPx(qs.toggle);
+            tile._row = Math.floor(i / perRow);
+            tile._x = qs.left + qs.cardPad + i % perRow * slot + (slot - qs.toggle) / 2;
+        });
+        const strip = land.rows > 1 ? LAND_HANDLE_H : qs.cardPad;
+        land.collapsedH = qs.cardPad + qs.toggle + strip;
+        land.expandedH = qs.cardPad + land.rows * qs.toggle + (land.rows - 1) * qs.gap + strip;
+        if (land.rows === 1) {
+            land.expanded = false;
+            land.expand = 0;
+        }
+        land.toggles.set_size(px(qs.width), px(lerp(land.collapsedH, land.expandedH, land.expand)));
+        land.handle.set_size(px(qs.width), px(LAND_HANDLE_H));
+
+        // the two cards side by side, a row's height and a gap between the rows inside
+        const halfW = (qs.width - qs.gap) / 2;
+        land.halfW = halfW;
+        land.levelsH = 2 * qs.cardPad + 2 * THUMB_H + qs.gap;
+        land.levels.set_size(px(halfW), px(land.levelsH));
+        land.media.setSizePx(halfW, land.levelsH);
+        const x0 = qs.left + qs.cardPad, end = qs.left + halfW - qs.cardPad;
+        const trackEnd = end - qs.autoSize - qs.autoGap;
+        this._brightness.setSpan(x0, trackEnd, end, qs.autoSize, SurfaceEffect[2]);
+        this._brightness.setButton(this._brightness.landButton);
+        land.volume.setSpan(x0, trackEnd, end, qs.autoSize, SurfaceEffect[2]);
+
+        this._footer.set_size(px(layout.width), px(FOOTER_BUTTON));
+        this._settingsButton.x = px(qs.settingsCX - FOOTER_BUTTON / 2);
+        this._powerButton.x = px(qs.powerCX - FOOTER_BUTTON / 2);
+        land.list.offset = land.scroll = clamp(land.scroll, 0, this._maxScroll());
+    }
+
+    // the column's height as laid out now, from the first row's top, and how far it scrolls
+    _landHeight() {
+        const {qs} = this._layout, land = this._land;
+        return TILE_H + qs.gap + lerp(land.collapsedH, land.expandedH, land.expand) + qs.gap + land.levelsH +
+            (land.rest.length > 0 ? qs.gap + TILE_H : 0);
+    }
+
+    _maxScroll() {
+        const {qs} = this._layout;
+        return Math.max(0, qs.top + this._landHeight() - qs.end);
+    }
+
+    // Everything in the column comes down by @slide as the shade is pulled and fades in with its content; scrolled,
+    // it is cut under the buttons' row. The brightness row stays while it is dragged (@keep: the rest).
+    _layoutLand(contentAlpha, keep, slide) {
+        const {qs} = this._layout, land = this._land;
+        const alpha = contentAlpha * keep;
+        const cut = px(qs.viewTop + slide);
+        const place = (actor, x, y, a) => {
+            actor.set_position(px(x), px(y));
+            actor.opacity = Math.round(255 * clamp(a));
+            actor.visible = a > 0;
+            clipAbove(actor, cut);
+        };
+        let y = qs.top + slide - land.scroll;
+        for (const tile of land.big)
+            place(tile, tile._x, y, alpha);
+        y += TILE_H + qs.gap;
+
+        const togglesH = lerp(land.collapsedH, land.expandedH, land.expand);
+        land.toggles.height = px(togglesH);
+        place(land.toggles, qs.left, y, alpha);
+        for (const tile of land.small) {
+            const rowAlpha = tile._row === 0 ? 1 : land.expand ** 2;
+            place(tile, tile._x, y + qs.cardPad + tile._row * (qs.toggle + qs.gap), alpha * rowAlpha);
+        }
+        if (land.rows > 1)
+            place(land.handle, qs.left, y + togglesH - LAND_HANDLE_H, alpha);
+        else
+            land.handle.visible = false;
+        y += togglesH + qs.gap;
+
+        place(land.levels, qs.left, y, alpha);
+        place(land.media, qs.left + land.halfW + qs.gap, y, alpha);
+        place(this._brightness, 0, y + qs.cardPad, contentAlpha);
+        place(land.volume, 0, y + qs.cardPad + THUMB_H + qs.gap, alpha);
+        y += land.levelsH + qs.gap;
+
+        for (const tile of land.rest)
+            place(tile, tile._x, y, alpha);
+
+        this._footer.set_position(0, px(qs.actionsCY - FOOTER_BUTTON / 2 + slide));
+        this._footer.opacity = Math.round(255 * alpha);
+        this._footer.visible = alpha > 0;
+    }
+
+    _toggleExpanded() {
+        const land = this._land;
+        land.expanded = !land.expanded;
+        land.handle.accessible_name = land.expanded ? _('Collapse') : _('Expand');
+        land.expandAnim?.stop();
+        land.expandAnim = animate(this, {
+            from: land.expand, to: land.expanded ? 1 : 0, duration: LAND_EXPAND_MS,
+            onUpdate: v => {
+                land.expand = v;
+                land.list.offset = land.scroll = clamp(land.scroll, 0, this._maxScroll());
+                this._relayout();
+            },
+            onDone: () => {
+                land.expandAnim = null;
+            },
+        });
+    }
+
+    _relayout() {
+        if (this._lastFor)
+            this.layoutFor(this._lastFor);
+    }
+
+    // --- the sideways column's scroll: the shade hands over a drag that would scroll it (canScroll), as it does the
+    // notification stack's (spongy.js's physics, without the stretch's picture)
+
+    // a drag up (or down) at screen y would scroll the column
+    canScroll(y, up) {
+        const land = this._land;
+        if (!this._layout?.pages || !land || y < this._layout.qs.viewTop)
+            return false;
+        if (land.list.stretched)
+            return true;
+        return up ? land.scroll < this._maxScroll() : land.scroll > 0;
+    }
+
+    beginScroll() {
+        this.stopScroll();
+        this._syncRange();
+        this._land.list.begin(0, this._land.scroll, this._now());
+    }
+
+    // the finger @dy px from where it went down (down positive)
+    dragScroll(dy) {
+        this._syncRange();
+        this._land.list.move(dy, this._now());
+        this._showScroll();
+    }
+
+    // let go at @velocity px/s (down positive)
+    flingScroll(velocity) {
+        this._syncRange();
+        this._land.list.end(velocity, this._now());
+        this._showScroll();
+    }
+
+    cancelScroll() {
+        this._land.list.cancel(this._now());
+        this._showScroll();
+    }
+
+    stopScroll() {
+        const land = this._land;
+        if (!land)
+            return;
+        land.scrollAnim?.stop();
+        land.scrollAnim = null;
+        land.list.fling = null;
+        land.list.top.finish();
+        land.list.bottom.finish();
+        land.list.down_ = false;
+    }
+
+    _now() {
+        return GLib.get_monotonic_time() / 1000;
+    }
+
+    _syncRange() {
+        const {qs} = this._layout;
+        this._land.list.setRange(Math.max(qs.end - qs.viewTop, 1), this._maxScroll());
+    }
+
+    _showScroll() {
+        const land = this._land;
+        const frame = this._land.list.frame(this._now());
+        land.scroll = land.list.offset;
+        this._relayout();
+        if (frame.animating && !land.scrollAnim) {
+            land.scrollAnim = new Animator(this, () => {
+                const f = land.list.frame(this._now());
+                land.scroll = land.list.offset;
+                this._relayout();
+                return f.animating;
+            }, () => {
+                land.scrollAnim = null;
+            });
+        }
     }
 
     // A tablet's quick settings come down with the shade, fading in, rather than squish; the header stays and they

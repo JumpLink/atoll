@@ -91,13 +91,13 @@ const ICON_IN_DELAY_MS = 33;
 const ICON_OUT_MS = 50;
 
 // feedbackd's profiles stand in for Android's ringer modes; index is the drawer slot from the bottom. The names are
-// translated where they are shown
-const RINGER_MODES = [
+// translated where they are shown. The shade's sound mode button (qs.js) goes through them too.
+export const RINGER_MODES = [
     {profile: 'full', icon: 'ic_volume_ringer', name: () => pgettext('ringer mode', 'Ring')},
     {profile: 'silent', icon: 'ic_volume_ringer_mute', name: () => pgettext('ringer mode', 'Mute')},
     {profile: 'quiet', icon: 'ic_volume_ringer_vibrate', name: () => pgettext('ringer mode', 'Vibrate')},
 ];
-const FEEDBACKD_SCHEMA = 'org.sigxcpu.feedbackd';
+export const FEEDBACKD_SCHEMA = 'org.sigxcpu.feedbackd';
 
 // --- haptics: the slider's texture as the S10e plays it under LineageOS (its vibrator has no composition
 // primitives, so these are the fallback waveforms, read back from the phone)

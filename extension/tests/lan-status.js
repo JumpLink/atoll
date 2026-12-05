@@ -427,7 +427,7 @@ function grid(present) {
     const panel = {
         _tiles: tiles, _state: {ethernet: {present}},
         _header: {setPhone() {}}, _brightness: {setSpan() {}}, _footer: {set_size() {}},
-        _settingsButton: {}, _powerButton: {}, set_size() {},
+        _settingsButton: {}, _powerButton: {}, set_size() {}, _leaveLand() {},
     };
     panel._shownTiles = QSPanel.prototype._shownTiles;
     const layout = {qs: {width: 984, columns: 2, smallColumns: 4, gap: 24, left: 48, trackEnd: 0, autoSize: 0,

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:33+0100\n"
+"POT-Creation-Date: 2026-12-05 03:54+0100\n"
 "PO-Revision-Date: 2026-11-24 19:46+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: German\n"
@@ -114,6 +114,32 @@ msgstr "„%s“ kann nicht geöffnet werden"
 msgid "It's turned off on this phone"
 msgstr "Die App ist auf diesem Smartphone deaktiviert"
 
+#: media.js
+msgid "Media output"
+msgstr "Medienausgabe"
+
+#: media.js
+msgid "Previous track"
+msgstr "Vorheriger Titel"
+
+#: media.js
+msgctxt "media"
+msgid "Play"
+msgstr "Wiedergeben"
+
+#: media.js
+msgid "Next track"
+msgstr "Nächster Titel"
+
+#: media.js
+msgid "Nothing playing"
+msgstr "Keine Wiedergabe"
+
+#: media.js
+msgctxt "media"
+msgid "Pause"
+msgstr "Pausieren"
+
 #. TRANSLATORS: how long ago a notification came, shortest: under a minute
 #: notifications.js
 msgid "now"
@@ -143,11 +169,11 @@ msgstr "%d T"
 msgid "%dy"
 msgstr "%d J"
 
-#: notifications.js
+#: notifications.js qs.js
 msgid "Expand"
 msgstr "Maximieren"
 
-#: notifications.js
+#: notifications.js qs.js
 msgid "Collapse"
 msgstr "Minimieren"
 
@@ -160,12 +186,12 @@ msgstr "Lautlos"
 msgid "Notification history"
 msgstr "Benachrichtigungsverlauf"
 
-#: notifications.js
+#: notifications.js notifpage.js
 msgctxt "notifications"
 msgid "Clear all"
 msgstr "Alle löschen"
 
-#: notifications.js
+#: notifications.js notifpage.js
 msgid "Notification settings"
 msgstr "Benachrichtigungseinstellungen"
 
@@ -365,7 +391,7 @@ msgstr "Taschenlampe"
 msgid "Do Not Disturb"
 msgstr "Bitte nicht stören"
 
-#. a phone's is Android's Modes tile, Do Not Disturb its one mode
+#. a phone's is Android's Modes tile, Do Not Disturb its one mode; turned sideways it is Do Not Disturb again
 #: qs.js
 msgid "Modes"
 msgstr "Modi"
@@ -378,7 +404,21 @@ msgstr "Flugmodus"
 msgid "Mobile data"
 msgstr "Mobile Daten"
 
+#: qs.js
+msgctxt "mobile data"
+msgid "On"
+msgstr "An"
+
+#: qs.js
+msgctxt "mobile data"
+msgid "Off"
+msgstr "Aus"
+
 # android: SystemUI ethernet_label
+#. a USB Ethernet adapter (a hub's), while one is in. Its icon is the status bar's LAN (Font Awesome Free's
+#. network-wired). On and off as Wi-Fi's, off kept across a replug and a restart (state.js setEthernet); on
+#. while it is up, a connection started by hand too. Its details: Settings' Network and VPN, at the adapter's
+#. own page.
 #: qs.js
 msgid "Ethernet"
 msgstr "Ethernet"
@@ -392,16 +432,6 @@ msgstr "Verbunden"
 #: qs.js
 msgid "Connecting…"
 msgstr "Verbindung wird hergestellt…"
-
-#: qs.js
-msgctxt "mobile data"
-msgid "On"
-msgstr "An"
-
-#: qs.js
-msgctxt "mobile data"
-msgid "Off"
-msgstr "Aus"
 
 #: qs.js
 msgid "Auto-rotate"
