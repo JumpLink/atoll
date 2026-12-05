@@ -28,6 +28,7 @@ typedef struct {
   struct Wl        *wl;
   struct wl_output *output;
   guint32           name;                      /* the registry's */
+  char             *connector;                 /* its name (wl_output 4): the connector, "HDMI-A-1" */
   int32_t           mode_w, mode_h, transform;
   int32_t           next_w, next_h, next_transform;
   bool              done;
@@ -74,6 +75,7 @@ struct Wl {
   bool               pending_suspended, suspended;
   bool               pending_fullscreen, fullscreen;
   bool               windowed;                 /* VIBEOS_WINDOWED: not fullscreen, nothing to heal */
+  char              *fullscreen_on;            /* the output to be fullscreen on, by its connector; NULL: any */
   GPtrArray         *outputs;                  /* WlOutput */
   struct wl_output  *entered;                  /* the output the surface last entered */
   HealState          heal;
@@ -273,6 +275,23 @@ static const struct xdg_toplevel_listener toplevel_listener = {
   toplevel_configure, toplevel_close, toplevel_bounds, toplevel_caps,
 };
 
+/* The output to ask to be fullscreen on: the one wl_open named (a TV's), so that the window is placed and sized there
+ * from its first configure and its first frame is drawn for it, not for the screen mutter would choose (the phone's,
+ * where the TV's launcher showed for a frame before the shell moved it); NULL, mutter's choice, when none was named
+ * or it is not there */
+static struct wl_output *
+fullscreen_output (Wl *wl)
+{
+  if (!wl->fullscreen_on)
+    return NULL;
+  for (guint i = 0; i < wl->outputs->len; i++) {
+    WlOutput *o = g_ptr_array_index (wl->outputs, i);
+    if (!g_strcmp0 (o->connector, wl->fullscreen_on))
+      return o->output;
+  }
+  return NULL;
+}
+
 /* The output the window is on, as it lies now (its mode turned by its transform: 90 and 270, flipped or not, swap the
  * sides); false while that is not known */
 static bool
@@ -356,7 +375,7 @@ heal_check (gpointer data)
                wl->logical_w, wl->logical_h, shape_name (wl->logical_w, wl->logical_h), shape_name (ow, oh),
                ow, oh, ot, HEAL_DELAY_MS);
     xdg_toplevel_unset_fullscreen (wl->toplevel);
-    xdg_toplevel_set_fullscreen (wl->toplevel, NULL);
+    xdg_toplevel_set_fullscreen (wl->toplevel, fullscreen_output (wl));
     wl_display_flush (wl->display);
     wl->heal = HEAL_ASKED;
     wl->heal_unset = true;
@@ -780,7 +799,14 @@ output_scale (void *data, struct wl_output *o, int32_t factor)
   out->wl->output_scale = MAX (out->wl->output_scale, factor);
 }
 
-static void output_name (void *data, struct wl_output *o, const char *name) {}
+static void
+output_name (void *data, struct wl_output *o, const char *name)
+{
+  WlOutput *out = data;
+  g_free (out->connector);
+  out->connector = g_strdup (name);
+}
+
 static void output_description (void *data, struct wl_output *o, const char *d) {}
 
 static const struct wl_output_listener output_listener = {
@@ -990,6 +1016,7 @@ output_free (gpointer data)
     wl_output_release (out->output);
   else
     wl_output_destroy (out->output);
+  g_free (out->connector);
   g_free (out);
 }
 
@@ -1078,7 +1105,7 @@ static GSourceFuncs source_funcs = { source_prepare, source_check, source_dispat
 /* ---- open/close ----------------------------------------------------------------------------------------------- */
 
 Wl *
-wl_open (const char *app_id, const WlCallbacks *cb, gpointer data)
+wl_open (const char *app_id, const char *output, const WlCallbacks *cb, gpointer data)
 {
   Wl *wl = g_new0 (Wl, 1);
   wl->cb = cb;
@@ -1088,6 +1115,7 @@ wl_open (const char *app_id, const WlCallbacks *cb, gpointer data)
   wl->refresh = 16666667;
   wl->outputs = g_ptr_array_new_with_free_func (output_free);
   wl->windowed = g_getenv ("VIBEOS_WINDOWED") != NULL;
+  wl->fullscreen_on = g_strdup (output);
   wl->xkb = xkb_context_new (XKB_CONTEXT_NO_FLAGS);
   wl->display = wl_display_connect (NULL);
   if (!wl->display) {
@@ -1122,8 +1150,12 @@ wl_open (const char *app_id, const WlCallbacks *cb, gpointer data)
   xdg_toplevel_add_listener (wl->toplevel, &toplevel_listener, wl);
   xdg_toplevel_set_app_id (wl->toplevel, app_id);
   xdg_toplevel_set_title (wl->toplevel, _("Home"));
-  if (!wl->windowed)
-    xdg_toplevel_set_fullscreen (wl->toplevel, NULL);
+  if (!wl->windowed) {
+    struct wl_output *on = fullscreen_output (wl);
+    if (wl->fullscreen_on)
+      g_message ("wl: fullscreen on %s%s", wl->fullscreen_on, on ? "" : ": not an output here, wherever mutter puts it");
+    xdg_toplevel_set_fullscreen (wl->toplevel, on);
+  }
   wl_surface_commit (wl->surface);
   wl_display_roundtrip (wl->display);        /* the first configure, and the scale with it */
 
@@ -1189,6 +1221,7 @@ wl_close (Wl *wl)
   if (wl->viewport)
     wp_viewport_destroy (wl->viewport);
   g_ptr_array_unref (wl->outputs);
+  g_free (wl->fullscreen_on);
   xdg_toplevel_destroy (wl->toplevel);
   xdg_surface_destroy (wl->xdg_surface);
   wl_surface_destroy (wl->surface);
