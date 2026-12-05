@@ -135,10 +135,10 @@ en_GB.UTF-8); `JOBS`; `BUILD_CHROOT`.
   build machine's name in exim4's settings.
 - **SSH is off in every system image** (from 0.1.7, checked by `build-system.sh`): `ssh.service` and `ssh.socket` are
   disabled whatever the base had, and there are no host keys (each device makes its own: `vibeos-ssh-keygen` on the
-  first boot). Settings > Network and internet > SSH turns it on, after the screen lock's PIN or pattern. An upgrade
-  by apt keeps each device's own state: openssh-server's scripts keep a disabled `ssh.service` disabled and an
-  enabled one enabled, and no VibeOS package's script touches it. A system zip writes a new root, so it is a new
-  install (SSH off).
+  first boot). Settings > Network and internet > SSH turns it on, after the screen lock's PIN or pattern (with Swipe,
+  at once, as an install). An upgrade by apt keeps each device's own state: openssh-server's scripts keep a disabled
+  `ssh.service` disabled and an enabled one enabled, and no VibeOS package's script touches it. A system zip writes a
+  new root, so it is a new install (SSH off).
 
 How close it comes, checked on 2026-11-22 with `test/compare-rootfs.sh` against the 0.1.3 rootfs.img:
 

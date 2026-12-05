@@ -6,7 +6,8 @@
  * The switch shows what systemd says: on while ssh.service runs (or ssh.socket listens for it), whoever turned it on.
  * It follows systemd's changes (PropertiesChanged of both units, after Subscribe). Flipping it runs vibeos-ssh on or
  * off through pkexec (src/vibeos-ssh.c, data/org.vibeos.ssh.policy.in): on asks for the screen lock's PIN or pattern
- * (the shell's prompt), off asks for nothing. A prompt dismissed puts the switch back.
+ * (the shell's prompt; with Swipe nothing, as an install), off asks for nothing. A prompt dismissed puts the switch
+ * back.
  *
  * The addresses come from NetworkManager (its devices' current IPv4 and IPv6 settings, ns_ip_pick_ssh's pick of
  * each: an IPv4 address, else a global IPv6 one), and follow its changes; they are shown on the rows only, never

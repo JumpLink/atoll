@@ -9,6 +9,12 @@
 //                asked for every admin prompt until the shell started again.
 //   refused      as in-order, and polkitd refuses the lock screen's agent twice (as when it is starting again): the
 //                agent tries again 1 s and 2 s later, and registers at its third try
+//   ssh          as in-order, and then Settings' SSH switch (pkexec of /usr/libexec/vibeos-ssh, org.vibeos.ssh.on and
+//                .off) as the stand-in polkitd decides it from the tree's Swipe rule and the switch's policy, the way
+//                installing an app goes (the owner, 12-05: the S10e on Swipe asked for a password in a text field):
+//                with a PIN, SSH on is the lock screen's PIN pad with SSH's message, and 1234 authorizes; with a
+//                pattern (lock-type), its pattern grid, and 1-2-3-4 authorizes; with Swipe (the user put in
+//                vibeos-swipe), the rule says yes and no prompt shows at all. SSH off asks nothing either way.
 // Each way, as the extension takes over GNOME's agent goes off (polkitd hears it unregister) and the lock screen's
 // registers, at its first try but when refused, the only agent registered from then on. After the lock screen's PIN,
 // an admin prompt (the stand-in polkitd's BeginAuthentication) is the lock screen's PIN pad, not GNOME's dialog, and
@@ -170,6 +176,119 @@ function begin() {
         });
 }
 
+// Settings' SSH switch: pkexec running vibeos-ssh, as the stand-in polkitd decides it (admin-agent-polkitd.js Check)
+const SSH_ON = 'org.vibeos.ssh.on', SSH_OFF = 'org.vibeos.ssh.off';
+const SSH_HELPER = '/usr/libexec/vibeos-ssh';
+function pkexec(action) {
+    Gio.DBus.system.call('org.freedesktop.PolicyKit1', '/vibeos/test', 'vibeos.test.Polkitd', 'Check',
+        new GLib.Variant('(ss)', [action, SSH_HELPER]), null, Gio.DBusCallFlags.NONE, -1, null, (bus, res) => {
+            try {
+                bus.call_finish(res);
+            } catch (e) {
+                say('INFO', `polkitd's Check: ${e.message}`);
+            }
+        });
+}
+// the request the lock screen's agent has open
+const request = () => prompts()?._agent?.flow?.current ?? null;
+
+// a finger over a pattern grid's cells (1-9 as on a keypad), in order
+async function drawPattern(grid, dots) {
+    const centre = i => {
+        const cell = grid._cells[i - 1].cell;
+        const [x, y] = cell.get_transformed_position();
+        const [w, h] = cell.get_transformed_size();
+        return [x + w / 2, y + h / 2];
+    };
+    const points = [...dots].map(d => centre(Number(d)));
+    touchscreen().notify_touch_down(now(), 0, ...points[0]);
+    for (let i = 1; i < points.length; i++) {
+        for (let j = 1; j <= 6; j++) {
+            await sleep(16);
+            const [ax, ay] = points[i - 1], [bx, by] = points[i];
+            touchscreen().notify_touch_motion(now(), 0, ax + (bx - ax) * j / 6, ay + (by - ay) * j / 6);
+        }
+    }
+    await sleep(30);
+    touchscreen().notify_touch_up(now(), 0);
+}
+
+// pkexec of the SSH switch's @action: what polkitd heard and said from then on, and whether a prompt came up
+async function switchSsh(action) {
+    const mark = polkitd().length;
+    const since = () => polkitd().slice(mark);
+    pkexec(action);
+    const decided = await until(() => since().some(l => l.startsWith('check ')), 30000);
+    return {decided, since, mark};
+}
+
+async function sshCase() {
+    const user = GLib.get_user_name();
+    const shell = new Gio.Settings({schema_id: 'vibeos.Shell'});
+    const gone = () => until(() => !prompts()?.showing && !request(), 30000);
+
+    // a PIN: the lock screen's PIN pad, SSH's message on it
+    let {decided, since} = await switchSsh(SSH_ON);
+    check('ssh, a PIN: polkitd asks (the policy\'s auth_admin, the Swipe rule not answering)',
+        decided && since().includes(`check ${SSH_ON}: the policy says auth_admin`) &&
+        since().includes(`begin ${SSH_ON}`), since().join('; '));
+    let shown = await until(() => !!prompts()?.showing, 30000);
+    await sleep(1500);
+    await shot('pin');
+    check('ssh, a PIN: the lock screen\'s PIN pad, for SSH on, SSH\'s message', shown &&
+        !!named(prompts().layer, '5') && request()?.kind === 'pin' && request()?.actionId === SSH_ON &&
+        !!request()?.message?.startsWith('Turning on SSH'), `${request()?.kind} ${request()?.actionId}`);
+    check('ssh, a PIN: GNOME\'s dialog not shown', !prompts()?._stock?._currentDialog);
+    if (shown) {
+        await enterPin(prompts().layer);
+        const answered = await until(() => since().some(l => l.startsWith('answered')), 30000);
+        check(`ssh, a PIN: ${PIN} on it authorizes`, answered && since().includes('answered ok'),
+            since().filter(l => l.startsWith('answered')).join(', '));
+    }
+    await gone();
+    ({decided, since} = await switchSsh(SSH_OFF));
+    let asked = await until(() => !!prompts()?.showing, 3000);
+    check('ssh, a PIN: SSH off asks nothing (the policy\'s yes)', decided && !asked &&
+        since().includes(`check ${SSH_OFF}: the policy says yes`) && since().includes('answered ok') &&
+        !since().some(l => l.startsWith('begin ')), since().join('; '));
+
+    // a pattern: its grid
+    shell.set_string('lock-type', 'pattern');
+    await sleep(500);
+    ({decided, since} = await switchSsh(SSH_ON));
+    const grid = () => request()?.view?._view ?? null;
+    shown = await until(() => !!prompts()?.showing && request()?.kind === 'pattern' && !!grid()?.onScreen, 30000);
+    await sleep(1500);
+    await shot('pattern');
+    check('ssh, a pattern: the lock screen\'s pattern grid, for SSH on', shown && request()?.actionId === SSH_ON &&
+        since().includes(`check ${SSH_ON}: the policy says auth_admin`), `${request()?.kind} ${since().join('; ')}`);
+    if (shown) {
+        await drawPattern(grid(), PIN);
+        const answered = await until(() => since().some(l => l.startsWith('answered')), 30000);
+        check('ssh, a pattern: 1-2-3-4 on it authorizes', answered && since().includes('answered ok'),
+            since().filter(l => l.startsWith('answered')).join(', '));
+    }
+    await gone();
+
+    // Swipe: the user in vibeos-swipe (gpasswd's new file renamed over the old one), followed by the secret
+    GLib.file_set_contents(`${DIR}/group`, `sudo:x:27:${user}\nvibeos-swipe:x:990:${user}\n`);
+    const swipe = await until(() => ext()?._secret?.secure === false, 10000);
+    check('ssh, Swipe: the secret follows the group file', swipe);
+    for (const action of [SSH_ON, SSH_OFF]) {
+        ({decided, since} = await switchSsh(action));
+        asked = await until(() => !!prompts()?.showing || !!request(), 5000);
+        // what asked (on release-0.1.8's rule: a password field, the S10e's), on the screen
+        if (asked) {
+            await until(() => !!prompts()?.showing, 10000);
+            await sleep(1500);
+        }
+        await shot(`swipe-${action === SSH_ON ? 'on' : 'off'}`);
+        check(`ssh, Swipe: SSH ${action === SSH_ON ? 'on' : 'off'} asks nothing, the Swipe rule says yes`,
+            decided && !asked && since().includes(`check ${action}: the rules say yes`) &&
+            since().includes('answered ok') && !since().some(l => l.startsWith('begin ')), since().join('; '));
+    }
+}
+
 export async function run() {
     say('INFO', `case ${CASE}; startup complete at ${at()}`);
     const locked = await until(() => lockShowing(), 300000);
@@ -216,6 +335,11 @@ export async function run() {
         return;
     }
     await sleep(1000);
+    if (CASE === 'ssh') {
+        await sshCase();
+        say(failures ? `${failures} FAILED` : 'ALL PASSED');
+        return;
+    }
     begin();
     const stock = () => prompts()?._stock ?? null;
     const asked = await until(() => !!prompts()?.showing || !!stock()?._currentDialog, 30000);
