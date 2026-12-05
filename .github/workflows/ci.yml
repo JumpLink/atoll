@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Flathub's and FlatPark's published .flatpakrepo files: a new key or address shows here
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  atoll-packages:
+    name: Atoll's packages
+    runs-on: ubuntu-24.04-arm
+    container: debian:sid
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends build-essential debhelper lintian flatpak binutils zstd xz-utils curl ca-certificates \
+            gnome-shell libglib2.0-bin gsettings-desktop-schemas dbus dbus-daemon python3
+      - name: Build
+        working-directory: atoll
+        run: dpkg-buildpackage -us -uc -b
+      - name: Lintian
+        run: lintian --fail-on error,warning --info atoll_*.changes
+      - name: flatpak-remotes.sh on the package
+        run: sh atoll/tests/flatpak-remotes.sh "$(ls atoll-flatpak-defaults_*_all.deb)"
+      - name: session-mode.sh (GNOME Shell in the atoll mode, with the tree's VibeOS extension)
+        run: sh atoll/tests/session-mode.sh
+      - name: flatpak-remotes.sh --online
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: sh atoll/tests/flatpak-remotes.sh --online
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atoll-packages
+          path: "*.deb"
+
+  vibeos-packages:
+    # VibeOS's source package as Atoll carries it, with every meson test it runs (about 100)
+    name: VibeOS's packages
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: debian:sid
+      # glycin's image loaders (extension tests end-cover, lan-status) run in a bubblewrap sandbox
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends build-essential ca-certificates
+          apt-get build-dep -y -qq --no-install-recommends ./
+      - name: Build and test
+        run: dpkg-buildpackage -us -uc -b
+      - name: The tests' logs
+        if: failure()
+        run: tail -n 200 obj-*/meson-logs/testlog.txt
+
+  headless-tests:
+    name: Tests (${{ matrix.group }})
+    runs-on: ubuntu-24.04-arm
+    container: debian:sid
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [extension, image, po]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          echo "deb-src http://deb.debian.org/debian sid main" > /etc/apt/sources.list.d/src.list
+          apt-get update -qq
+          case ${{ matrix.group }} in
+          extension) pkgs="gjs gnome-shell mutter libglib2.0-bin gsettings-desktop-schemas gir1.2-gtk-4.0 dbus dbus-daemon gettext python3" ;;
+          image) pkgs="build-essential dpkg-dev devscripts quilt patch gdisk systemd xz-utils zstd curl python3" ;;
+          po) pkgs="gettext python3" ;;
+          esac
+          apt-get install -y -qq --no-install-recommends ca-certificates $pkgs
+      - name: Run
+        run: sh .github/ci/headless-tests.sh ${{ matrix.group }}

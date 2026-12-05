@@ -6,7 +6,8 @@
 # file, and records it in the repo's core.xa.applied-remotes, so it does not come back after a remote-delete. The
 # checks run the real flatpak on an installation of their own: FLATPAK_DATA_DIR, FLATPAK_CONFIG_DIR and
 # FLATPAK_SYSTEM_DIR point it into a temporary directory, and `unshare -r` makes the caller uid 0 there, so flatpak
-# writes the installation itself instead of asking its system helper (which would act on /var/lib/flatpak).
+# writes the installation itself instead of asking its system helper (which would act on /var/lib/flatpak). Run as
+# root (a CI container, where unshare may be refused) it needs no unshare.
 #
 # flatpak-remotes.sh --check-files DIR  only the files in DIR: each a [Flatpak Repo] with Url, Title and GPGKey
 #                                       (the package build's test: no flatpak, no network)
@@ -80,9 +81,14 @@ fi
 command -v flatpak >/dev/null || { echo "flatpak is not installed"; exit 1; }
 mkdir -p "$t/data/remotes.d" "$t/etc" "$t/sys"
 cp "$dir"/*.flatpakrepo "$t/data/remotes.d/"
-fp() {
-	FLATPAK_DATA_DIR=$t/data FLATPAK_CONFIG_DIR=$t/etc FLATPAK_SYSTEM_DIR=$t/sys unshare -r flatpak --system "$@"
+asroot() {
+	if [ "$(id -u)" -eq 0 ]; then
+		FLATPAK_DATA_DIR=$t/data FLATPAK_CONFIG_DIR=$t/etc FLATPAK_SYSTEM_DIR=$t/sys "$@"
+	else
+		FLATPAK_DATA_DIR=$t/data FLATPAK_CONFIG_DIR=$t/etc FLATPAK_SYSTEM_DIR=$t/sys unshare -r "$@"
+	fi
 }
+fp() { asroot flatpak --system "$@"; }
 remotes() { fp remotes --columns=name | sort | tr '\n' ' '; }
 
 echo "flatpak $(flatpak --version | cut -d' ' -f2) on a new system installation:"
@@ -94,7 +100,7 @@ if [ -n "$postinst" ]; then
 	grep -q '^xa.applied-remotes=' "$t/sys/repo/config" && fail "the installation had remotes before the postinst" ||
 		ok "flatpak's installation exists, no remote yet"
 	[ -f "$postinst" ] &&
-		FLATPAK_DATA_DIR=$t/data FLATPAK_CONFIG_DIR=$t/etc FLATPAK_SYSTEM_DIR=$t/sys unshare -r sh "$postinst" configure ''
+		asroot sh "$postinst" configure ''
 	grep -qx 'xa.applied-remotes=flatpark;flathub;\|xa.applied-remotes=flathub;flatpark;' "$t/sys/repo/config" &&
 		ok "the postinst added both remotes" || fail "the postinst did not add the remotes"
 fi

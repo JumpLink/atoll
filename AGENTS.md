@@ -28,7 +28,10 @@ when this repository is checked out there.
   (headless gnome-shell, as `extension/tests/lock-fail-closed.sh` does; flatpak on an installation
   of its own, as `atoll/tests/flatpak-remotes.sh` does), and a measurement on the device where not.
 - A test must fail without the change it checks. Run it both ways before committing.
-- `atoll/debian/rules` runs the tests that need neither network nor root.
+- `atoll/debian/rules` runs the tests that need neither network nor root. CI
+  (`.github/workflows/ci.yml`, GitHub's arm64 runners in `debian:sid`) builds Atoll's and VibeOS's
+  packages with their tests and runs the rest that needs no device (`.github/ci/headless-tests.sh`
+  says which, and why the others are not).
 
 ## Commits
 
