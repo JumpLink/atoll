@@ -39,7 +39,9 @@
 // suggestion: a small round button with a phone in it (rotatebutton.js), in the corner that is bottom-right as the phone
 // is held then, for SUGGEST_MS, then it fades out. Turning back, or laying the phone flat, takes it away at once. A tap
 // turns the panel the way the phone is held at once, and the lock stays on: it holds the panel there, as Android's
-// holds the rotation tapped, and auto-rotate is not turned on. It shows only where the panel would have followed the
+// holds the rotation tapped, and auto-rotate is not turned on. From then on every app that follows the phone opens that
+// way, as Android's user rotation holds (a phone's home stays upright), until a tap turns it back upright or the lock
+// is turned off; a shell started again has forgotten it. It shows only where the panel would have followed the
 // phone (an app with no orientation of its own in front; on a tablet, home too), with the screen on and unlocked, on
 // the phone's own panel alone (not on a TV, nor beside one), in touch mode, and never for a phone upside down. The
 // accelerometer is claimed for it on a connection of its own (as for a tag's turn) only then: never while the screen
@@ -380,6 +382,9 @@ export class Rotation {
         this._offered = null;
         this._button = null;
         this._suggestId = 0;
+        // the way a tap on it turned the panel (a phone's turn, turns.js; a tablet's transform), which the orientation
+        // lock holds for every app that follows the phone from then on; null: upright (a tablet: as it is)
+        this._lockedTo = null;
         this._learnPanel();
         // a shell that died holding the orientation lock: the user's own setting back first
         const saved = lockHolders.size ? null : readSavedLock();
@@ -425,7 +430,7 @@ export class Rotation {
         prompts?.connectObject('changed', () => this._sync(), this);
         // the rotation suggestion: the user's orientation lock (the hold's with it is not theirs: userOrientationLock),
         // touch mode
-        this._touchscreen.connectObject(`changed::${LOCK_KEY}`, () => this._syncSuggest(), this);
+        this._touchscreen.connectObject(`changed::${LOCK_KEY}`, () => this._lockChanged(), this);
         global.backend.get_monitor_manager().connectObject('notify::panel-orientation-managed',
             () => this._syncSuggest(), this);
         const queue = () => this._queueSync();
@@ -683,10 +688,13 @@ export class Rotation {
                     // held sideways for an app: upright first, as the phone lying flat has no way of its own; a
                     // tablet turns the way it is held (mutter turns the panel on the sensor's next change only).
                     // A turn of the phone that ended a tag: the way it was turned to.
+                    // With the orientation lock on, after a tap on the rotation suggestion: the way it turned the
+                    // panel, which the lock holds for apps (home, the lock screen or an app's own way held it).
                     const turned = this._followTo;
                     this._followTo = null;
-                    const back = (this._forced || turned !== null) && this._held;
-                    const to = turned ?? (TABLET ? this._sensorTransform() : NORMAL);
+                    const locked = turned === null ? this._lockedWay() : null;
+                    const back = (this._forced || turned !== null || locked !== null) && this._held;
+                    const to = turned ?? locked ?? (TABLET ? this._sensorTransform() : NORMAL);
                     this._note(`converge: wanted follow, ${back ? `held for an app: back to ${turnName(to)} first`
                         : 'nothing held for an app'}; ${this._where()}`);
                     if (back)
@@ -1005,6 +1013,23 @@ export class Rotation {
         });
     }
 
+    // the user's orientation lock changed: turned off (auto-rotate on), a tapped way is forgotten
+    _lockChanged() {
+        if (this._lockedTo !== null && !userOrientationLock(this._touchscreen)) {
+            this._note('the orientation lock off: the way a tap left the panel is forgotten');
+            this._lockedTo = null;
+        }
+        this._syncSuggest();
+    }
+
+    // the way a tap on the suggestion turned the panel while the user's orientation lock still holds it, else null
+    // (forgotten: the lock turned off while a hold of ours had it, which changes no setting, is seen only here)
+    _lockedWay() {
+        if (this._lockedTo !== null && !userOrientationLock(this._touchscreen))
+            this._lockedTo = null;
+        return this._lockedTo;
+    }
+
     // the button (rotatebutton.js): ONTAP() on a tap
     _makeButton(onTap) {
         return new RotateButton(onTap);
@@ -1029,7 +1054,11 @@ export class Rotation {
         if (target === null || target === this._panelNow)
             return;
         this._offered = target;
-        this._note(`suggestion: tapped, to t${target}; the orientation lock stays on`);
+        // the lock holds it there from now on, for every app that follows the phone; a phone's upright is no hold
+        const turn = TABLET ? target : phoneTurn(target, this._naturalLandscape);
+        this._lockedTo = !TABLET && turn === NORMAL ? null : turn;
+        this._note(`suggestion: tapped, to t${target}; the orientation lock stays on${
+            this._lockedTo === null ? '' : ` and holds ${turnName(this._lockedTo)} for apps`}`);
         this._turnQueue = this._turnQueue.then(() => this._turnTo(target, true)).catch(e =>
             logError(e, 'vibeos: turning the panel to the rotation suggestion'));
     }
