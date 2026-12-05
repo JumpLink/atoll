@@ -485,7 +485,7 @@ ns_page_night_light (GtkWidget *row, gpointer data)
   GSettings *color = ns_page_settings (page, "org.gnome.settings-daemon.plugins.color");
   GtkWidget *intro = ns_note (c, _("Night light tints your screen amber. This makes it easier to look at your screen "
                                  "or read in dim light, and may help you fall asleep more easily."));
-  gtk_widget_remove_css_class (intro, "ns-note");
+  gtk_widget_remove_css_class (intro, "vibeos-settings-note");
   gtk_widget_add_css_class (intro, "ns-intro");
   if (!color || !display_has_gamma ()) {
     ns_note (c, color ? _("This screen cannot change its colors.")

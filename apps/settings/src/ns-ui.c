@@ -1,13 +1,10 @@
-/* VibeOS Settings' building blocks (see ns-ui.h). */
+/* VibeOS Settings' building blocks (see ns-ui.h). The pages, cards, notes and pickers are libvibeos's
+ * (vibeos-settings-page.h), which every app's settings use, so that theirs look as Settings' own do. */
 #include "ns-ui.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifdef HAVE_SPONGY
-#include <spongy-gtk.h>
-#endif
 
 static VibeosListDetail *ld;
 static gint64 tapped;          /* when a row was tapped: NS_TIMING logs how long its page took to build */
@@ -20,9 +17,9 @@ static GtkWidget *first_level; /* the entry's page now open (weak) */
 static void
 set_bar_back (NsPage *page, gboolean back)
 {
-  GtkWidget *bar = g_object_get_data (G_OBJECT (page), "ns-bar");
+  VibeosTopBar *bar = vibeos_settings_page_get_bar (page);
   if (bar)
-    vibeos_top_bar_set_back (VIBEOS_TOP_BAR (bar), back);
+    vibeos_top_bar_set_back (bar, back);
 }
 
 /* an entry's page beside the menu has no back arrow (Back there leaves the app); over the menu it has one */
@@ -108,7 +105,7 @@ NsPage *
 ns_page_of (GtkWidget *widget)
 {
   for (GtkWidget *w = widget; w; w = gtk_widget_get_parent (w))
-    if (g_object_get_data (G_OBJECT (w), "ns-is-page"))
+    if (vibeos_settings_is_page (w))
       return w;
   return NULL;
 }
@@ -141,16 +138,16 @@ ns_pop_all (void)
 const char *
 ns_page_get_title (NsPage *page)
 {
-  return g_object_get_data (G_OBJECT (page), "ns-page-title");
+  return vibeos_settings_page_get_title (page);
 }
 
 void
 ns_page_set_busy (NsPage *page, gboolean busy)
 {
   g_object_set_data (G_OBJECT (page), "ns-busy", GINT_TO_POINTER (busy));
-  GtkWidget *bar = g_object_get_data (G_OBJECT (page), "ns-bar");
+  VibeosTopBar *bar = vibeos_settings_page_get_bar (page);
   if (bar)
-    gtk_widget_set_sensitive (bar, !busy);
+    gtk_widget_set_sensitive (GTK_WIDGET (bar), !busy);
 }
 
 gboolean
@@ -171,15 +168,7 @@ ns_page_on_back (NsPage *page, NsPageBack back)
 GtkWidget *
 ns_scroller_new (GtkWidget *child)
 {
-#ifdef HAVE_SPONGY
-  GtkWidget *sc = spongy_scroll_view_new ();
-  spongy_scroll_view_set_child (SPONGY_SCROLL_VIEW (sc), child);
-#else
-  GtkWidget *sc = gtk_scrolled_window_new ();
-  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (sc), child);
-#endif
-  return sc;
+  return vibeos_settings_scroller_new (child);
 }
 
 /* the bar's back arrow: the page before, or out of Settings */
@@ -191,66 +180,33 @@ bar_back (VibeosTopBar *bar, gpointer data)
     gtk_window_close (GTK_WINDOW (root));
 }
 
-/* the vertical adjustment of a scroller ns_scroller_new made */
-static GtkAdjustment *
-scroller_adjustment (GtkWidget *sc)
-{
-#ifdef HAVE_SPONGY
-  return spongy_scroll_view_get_vadjustment (SPONGY_SCROLL_VIEW (sc));
-#else
-  return gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (sc));
-#endif
-}
-
-/* A page that scrolls has Android Settings' collapsing title: large at the top of the content, then, scrolled under
- * the bar, the bar's own. One that does not (a PIN's keypad) keeps the small title. */
+/* one of libvibeos's settings pages as Settings' own: its back arrow Settings' Back, Settings' styles */
 static NsPage *
-page_with (const char *title, GtkWidget *child, gboolean scroll)
+adopt (GtkWidget *page)
 {
-  GtkWidget *page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_add_css_class (page, "ns-page");
-  GtkWidget *bar = vibeos_top_bar_new (title);
-  vibeos_top_bar_set_compact (VIBEOS_TOP_BAR (bar), TRUE);
-  vibeos_top_bar_set_back (VIBEOS_TOP_BAR (bar), TRUE);
-  g_signal_connect (bar, "back", G_CALLBACK (bar_back), NULL);
-  gtk_box_append (GTK_BOX (page), bar);
-  GtkWidget *sc = child;
-  if (scroll) {
-    GtkWidget *content = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-    gtk_box_append (GTK_BOX (content), vibeos_top_bar_get_large_title (VIBEOS_TOP_BAR (bar)));
-    gtk_box_append (GTK_BOX (content), child);
-    sc = ns_scroller_new (content);
-    vibeos_top_bar_set_large (VIBEOS_TOP_BAR (bar), TRUE);
-    vibeos_top_bar_set_scroll (VIBEOS_TOP_BAR (bar), scroller_adjustment (sc));
-  }
-  gtk_widget_set_vexpand (sc, TRUE);
-  gtk_box_append (GTK_BOX (page), sc);
-  g_object_set_data (G_OBJECT (page), "ns-is-page", GINT_TO_POINTER (1));
-  g_object_set_data (G_OBJECT (page), "ns-bar", bar);
-  g_object_set_data_full (G_OBJECT (page), "ns-page-title", g_strdup (title), g_free);
+  /* beside the menu on a tablet: the detail's whole width */
+  vibeos_settings_page_set_width (page, -1);
+  g_signal_connect (vibeos_settings_page_get_bar (page), "back", G_CALLBACK (bar_back), NULL);
   return page;
 }
 
 NsPage *
 ns_page_new (const char *title, GtkWidget **content)
 {
-  GtkWidget *col = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  gtk_widget_add_css_class (col, "ns-column");
-  *content = col;
-  return page_with (title, col, TRUE);
+  return adopt (vibeos_settings_page_new (title, content));
 }
 
 NsPage *
 ns_page_new_list (const char *title, GtkWidget *list)
 {
-  gtk_widget_add_css_class (list, "ns-list");
-  return page_with (title, list, TRUE);
+  return adopt (vibeos_settings_page_new_list (title, list));
 }
 
 NsPage *
 ns_page_new_fixed (const char *title, GtkWidget *child)
 {
-  return page_with (title, child, FALSE);
+  return adopt (vibeos_settings_page_new_fixed (title, child));
 }
 
 /* ---- groups and rows ---- */
@@ -258,16 +214,10 @@ ns_page_new_fixed (const char *title, GtkWidget *child)
 GtkWidget *
 ns_group (GtkWidget *content, const char *title)
 {
-  GtkWidget *list = vibeos_card_list_new ();
-  /* a card under another without a title has the gap between groups over it; a title brings its own */
-  gboolean first = gtk_widget_get_first_child (content) == NULL;
-  vibeos_card_list_set_margins (VIBEOS_CARD_LIST (list), first || title ? 0 : 16, 0);
-  if (title) {
-    vibeos_card_list_add_group (VIBEOS_CARD_LIST (list), title);
+  GtkWidget *list = vibeos_settings_group (content, title);
+  if (title)
     g_object_set_data_full (G_OBJECT (list), "ns-group-title", g_strdup (title), g_free);
-  }
   gtk_widget_add_css_class (list, "ns-group");
-  gtk_box_append (GTK_BOX (content), list);
   return list;
 }
 
@@ -582,32 +532,7 @@ ns_row_spin (GtkWidget *group, const char *title, GSettings *s, const char *key,
 GtkWidget *
 ns_mark_new (gboolean on)
 {
-  GtkWidget *mark = gtk_image_new_from_icon_name ("object-select-symbolic");
-  gtk_image_set_pixel_size (GTK_IMAGE (mark), 24);
-  gtk_widget_add_css_class (mark, "ns-mark");
-  gtk_widget_set_opacity (mark, on);
-  return mark;
-}
-
-static GtkWidget *
-mark_row (GtkWidget *g, const char *label, gboolean on)
-{
-  GtkWidget *r = ns_row (g, NULL, label, NULL);
-  GtkWidget *mark = ns_mark_new (on);
-  ns_row_suffix (r, mark);
-  g_object_set_data (G_OBJECT (r), "ns-mark", mark);
-  return r;
-}
-
-static void
-mark_only (GtkWidget *row)
-{
-  GtkWidget *box = gtk_widget_get_parent (row);
-  for (GtkWidget *r = gtk_widget_get_first_child (box); r; r = gtk_widget_get_next_sibling (r)) {
-    GtkWidget *mark = g_object_get_data (G_OBJECT (r), "ns-mark");
-    if (mark)
-      gtk_widget_set_opacity (mark, r == row ? 1 : 0);
-  }
+  return vibeos_settings_mark_new (on);
 }
 
 /* ---- a choice from a list ---- */
@@ -639,30 +564,30 @@ choice_label (Choice *c)
 }
 
 static void
-choice_picked (GtkWidget *row, gpointer data)
+choice_picked (GtkWidget *picker, guint index, gpointer data)
 {
-  Choice *c = g_object_get_data (G_OBJECT (row), "ns-choice");
-  g_settings_set_string (c->s, c->key, data);
+  Choice *c = data;
+  g_settings_set_string (c->s, c->key, c->values[index]);
   ns_row_set_subtitle (c->row, choice_label (c));
-  mark_only (row);
 }
 
 static void
 choice_open (GtkWidget *row, gpointer data)
 {
   Choice *c = data;
-  GtkWidget *content;
   const char *title = g_object_get_data (G_OBJECT (row), "ns-title");
-  NsPage *page = ns_page_new (title, &content);
+  g_autoptr (GStrvBuilder) b = g_strv_builder_new ();
+  g_autofree char *v = g_settings_get_string (c->s, c->key);
+  guint selected = G_MAXUINT;
+  for (guint i = 0; c->values[i]; i++) {
+    g_strv_builder_add (b, choice_shown (c, i));
+    if (!g_strcmp0 (v, c->values[i]))
+      selected = i;
+  }
+  g_auto (GStrv) labels = g_strv_builder_end (b);
+  NsPage *page = adopt (vibeos_settings_picker_new (title, (const char *const *) labels, selected, choice_picked, c));
   /* the row (and with it the choice) lives as long as its picker */
   g_object_set_data_full (G_OBJECT (page), "ns-pick-row", g_object_ref (row), g_object_unref);
-  GtkWidget *g = ns_group (content, NULL);
-  g_autofree char *v = g_settings_get_string (c->s, c->key);
-  for (guint i = 0; c->values[i]; i++) {
-    GtkWidget *r = mark_row (g, choice_shown (c, i), !g_strcmp0 (v, c->values[i]));
-    g_object_set_data (G_OBJECT (r), "ns-choice", c);
-    ns_row_on_activate (r, choice_picked, (gpointer) c->values[i]);
-  }
   ns_push (page);
 }
 
@@ -995,30 +920,23 @@ typedef struct {
 } Pick;
 
 static void
-pick_picked (GtkWidget *row, gpointer index)
+pick_picked (GtkWidget *picker, guint index, gpointer data)
 {
-  Pick *p = g_object_get_data (G_OBJECT (row), "ns-pick");
-  mark_only (row);
-  ns_row_pick_select (p->row, GPOINTER_TO_UINT (index));
+  Pick *p = data;
+  ns_row_pick_select (p->row, index);
   if (p->picked)
-    p->picked (p->row, GPOINTER_TO_UINT (index), p->data);
+    p->picked (p->row, index, p->data);
 }
 
 static void
 pick_open (GtkWidget *row, gpointer data)
 {
   Pick *p = data;
-  GtkWidget *content;
-  NsPage *page = ns_page_new (g_object_get_data (G_OBJECT (row), "ns-title"), &content);
+  NsPage *page = adopt (vibeos_settings_picker_new (g_object_get_data (G_OBJECT (row), "ns-title"),
+                                                    (const char *const *) p->labels, p->selected, pick_picked, p));
   /* the row (and with it the labels and the choice) lives as long as its picker: a card filled again behind the
    * picker drops the row it was opened from */
   g_object_set_data_full (G_OBJECT (page), "ns-pick-row", g_object_ref (row), g_object_unref);
-  GtkWidget *g = ns_group (content, NULL);
-  for (guint i = 0; p->labels[i]; i++) {
-    GtkWidget *r = mark_row (g, p->labels[i], i == p->selected);
-    g_object_set_data (G_OBJECT (r), "ns-pick", p);
-    ns_row_on_activate (r, pick_picked, GUINT_TO_POINTER (i));
-  }
   ns_push (page);
 }
 
@@ -1243,29 +1161,13 @@ ns_row_value_set (GtkWidget *row, const char *value)
 GtkWidget *
 ns_note (GtkWidget *content, const char *text)
 {
-  GtkWidget *l = gtk_label_new (text);
-  gtk_label_set_wrap (GTK_LABEL (l), TRUE);
-  gtk_label_set_xalign (GTK_LABEL (l), 0);
-  gtk_widget_add_css_class (l, "ns-note");
-  gtk_box_append (GTK_BOX (content), l);
-  return l;
+  return vibeos_settings_note (content, text);
 }
 
 GtkWidget *
 ns_footnote (GtkWidget *content, const char *text)
 {
-  GtkWidget *foot = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  gtk_widget_add_css_class (foot, "ns-footnote");
-  GtkWidget *mark = gtk_image_new_from_icon_name ("help-about-symbolic");
-  gtk_image_set_pixel_size (GTK_IMAGE (mark), 20);
-  gtk_widget_set_halign (mark, GTK_ALIGN_START);
-  gtk_box_append (GTK_BOX (foot), mark);
-  GtkWidget *l = gtk_label_new (text);
-  gtk_label_set_wrap (GTK_LABEL (l), TRUE);
-  gtk_label_set_xalign (GTK_LABEL (l), 0);
-  gtk_box_append (GTK_BOX (foot), l);
-  gtk_box_append (GTK_BOX (content), foot);
-  return l;
+  return vibeos_settings_footnote (content, text);
 }
 
 void
