@@ -1,0 +1,73 @@
+// session-mode.sh's automation script, inside GNOME Shell started with --mode=atoll: the mode turns shell@atoll on,
+// shell@vibeos (installed next to it) stays off, and shell@atoll runs VibeOS's modules from it.
+import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {ExtensionState} from 'resource:///org/gnome/shell/misc/extensionUtils.js';
+
+const say = (...a) => console.log(['TEST', ...a].join(' '));
+let failures = 0;
+function check(name, ok, detail = '') {
+    say(ok ? 'PASS' : 'FAIL', name, detail);
+    if (!ok)
+        failures++;
+}
+const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+    resolve();
+    return GLib.SOURCE_REMOVE;
+}));
+async function until(cond, ms) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+        if (cond())
+            return true;
+        await sleep(100);
+    }
+    return cond();
+}
+const stateName = s => Object.keys(ExtensionState).find(k => ExtensionState[k] === s) ?? `${s}`;
+
+let started = false;
+export function init() {
+    // a busy shell can complete its startup before this script is imported; run() then runs from here
+    if (!Main.layoutManager._startingUp) {
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            run().catch(e => {
+                logError(e);
+                Meta.exit(Meta.ExitCode.ERROR);
+            });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+    GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 300, () => {
+        if (!started) {
+            say('FAIL', 'the startup never completed');
+            Meta.exit(Meta.ExitCode.ERROR);
+        }
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
+export async function run() {
+    if (started)
+        return;
+    started = true;
+    const ext = uuid => Main.extensionManager.lookup(uuid);
+    check('the session mode is atoll', Main.sessionMode.currentMode === 'atoll', Main.sessionMode.currentMode);
+    check('the mode enables shell@atoll and nothing else',
+        JSON.stringify(Main.sessionMode.enabledExtensions) === '["shell@atoll"]',
+        JSON.stringify(Main.sessionMode.enabledExtensions));
+    await until(() => ext('shell@atoll')?.state === ExtensionState.ACTIVE, 30000);
+    const atoll = ext('shell@atoll');
+    check('shell@atoll is active', atoll?.state === ExtensionState.ACTIVE,
+        atoll ? `${stateName(atoll.state)} ${atoll.error ?? ''}` : 'not found');
+    const vibeos = ext('shell@vibeos');
+    check('shell@vibeos is installed (the test would prove nothing without it)', Boolean(vibeos));
+    check('shell@vibeos is not active', vibeos?.state !== ExtensionState.ACTIVE,
+        vibeos ? stateName(vibeos.state) : 'not found');
+    const parts = await until(() => (atoll?.stateObj?._parts?.length ?? 0) > 0, 30000);
+    check("shell@atoll runs VibeOS's modules", parts, `${atoll?.stateObj?._parts?.length ?? 0} running`);
+    say(failures ? `${failures} FAILED` : 'ALL PASSED');
+    Meta.exit(failures ? Meta.ExitCode.ERROR : Meta.ExitCode.SUCCESS);
+}

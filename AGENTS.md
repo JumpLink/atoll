@@ -10,7 +10,7 @@ when this repository is checked out there.
 | Where | Whose | How it changes |
 | --- | --- | --- |
 | everything VibeOS has (`apps/`, `extension/`, `session/`, `image/`, `patches/`, `debian/`, the root `README.md`, …) | VibeOS's | not here: a fix goes to VibeOS as a pull request, Atoll gets it with the next merge |
-| `atoll/` (source package `atoll`), `shell-atoll/`, `.github/`, this file | Atoll's | here, on `main` |
+| `atoll/` (source package `atoll`, with the extension in `atoll/shell-atoll/`), `.github/`, this file | Atoll's | here, on `main` |
 
 - **Never edit a VibeOS file on Atoll's `main`.** A change there costs a conflict at every merge.
   If Atoll needs one, make it a VibeOS pull request: a branch from VibeOS's `main`, one fix per

@@ -20,3 +20,31 @@ Description: Flathub and FlatPark as Flatpak remotes
  .
  Flatpak adds each remote to the system installation once. A remote the
  user deletes stays deleted, also after an upgrade of this package.
+
+Package: atoll-session
+Architecture: all
+Multi-Arch: foreign
+Depends: gnome-session (>= 51~),
+         gnome-shell-extension-atoll (= ${binary:Version}),
+         vibeos-mobile-shell,
+         ${misc:Depends},
+Description: Atoll as a session the display manager offers
+ GNOME's own session with GNOME Shell Mobile in the atoll mode, which turns
+ on Atoll's shell extension and nothing else: GNOME Mobile's UI with
+ Adwaita, and the phone's functions from VibeOS's modules.
+ .
+ It is installed next to VibeOS's session; GDM offers both.
+
+Package: gnome-shell-extension-atoll
+Architecture: all
+Multi-Arch: foreign
+Depends: gnome-shell (>= 51~),
+         gnome-shell (<< 52~),
+         gnome-shell-extension-vibeos (>= 1:0.1.8),
+         ${misc:Depends},
+Description: Atoll's shell extension
+ The phone's functions for GNOME Shell Mobile (the camera hole, display
+ changes answered on the built-in panel, ...), taken from VibeOS's extension
+ without its look: it imports VibeOS's modules from where
+ gnome-shell-extension-vibeos installs them. The atoll session mode turns it
+ on; it is never enabled together with VibeOS's extension.

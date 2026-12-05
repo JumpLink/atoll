@@ -1,5 +1,8 @@
 atoll (0.1.0) unstable; urgency=medium
 
   * atoll-flatpak-defaults: Flathub and FlatPark as Flatpak remotes.
+  * atoll-session: Atoll as a session next to VibeOS's, GNOME Shell Mobile in
+    the atoll mode.
+  * gnome-shell-extension-atoll: the phone's functions from VibeOS's modules.
 
  -- Pascal Garber <pascal@artandcode.studio>  Sat, 05 Dec 2026 19:30:00 +0100

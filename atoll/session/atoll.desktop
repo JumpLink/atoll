@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Atoll
+Comment=GNOME Shell Mobile with GNOME's own look, and the phone's functions
+Exec=/usr/bin/gnome-session --session=atoll
+TryExec=/usr/bin/gnome-session
+Type=Application
+DesktopNames=GNOME
+X-GDM-SessionRegisters=true

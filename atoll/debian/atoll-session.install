@@ -1,0 +1,5 @@
+session/atoll.json usr/share/gnome-shell/modes
+session/atoll.session usr/share/gnome-session/sessions
+session/atoll.session.conf usr/lib/systemd/user/gnome-session@atoll.target.d
+session/atoll.desktop usr/share/wayland-sessions
+session/50-mobile.conf usr/lib/systemd/user/org.gnome.Shell@atoll.service.d

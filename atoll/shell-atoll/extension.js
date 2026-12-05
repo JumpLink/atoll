@@ -1,5 +1,6 @@
 // Atoll's shell extension: GNOME Shell Mobile keeps its own UI, and this extension adds the phone functions of
-// VibeOS's extension, imported from where gnome-shell-extension-vibeos installs it. VibeOS's extension itself stays
+// VibeOS's extension, imported from where gnome-shell-extension-vibeos installs it: shell@vibeos next to this
+// extension's own directory (/usr/share/gnome-shell/extensions; a test's copy has its own). VibeOS's extension itself stays
 // disabled; nothing of it is patched or copied, so every VibeOS update arrives as it is.
 //
 // Measured on a OnePlus 6T under gnome-shell-mobile 51.1.mobile.22 (2026-12-04): an extension can import these
@@ -9,8 +10,6 @@
 import GLib from 'gi://GLib';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
-
-const VIBEOS = 'file:///usr/share/gnome-shell/extensions/shell@vibeos';
 
 // the modules that need nothing of VibeOS's look; see docs/projects/vibeos-fork.md in werkstatt
 const MODULES = {
@@ -22,6 +21,7 @@ export default class AtollExtension extends Extension {
     async enable() {
         this._parts = [];
         this._enabled = true;
+        const VIBEOS = this.dir.get_parent().get_child('shell@vibeos').get_uri();
         let m;
         try {
             m = Object.fromEntries(await Promise.all(Object.entries(MODULES)
