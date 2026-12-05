@@ -1,15 +1,18 @@
 #!/bin/sh
 # session-mode.sh [SHELL [VIBEOS_EXTENSION]]: atoll-session's files, and GNOME Shell in their atoll mode.
+# On a phone: session-mode.sh /opt/gnome-mobile/bin/gnome-shell /usr/share/gnome-shell/extensions/shell@vibeos, with
+# GSETTINGS_SCHEMA_DIR=/opt/gnome-mobile/share/glib-2.0/schemas as the drop-in gives it.
 #
 # The files: the session the display manager offers starts gnome-session's atoll session, whose target needs the shell
 # in the atoll mode, and the shell's drop-in runs GNOME Shell Mobile for that mode only.
 # The shell: a headless GNOME Shell of the test's own (SHELL, gnome-shell by default) with --mode=atoll, the mode file
 # and shell@atoll as atoll-session and gnome-shell-extension-atoll install them, and VibeOS's extension
 # (VIBEOS_EXTENSION, the tree's extension/ by default) installed next to it as shell@vibeos, as on the phone.
-# session-mode.js, its automation script, checks that the mode enables shell@atoll, that shell@vibeos stays off (both
-# register the same GObject types), and that shell@atoll runs VibeOS's modules.
+# session-mode.js, its automation script, checks that the session starts on the lock screen, that the mode enables
+# shell@atoll, that shell@vibeos stays off (both register the same GObject types), and that after an unlock shell@atoll
+# runs VibeOS's modules.
 #
-# Everything the shell uses is the test's own (a session bus and an empty system bus, the runtime directory, HOME and
+# Everything the shell uses is the test's own (a session bus and a system bus with a stand-in for GDM, the runtime directory, HOME and
 # XDG directories in a temporary directory, settings in memory): it never touches a session that is running.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -31,8 +34,8 @@ grep -qx 'Requires=org.gnome.Shell@atoll.service' "$s/atoll.session.conf" &&
 grep -q 'vibeos' "$s/atoll.session.conf" && fail "atoll.session.conf names vibeos" || ok "atoll.session.conf names no vibeos"
 [ "$(grep '^ExecStart=' "$s/50-mobile.conf" | tr '\n' ' ')" = "ExecStart= ExecStart=/opt/gnome-mobile/bin/gnome-shell --mode=%i " ] &&
 	ok "the drop-in runs GNOME Shell Mobile in the unit's mode" || fail "50-mobile.conf: $(grep '^ExecStart' "$s/50-mobile.conf")"
-python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(m != {"parentMode": "user", "enabledExtensions": ["shell@atoll"]})' \
-	"$s/atoll.json" && ok "atoll.json: the user mode with shell@atoll" || fail "atoll.json: $(tr -d '\n ' < "$s/atoll.json")"
+python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(m != {"parentMode": "user", "enabledExtensions": ["shell@atoll"], "lockedStartup": True})' \
+	"$s/atoll.json" && ok "atoll.json: the user mode with shell@atoll, starting locked" || fail "atoll.json: $(tr -d '\n ' < "$s/atoll.json")"
 for l in debian/atoll-session.install debian/gnome-shell-extension-atoll.install; do
 	[ -f "$pkg/$l" ] && ok "$l" || fail "no $l"
 done
@@ -41,10 +44,13 @@ grep -q 'org.gnome.Shell@atoll.service.d' "$pkg/debian/atoll-session.install" &&
 	ok "the drop-in goes to org.gnome.Shell@atoll only" || fail "atoll-session.install: the drop-in's directory"
 
 command -v "$shell" >/dev/null || { echo "no $shell"; exit 1; }
+# GNOME Shell has a lock screen only on a systemd system (LoginManager.canLock()); in a container: mkdir it
+[ -d /run/systemd/seats ] || { echo "no /run/systemd/seats: GNOME Shell would have no lock screen to start on"; exit 1; }
 echo "$("$shell" --version) in the atoll mode:"
 t=$(mktemp -d) || exit 1
 bus=
-trap 'set +e; [ -z "$bus" ] || kill "$bus" 2>/dev/null; rm -rf "${t:?}"' EXIT
+gdm=
+trap 'set +e; [ -z "$gdm" ] || kill "$gdm" 2>/dev/null; [ -z "$bus" ] || kill "$bus" 2>/dev/null; rm -rf "${t:?}"' EXIT
 mkdir "$t/home" "$t/data" "$t/config" "$t/cache" "$t/schemas"
 mkdir -p "$t/share/gnome-shell/modes" "$t/share/gnome-shell/extensions"
 mkdir -m 700 "$t/run"
@@ -54,7 +60,7 @@ cp -r "$vibeos" "$t/share/gnome-shell/extensions/shell@vibeos"
 # VibeOS's modules read libvibeos's settings (vibeos.Interface, vibeos.Shell)
 [ -d "$vibeos/../libvibeos/data" ] && cp "$vibeos"/../libvibeos/data/*.gschema.xml "$t/schemas/" 2>/dev/null || true
 glib-compile-schemas "$t/schemas"
-cp "$here/session-mode.js" "$t/"
+cp "$here/session-mode.js" "$here/session-mode-gdm.js" "$t/"
 dbus-daemon --session --address="unix:path=$t/run/system_bus" --nofork --nopidfile > /dev/null 2>&1 &
 bus=$!
 i=0
@@ -63,9 +69,17 @@ until [ -S "$t/run/system_bus" ]; do
 	[ $i -lt 300 ] || { echo "session-mode: no system bus" >&2; exit 1; }
 	sleep 0.1
 done
+DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" gjs -m "$t/session-mode-gdm.js" > "$t/gdm.log" 2>&1 &
+gdm=$!
+i=0
+until grep -q ready "$t/gdm.log"; do
+	i=$((i + 1))
+	[ $i -lt 300 ] && kill -0 "$gdm" 2>/dev/null || { echo "session-mode: no GDM stand-in: $(cat "$t/gdm.log")" >&2; exit 1; }
+	sleep 0.1
+done
 env -i PATH=/usr/bin:/bin HOME="$t/home" XDG_RUNTIME_DIR="$t/run" XDG_DATA_HOME="$t/data" \
 	XDG_CONFIG_HOME="$t/config" XDG_CACHE_HOME="$t/cache" XDG_DATA_DIRS="$t/share:/usr/local/share:/usr/share" \
-	GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$t/schemas" \
+	GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$t/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}" \
 	LANG=C.UTF-8 NO_AT_BRIDGE=1 GTK_A11Y=none GIO_USE_VFS=local \
 	DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" \
 	dbus-run-session -- timeout -k 10 600 "$shell" --headless --wayland --no-x11 --mode=atoll \

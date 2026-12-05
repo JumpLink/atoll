@@ -1,5 +1,6 @@
-// session-mode.sh's automation script, inside GNOME Shell started with --mode=atoll: the mode turns shell@atoll on,
-// shell@vibeos (installed next to it) stays off, and shell@atoll runs VibeOS's modules from it.
+// session-mode.sh's automation script, inside GNOME Shell started with --mode=atoll: the session starts locked, the
+// mode turns shell@atoll on, shell@vibeos (installed next to it) stays off, and after an unlock shell@atoll runs
+// VibeOS's modules from it.
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 
@@ -54,7 +55,14 @@ export async function run() {
         return;
     started = true;
     const ext = uuid => Main.extensionManager.lookup(uuid);
-    check('the session mode is atoll', Main.sessionMode.currentMode === 'atoll', Main.sessionMode.currentMode);
+    check('the session starts locked', Main.screenShield.locked && Main.sessionMode.currentMode === 'unlock-dialog',
+        `locked ${Main.screenShield.locked}, mode ${Main.sessionMode.currentMode}`);
+    check('the lock screen is shown', Main.screenShield.actor.visible);
+    // the unlock (no password in a test): the shell's own end of an authenticated unlock
+    Main.screenShield.deactivate(false);
+    await until(() => !Main.screenShield.locked && Main.sessionMode.currentMode === 'atoll', 30000);
+    check('the session mode is atoll after the unlock', Main.sessionMode.currentMode === 'atoll',
+        Main.sessionMode.currentMode);
     check('the mode enables shell@atoll and nothing else',
         JSON.stringify(Main.sessionMode.enabledExtensions) === '["shell@atoll"]',
         JSON.stringify(Main.sessionMode.enabledExtensions));

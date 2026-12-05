@@ -9,6 +9,7 @@
 // extensions are never enabled together.
 import GLib from 'gi://GLib';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 // the modules that need nothing of VibeOS's look; see docs/projects/vibeos-fork.md in werkstatt
@@ -17,10 +18,37 @@ const MODULES = {
     displaychange: 'displaychange.js',
 };
 
+// The session starts on GNOME's lock screen: GDM logs the owner in automatically, and without this the phone came up
+// unlocked (measured on the 6T, 2026-12-05). The stage stays hidden (holdStartup(), patches/gnome-shell/0004) until the
+// lock screen is up; the atoll mode's lockedStartup (0006) never shows it otherwise, and ends the session when the
+// lock screen did not come up within 120 s. Only at startup: the extension stays enabled on the lock screen
+// (session-modes), so it is not enabled again by an unlock.
+function lockAtStartup() {
+    if (!Main.layoutManager._startingUp)
+        return;
+    const release = Main.layoutManager.holdStartup?.() ?? (() => {});
+    // GNOME Shell has a lock screen only with GDM and systemd (LoginManager.canLock()): without one the hold stays
+    if (!Main.screenShield) {
+        console.error('Atoll: no lock screen to start on (no GDM?): the stage stays hidden');
+        return;
+    }
+    if (Main.screenShield.locked) {
+        release();
+        return;
+    }
+    const id = Main.screenShield.connect('lock-screen-shown', () => {
+        Main.screenShield.disconnect(id);
+        release();
+    });
+    Main.screenShield.lock(false);
+    console.log(`Atoll: locked at startup: ${Main.screenShield.locked}`);
+}
+
 export default class AtollExtension extends Extension {
     async enable() {
         this._parts = [];
         this._enabled = true;
+        lockAtStartup();
         const VIBEOS = this.dir.get_parent().get_child('shell@vibeos').get_uri();
         let m;
         try {

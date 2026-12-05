@@ -1,4 +1,5 @@
 {
     "parentMode": "user",
-    "enabledExtensions": ["shell@atoll"]
+    "enabledExtensions": ["shell@atoll"],
+    "lockedStartup": true
 }
