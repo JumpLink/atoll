@@ -141,14 +141,14 @@ ns_page_get_title (NsPage *page)
   return vibeos_settings_page_get_title (page);
 }
 
+/* the title in the page's bar from now on (a step of a dialog: "Current PIN" before "Set PIN") */
 void
 ns_page_set_title (NsPage *page, const char *title)
 {
-  GtkWidget *bar = g_object_get_data (G_OBJECT (page), "ns-bar");
+  VibeosTopBar *bar = vibeos_settings_page_get_bar (page);
 
   if (bar)
-    vibeos_top_bar_set_title (VIBEOS_TOP_BAR (bar), title);
-  g_object_set_data_full (G_OBJECT (page), "ns-page-title", g_strdup (title), g_free);
+    vibeos_top_bar_set_title (bar, title);
 }
 
 void
