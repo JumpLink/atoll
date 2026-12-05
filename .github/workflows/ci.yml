@@ -23,7 +23,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends build-essential debhelper lintian flatpak binutils zstd xz-utils curl ca-certificates \
-            gnome-shell libglib2.0-bin gsettings-desktop-schemas dbus dbus-daemon python3
+            gnome-shell gjs libglib2.0-bin gsettings-desktop-schemas dbus dbus-daemon python3
       - name: Build
         working-directory: atoll
         run: dpkg-buildpackage -us -uc -b
@@ -32,7 +32,10 @@ jobs:
       - name: flatpak-remotes.sh on the package
         run: sh atoll/tests/flatpak-remotes.sh "$(ls atoll-flatpak-defaults_*_all.deb)"
       - name: session-mode.sh (GNOME Shell in the atoll mode, with the tree's VibeOS extension)
-        run: sh atoll/tests/session-mode.sh
+        run: |
+          # GNOME Shell has a lock screen, which Atoll's session starts on, only on a systemd system
+          mkdir -p /run/systemd/seats
+          sh atoll/tests/session-mode.sh
       - name: flatpak-remotes.sh --online
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: sh atoll/tests/flatpak-remotes.sh --online
@@ -65,7 +68,10 @@ jobs:
   headless-tests:
     name: Tests (${{ matrix.group }})
     runs-on: ubuntu-24.04-arm
-    container: debian:sid
+    container:
+      image: debian:sid
+      # splash-upgrade-test installs packages into a tree of its own under unshare
+      options: --privileged
     strategy:
       fail-fast: false
       matrix:
@@ -77,7 +83,7 @@ jobs:
           echo "deb-src http://deb.debian.org/debian sid main" > /etc/apt/sources.list.d/src.list
           apt-get update -qq
           case ${{ matrix.group }} in
-          extension) pkgs="gjs gnome-shell mutter libglib2.0-bin gsettings-desktop-schemas gir1.2-gtk-4.0 dbus dbus-daemon gettext python3" ;;
+          extension) pkgs="gjs gnome-shell mutter libglib2.0-bin gsettings-desktop-schemas gir1.2-gtk-4.0 dbus dbus-daemon at-spi2-core gettext python3" ;;
           image) pkgs="build-essential dpkg-dev devscripts quilt patch gdisk systemd xz-utils zstd curl python3" ;;
           po) pkgs="gettext python3" ;;
           esac
