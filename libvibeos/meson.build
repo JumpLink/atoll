@@ -59,6 +59,7 @@ vibeos_headers = files(
   'vibeos-extended-fab.h',
   'vibeos-clamp.h',
   'vibeos-fit-label.h',
+  'vibeos-settings-page.h',
 )
 # VibeosUnifiedPush, push messages (vibeos-unified-push.h)
 subdir('unifiedpush')
@@ -70,6 +71,7 @@ vibeos_lib = shared_library('vibeos-1',
   'vibeos-switch.c',
   'vibeos-clamp.c',
   'vibeos-fit-label.c',
+  'vibeos-settings-page.c',
   'vibeos-nav-bar.c',
   'vibeos-snackbar.c',
   'vibeos-dialog.c',

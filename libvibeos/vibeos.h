@@ -39,6 +39,7 @@
 #include "vibeos-card-list.h"
 #include "vibeos-top-bar.h"
 #include "vibeos-search.h"
+#include "vibeos-settings-page.h"
 
 /* The layouts, for phones and tablets:
  *
@@ -50,7 +51,8 @@
  *   vibeos-list-row.h     a settings-style row on its card
  *   vibeos-card-list.h    rows on cards, in groups
  *   vibeos-top-bar.h      the top app bar: small, large and in selection mode
- *   vibeos-search.h       the search bar and the search view it opens */
+ *   vibeos-search.h       the search bar and the search view it opens
+ *   vibeos-settings-page.h an app's settings as VibeOS Settings shows its own: pages, cards, switches, pickers */
 #include "vibeos-sheet.h"
 #include "vibeos-about.h"
 #include "vibeos-menu.h"

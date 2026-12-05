@@ -7,7 +7,7 @@
  * that colour. */
 
 window.ns-window,
-.ns-page,
+/* (a page's own is libvibeos's: vibeos-settings-page.h) */
 .ns-main {
   background-color: @vibeos_surface_container;
 }
@@ -20,10 +20,6 @@ window.ns-window,
  * tapped last. Text fields keep theirs: it shows where typing goes. */
 window.ns-window *:focus-visible:not(entry):not(text) {
   outline: none;
-}
-
-.ns-column {
-  padding-bottom: 24dp;
 }
 
 .ns-main .vibeos-card-list {
@@ -228,18 +224,6 @@ window.ns-window button.ns-wide {
   color: @vibeos_error;
 }
 
-/* the check mark of the choice picked */
-.ns-mark {
-  color: @vibeos_primary;
-}
-
-/* a line of text under a card */
-.ns-note {
-  font-size: 14sp;
-  color: @vibeos_on_surface_variant;
-  margin: 8dp 32dp 8dp 32dp;
-}
-
 /* a page's opening paragraph, above its first card (Night light) */
 .ns-intro {
   font-size: 16sp;
@@ -338,17 +322,6 @@ window.ns-window button.ns-wide {
   font-size: 16sp;
   color: @vibeos_on_surface;
   margin: 12dp 24dp 0 24dp;
-}
-
-/* a page's footnote under an info mark (Battery's) */
-.ns-footnote {
-  font-size: 14sp;
-  color: @vibeos_on_surface_variant;
-  margin: 16dp 24dp 24dp 24dp;
-}
-
-.ns-footnote image {
-  margin-bottom: 12dp;
 }
 
 .ns-sub {

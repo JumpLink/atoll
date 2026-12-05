@@ -5,8 +5,7 @@
 window.fm-window,
 .fm-home,
 .fm-browser,
-.fm-remote-page,
-.fm-settings {
+.fm-remote-page {
   background-color: @vibeos_surface;
 }
 
@@ -748,26 +747,6 @@ fm-drawer > .fm-drawer-scrim {
 }
 
 .fm-popup-text {
-  font-size: 16sp;
-  font-weight: 400;
-  color: @vibeos_on_surface;
-}
-
-/* ---- Settings ---- */
-
-.fm-pref-category {
-  font-size: 14sp;
-  font-weight: 500;
-  color: @vibeos_primary;
-  padding: 16dp 16dp 8dp 16dp;
-}
-
-.fm-pref-row {
-  min-height: 72dp;
-  padding: 0 16dp;
-}
-
-.fm-pref-title {
   font-size: 16sp;
   font-weight: 400;
   color: @vibeos_on_surface;
