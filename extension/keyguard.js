@@ -3,7 +3,12 @@
 // either way it is turned, and again whenever it turns.
 //
 // Locked, the shell is in the 'unlock-dialog' session mode, as GNOME's own screen shield puts it: windows hidden,
-// gestures, heads-ups and keybindings off, and this view holds a modal grab. It locks when the screen goes off
+// gestures, heads-ups and keybindings off, and this view holds a modal grab. With a TV or monitor on beside the phone
+// (one it was unlocked with: tvhold.js) a lock is the phone's alone (owner, 12-05): the TV keeps what it shows, its
+// windows, its mouse and its keyboard; the phone's own windows are hidden, nothing on the phone's screen gets the
+// keyboard, this view is on the phone's screen only and holds no grab (a touch on the phone's screen is its own: it is
+// on top there). The TV gone meanwhile, the lock is a whole one again. logind's LockedHint follows the lock, which
+// the dock switcher waits on (vibeos-dock: docked only once unlocked). It locks when the screen goes off
 // (power.js) and when the session starts. Whether it asks for a secret is root's state, Swipe or not (secret.js: the
 // group vibeos-swipe); how, the PIN pad or the pattern, is the password's form as root keeps it, else vibeos.Shell
 // lock-type (secret.js kind). The secret is the user's
@@ -18,10 +23,12 @@ import GLib from 'gi://GLib';
 import GnomeBG from 'gi://GnomeBG?version=4.0';
 import GnomeDesktop from 'gi://GnomeDesktop';
 import GObject from 'gi://GObject';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {getLoginManager} from 'resource:///org/gnome/shell/misc/loginManager.js';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {PatternView, PinView, Strings, touchSlot, tryAgainIn} from './bouncer.js';
@@ -32,6 +39,7 @@ import {animate, clamp, EMPHASIZED_ACCELERATE, FAST_OUT_SLOW_IN, lerp, LINEAR, M
     TOUCH_RESPONSE, VelocityTracker} from './motion.js';
 import {Color, rgba, SHADE_PANEL, themed} from './palette.js';
 import {chargingText} from './state.js';
+import {externalMonitor, panelIndex} from './screens.js';
 import {notificationIcon, SystemIcons, systemEnd} from './statusbar.js';
 import {AndroidText} from './text.js';
 import {wholeFrames} from './redraws.js';
@@ -280,6 +288,13 @@ export class Keyguard extends Signals.EventEmitter {
         this.occludedBy = null;
         this._occlusionHidden = new Set();
         this._occlusion = {};           // the connections that last while occluded
+        // locked beside a TV (_keepTv): the displays' hold (setDisplays), whether this lock is one, the phone's
+        // windows hidden meanwhile and the connections that last as long
+        this._hold = null;
+        this._besideTv = false;
+        this._tvKept = false;
+        this._tvHidden = new Set();
+        this._tv = {};
         // the wallpaper (_syncWallpaper()): its St.ImageContent or CSS, and the load under way
         this._wallpaperContent = null;
         this._wallpaperStyle = null;
@@ -290,6 +305,8 @@ export class Keyguard extends Signals.EventEmitter {
 
         this._build();
         this._layout();
+        // a display plugged in or out, or another main display: the phone's screen may be another monitor now
+        Main.layoutManager.connectObject('monitors-changed', () => this._layout(), this);
         // GNOME's screen shield stays out of the way, its idle lightbox included: power.js holdShield()
         // turned: laid out again, the wallpaper covering the screen as it is now
         geometry.connectObject('changed', () => this._layout(), this);
@@ -522,8 +539,13 @@ export class Keyguard extends Signals.EventEmitter {
     // it is turned. The phone's are where it was built with them (the phone's lock screen is always upright), the
     // system icons at the screen's end and the lock icon and the charging line centred across it: a Display size step
     // changes its width.
+    // on the phone's own screen, whichever display is the main one
+    _phoneMonitor() {
+        return Main.layoutManager.monitors?.[panelIndex()] ?? Main.layoutManager.primaryMonitor;
+    }
+
     _layout() {
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._phoneMonitor();
         if (!monitor)
             return;
         this.actor.set_position(monitor.x, monitor.y);
@@ -657,11 +679,143 @@ export class Keyguard extends Signals.EventEmitter {
             Main.sessionMode.pushMode('unlock-dialog');
             this._modeLocked = true;
         }
-        this._grab ??= Main.pushModal(this.actor, {actionMode: Shell.ActionMode.LOCK_SCREEN});
+        this._besideTv = this.tvShown();
+        if (this._besideTv)
+            this._keepTv();
+        else
+            this._grab ??= Main.pushModal(this.actor, {actionMode: Shell.ActionMode.LOCK_SCREEN});
         // made now if there is none; a stale one (the lock type changed) waits for the wake
         if (!this._bouncer)
             this._prepareBouncer();
+        this._lockedHint(true);
         this.emit('changed');
+    }
+
+    // --- beside a TV
+
+    // the displays' hold (tvhold.js): which display plugged in shows, once there is one
+    setDisplays(hold) {
+        this._hold?.disconnectObject(this);
+        this._hold = hold;
+        hold?.connectObject('changed', () => this._syncBesideTv(), this);
+    }
+
+    // a TV or monitor beside the phone with a screen of its own (not mirrored), on while the phone was unlocked
+    tvShown() {
+        const tv = externalMonitor();
+        return !!tv && !!this._hold && this._hold.allows(tv.connector);
+    }
+
+    // a TV came or went while locked: the lock the phone's alone, or a whole one again
+    _syncBesideTv() {
+        if (!this.showing || this._unlockingNow)
+            return;
+        const tv = this.tvShown();
+        if (tv === this._besideTv)
+            return;
+        this._besideTv = tv;
+        console.log(`vibeos: keyguard: ${tv ? 'a TV beside: the lock is the phone\'s alone'
+            : 'the TV gone: a whole lock'}`);
+        // an app over the lock screen: its end puts the lock back as it now is
+        if (this.occludedBy) {
+            this.emit('changed');
+            return;
+        }
+        if (tv) {
+            if (this._grab)
+                Main.popModal(this._grab);
+            this._grab = null;
+            this._keepTv();
+        } else {
+            this._releaseTv();
+            Main.layoutManager._updateVisibility();
+            this._grab ??= Main.pushModal(this.actor, {actionMode: Shell.ActionMode.LOCK_SCREEN});
+        }
+        this.emit('changed');
+    }
+
+    // The windows stay shown, the TV's with them; the phone's are hidden (and any that comes to the phone's screen),
+    // and the keyboard's focus kept off the phone's screen
+    _keepTv() {
+        if (this._tvKept)
+            return;
+        this._tvKept = true;
+        const group = global.window_group;
+        // the locked session mode hides the window group (LayoutManager._updateVisibility)
+        group.connectObject(
+            'notify::visible', () => group.show(),
+            'child-added', (_group, actor) => this._hideOnPhone(actor), this._tv);
+        global.display.connectObject(
+            'window-entered-monitor', (_display, _index, win) => {
+                const actor = win.get_compositor_private();
+                if (actor)
+                    this._hideOnPhone(actor);
+            },
+            'notify::focus-window', () => this._focusOffPhone(), this._tv);
+        group.show();
+        for (const actor of global.get_window_actors())
+            this._hideOnPhone(actor);
+        this._focusOffPhone();
+    }
+
+    _onPhone(actor) {
+        const win = actor.meta_window;
+        return !!win && win.get_monitor() === panelIndex();
+    }
+
+    _hideOnPhone(actor) {
+        if (!this._tvKept || this._tvHidden.has(actor) || actor === this.occludedBy?.get_compositor_private() ||
+            !this._onPhone(actor))
+            return;
+        actor.hide();
+        this._tvHidden.add(actor);
+        // mutter shows a window's actor again as it maps it
+        actor.connectObject('notify::visible', () => {
+            if (this._tvKept && actor.visible && this._onPhone(actor))
+                actor.hide();
+        }, 'destroy', () => this._tvHidden.delete(actor), this._tv);
+    }
+
+    // the keyboard's focus on the TV's window in front (none: on no window), never on a window on the phone's screen
+    _focusOffPhone() {
+        const focus = global.display.focus_window;
+        if (!this._tvKept || !focus || focus === this.occludedBy || focus.get_monitor() !== panelIndex())
+            return;
+        const tv = externalMonitor();
+        const time = global.get_current_time();
+        const workspace = global.workspace_manager.get_active_workspace();
+        const front = tv ? global.display.sort_windows_by_stacking(workspace.list_windows()).reverse()
+            .find(w => !w.minimized && !w.is_hidden() && w.get_monitor() === tv.index &&
+                [Meta.WindowType.NORMAL, Meta.WindowType.DIALOG, Meta.WindowType.MODAL_DIALOG,
+                    Meta.WindowType.DESKTOP].includes(w.get_window_type())) : null;
+        if (front)
+            front.focus(time);
+        else
+            global.display.unset_input_focus(time);
+    }
+
+    // the phone's windows shown again (they are under the window group's own hiding, should the lock go on)
+    _releaseTv() {
+        if (!this._tvKept)
+            return;
+        this._tvKept = false;
+        global.window_group.disconnectObject(this._tv);
+        global.display.disconnectObject(this._tv);
+        for (const actor of this._tvHidden) {
+            actor.disconnectObject(this._tv);
+            actor.show();
+        }
+        this._tvHidden.clear();
+    }
+
+    // logind's LockedHint for this session: the dock switcher waits on it (vibeos-dock)
+    async _lockedHint(locked) {
+        try {
+            const session = await getLoginManager().getCurrentSessionProxy();
+            await session.SetLockedHintAsync(locked);
+        } catch (e) {
+            console.log(`vibeos: keyguard: LockedHint ${locked}: ${e.message}`);
+        }
     }
 
     // the power menu's Lockdown: locked at once, and the notifications kept off the lock screen until the next unlock
@@ -696,6 +850,8 @@ export class Keyguard extends Signals.EventEmitter {
         this._showHiddenWindows();
         this.occludedBy = win;
         if (win) {
+            // beside a TV: the TV's windows stay, the phone's are hidden as below
+            this._releaseTv();
             if (this.bouncerShowing)
                 this._hideBouncer(false);
             this.actor.hide();
@@ -713,14 +869,21 @@ export class Keyguard extends Signals.EventEmitter {
                 this._hideForOcclusion(actor);
         } else if (this.showing) {
             this.actor.show();
-            this._grab ??= Main.pushModal(this.actor, {actionMode: Shell.ActionMode.LOCK_SCREEN});
-            Main.layoutManager._updateVisibility();
+            this._besideTv = this.tvShown();
+            if (this._besideTv) {
+                this._keepTv();
+            } else {
+                this._grab ??= Main.pushModal(this.actor, {actionMode: Shell.ActionMode.LOCK_SCREEN});
+                Main.layoutManager._updateVisibility();
+            }
         }
         this.emit('changed');
     }
 
     _hideForOcclusion(actor) {
         if (actor === this.occludedBy?.get_compositor_private() || !actor.visible)
+            return;
+        if (this._besideTv && !this._onPhone(actor))
             return;
         actor.hide();
         this._occlusionHidden.add(actor);
@@ -1279,8 +1442,11 @@ export class Keyguard extends Signals.EventEmitter {
             GLib.source_remove(this._countdownId);
         this._countdownId = 0;
 
+        // beside a TV the phone's windows come back as they were, and the TV's are left alone: no window group rise
+        const besideTv = this._besideTv;
+        this._releaseTv();
         // the wallpaper under the windows now: the launcher draws the same one, apps come up over it
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._phoneMonitor();
         const under = new St.Widget({x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height,
             style: this._wallpaperStyle});
         under.set_content(this._wallpaperContent);
@@ -1293,6 +1459,8 @@ export class Keyguard extends Signals.EventEmitter {
         group.offscreen_redirect = Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY;
         group.set_pivot_point(0.5, SURFACE_PIVOT_Y);
         const surface = a => {
+            if (besideTv)
+                return;
             group.opacity = Math.round(255 * a);
             group.scale_x = group.scale_y = lerp(SURFACE_SCALE, 1, a);
             group.translation_y = px(Math.round(HEIGHT * SURFACE_SHIFT) * (1 - a));
@@ -1341,7 +1509,9 @@ export class Keyguard extends Signals.EventEmitter {
         if (this._grab)
             Main.popModal(this._grab);
         this._grab = null;
+        this._besideTv = false;
         this.showing = false;
+        this._lockedHint(false);
         this.emit('changed');
         then?.();
     }
@@ -1392,6 +1562,9 @@ export class Keyguard extends Signals.EventEmitter {
             Main.popModal(this._grab);
         this._grab = null;
         this._showHiddenWindows();
+        this._releaseTv();
+        this._hold?.disconnectObject(this);
+        Main.layoutManager.disconnectObject(this);
         this._leaveLockMode();
         const group = global.window_group;
         group.opacity = 255;

@@ -63,6 +63,7 @@ struct Parallax {
   GCancellable *decoding;     /* the layers being decoded for w × h in a thread */
   struct Decode *decode;      /* … what for, while it runs */
   bool        turnable;     /* a tablet's: its screen turns, so the layers are kept for both shapes */
+  bool        tv;           /* a TV's (parallax_for_tv): every decode in a thread, nothing kept */
   guint       keep_id;      /* the decode for the turned shape, waiting to start */
   bool        running;
   char       *accel[3];
@@ -908,8 +909,15 @@ decode_done (GObject *source, GAsyncResult *res, gpointer data)
     l->kept_pieces = l->pieces;
     l->pieces = g_steal_pointer (&d->pieces[i]);
   }
-  p->kept_w = p->tex_w;
-  p->kept_h = p->tex_h;
+  /* a TV's old ones are for a shape it is not turned back to: let go */
+  for (guint i = 0; p->tv && i < p->layers->len; i++) {
+    Layer *l = p->layers->pdata[i];
+    gfx_tex_free (l->kept);
+    l->kept = NULL;
+    g_clear_pointer (&l->kept_pieces, g_array_unref);
+  }
+  p->kept_w = p->tv ? 0 : p->tex_w;
+  p->kept_h = p->tv ? 0 : p->tex_h;
   p->tex_w = d->w;
   p->tex_h = d->h;
   p->gen++;
@@ -966,7 +974,7 @@ keep_schedule (Parallax *p)
 void
 parallax_keep_turned (Parallax *p)
 {
-  if (!p || p->turnable)
+  if (!p || p->turnable || p->tv)
     return;
   p->turnable = true;
   keep_schedule (p);
@@ -994,7 +1002,7 @@ parallax_resize (Parallax *p, int w, int h, double scale)
     g_clear_object (&p->decoding);
     p->decode = NULL;
   }
-  if (first) {
+  if (first && !p->tv) {
     gint64 t0 = g_get_monotonic_time ();
     for (guint i = 0; i < p->layers->len; i++) {
       Layer *l = p->layers->pdata[i];
@@ -1019,9 +1027,9 @@ parallax_resize (Parallax *p, int w, int h, double scale)
     keep_schedule (p);
     return;
   }
-  if (p->tex_w == w && p->tex_h == h)
+  if (!first && p->tex_w == w && p->tex_h == h)
     return;                 /* turned back before the decode was in */
-  if (p->kept_w == w && p->kept_h == h) {
+  if (!first && p->kept_w == w && p->kept_h == h) {
     for (guint i = 0; i < p->layers->len; i++) {
       Layer *l = p->layers->pdata[i];
       GfxTex *t = l->tex;
@@ -1039,6 +1047,25 @@ parallax_resize (Parallax *p, int w, int h, double scale)
     return;
   }
   decode_start (p, w, h, false);
+}
+
+/* A TV's. Its window maps on the phone's screen first, at the phone's scale, and is moved to the TV after: the first
+ * decode, made at once on the main loop for a phone's launcher, was made twice there, at 4800 × 2700 and then at the
+ * TV's 1920 × 1080, and a turned set of each after it. The TV's launcher answered nothing meanwhile: mutter took it for
+ * hung and dropped its pointer, and a turn of the wheel went nowhere (the desk, 12-05). So a TV's layers are all
+ * decoded in a thread, the first ones too, and an older size's are cancelled or let go: until they are in, the icons
+ * stand on black. */
+void
+parallax_for_tv (Parallax *p)
+{
+  if (p)
+    p->tv = true;
+}
+
+guint
+parallax_generation (const Parallax *p)
+{
+  return p ? p->gen : 0;
 }
 
 void

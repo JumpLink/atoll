@@ -21,6 +21,7 @@ import {FrameLog} from './framelog.js';
 import {syncGtkCss} from './gtkcss.js';
 import {HeadsUp} from './headsup.js';
 import {Home} from './home.js';
+import {ExternalHold} from './tvhold.js';
 import {ExternalHome} from './tvhome.js';
 import {KeyboardSwap} from './keyboard/keyboard.js';
 import {KeyHaptics} from './keyhaptics.js';
@@ -261,9 +262,20 @@ export default class VibeosExtension extends Extension {
             this._authPrompts?.destroy();
             this._authPrompts = null;
         }
-        // the launcher on a TV or monitor plugged in, covered while locked (tvhome.js)
+        // a display plugged in while locked: off until the unlock; one on while unlocked stays on through a lock, which
+        // is the phone's alone (tvhold.js). Without it a display plugged in is never let show: fails closed.
         try {
-            this._external = new ExternalHome(this._home, this._keyguard);
+            this._hold = new ExternalHold(this._keyguard);
+            this._keyguard.setDisplays(this._hold);
+        } catch (e) {
+            logError(e, 'vibeos: the displays plugged in while locked');
+            this._hold = null;
+        }
+        // the launcher on a TV or monitor plugged in, from the unlock on (tvhome.js)
+        try {
+            if (!this._hold)
+                throw new Error('no hold: no launcher on a display plugged in');
+            this._external = new ExternalHome(this._home, this._hold);
             this._service.external = this._external;
         } catch (e) {
             logError(e, 'vibeos: the launcher on a display plugged in');
@@ -313,6 +325,8 @@ export default class VibeosExtension extends Extension {
             this._pairing.power = this._power;
         overWindows(this._power.layer);
         this._service.setPower(this._power);
+        // ... the panel's alone beside a TV (after the keyguard's hold: its grab goes over the lock screen's)
+        this._power.setDisplays(this._hold);
         // ... and the rotation, which watches no turn of the phone with it off
         this._rotation.setPower(this._power);
         // ... and while it is off, the volume keys do nothing (an app that took them still gets them: a call)
@@ -503,6 +517,10 @@ export default class VibeosExtension extends Extension {
             this._service.external = null;
         this._external?.destroy();
         this._external = null;
+        this._keyguard?.setDisplays(null);
+        this._power?.setDisplays?.(null);
+        this._hold?.destroy();
+        this._hold = null;
         this._service?.navigation.setPrompts(null);
         this._authPrompts?.destroy();
         this._authPrompts = null;

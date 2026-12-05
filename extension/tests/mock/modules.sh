@@ -16,3 +16,4 @@ printf "export const Color = {white: 0};\nexport const cogl = () => null;\n" > "
 printf "export const overWindows = () => {};\n" > "$d/scanout.js"
 # the apps' idle inhibitors (idleinhibit.js, its own test idle-inhibit.sh): none, and no org.freedesktop.ScreenSaver
 printf "export function serveScreenSaver() {}\nexport class IdleInhibitors {\n    constructor() {\n        this.inhibited = false;\n    }\n\n    connectObject() {}\n\n    disconnectObject() {}\n\n    destroy() {}\n}\n" > "$d/idleinhibit.js"
+printf "export const panelIndex = () => 0;\nexport const externalMonitor = () => null;\n" > "$d/screens.js"

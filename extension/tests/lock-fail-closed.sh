@@ -15,12 +15,15 @@
 #   after-prompt  as it ships, then an admin prompt's PIN wrong twice and cancelled, asleep, awake and swiped up
 #                 (the S20's lockout, 12-05: lock-fail-closed.js)
 #   recovery      as it ships, then the keyguard brought back from each bad state (lock-fail-closed.js)
+#   tv            as it ships with a TV beside the phone, a second virtual monitor of 1920x1080: the owner's rule for a
+#                 display plugged in, locked and unlocked (tvhold.js, lock-fail-closed.js); up to an hour (the TV's
+#                 launcher starts three times)
 # LOCK_DEADLINE_S is 60 for never and 900 for the others (a whole start takes minutes in an emulated shell), and
 # EXIT_AFTER_S 900 (the test ends first). A stand-in gnome-session takes Logout; vibeos-auth is a stand-in that knows
 # the PIN 1234. SHELL as in auth-prompt.sh (/opt/gnome-mobile/bin/gnome-shell with
 # GSETTINGS_SCHEMA_DIR=/opt/gnome-mobile/share/glib-2.0/schemas on a VibeOS phone); pictures go to SHOTS when given.
 # WxH is the phone's 1080x2280 by default, at DENSITY 3 (VIBEOS_DENSITY). VIBEOS_TEST_SLOW=N stretches the test's own
-# waits N times (an emulated shell), and the keyguard's check that a bouncer came on the screen.
+# waits N times (an emulated shell), the keyguard's check that a bouncer came on the screen and its screen timeout.
 #
 # Not run by meson: it starts a whole shell. Everything it runs is its own (a session bus and a stand-in system bus,
 # the runtime directory, HOME and XDG directories in a temporary directory, settings in memory): it never touches a
@@ -35,7 +38,7 @@ density=${6:-3}
 slow_s=${VIBEOS_TEST_SLOW_S:-30}
 here=$(cd "$(dirname "$0")" && pwd)
 case $case in
-normal | slow | never | throw-build | throw-lock | throw-enable | docked | broken | after-prompt | recovery) ;;
+normal | slow | never | throw-build | throw-lock | throw-enable | docked | broken | after-prompt | recovery | tv) ;;
 *) echo "lock-fail-closed: no case $case" >&2; exit 2 ;;
 esac
 t=$(mktemp -d)
@@ -72,6 +75,10 @@ mv "$ext/extension.js.new" "$ext/extension.js"
 grep -qx "import './lock-fail-closed-frames.js';" "$ext/extension.js" ||
 	{ echo "lock-fail-closed: no frame recorder" >&2; exit 1; }
 deadline=900
+# the shell's own time limit, and its virtual monitors: the phone's, and the TV's for tv
+limit=1800
+tv=
+[ "$case" != tv ] || { limit=3600; tv='--virtual-monitor 1920x1080'; }
 case $case in
 slow)
 	after "$ext/extension.js" '    _build() {' "        if (!this._testSlowed) {
@@ -110,13 +117,16 @@ esac
 constant "$ext/startcover.js" LOCK_DEADLINE_S $deadline
 constant "$ext/startcover.js" EXIT_AFTER_S 900
 # an emulated shell's frames come VIBEOS_TEST_SLOW times slower: the keyguard's check that a bouncer is on the screen
-# waits as much longer (keyguard.js BOUNCER_DRAWN_MS, bouncer.js APPEAR_STALLED_US)
+# waits as much longer (keyguard.js BOUNCER_DRAWN_MS, bouncer.js APPEAR_STALLED_US), and so does the lock screen's
+# screen timeout (power.js KEYGUARD_TIMEOUT_MS: 10 s, which a check and a picture between a wake and a swipe take there)
 slow=${VIBEOS_TEST_SLOW:-1}
 sed -i -E "s/^const BOUNCER_DRAWN_MS = ([0-9]+);/const BOUNCER_DRAWN_MS = \1 * $slow;/" "$ext/keyguard.js"
 sed -i -E "s/^const APPEAR_STALLED_US = ([0-9]+);/const APPEAR_STALLED_US = \1 * $slow;/" "$ext/bouncer.js"
+sed -i -E "s/^const KEYGUARD_TIMEOUT_MS = ([0-9]+);/const KEYGUARD_TIMEOUT_MS = \1 * $slow;/" "$ext/power.js"
 grep -q "^const BOUNCER_DRAWN_MS = [0-9]* \* $slow;" "$ext/keyguard.js" &&
-	grep -q "^const APPEAR_STALLED_US = [0-9]* \* $slow;" "$ext/bouncer.js" ||
-	{ echo "lock-fail-closed: the bouncer's checks not stretched" >&2; exit 1; }
+	grep -q "^const APPEAR_STALLED_US = [0-9]* \* $slow;" "$ext/bouncer.js" &&
+	grep -q "^const KEYGUARD_TIMEOUT_MS = [0-9]* \* $slow;" "$ext/power.js" ||
+	{ echo "lock-fail-closed: the bouncer's checks and the lock screen's timeout not stretched" >&2; exit 1; }
 sed -i -E "s#^const GP_AUTH = \[.*\];\$#const GP_AUTH = ['$t/vibeos-auth'];#" "$ext/secret.js"
 grep -qF "const GP_AUTH = ['$t/vibeos-auth'];" "$ext/secret.js" || { echo "lock-fail-closed: GP_AUTH not set" >&2; exit 1; }
 
@@ -147,7 +157,7 @@ env -i PATH=/usr/bin:/bin HOME="$t/home" XDG_RUNTIME_DIR="$t/run" XDG_DATA_HOME=
 	LANG=C.UTF-8 NO_AT_BRIDGE=1 GIO_USE_VFS=local GDK_DEBUG=no-portals VIBEOS_DENSITY="$density" LOCK_CASE="$case" \
 	LOCK_SHOTS_DIR="$t/shots" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" \
 	dbus-run-session -- sh -c "$ready" sh "$t" "$case" \
-	timeout -k 10 1800 "$shell" --headless --wayland --no-x11 --mode=vibeos --virtual-monitor "$size" \
+	timeout -k 10 $limit "$shell" --headless --wayland --no-x11 --mode=vibeos --virtual-monitor "$size" $tv \
 	--automation-script "$t/lock-fail-closed.js" > "$t/shell.log" 2>&1 || echo "shell exit $?" >> "$t/shell.log"
 [ -z "$shots" ] || { mkdir -p "$shots" && cp "$t"/shots/*.png "$t/shell.log" "$shots/" 2>/dev/null || true; }
 grep '^TEST\|lock-fail-closed:\|vibeos: no lock\|vibeos: .*screen stays covered\|the session ends\|shell exit' \
