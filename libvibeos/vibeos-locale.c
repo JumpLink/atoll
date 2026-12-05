@@ -13,6 +13,7 @@
 #include <unicode/udatpg.h>
 #include <unicode/uloc.h>
 #include <unicode/unumberformatter.h>
+#include <unicode/utrans.h>
 
 static GMutex lock;
 static GHashTable *formats;     /* "locale\nskeleton\noffset\nclock" -> UDateFormat */
@@ -41,14 +42,29 @@ country_of (const char *icu)
   return u && u[1] ? u + 1 : NULL;
 }
 
+/* the interface's language as ICU has it ("de_DE", "pt_BR", "uk"): the first of the user's languages (LANGUAGE,
+ * LC_ALL, LC_MESSAGES, LANG) that is one; NULL when the interface is in no language (C) */
+static char *
+interface_icu (void)
+{
+  char *ui = NULL;
+  for (const char *const *l = g_get_language_names (); *l && !ui; l++)
+    ui = icu_of (*l);
+  return ui;
+}
+
+char *
+vibeos_interface_language (void)
+{
+  g_autofree char *ui = interface_icu ();
+  return ui ? language_of (ui) : g_strdup ("en");
+}
+
 /* the user's locale, as vibeos_locale_id has it; NULL when the interface is in no language (C) */
 static char *
 user_locale (void)
 {
-  /* the interface's language: the first of the user's languages that is one */
-  g_autofree char *ui = NULL;
-  for (const char *const *l = g_get_language_names (); *l && !ui; l++)
-    ui = icu_of (*l);
+  g_autofree char *ui = interface_icu ();
   if (!ui)
     return NULL;
   /* the region: the Formats region's (LC_TIME, set only when it is not the language's), else the language's own, else
@@ -291,13 +307,115 @@ vibeos_format_interval (GDateTime *from, GDateTime *to, const char *skeleton)
 
 /* ---- measures ---- */
 
-/* the locale whose region picks the units: the user's, or the world's (metric) when the interface is in no language,
- * where vibeos_locale_id's "en_US" would turn every temperature into Fahrenheit */
+/* the country @zone is in by tzdata's zone.tab under @dir ("UA" for Europe/Kyiv); NULL for none */
+static char *
+zone_tab_country (const char *dir, const char *zone)
+{
+  g_autofree char *path = g_build_filename (dir, "zone.tab", NULL), *tab = NULL;
+  if (!g_file_get_contents (path, &tab, NULL, NULL))
+    return NULL;
+  g_auto (GStrv) lines = g_strsplit (tab, "\n", -1);
+  for (guint i = 0; lines[i]; i++) {
+    if (lines[i][0] == '#')
+      continue;
+    g_auto (GStrv) f = g_strsplit (lines[i], "\t", 4);    /* country, position, zone, comment */
+    if (f[0] && f[1] && f[2] && !strcmp (f[2], zone))
+      return g_strdup (f[0]);
+  }
+  return NULL;
+}
+
+/* the zone @link is another name of, by tzdata.zi's link lines ("L Europe/Kyiv Europe/Kiev"); NULL for none */
+static char *
+zone_link_target (const char *dir, const char *link)
+{
+  g_autofree char *path = g_build_filename (dir, "tzdata.zi", NULL), *zi = NULL;
+  if (!g_file_get_contents (path, &zi, NULL, NULL))
+    return NULL;
+  g_auto (GStrv) lines = g_strsplit (zi, "\n", -1);
+  for (guint i = 0; lines[i]; i++) {
+    if (lines[i][0] != 'L' || lines[i][1] != ' ')
+      continue;
+    g_auto (GStrv) f = g_strsplit (lines[i] + 2, " ", 3);   /* target, link */
+    if (f[0] && f[1] && !strcmp (f[1], link))
+      return g_strdup (f[0]);
+  }
+  return NULL;
+}
+
+/* the country of the time zone the phone is set to (TZ, else /etc/localtime), by tzdata (TZDIR, else
+ * /usr/share/zoneinfo): "UA" for Europe/Kyiv and for its old name Europe/Kiev; NULL for a zone of no country (UTC)
+ * or without tzdata. The last answer is kept for as long as the zone stays the same. */
+static char *
+zone_country (void)
+{
+  static GMutex zone_lock;
+  static char *zone_seen, *country_seen;
+  g_autoptr (GTimeZone) tz = g_time_zone_new_local ();
+  const char *zone = g_time_zone_get_identifier (tz);
+  const char *tzdir = g_getenv ("TZDIR");
+  const char *dir = tzdir && *tzdir ? tzdir : "/usr/share/zoneinfo";
+  g_autofree char *key = g_strconcat (dir, "\n", zone, NULL);
+
+  g_mutex_lock (&zone_lock);
+  if (g_strcmp0 (zone_seen, key)) {
+    g_free (country_seen);
+    country_seen = zone_tab_country (dir, zone);
+    if (!country_seen) {
+      g_autofree char *target = zone_link_target (dir, zone);
+      country_seen = target ? zone_tab_country (dir, target) : NULL;
+    }
+    g_free (zone_seen);
+    zone_seen = g_steal_pointer (&key);
+  }
+  char *country = g_strdup (country_seen);
+  g_mutex_unlock (&zone_lock);
+  return country;
+}
+
+/* the Formats region chosen in VibeOS Settings (org.gnome.system.locale's region), as ICU has it ("en_US"); NULL for
+ * "Same as the language" and without the schema */
+static char *
+formats_region (void)
+{
+  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
+  g_autoptr (GSettingsSchema) schema = source ? g_settings_schema_source_lookup (source, "org.gnome.system.locale",
+                                                                                 TRUE)
+                                              : NULL;
+  if (!schema || !g_settings_schema_has_key (schema, "region"))
+    return NULL;
+  g_autoptr (GSettings) settings = g_settings_new_full (schema, NULL, NULL);
+  g_autofree char *region = g_settings_get_string (settings, "region");
+  return icu_of (region);
+}
+
+/* The locale whose region picks the units, in the interface's language. The region: the Formats region's when one is
+ * set (LC_TIME, apart from the language; or chosen in Settings, even as the language's own); else the country of the
+ * time zone the phone is set to, since the language says what the user reads, not where they are (English (United
+ * States) in Kyiv tells the weather in °C and km/h); else the language's own. The world's (metric) when the interface
+ * is in no language, where vibeos_locale_id's "en_US" would turn every temperature into Fahrenheit. */
 static char *
 units_locale (void)
 {
-  char *id = user_locale ();
-  return id ? id : g_strdup ("en_001");
+  g_autofree char *ui = interface_icu ();
+  if (!ui)
+    return g_strdup ("en_001");
+  const char *all = g_getenv ("LC_ALL");
+  g_autofree char *time = icu_of (all && *all ? all : g_getenv ("LC_TIME"));
+  g_autofree char *chosen = formats_region ();
+  g_autofree char *zone = zone_country ();
+  g_autofree char *lang = icu_of (g_getenv ("LANG"));
+  const char *country = country_of (time);
+  if (!country)
+    country = country_of (chosen);
+  if (!country)
+    country = zone;
+  if (!country)
+    country = country_of (ui);
+  if (!country)
+    country = country_of (lang);
+  g_autofree char *language = language_of (ui);
+  return country ? g_strdup_printf ("%s_%s", language, country) : g_steal_pointer (&language);
 }
 
 /* @value by ICU's number skeleton @skeleton in @locale; NULL when ICU cannot. The formatters are made once and kept,
@@ -415,6 +533,98 @@ vibeos_locale_name (const char *posix, const char *in)
   if (U_FAILURE (status) || status == U_STRING_NOT_TERMINATED_WARNING || n <= 0)
     return g_steal_pointer (&text);
   return g_strndup (title, n);
+}
+
+/* ---- places' names ---- */
+
+/* the script of @text's first letter that is in neither Latin nor a script of no language's own (digits, marks);
+ * G_UNICODE_SCRIPT_COMMON when every letter is Latin, or there is none */
+static GUnicodeScript
+other_script (const char *text)
+{
+  for (const char *c = text; *c; c = g_utf8_next_char (c)) {
+    gunichar u = g_utf8_get_char (c);
+    GUnicodeScript script = g_unichar_get_script (u);
+    if (g_unichar_isalpha (u) && script != G_UNICODE_SCRIPT_LATIN && script != G_UNICODE_SCRIPT_COMMON &&
+        script != G_UNICODE_SCRIPT_INHERITED)
+      return script;
+  }
+  return G_UNICODE_SCRIPT_COMMON;
+}
+
+/* the script ICU's locale @icu is written in, its likely one when it names none ("en" -> "Latn", "sr_RS" -> "Cyrl",
+ * "sr_Latn_RS" -> "Latn"), into @script (ULOC_SCRIPT_CAPACITY); FALSE when ICU cannot tell */
+static gboolean
+script_of (const char *icu, char *script)
+{
+  char full[ULOC_FULLNAME_CAPACITY];
+  UErrorCode status = U_ZERO_ERROR;
+  uloc_addLikelySubtags (icu, full, sizeof full, &status);
+  uloc_getScript (full, script, ULOC_SCRIPT_CAPACITY, &status);
+  return U_SUCCESS (status) && *script;
+}
+
+/* @text through ICU's transliterator @id; NULL when ICU has no such one */
+static char *
+transliterate (const char *id, const char *text)
+{
+  UErrorCode status = U_ZERO_ERROR;
+  g_autofree UChar *uid = utf16 (id);
+  UTransliterator *t = utrans_openU (uid, -1, UTRANS_FORWARD, NULL, 0, NULL, &status);
+  if (U_FAILURE (status))
+    return NULL;
+  glong n = 0;
+  g_autofree gunichar2 *in = g_utf8_to_utf16 (text, -1, NULL, &n, NULL);
+  char *out = NULL;
+  for (int32_t capacity = n * 4 + 16; in && !out; capacity *= 2) {
+    g_autofree UChar *buf = g_new (UChar, capacity);
+    int32_t length = n, limit = n;
+    memcpy (buf, in, n * sizeof (UChar));
+    status = U_ZERO_ERROR;
+    utrans_transUChars (t, buf, &length, capacity, 0, &limit, &status);
+    if (status == U_BUFFER_OVERFLOW_ERROR && capacity < 1 << 16)
+      continue;
+    if (U_FAILURE (status))
+      break;
+    out = utf8 (buf, length);
+  }
+  utrans_close (t);
+  return out;
+}
+
+char *
+vibeos_locale_place_name (const char *name, const char *country)
+{
+  GUnicodeScript script = name ? other_script (name) : G_UNICODE_SCRIPT_COMMON;
+  if (script == G_UNICODE_SCRIPT_COMMON)
+    return g_strdup (name);
+  /* the interface's script, @latin and the like counted ("sr_RS.UTF-8@latin" reads Latin) */
+  g_autofree char *ui = NULL;
+  for (const char *const *l = g_get_language_names (); *l && !ui; l++)
+    ui = icu_full (*l);
+  char ui_script[ULOC_SCRIPT_CAPACITY];
+  if (!script_of (ui ? ui : "en", ui_script) || strcmp (ui_script, "Latn"))
+    return g_strdup (name);
+  /* the BGN/PCGN romanization of the country's language, when the name is in that language's script: "uk-uk_Latn/BGN"
+   * for a Cyrillic name in Ukraine */
+  g_autofree char *romanized = NULL;
+  if (country && strlen (country) == 2) {
+    g_autofree char *upper = g_ascii_strup (country, -1);
+    g_autofree char *somewhere = g_strconcat ("und_", upper, NULL);
+    char full[ULOC_FULLNAME_CAPACITY], language[ULOC_LANG_CAPACITY], its_script[ULOC_SCRIPT_CAPACITY];
+    UErrorCode status = U_ZERO_ERROR;
+    uloc_addLikelySubtags (somewhere, full, sizeof full, &status);
+    uloc_getLanguage (full, language, sizeof language, &status);
+    guint32 iso = g_unicode_script_to_iso15924 (script);
+    char code[5] = { iso >> 24, iso >> 16 & 0xff, iso >> 8 & 0xff, iso & 0xff, 0 };
+    if (U_SUCCESS (status) && *language && script_of (full, its_script) && !g_ascii_strcasecmp (code, its_script)) {
+      g_autofree char *id = g_strdup_printf ("%s-%s_Latn/BGN", language, language);
+      romanized = transliterate (id, name);
+    }
+  }
+  if (!romanized)
+    romanized = transliterate ("Any-Latin", name);
+  return romanized ? g_steal_pointer (&romanized) : g_strdup (name);
 }
 
 /* ---- the session's language ---- */

@@ -1,9 +1,13 @@
 /* test-locale: vibeos-locale's locale, from the environment as gnome-session leaves it, its dates and times in that
- * locale's language and order, the weather's units by its region, the names of locales, and a change of the
- * session's language. The expected texts are CLDR's (ICU's data); the time zone is the time's own. */
+ * locale's language and order, the weather's units by its region (the Formats region, else the time zone's country,
+ * else the language's), the language online services are asked for, places' names romanized, the names of locales,
+ * and a change of the session's language. The expected texts are CLDR's (ICU's data); the time zone is the time's
+ * own. */
 #include "vibeos-locale.h"
 
 #include <gio/gio.h>
+#include <glib/gstdio.h>
+#include <unistd.h>
 
 static GDateTime *
 tuesday (void)
@@ -189,6 +193,8 @@ test_measures (void)
     { "ru_RU.UTF-8", "5 м/с", "760 мм рт. ст.", FALSE },
     { "C.UTF-8", "19 km/h", "1,013 hPa", FALSE },
   };
+  /* a time zone of no country: the language's region */
+  g_setenv ("TZ", "UTC", TRUE);
   for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
     set_env (cases[i].lang, NULL, NULL);
     g_assert_cmpint (vibeos_locale_uses_fahrenheit (), ==, cases[i].fahrenheit);
@@ -200,6 +206,122 @@ test_measures (void)
   /* English with the region Germany: the region's units */
   set_env ("en_US.UTF-8", NULL, "de_DE.UTF-8");
   g_assert_false (vibeos_locale_uses_fahrenheit ());
+  g_unsetenv ("TZ");
+}
+
+/* the units where the language's country is not where the phone is: the time zone's country, unless a Formats region
+ * is set, in LC_TIME or in Settings */
+static void
+test_units_region (void)
+{
+  struct {
+    const char *lang, *time, *zone, *region, *wind;
+    gboolean fahrenheit;
+  } cases[] = {
+    /* the owner's S10e, 12-05: English (United States), no Formats region, in Ukraine */
+    { "en_US.UTF-8", NULL, "Europe/Kyiv", "", "19 km/h", FALSE },
+    { "en_US.UTF-8", NULL, "America/New_York", "", "12 mph", TRUE },
+    { "de_DE.UTF-8", NULL, "America/Chicago", "", "12 mi/h", TRUE },
+    { "en_GB.UTF-8", NULL, "Europe/Moscow", "", "5 m/s", FALSE },
+    { "en_US.UTF-8", NULL, "UTC", "", "12 mph", TRUE },                    /* no country: the language's */
+    { "en_US.UTF-8", "de_DE.UTF-8", "America/New_York", "", "19 km/h", FALSE }, /* the Formats region first */
+    { "en_US.UTF-8", NULL, "Europe/Kyiv", "en_US.UTF-8", "12 mph", TRUE },  /* chosen as the language's own */
+    { "C.UTF-8", NULL, "America/New_York", "", "19 km/h", FALSE },         /* no language: the world's */
+  };
+  g_autoptr (GSettings) locale = g_settings_new ("org.gnome.system.locale");
+
+  if (!g_file_test ("/usr/share/zoneinfo/zone.tab", G_FILE_TEST_EXISTS)) {
+    g_test_skip ("no tzdata");
+    return;
+  }
+  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+    set_env (cases[i].lang, NULL, cases[i].time);
+    g_setenv ("TZ", cases[i].zone, TRUE);
+    g_settings_set_string (locale, "region", cases[i].region);
+    g_test_message ("%s, Formats %s, %s, Settings' region %s", cases[i].lang, cases[i].time, cases[i].zone,
+                    cases[i].region);
+    g_assert_cmpint (vibeos_locale_uses_fahrenheit (), ==, cases[i].fahrenheit);
+    g_autofree char *wind = vibeos_format_wind_speed (19.3);
+    g_autofree char *wind_spaced = plain (wind);
+    g_assert_cmpstr (wind_spaced, ==, cases[i].wind);
+  }
+  g_settings_reset (locale, "region");
+
+  /* the zone by its old name, Europe/Kiev, a link to Europe/Kyiv (tzdata-legacy's, made here in a TZDIR of the
+   * test's own): its country by tzdata.zi's link line */
+  g_autofree char *dir = g_dir_make_tmp ("test-locale-tzdir-XXXXXX", NULL);
+  g_autofree char *europe = g_build_filename (dir, "Europe", NULL);
+  g_autofree char *kiev = g_build_filename (europe, "Kiev", NULL);
+  g_autofree char *tab = g_build_filename (dir, "zone.tab", NULL), *zi = g_build_filename (dir, "tzdata.zi", NULL);
+  g_assert_no_errno (g_mkdir (europe, 0700));
+  g_assert_no_errno (symlink ("/usr/share/zoneinfo/Europe/Kyiv", kiev));
+  g_assert_no_errno (symlink ("/usr/share/zoneinfo/zone.tab", tab));
+  g_assert_no_errno (symlink ("/usr/share/zoneinfo/tzdata.zi", zi));
+  g_setenv ("TZDIR", dir, TRUE);
+  g_setenv ("TZ", "Europe/Kiev", TRUE);
+  set_env ("en_US.UTF-8", NULL, NULL);
+  g_autoptr (GTimeZone) zone = g_time_zone_new_local ();
+  g_assert_cmpstr (g_time_zone_get_identifier (zone), ==, "Europe/Kiev");
+  g_assert_false (vibeos_locale_uses_fahrenheit ());
+  g_unsetenv ("TZDIR");
+  g_unsetenv ("TZ");
+  g_unlink (kiev);
+  g_unlink (tab);
+  g_unlink (zi);
+  g_rmdir (europe);
+  g_rmdir (dir);
+}
+
+/* the language online services are asked for: the interface's, never the Formats region's or the time zone's */
+static void
+test_interface_language (void)
+{
+  struct {
+    const char *lang, *language, *time, *expected;
+  } cases[] = {
+    { "de_DE.UTF-8", NULL, NULL, "de" },
+    { "pt_BR.UTF-8", NULL, NULL, "pt" },
+    { "sr_RS.UTF-8@latin", NULL, NULL, "sr" },
+    { "en_US.UTF-8", "uk_UA:en", NULL, "uk" },          /* LANGUAGE first */
+    { "en_US.UTF-8", NULL, "uk_UA.UTF-8", "en" },       /* the Formats region Ukraine: still English */
+    { "C.UTF-8", NULL, NULL, "en" },
+    { NULL, NULL, NULL, "en" },
+  };
+  g_setenv ("TZ", "Europe/Kyiv", TRUE);
+  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+    set_env (cases[i].lang, cases[i].language, cases[i].time);
+    g_autofree char *language = vibeos_interface_language ();
+    g_assert_cmpstr (language, ==, cases[i].expected);
+  }
+  g_unsetenv ("TZ");
+}
+
+/* places' names a service had only in their own script: romanized into a Latin interface, by the country's language's
+ * BGN/PCGN rules when ICU has them; kept otherwise */
+static void
+test_place_name (void)
+{
+  struct {
+    const char *lang, *name, *country, *expected;
+  } cases[] = {
+    { "en_US.UTF-8", "Вишневе", "UA", "Vyshneve" },
+    { "en_US.UTF-8", "Біла Церква", "ua", "Bila Tserkva" },
+    { "de_DE.UTF-8", "Вишневе", "UA", "Vyshneve" },
+    { "en_US.UTF-8", "Вишневе", NULL, "Višneve" },          /* no country: ICU's Any-Latin */
+    { "en_US.UTF-8", "Вишневе", "DE", "Višneve" },          /* German is not written in Cyrillic */
+    { "sr_RS.UTF-8@latin", "Београд", "RS", "Beograd" },
+    { "en_US.UTF-8", "München", "DE", "München" },          /* Latin already */
+    { "en_US.UTF-8", "Kyiv 2", "UA", "Kyiv 2" },
+    { "uk_UA.UTF-8", "Вишневе", "UA", "Вишневе" },          /* the interface's own script */
+    { "uk_UA.UTF-8", "München", "DE", "München" },          /* never into Cyrillic */
+    { "C.UTF-8", "Вишневе", "UA", "Vyshneve" },             /* no language: English's */
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (cases); i++) {
+    set_env (cases[i].lang, NULL, NULL);
+    g_autofree char *name = vibeos_locale_place_name (cases[i].name, cases[i].country);
+    g_assert_cmpstr (name, ==, cases[i].expected);
+  }
+  g_assert_null (vibeos_locale_place_name (NULL, "UA"));
 }
 
 static void
@@ -305,6 +427,9 @@ main (int argc, char **argv)
   g_test_add_func ("/locale/intervals", test_intervals);
   g_test_add_func ("/locale/time", test_time);
   g_test_add_func ("/locale/measures", test_measures);
+  g_test_add_func ("/locale/units-region", test_units_region);
+  g_test_add_func ("/locale/interface-language", test_interface_language);
+  g_test_add_func ("/locale/place-name", test_place_name);
   g_test_add_func ("/locale/names", test_names);
   g_test_add_func ("/locale/session-environment", test_session_environment);
   g_test_add_func ("/locale/session", test_session);
