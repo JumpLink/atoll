@@ -505,6 +505,21 @@ poco)
 	done
 	install -m 755 "$T/poco/neo-audio-heal" "$P/usr/local/sbin/neo-audio-heal"
 	install -m 644 "$T/poco/neo-audio-heal.service" "$P/etc/systemd/system/neo-audio-heal.service"
+	# The ADSP's FastRPC servers (the stage's hexagonrpcd-adsp-* units, Restart=always every 3 s) give up after five
+	# starts in five minutes, 10 s apart, and surya-sleep-resume clears that count before its own start and says in
+	# the journal when an attach failed, ENOSPC above all: the sensors stay off until a reboot then (README.md, "Known
+	# issues"; test/hexagonrpcd-limit-test.sh)
+	[ "$(sha256sum < "$P/usr/local/sbin/surya-sleep-resume" | cut -c1-16)" = a4c03560438d5ae6 ] &&
+		[ "$(sha256sum < "$P/etc/systemd/system/hexagonrpcd-adsp-rootpd.service" | cut -c1-16)" = b87682b47a17ad3e ] &&
+		[ "$(sha256sum < "$P/etc/systemd/system/hexagonrpcd-adsp-sensorspd.service" | cut -c1-16)" = d3700a17921d0df4 ] ||
+		{ echo "the stage's surya-sleep-resume or hexagonrpcd-adsp-* units are not 0.1.7's: look at them before the start limit" >&2; exit 1; }
+	for u in hexagonrpcd-adsp-rootpd hexagonrpcd-adsp-sensorspd; do
+		[ ! -e "$P/etc/systemd/system/$u.service.d" ] && [ ! -e "$P/usr/lib/systemd/system/$u.service.d" ] ||
+			{ echo "the stage has drop-ins for $u.service" >&2; exit 1; }
+		install -D -m 644 "$T/poco/hexagonrpcd-start-limit.conf" "$P/usr/lib/systemd/system/$u.service.d/60-start-limit.conf"
+	done
+	install -m 755 "$T/poco/surya-sleep-resume" "$P/usr/local/sbin/surya-sleep-resume"
+	log "POCO: hexagonrpcd-adsp-* 60-start-limit.conf, /usr/local/sbin/surya-sleep-resume <- poco/ ($(sha256sum < "$P/usr/local/sbin/surya-sleep-resume" | cut -c1-16))"
 	# a modem stop that hangs in the kernel (rmtfs -s, ~1 shutdown in 42) holds the shutdown for ~30 s at most, and
 	# / still goes read-only before the reset: the file says how (U46)
 	install -D -m 644 "$T/poco/rmtfs-stop-bound.conf" "$P/usr/lib/systemd/system/rmtfs.service.d/60-stop-bound.conf"

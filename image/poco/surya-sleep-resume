@@ -1,0 +1,28 @@
+#!/bin/sh
+# surya-sleep-resume: surya-sleepd's after_sleep on the POCO X3 NFC (surya-sleepd does not wait for it). The screen
+# came on after surya-sleep-prep stopped the ADSP's FastRPC servers, so they start again (the sensors: rotation,
+# light, proximity).
+#  - Their start limit (60-start-limit.conf: five starts in five minutes) counts every start, this one too: the
+#    sixth screen-on in five minutes would find them refused. reset-failed clears the count first, so the limit
+#    only ends the servers' own restarts after a failed attach.
+#  - A server that cannot attach to /dev/fastrpc-adsp exits within milliseconds and says why ("Could not attach to
+#    FastRPC node: ..."). 3 s after the start this looks for that line and, when there is one, logs a line of its
+#    own (journalctl -t surya-sleep-resume). ENOSPC (seen after 1000 sleeps in one boot, 2026-12-05): no start
+#    helps until a reboot.
+units="hexagonrpcd-adsp-rootpd.service hexagonrpcd-adsp-sensorspd.service"
+since=$(date +%s)
+# shellcheck disable=SC2086 # $units: two unit names
+systemctl reset-failed $units 2> /dev/null
+# shellcheck disable=SC2086
+systemctl --no-block start $units
+sleep 3
+why=$(journalctl -q -o cat --since "@$since" -u hexagonrpcd-adsp-rootpd.service -u hexagonrpcd-adsp-sensorspd.service |
+	sed -n 's/^Could not attach to FastRPC node: //p' | head -n 1)
+case $why in
+"") ;;
+"No space left on device")
+	logger -t surya-sleep-resume -p daemon.err "sensors unavailable until reboot: fastrpc attach failed (ENOSPC)" ;;
+*)
+	logger -t surya-sleep-resume -p daemon.err "sensors unavailable: fastrpc attach failed ($why)" ;;
+esac
+exit 0
