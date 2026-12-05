@@ -1,8 +1,10 @@
 #!/bin/sh
 # build-mutter.sh OUTDIR: mutter 51.0-3+gp1, the MUTTER of build-system.sh: Debian's mutter 51.0-3, unchanged but
-# for this repository's patches/mutter (0001-0005, as debian/patches/vibeos/) and the two symbols patch 0004
+# for this repository's patches/mutter (0001-0007, as debian/patches/vibeos/) and the two symbols patch 0004
 # exports (in debian/libmutter-51-0.symbols), built for arm64 in the build chroot (build-chroot.sh; qemu-user on a
-# PC). The .debs, .buildinfo and .changes go to OUTDIR (new).
+# PC). The .debs, .buildinfo and .changes go to OUTDIR (new). libmutter-51-0 has /usr/share/vibeos/mutter-patches, the
+# list of the patches applied (mutter-patches-marker.sh): the shell turns Android apps' orientation tags on only with a
+# mutter whose list has 0007.
 #
 #   sudo image/build-mutter.sh OUTDIR            # ~3 h under qemu-user on 8 cores (tests built, not run)
 #
@@ -57,7 +59,8 @@ for p in "$PD"/0*.patch; do
 done
 MAINT=$(dpkg-parsechangelog -l "$T/../debian/changelog" -S Maintainer)
 { printf 'mutter (%s) unstable; urgency=medium\n\n' "$V"
-  printf '  * VibeOS: patches 0001-0005 (keep outputs on, phone logical size,\n    orientation inhibit export, blur buffers, resize resync)\n\n'
+  printf '  * VibeOS: patches 0001-0007 (keep outputs on, phone logical size,\n    orientation inhibit export, blur buffers, resize resync, a maximized\n    window leaving fullscreen fits the work area, no crash on a tag for a\n    toplevel without a window)\n'
+  printf '  * VibeOS: the list of them in libmutter-51-0, /usr/share/vibeos/mutter-patches\n\n'
   printf ' -- %s  %s\n\n' "$MAINT" "$CDATE"
   cat "$S/debian/changelog"; } > "$S/debian/changelog.new"
 mv "$S/debian/changelog.new" "$S/debian/changelog"
@@ -73,6 +76,13 @@ $CH sh -c "cd /build/${S##*/} && dpkg-source --before-build ." > "$L/patches.txt
 	{ tail -20 "$L/patches.txt" >&2; exit 1; }
 for p in "$PD"/0*.patch; do grep -q "vibeos/${p##*/}" "$L/patches.txt" || { echo "${p##*/} was not applied (see $L/patches.txt)" >&2; exit 1; }; done
 log "patches: $(cd "$PD" && ls 0*.patch | tr '\n' ' ')"
+# the list of them, as dpkg-source applied them, in libmutter-51-0 (the library they change): the shell's extension
+# turns Android apps' orientation tags on only with a mutter whose list has 0007 (a mutter without it crashes on some)
+IN=$S/debian/libmutter-51-0.install
+[ -f "$IN" ] || { echo "$IN: no install file to add the patch list to" >&2; exit 1; }
+mkdir -p "$S/debian/vibeos"
+"$T/mutter-patches-marker.sh" "$PD" "$L/patches.txt" vibeos/ "$S/debian/vibeos/mutter-patches"
+printf '\ndebian/vibeos/mutter-patches usr/share/vibeos\n' >> "$IN"
 $CH sh -c "cd /build/${S##*/} && dpkg-checkbuilddeps" > "$L/builddeps.txt" 2>&1 || { cat "$L/builddeps.txt" >&2; exit 1; }
 
 # the build: Debian's rules, without the tests (they need a session; Debian runs them on its own builders)
@@ -80,6 +90,10 @@ s=$(date +%s)
 nice -n 19 $CH sh -c "cd /build/${S##*/} && DEB_BUILD_OPTIONS='nocheck parallel=$JOBS' dpkg-buildpackage -b -uc -us" > "$L/dpkg-buildpackage.txt" 2>&1 ||
 	{ tail -40 "$L/dpkg-buildpackage.txt" >&2; exit 1; }
 log "built in $(( ($(date +%s) - s) / 60 )) min"
+$CH sh -c "dpkg-deb --fsys-tarfile /build/libmutter-51-0_${V}_*.deb | tar -xO ./usr/share/vibeos/mutter-patches" > "$L/mutter-patches.txt" 2>&1 &&
+	cmp -s "$L/mutter-patches.txt" "$S/debian/vibeos/mutter-patches" ||
+	{ echo "libmutter-51-0 $V has not got the patch list as applied in /usr/share/vibeos/mutter-patches ($L/mutter-patches.txt)" >&2; exit 1; }
+log "/usr/share/vibeos/mutter-patches: $(tr '\n' ' ' < "$L/mutter-patches.txt")"
 mkdir -p "$OUTD"
 cp "$W"/*_"$V"_*.deb "$W"/mutter_"$V"_*.buildinfo "$W"/mutter_"$V"_*.changes "$OUTD/"
 (cd "$OUTD" && sha256sum *.deb) > "$OUTD/SHA256SUMS"

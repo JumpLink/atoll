@@ -114,12 +114,26 @@ svg_texture (const char *svg, int px)
   return t;
 }
 
+static TextFont *
+popup_font (void)
+{
+  return text_font_axes ("VibeOS Roboto", 600, dp (TEXT_SP), "opsz=14");
+}
+
+/* the menu's font asked for again, in the font picked (main.c font_apply): the next menu is laid out in it */
+void
+popup_font_changed (void)
+{
+  if (P.font)
+    P.font = popup_font ();
+}
+
 static void
 load_icons (void)
 {
   if (P.font)
     return;
-  P.font = text_font_axes ("VibeOS Roboto", 600, dp (TEXT_SP), "opsz=14");
+  P.font = popup_font ();
   int px = (int) lroundf (dp (SYS_ICON_DP));
   for (int i = 0; i < N_ICONS; i++)
     P.icons[i] = svg_texture (SVGS[i], px);

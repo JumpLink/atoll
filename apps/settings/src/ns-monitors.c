@@ -9,6 +9,7 @@
 #include "ns-monitors.h"
 
 #include <math.h>
+#include <string.h>
 
 #define SAME_SCALE(a, b) (fabs ((a) - (b)) < 0.001)
 
@@ -196,6 +197,17 @@ ns_monitors_builtin (NsMonitors *m)
     if (((NsMonitor *) m->monitors->pdata[i])->builtin)
       return m->monitors->pdata[i];
   return NULL;
+}
+
+gboolean
+ns_connector_is_builtin (const char *connector)
+{
+  static const char *const builtin[] = { "eDP", "LVDS", "DSI", "DPI", NULL };
+  const char *dash = connector ? strchr (connector, '-') : NULL;
+  if (!dash)
+    return FALSE;
+  g_autofree char *type = g_strndup (connector, dash - connector);
+  return g_strv_contains (builtin, type);
 }
 
 NsMonitor *

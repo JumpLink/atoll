@@ -368,6 +368,58 @@ deliver_error (Request *req, SwApiError *error)
     req->callback (NULL, error, req->data);
 }
 
+/* ---- the network monitor --------------------------------------------------------------------------------------- */
+
+typedef struct {
+  SwApiNetworkFunc func;
+  gpointer         data;
+} NetworkWaiter;
+
+static gboolean network_known;
+static GArray  *network_waiters;  /* NetworkWaiter, while a worker makes the monitor */
+
+/* made by a thread with no main context of its own, the monitor still tells its changes to the main loop */
+static void
+make_network_monitor (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  g_task_return_pointer (task, g_object_ref (g_network_monitor_get_default ()), g_object_unref);
+}
+
+static void
+on_network_monitor (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (GNetworkMonitor) monitor = g_task_propagate_pointer (G_TASK (result), NULL);
+  g_autoptr (GArray) waiters = g_steal_pointer (&network_waiters);
+
+  network_known = TRUE;
+  for (guint i = 0; i < waiters->len; i++)
+    {
+      NetworkWaiter *waiter = &g_array_index (waiters, NetworkWaiter, i);
+
+      waiter->func (waiter->data);
+    }
+}
+
+void
+sw_api_when_network_known (SwApiNetworkFunc func, gpointer data)
+{
+  NetworkWaiter waiter = { func, data };
+
+  if (network_known)
+    {
+      func (data);
+      return;
+    }
+  if (!network_waiters)
+    {
+      g_autoptr (GTask) task = g_task_new (NULL, NULL, on_network_monitor, NULL);
+
+      network_waiters = g_array_new (FALSE, FALSE, sizeof (NetworkWaiter));
+      g_task_run_in_thread (task, make_network_monitor);
+    }
+  g_array_append_val (network_waiters, waiter);
+}
+
 /* ---- the request ----------------------------------------------------------------------------------------------- */
 
 static void
@@ -446,8 +498,9 @@ on_sent (GObject *source, GAsyncResult *res, gpointer data)
 }
 
 static void
-send_request (Request *req)
+send_now (gpointer data)
 {
+  Request *req = data;
   SwApi *self = req->api;
   SoupMessageHeaders *headers;
 
@@ -477,6 +530,12 @@ send_request (Request *req)
     soup_message_set_request_body_from_bytes (req->message, "application/json", req->body);
   soup_session_send_and_read_async (self->session, req->message, G_PRIORITY_DEFAULT, req->cancellable, on_sent,
                                     req);
+}
+
+static void
+send_request (Request *req)
+{
+  sw_api_when_network_known (send_now, req);
 }
 
 /* the kept copy is known (or known to be missing): answer from it, or ask */

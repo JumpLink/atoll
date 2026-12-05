@@ -61,6 +61,17 @@ GtkWidget *sw_search_results_new   (const char *query, const char *type);
 /* On this device | Not on this device */
 GtkWidget *sw_all_apps_page_new    (int tab);
 
+/* ---- the System update (sw-system.c) --------------------------------------------------------------------------- */
+
+/* Mine's first section: the System update, there while there is one to install, running, or ended with something to
+ * say (a restart to make, a refusal) */
+GtkWidget *sw_system_card_new      (void);
+/* the System update's page: the same, and the whole changelog */
+GtkWidget *sw_system_page_new      (void);
+/* starts the System update (asking first on a network that counts the data); with `apps`, Update all: every app's
+ * update queued after it */
+void       sw_system_start         (GtkWidget *from, gboolean apps);
+
 /* ---- the account (sw-account-pages.c) -------------------------------------------------------------------------- */
 
 GtkWidget *sw_sign_in_page_new     (void);

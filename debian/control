@@ -73,6 +73,7 @@ Depends: gnome-shell-extension-vibeos (= ${source:Version}),
          vibeos-launcher (>= ${source:Version}),
          vibeos-daemons (>= ${source:Version}),
          vibeos-archive-keyring,
+         vibeos-sounds (>= ${source:Version}),
          ${misc:Depends},
 Recommends: vibeos-session (= ${source:Version}),
             sim-apn (= ${source:Version}),
@@ -98,6 +99,11 @@ Recommends: vibeos-session (= ${source:Version}),
             vibeos-iconpack-vibeos (>= ${source:Version}),
             vibeos-iconpack-gnome-free (>= ${source:Version}),
             vibeos-parallax-solar-system (>= ${source:Version}),
+            fonts-vibeos-sansflex (>= ${source:Version}),
+            fonts-adwaita-sans,
+            fonts-dejavu-core,
+            fonts-urw-base35,
+            fonts-quicksand,
             feedbackd,
             iio-sensor-proxy,
             modemmanager,
@@ -130,7 +136,9 @@ Recommends: feedbackd,
             gir1.2-manette-0.2,
             gir1.2-gsound-1.0,
             libcanberra-pulse,
+            pipewire-bin,
             sound-theme-freedesktop,
+            vibeos-sounds,
 Suggests: vibeos-session,
 Description: GNOME Shell extension of VibeOS, the shell for touch devices
  The shell@vibeos extension replaces GNOME Shell's top panel, overview and
@@ -171,18 +179,26 @@ Description: VibeOS session
 Package: vibeos-daemons
 Architecture: any
 Section: admin
-Depends: ${shlibs:Depends},
+Depends: adduser,
+         passwd,
+         dconf-cli,
+         ${shlibs:Depends},
          ${misc:Depends},
 Description: VibeOS system helpers
  Small system programs used by the VibeOS shell and apps:
   * vibeos-auth checks the lock screen's PIN or pattern through PAM (the PIN or
     pattern is the user's own password);
+  * vibeos-set-screen-lock keeps the screen lock's Swipe as root's state (the
+    group vibeos-swipe), changed by Settings only after the current PIN or
+    pattern; with Swipe, polkit asks nothing to install or uninstall software
+    or to change the system settings Settings changes;
   * vibeos-wakeup wakes the phone from suspend at the times apps ask for (alarm
     clocks, calendar reminders), over D-Bus (vibeos.Wakeup), and publishes
     the next alarm clock;
-  * input-boost raises the GPU's (and optionally the CPUs') clock floor while
-    the touchscreen is touched. It is not enabled by default: its floor must
-    be tuned for the device;
+  * input-boost raises the GPU's and the CPUs' clock floors while the screen
+    is touched (with a finger or a pen) and while a camera or a recording
+    runs. It is not enabled by default: the device's package enables it, with
+    floors tuned for the device;
   * vibeos-theme computes the system's colours from a seed colour or the
     wallpaper and stores them in vibeos.Theme (whose schema is here), which
     the apps follow, light or dark.
@@ -361,6 +377,22 @@ Description: Roboto variable font as Android ships it, for the VibeOS apps
  installed on the system never stands in for it. libvibeos draws the VibeOS
  apps' text with it.
 
+Package: fonts-vibeos-sansflex
+Architecture: all
+Multi-Arch: foreign
+Section: fonts
+Depends: ${misc:Depends},
+Description: Google Sans Flex variable font, as Google releases it
+ Google Sans Flex 5.000, Google's variable sans-serif (weight 1-1000, width
+ 25-151, optical size, roundness and slant), unmodified from its upstream
+ release, for Latin and Vietnamese text. With it installed, the VibeOS shell
+ sets its own text in it, as it is designed for, and Settings offers it as a
+ font in the languages it covers; VibeOS Roboto stays the apps' font unless
+ it is picked.
+ .
+ "Google", "Google Sans" and "Google Sans Flex" are trademarks of Google LLC;
+ this package is not affiliated with or endorsed by Google.
+
 Package: vibeos-calculator
 Architecture: any
 Depends: ${shlibs:Depends},
@@ -376,6 +408,7 @@ Depends: evolution-data-server,
          ${shlibs:Depends},
          ${misc:Depends},
 Recommends: vibeos-daemons,
+            vibeos-sounds,
 Description: Calendar for VibeOS
  The LineageOS Etar calendar rebuilt in GTK 4 on evolution-data-server: day,
  month and agenda views, the event editor, and reminders that notify with the
@@ -390,6 +423,7 @@ Depends: sound-theme-freedesktop,
          ${shlibs:Depends},
          ${misc:Depends},
 Recommends: vibeos-daemons,
+            vibeos-sounds,
             feedbackd,
             gstreamer1.0-plugins-good,
 Description: Clock for VibeOS
@@ -424,7 +458,8 @@ Depends: gstreamer1.0-plugins-base,
          sound-theme-freedesktop,
          ${shlibs:Depends},
          ${misc:Depends},
-Recommends: modemmanager,
+Recommends: vibeos-sounds,
+            modemmanager,
             callaudiod,
             feedbackd,
             evolution-data-server,
@@ -443,7 +478,8 @@ Depends: gstreamer1.0-plugins-base,
          sound-theme-freedesktop,
          ${shlibs:Depends},
          ${misc:Depends},
-Recommends: modemmanager,
+Recommends: vibeos-sounds,
+            modemmanager,
             feedbackd,
             evolution-data-server,
 Description: Messaging app for VibeOS
@@ -457,17 +493,20 @@ Architecture: any
 Depends: ${shlibs:Depends},
          ${misc:Depends},
 Description: web browser for VibeOS
- VibeOS Browser has the phone UI of Chrome for Android (tabs grid, bottom
- toolbar, incognito) on WebKitGTK 6.
+ Browse the web with a tabs grid, a bottom toolbar and incognito tabs, on
+ WebKitGTK 6.
 
 Package: vibeos-settings
 Architecture: any
 Conflicts: gnome-control-center
+# sshd_config.d/50-vibeos.conf: PerSourcePenalties came with OpenSSH 9.8, and an older sshd would refuse to start
+Breaks: openssh-server (<< 1:9.8p1)
 Replaces: gnome-control-center
 Provides: gnome-control-center (= 1:99),
 Depends: python3,
          python3-gi,
          gir1.2-glib-2.0,
+         vibeos-daemons (>= ${binary:Version}),
          ${shlibs:Depends},
          ${misc:Depends},
 Recommends: accountsservice,
@@ -478,14 +517,16 @@ Recommends: accountsservice,
             pkexec,
             vibeos-sandbox,
             vibeos-installer,
+            sound-theme-freedesktop,
+            vibeos-sounds,
 Description: settings app for VibeOS
- VibeOS Settings is the settings app of VibeOS: connections (Wi-Fi,
- Bluetooth, mobile network, hotspot), sounds, notifications, display, battery,
- wallpaper and parallax sets, the home screen's icon pack and shapes, the lock
- screen (PIN, pattern, password), location, accounts, apps, language, date and
- time, accessibility, the device's details and the permissions of the apps
- installed from Software, on phones and tablets alike. VibeOS opens it
- wherever GNOME opens a Settings panel.
+ VibeOS Settings is the settings app of VibeOS: connections (Wi-Fi, Bluetooth,
+ mobile network, hotspot, wired networks, SSH), sounds, notifications,
+ display, battery, wallpaper and parallax sets, the home screen's icon pack
+ and shapes, the lock screen (PIN, pattern, password), location, accounts,
+ apps, language, date and time, accessibility, the device's details and the
+ permissions of the apps installed from Software, on phones and tablets alike.
+ VibeOS opens it wherever GNOME opens a Settings panel.
 
 Package: vibeos-weather
 Architecture: any
@@ -612,6 +653,7 @@ Description: settings shared by Dictate and Vibe on VibeOS
 Package: vibeos-installer
 Architecture: any
 Depends: packagekit,
+         pkexec,
          vibeos-sandbox (>= ${source:Version}),
          ${shlibs:Depends},
          ${misc:Depends},
@@ -663,11 +705,18 @@ Depends: ${misc:Depends},
 Description: VibeOS archive's signing key and apt source
  The OpenPGP key that signs VibeOS's apt archive at https://vibeos.top/apt
  (ed25519, 0802 5010 73FA FEAC CFF5  B808 FF24 1881 81F7 82CB), and the
- archive as an apt source (suite forky, component main), so that apt,
- PackageKit and Software get new versions of VibeOS and its apps.
+ archive as an apt source (suite forky, components main and system), so
+ that apt, PackageKit and Software get new versions of VibeOS and its apps;
+ the system component is what Software's System update installs.
  .
  The source is a configuration file: a change to it (or its removal) is kept
  through upgrades. The archive's opt-in mutter component is not in it.
+ .
+ Also the apt pin that keeps VibeOS's build of WebKitGTK 6.0 (2.54.3-1+neoN,
+ from the archive) over Debian's own version, newer or not, in place of the
+ hold images up to 0.1.6 put on it. Software's System update lifts that
+ hold and brings the archive's build in the same update; after a plain apt
+ full-upgrade the build comes with a second run.
 
 Package: vibeos-sandbox
 Architecture: any
@@ -722,6 +771,22 @@ Description: NASA solar-system parallax wallpaper for the VibeOS launcher
  public-domain images over a drawn star field. Installing it makes it the
  default wallpaper; GNOME Settings' Background panel lists it too.
 
+Package: vibeos-sounds
+Architecture: all
+Multi-Arch: foreign
+Section: sound
+Depends: ${misc:Depends},
+Description: ringtones, notification sounds and alarm sounds of LineageOS for VibeOS
+ The ringtones, notification sounds and alarm sounds a LineageOS phone
+ ships, the Android Open Source Project's and LineageOS's own: 110
+ ringtones, 86 notification sounds and 26 alarm sounds in Ogg Vorbis, named
+ as LineageOS names them, with LineageOS's defaults, Orion, Argon and
+ Hassium. VibeOS Settings picks the phone ringtone, the default
+ notification sound and the default alarm sound from them, and the Phone,
+ Messages, the Clock and the shell play them. Also LineageOS's lock and
+ unlock sounds, which the shell plays on a tablet as it locks and as it is
+ unlocked.
+
 Package: vibeos-video
 Architecture: any
 Depends: ${shlibs:Depends},
@@ -743,8 +808,9 @@ Depends: ${shlibs:Depends},
 Description: terminal for VibeOS
  VibeOS Terminal runs the user's shell in GNOME's terminal widget (VTE),
  made for a touchscreen: a tap brings the keyboard, which opens over the
- window rather than shrinking it, with a row of Esc, Tab, Ctrl, Alt and the
- arrow keys on it (Ctrl and Alt sticky, as Termux's); a long press selects a
+ window rather than shrinking it, and can have a row of Esc, Tab, Ctrl, Alt
+ and the arrow keys on it (Ctrl and Alt sticky, as Termux's; on by default on
+ a tablet, in Settings, Keyboard, Terminal keys); a long press selects a
  word with handles to widen it and a toolbar to copy or paste; a drag of one
  finger or two scrolls the history and flings it; and a pinch zooms the
  text. In less, man or vim scrolling sends the cursor keys, and to a program

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-26 00:24+0100\n"
+"POT-Creation-Date: 2026-11-30 10:33+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Polish\n"
@@ -15,6 +15,23 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 "
 "|| n%100>=20) ? 1 : 2);\n"
+
+#. PAM could not run: no attempt counted
+#: authflow.js keyguard.js
+msgid "Could not check"
+msgstr "Nie udało się sprawdzić"
+
+# android: SystemUI gesture_error_title (several translations, short)
+#: authflow.js keyguard.js
+msgid "Try again"
+msgstr "Spróbuj ponownie"
+
+# android: SystemUI usb_device_dialog_cancel_button
+#. Cancel, under the keys
+#. authorize: a device pairing without a code
+#: authprompt.js pairdialog.js
+msgid "Cancel"
+msgstr "Anuluj"
 
 # android: SystemUI controls_pin_instructions (several translations, short)
 #: bouncer.js
@@ -65,6 +82,29 @@ msgstr[0] "Spróbuj ponownie za %d sekundę"
 msgstr[1] "Spróbuj ponownie za %d sekundy"
 msgstr[2] "Spróbuj ponownie za %d sekund"
 
+# android: SystemUI keyboard_key_esc (short)
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Esc"
+msgstr "Esc"
+
+# android: SystemUI keyboard_key_tab (several translations, short)
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Tab"
+msgstr "Tab"
+
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Ctrl"
+msgstr "Ctrl"
+
+# android: Framework keyboardview_keycode_alt (short)
+#: keyboard/keyboard.js
+msgctxt "extra key"
+msgid "Alt"
+msgstr "Alt"
+
 # android: Framework emergency_calls_only
 #. the mobile network, then (the owner's addition) the Wi-Fi network, joined with " | " as two SIMs' names
 #. are
@@ -81,16 +121,6 @@ msgstr "Brak karty SIM"
 #: keyguard.js
 msgid "Charged"
 msgstr "Naładowana"
-
-#. PAM could not run: no attempt counted
-#: keyguard.js
-msgid "Could not check"
-msgstr "Nie udało się sprawdzić"
-
-# android: SystemUI gesture_error_title (several translations, short)
-#: keyguard.js
-msgid "Try again"
-msgstr "Spróbuj ponownie"
 
 #. TRANSLATORS: an app that failed to start; %s is its name
 #: launch.js
@@ -173,11 +203,28 @@ msgstr "Ustawienia powiadomień"
 msgid "No notifications"
 msgstr "Brak powiadomień"
 
+#. TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe
+#: pairdialog.js
+msgid "Needs a screen lock"
+msgstr "Wymagana blokada ekranu"
+
+#. TRANSLATORS: an admin prompt that asks for another account's password
+#: pairdialog.js
+msgid "Needs an administrator"
+msgstr "Wymagany administrator"
+
 #. TRANSLATORS: an app records sound for the first time and asks for the microphone; %s is the app's name
 #: pairdialog.js
 #, javascript-format
 msgid "Allow %s to use the microphone?"
 msgstr "Zezwolić aplikacji %s na używanie mikrofonu?"
+
+#. TRANSLATORS: a Bluetooth device paired with no question on the phone connects for the first time; %s is its
+#. name
+#: pairdialog.js
+#, javascript-format
+msgid "%s wants to connect"
+msgstr "Urządzenie %s chce się połączyć"
 
 #. TRANSLATORS: a Bluetooth device asks to connect to one of the phone's services; %s is its name
 #: pairdialog.js
@@ -208,12 +255,6 @@ msgid "You may also need to type this PIN on the other device."
 msgstr ""
 "Może być również konieczne wpisanie tego kodu PIN na drugim urządzeniu."
 
-# android: SystemUI usb_device_dialog_cancel_button
-#. authorize: a device pairing without a code
-#: pairdialog.js
-msgid "Cancel"
-msgstr "Anuluj"
-
 # android: SettingsLib bluetooth_pairing_accept (short)
 #: pairdialog.js
 msgid "Pair"
@@ -243,6 +284,55 @@ msgstr "Nie zezwalaj"
 #: pairdialog.js
 msgid "Allow"
 msgstr "Zezwól"
+
+#. TRANSLATORS: under "<device> wants to connect", for a device paired with no question on the phone
+#: pairdialog.js
+msgid ""
+"It was paired without asking you. Allow it to connect from now on, or remove "
+"it."
+msgstr ""
+"Zostało sparowane bez pytania. Zezwól mu na łączenie się od teraz albo je "
+"usuń."
+
+#: pairdialog.js
+msgid "Remove"
+msgstr "Usuń"
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
+"first."
+msgstr ""
+"Przy odblokowaniu przesunięciem palcem tablet nie wie, że to Ty. Najpierw "
+"ustaw kod PIN lub wzór."
+
+#: pairdialog.js
+msgid ""
+"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first."
+msgstr ""
+"Przy odblokowaniu przesunięciem palcem telefon nie wie, że to Ty. Najpierw "
+"ustaw kod PIN lub wzór."
+
+#: pairdialog.js
+msgid "Set screen lock"
+msgstr "Ustaw blokadę ekranu"
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the tablet cannot ask for "
+"here."
+msgstr "Potrzebne jest hasło innego konta, o które tablet nie może tu zapytać."
+
+#: pairdialog.js
+msgid ""
+"It needs the password of another account, which the phone cannot ask for "
+"here."
+msgstr ""
+"Potrzebne jest hasło innego konta, o które telefon nie może tu zapytać."
+
+#: pairdialog.js
+msgid "OK"
+msgstr "OK"
 
 #. TRANSLATORS: the lock screen's line while a Bluetooth device waits to connect; %s is its name
 #: pairdialog.js
@@ -323,6 +413,21 @@ msgstr "Tryb samolotowy"
 #: qs.js
 msgid "Mobile data"
 msgstr "Dane mobilne"
+
+# android: SystemUI ethernet_label, its wording (the pinned tree has no such language)
+#: qs.js
+msgid "Ethernet"
+msgstr "Ethernet"
+
+# android: SystemUI quick_settings_connected, its wording (the pinned tree has no such language)
+#: qs.js
+msgid "Connected"
+msgstr "Połączono"
+
+# android: SystemUI quick_settings_connecting, its wording (the pinned tree has no such language)
+#: qs.js
+msgid "Connecting…"
+msgstr "Łączę…"
 
 # android: SystemUI switch_bar_on (several translations, short)
 #: qs.js

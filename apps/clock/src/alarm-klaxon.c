@@ -3,6 +3,7 @@
 #include "alarm-klaxon.h"
 
 #include "gst-start.h"
+#include "vibeos-sounds.h"
 
 #include <gst/gst.h>
 #include <math.h>
@@ -17,16 +18,16 @@
 #define PLAY_FLAG_AUDIO 0x02
 #define PLAY_FLAG_SOFT_VOLUME 0x10
 
-/* each kind's settings, and its sound when the setting is empty */
+/* each kind's settings, and its sound when the setting is empty (NULL: vibeos-sounds' default alarm sound, Hassium,
+ * LineageOS's) */
 static const struct {
   const char *ringtone_key, *crescendo_key, *default_sound;
 } kinds[] = {
-  /* Hassium, LineageOS's default alarm sound */
-  [ALARM_KLAXON_ALARM] = { "default-alarm-ringtone", "alarm-crescendo-duration", "sounds/android/alarms/Hassium.ogg" },
+  [ALARM_KLAXON_ALARM] = { "default-alarm-ringtone", "alarm-crescendo-duration", NULL },
   /* the Clock's own "Timer Expired" */
   [ALARM_KLAXON_TIMER] = { "timer-ringtone", "timer-crescendo-duration", "vibeos-clock/sounds/timer_expire.ogg" },
   /* a preview names its sound; without one it is the default alarm sound */
-  [ALARM_KLAXON_PREVIEW] = { "default-alarm-ringtone", NULL, "sounds/android/alarms/Hassium.ogg" },
+  [ALARM_KLAXON_PREVIEW] = { "default-alarm-ringtone", NULL, NULL },
 };
 
 /* every klaxon, so that an alarm or a timer can take the speaker over from a preview */
@@ -40,7 +41,8 @@ struct _AlarmKlaxon {
   char *uri;
   char *pending_uri;            /* to play once GStreamer is up */
   guint gst_wait_id;
-  gboolean fell_back;           /* playing the fallback sound, after the chosen one failed */
+  char *chosen;                 /* the sound this ring played first */
+  guint fallbacks;              /* after the chosen one failed: 1 the default, 2 the fallback sound */
   gint64 crescendo_start, crescendo_end;  /* monotonic µs; 0: no crescendo */
   guint crescendo_id;
 
@@ -195,17 +197,26 @@ on_player_message (GstBus *bus, GstMessage *message, gpointer data)
 {
   AlarmKlaxon *self = data;
   g_autoptr(GError) error = NULL;
-  g_autofree char *fallback = NULL;
 
   if (GST_MESSAGE_TYPE (message) != GST_MESSAGE_ERROR)
     return G_SOURCE_CONTINUE;
   gst_message_parse_error (message, &error, NULL);
   g_warning ("klaxon: cannot play %s: %s", self->uri, error->message);
-  /* some sound, any sound: the fallback, once */
-  if (self->fell_back || !(fallback = alarm_klaxon_find_sound (FALLBACK_SOUND)))
-    return G_SOURCE_CONTINUE;
-  self->fell_back = TRUE;
-  play (self, fallback);
+  /* some sound, any sound: the default, then the fallback, each once and each only if it did not fail already */
+  while (self->fallbacks < 2)
+    {
+      g_autofree char *fallback = NULL;
+
+      self->fallbacks++;
+      fallback = self->fallbacks == 1 ? alarm_klaxon_default_sound (self->kind)
+                                      : alarm_klaxon_find_sound (FALLBACK_SOUND);
+      if (fallback && g_strcmp0 (fallback, self->uri) != 0 && g_strcmp0 (fallback, self->chosen) != 0)
+        {
+          g_message ("klaxon: playing %s instead", fallback);
+          play (self, fallback);
+          break;
+        }
+    }
   return G_SOURCE_CONTINUE;
 }
 
@@ -344,7 +355,8 @@ alarm_klaxon_any_ringing (void)
 char *
 alarm_klaxon_default_sound (AlarmKlaxonKind kind)
 {
-  return alarm_klaxon_find_sound (kinds[kind].default_sound);
+  return kinds[kind].default_sound ? alarm_klaxon_find_sound (kinds[kind].default_sound)
+                                   : vibeos_sounds_default_uri (VIBEOS_SOUND_ALARM);
 }
 
 /* an alarm or a timer starting stops a preview, taking over what the speaker had before it, so that the volume goes
@@ -395,10 +407,18 @@ alarm_klaxon_start (AlarmKlaxon *self, const char *ringtone, gboolean vibrate)
       const char *uri = ringtone;
 
       if (!uri)
-        uri = *setting ? setting : (found = alarm_klaxon_find_sound (kinds[self->kind].default_sound));
+        uri = *setting ? setting : (found = alarm_klaxon_default_sound (self->kind));
+      /* a sound chosen that is not there (deleted, or on a card taken out): the default */
+      if (uri && !found && !vibeos_sounds_exists (uri))
+        {
+          g_message ("klaxon: %s is not there: the default sound instead", uri);
+          uri = found = alarm_klaxon_default_sound (self->kind);
+        }
       if (!uri)
         uri = found = alarm_klaxon_find_sound (FALLBACK_SOUND);
-      self->fell_back = FALSE;
+      self->fallbacks = 0;
+      g_free (self->chosen);
+      self->chosen = g_strdup (uri);
       if (uri)
         {
           connect_sound_server (self);
@@ -459,5 +479,6 @@ alarm_klaxon_free (AlarmKlaxon *self)
   pa_glib_mainloop_free (self->pa_loop);
   g_object_unref (self->settings);
   g_free (self->uri);
+  g_free (self->chosen);
   g_free (self);
 }

@@ -9,9 +9,16 @@ add_project_arguments('-DNS_REKEY="@0@"'.format(get_option('prefix') / get_optio
 # and the helper that sets the new password (through pkexec)
 add_project_arguments('-DNS_SET_PASSWORD="@0@"'.format(get_option('prefix') / get_option('libexecdir') /
                                                        'vibeos-set-own-password'), language: 'c')
+# and the one that turns OpenSSH's server on and off (through pkexec: src/vibeos-ssh.c)
+add_project_arguments('-DNS_SSH="@0@"'.format(get_option('prefix') / get_option('libexecdir') / 'vibeos-ssh'),
+                      language: 'c')
+# and the one that makes the screen lock Swipe (through pkexec; vibeos-daemons has it, auth/vibeos-set-screen-lock.c)
+add_project_arguments('-DNS_SET_SCREEN_LOCK="@0@"'.format(get_option('prefix') / get_option('libexecdir') /
+                                                          'vibeos-set-screen-lock'), language: 'c')
 
 gnome = import('gnome')
 i18n = import('i18n')
+fs = import('fs')
 cc = meson.get_compiler('c')
 deps = [dependency('gtk4', version: '>= 4.14'), dependency('vibeos-1'),
         # App Installer's sheet over Settings' window, for an uninstall (xdg-foreign)
@@ -37,27 +44,86 @@ resources = gnome.compile_resources('ns-resources', 'src/vibeos-settings.gresour
 gio = dependency('gio-2.0')
 monitors = static_library('monitors', 'src/ns-monitors.c', dependencies: [gio, cc.find_library('m', required: false)])
 mobile_modes = static_library('mobile-modes', 'src/ns-mobile-modes.c', dependencies: gio)
-# which IPv6 address a network's page shows: the app's and the tests'
+# which IPv6 address a network's page shows, a static address's checks, and the SSH row's links: the app's and the
+# tests'
 ip = static_library('ip', 'src/ns-ip.c', dependencies: gio)
+# a wired network's profile as its details page reads and saves it (libnm): the app's and the tests'
+libnm = dependency('libnm')
+wired = static_library('wired', 'src/ns-wired.c', link_with: ip, dependencies: [gio, libnm])
+
+# the languages the Language page offers: English and those of po/LINGUAS, the list the translations are made and
+# checked by (update-po.py, check-po.py), read here so that there is no second copy of it; a change to it
+# reconfigures. The app's and the tests'.
+linguas = []
+foreach line : fs.read('po/LINGUAS').split('\n')
+  if not line.strip().startswith('#')
+    linguas += line.split()
+  endif
+endforeach
+languages = static_library('languages', 'src/ns-languages.c', dependencies: [gio, dependency('icu-uc')],
+                           c_args: '-DNS_LINGUAS="@0@"'.format(' '.join(linguas)))
 
 # whether there is a vibration motor (what the keyboard and volume sounds default to): the app's and the tests'
 motor = static_library('motor', 'src/ns-motor.c', dependencies: gio)
+# the fonts Wallpaper and style offers in the language it is in: the app's and the tests'
+fontconfig = dependency('fontconfig')
+fonts = static_library('fonts', 'src/ns-fonts.c', dependencies: [gio, fontconfig])
+# what holding the power key does (Press & hold power button): the app's and the tests'
+power_hold = static_library('power-hold', 'src/ns-power-hold.c', dependencies: gio)
+# when the sliders of Sound and vibration preview their values, and what with: the app's and the tests'
+preview = static_library('preview', 'src/ns-preview.c', dependencies: gio)
+# a change of the screen lock in two steps, the login keyring only once the root side said yes: the app's and the tests'
+lockstep = static_library('lockstep', 'src/ns-lockstep.c', dependencies: gio)
+
+# the sounds to pick from, their names and the defaults (vibeos-sounds, sounds/lib in the source): Sound's pickers
+sounds_inc = include_directories('../../sounds/lib')
+sounds = static_library('sounds', '../../sounds/lib/vibeos-sounds.c', include_directories: sounds_inc,
+                        dependencies: gio)
 
 executable('vibeos-settings',
   'src/main.c', 'src/ns-ui.c', 'src/ns-pages.c', 'src/ns-parallax.c', 'src/ns-net.c', 'src/ns-bt.c',
   'src/ns-sound.c', 'src/ns-apps.c', 'src/ns-shell.c', 'src/ns-pattern.c', 'src/ns-privacy.c', 'src/ns-system.c',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
-  'src/ns-perms.c', 'src/ns-buttons.c',
+  'src/ns-perms.c', 'src/ns-buttons.c', 'src/ns-ssh.c',
   resources,
-  link_with: [monitors, motor, mobile_modes, ip],
+  link_with: [monitors, motor, mobile_modes, ip, wired, fonts, languages, power_hold, preview, lockstep, sounds],
+  include_directories: sounds_inc,
   dependencies: deps,
   install: true)
 test('monitors', executable('test-monitors', 'tests/test-monitors.c', link_with: monitors, dependencies: gio,
                             c_args: '-DTEST_DATA="@0@"'.format(meson.current_source_dir() / 'tests')))
 test('motor', executable('test-motor', 'tests/test-motor.c', link_with: motor, dependencies: gio))
+test('preview', executable('test-preview', 'tests/test-preview.c', link_with: preview, dependencies: gio))
 test('mobile-modes', executable('test-mobile-modes', 'tests/test-mobile-modes.c', link_with: mobile_modes,
                                 dependencies: gio))
 test('ip', executable('test-ip', 'tests/test-ip.c', link_with: ip, dependencies: gio))
+# a wired network's profile read, saved and activated again through libnm, against a stand-in NetworkManager on a
+# D-Bus of the test's own (skipped without dbus-daemon or python3-gi)
+standin = files('tests/standin.py')
+test('wired', find_program('sh'),
+     args: [files('tests/wired.sh'), executable('test-wired', 'tests/test-wired.c', link_with: wired,
+                                                dependencies: [gio, libnm]), standin],
+     timeout: 600)
+fonts_conf = configuration_data()
+fonts_conf.set('ROBOTO', meson.current_source_dir() / '..' / '..' / 'libvibeos' / 'fonts')
+fonts_conf.set('MONO', meson.current_source_dir() / '..' / 'camera' / 'data' / 'fonts')
+fonts_conf.set('SANSFLEX', meson.current_source_dir() / '..' / '..' / 'fonts' / 'sansflex')
+fonts_conf.set('CACHE', meson.current_build_dir() / 'test-fonts-cache')
+test('fonts', executable('test-fonts', 'tests/test-fonts.c', link_with: fonts, dependencies: [gio, fontconfig]),
+     env: ['FONTCONFIG_FILE=' + configure_file(input: 'tests/fonts.conf.in', output: 'test-fonts.conf',
+                                               configuration: fonts_conf).full_path()])
+# and a new language resetting Vibe's own pick of one, against Vibe's schema where the source tree has it
+dictate_schema = meson.current_source_dir() / '..' / 'dictate' / 'data' / 'vibeos.Dictate.gschema.xml'
+test('languages', executable('test-languages', 'tests/test-languages.c', link_with: languages,
+                             dependencies: [gio, dependency('vibeos-1')],
+                             c_args: ['-DTEST_LINGUAS="@0@"'.format(meson.current_source_dir() / 'po' / 'LINGUAS'),
+                                      '-DTEST_DICTATE_SCHEMA="@0@"'.format(fs.exists(dictate_schema) ? dictate_schema
+                                                                                                    : '')]))
+# what holding the power key does, against the shell's schema where the source tree has it: the choices, the default
+shell_schema = meson.current_source_dir() / '..' / '..' / 'vibeos-launcher' / 'data' / 'vibeos.Shell.gschema.xml'
+test('power-hold', executable('test-power-hold', 'tests/test-power-hold.c', link_with: power_hold, dependencies: gio,
+                              c_args: '-DTEST_SHELL_SCHEMA="@0@"'.format(fs.exists(shell_schema) ? shell_schema : '')))
+test('lockstep', executable('test-lockstep', 'tests/test-lockstep.c', link_with: lockstep, dependencies: gio))
 i18n.merge_file(input: 'data/vibeos.Settings.desktop.in', output: 'vibeos.Settings.desktop', type: 'desktop',
                 po_dir: 'po', install: true, install_dir: get_option('datadir') / 'applications')
 install_data('data/vibeos.Settings.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')
@@ -65,8 +131,13 @@ install_data('data/vibeos-keyring-rekey', install_dir: get_option('libexecdir'),
 # Set PIN / Set pattern: the helper that changes the user's own password after checking the current one, run through
 # pkexec without a prompt for the active local session only (see src/vibeos-set-own-password.c), and its PAM service
 # (in libpam's vendor directory: an administrator's /etc/pam.d/vibeos-set-own-password comes first)
-executable('vibeos-set-own-password', 'src/vibeos-set-own-password.c', dependencies: cc.find_library('pam'),
-           install: true, install_dir: get_option('libexecdir'))
+set_own_password = executable('vibeos-set-own-password', 'src/vibeos-set-own-password.c',
+                              dependencies: cc.find_library('pam'), install: true,
+                              install_dir: get_option('libexecdir'))
+# the helper for real, in a user and mount namespace with an /etc of the test's own: a new PIN or pattern takes the user
+# out of vibeos-swipe first, and changes nothing when that fails (skipped where unshare cannot make one)
+test('set-own-password', find_program('sh'), args: [files('tests/set-own-password.sh'), set_own_password],
+     timeout: 120)
 policy = configuration_data()
 policy.set('libexecdir', get_option('prefix') / get_option('libexecdir'))
 configure_file(input: 'data/org.vibeos.set-own-password.policy.in', output: 'org.vibeos.set-own-password.policy',
@@ -74,6 +145,19 @@ configure_file(input: 'data/org.vibeos.set-own-password.policy.in', output: 'org
 install_data('data/50-vibeos-set-own-password.rules', install_dir: get_option('datadir') / 'polkit-1' / 'rules.d')
 install_data('data/vibeos-set-own-password.pam', rename: 'vibeos-set-own-password',
              install_dir: get_option('prefix') / 'lib' / 'pam.d')
+# the SSH switch (Network and internet): the helper that turns OpenSSH's server on (after the screen lock's PIN or
+# pattern) and off through systemd, run through pkexec, polkit's two actions for it, and sshd's settings for logins
+ssh_helper = executable('vibeos-ssh', 'src/vibeos-ssh.c', dependencies: gio, install: true,
+                        install_dir: get_option('libexecdir'))
+configure_file(input: 'data/org.vibeos.ssh.policy.in', output: 'org.vibeos.ssh.policy', configuration: policy,
+               install_dir: get_option('datadir') / 'polkit-1' / 'actions')
+install_data('data/vibeos-sshd.conf', rename: '50-vibeos.conf',
+             install_dir: get_option('sysconfdir') / 'ssh' / 'sshd_config.d')
+# the helper against a stand-in systemd on a D-Bus of the test's own (as root in a user, a mount and a PID namespace
+# of its own: off ends OpenSSH's processes, the test's stand-ins only), and sshd's own reading of the settings (each
+# skipped without what it needs)
+test('ssh-helper', find_program('sh'), args: [files('tests/ssh-helper.sh'), ssh_helper, standin], timeout: 600)
+test('sshd-conf', find_program('sh'), args: [files('tests/sshd-conf.sh'), files('data/vibeos-sshd.conf')])
 # D-Bus activation (DBusActivatable=true): whatever opens a page through GApplication's "launch-panel" action,
 # GNOME's way of opening a Settings panel, starts the app when it is not running
 service = configuration_data()

@@ -82,10 +82,22 @@ typedef struct {
 } CalSound;
 
 void       cal_sound_free   (CalSound *sound);
-/* The sounds a reminder can play, as the ringtone picker lists the phone's notification sounds: the files of the
- * installed sound themes' stereo directories ($XDG_DATA_DIRS/sounds/THEME/stereo), by name, each name once */
+/* The sounds a reminder can play, as Settings lists the phone's notification sounds: vibeos-sounds' (LineageOS's, in
+ * $XDG_DATA_DIRS/sounds/vibeos/notifications), by the names its index gives them, in Android's order */
 GPtrArray *cal_alerts_sounds (void);
-/* the name of the sound a "reminder-sound" value plays: "default" the theme's message-new-instant, "" none */
+/* the name of the sound a "reminder-sound" value plays: "default" the phone's default notification sound, "" none, a
+ * file its name (vibeos-sounds' index, else the file's name) */
 char      *cal_alerts_sound_label (const char *value);
+
+typedef enum {
+  CAL_SOUND_NONE,               /* "": no sound (the suppress-sound hint) */
+  CAL_SOUND_DEFAULT,            /* the phone's default notification sound: the shell plays it for message-new-instant */
+  CAL_SOUND_FILE,               /* a file of its own (the sound-file hint) */
+} CalSoundPlay;
+
+/* what a "reminder-sound" value has the shell play: "" none, "default" the default, a file that is there that file;
+ * one that is not (it went with the package that had it) the default, so a reminder never goes silent for it.
+ * @file is the file for CAL_SOUND_FILE, else NULL. */
+CalSoundPlay cal_alerts_sound_play (const char *value, const char **file);
 
 G_END_DECLS

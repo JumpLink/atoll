@@ -29,9 +29,10 @@ pull request is not merged.
 ## Shipped in
 
 `/usr/local/bin/hexagonrpcd`, `/usr/local/lib/libhexagonrpc.so.0.5` (and on the POCO
-`/usr/local/libexec/hexagonrpc/chrecd`) in the device packages `vibeos-device-poco` 0.1.4.3, `vibeos-device-s5e`
-0.1.4.3 and 0.1.5, and `vibeos-device-nabu` 0.1.5. The POCO's and the Pad 5's are the same cross build; the Tab S5e's
-`hexagonrpcd` was built from the same source on the tablet (its library is byte-identical to the POCO's).
+`/usr/local/libexec/hexagonrpc/chrecd`) in the device packages `vibeos-device-poco` 0.1.4.3, 0.1.5 and 0.1.6,
+`vibeos-device-s5e` 0.1.4.3, 0.1.5 and 0.1.6, and `vibeos-device-nabu` 0.1.5 and 0.1.6. The POCO's and the Pad 5's
+are the same cross build; the Tab S5e's `hexagonrpcd` was built from the same source on the tablet (its library is
+byte-identical to the POCO's).
 
 ## Licence
 

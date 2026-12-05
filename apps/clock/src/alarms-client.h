@@ -34,6 +34,9 @@ G_DECLARE_FINAL_TYPE (AlarmsClient, alarms_client, ALARMS, CLIENT, GObject)
 /* the one client of the process */
 AlarmsClient *alarms_client_get (void);
 
+/* the service is reached, or cannot be: before it, no alarm is ringing and none is next ("ready" when it is) */
+gboolean alarms_client_is_ready (AlarmsClient *self);
+
 /* ClockAlarm, by time of day, the newest first among equal times */
 GPtrArray  *alarms_client_get_alarms (AlarmsClient *self);
 ClockAlarm *alarms_client_find (AlarmsClient *self, guint id);

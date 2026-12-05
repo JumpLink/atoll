@@ -27,6 +27,10 @@ void        ns_caps_on_changed   (GCallback cb, gpointer object);
 
 /* whether the app's window is on a tablet (a phone before there is one) */
 gboolean    ns_is_tablet         (void);
+/* whether the device itself is a tablet: its built-in panel (ns_connector_is_builtin) by the same rule, whichever
+ * display the window is on, as the shell's units.js deviceIsTablet(), so a phone docked to a TV stays a phone; without
+ * a built-in panel on, ns_is_tablet(). For what belongs to the device (the lock screen's sounds), not to the layout. */
+gboolean    ns_is_tablet_device  (void);
 /* `phone` or `tablet` by the device class: a sentence that names the device, in its two whole versions (so that a
  * translation never puts a noun into a sentence), ns_device_text (_("This phone ..."), _("This tablet ...")); either
  * may be a printf format, which the compiler then checks like the one it is */

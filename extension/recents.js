@@ -34,7 +34,7 @@ import {_, formatNumber, pgettext} from './l10n.js';
 import {ICONS as L3_ICONS} from './l3icondata.js';
 import {PathInterpolator} from './launch.js';
 import {VelocityTracker} from './motion.js';
-import {Color, cogl, setSource} from './palette.js';
+import {Color, cogl, setSource, themed, themedStyle} from './palette.js';
 import {overWindows} from './scanout.js';
 import {openAppInfo} from './settings.js';
 import {
@@ -44,6 +44,7 @@ import {
 } from './task.js';
 import {AndroidText} from './text.js';
 import {geometry, screenPixels, TABLET} from './units.js';
+import {showsWhenLocked} from './whenlocked.js';
 
 Object.assign(ICONS, L3_ICONS);
 
@@ -71,7 +72,7 @@ const CHIP_FADE_MS = 185;
 // (the owner's) its memory use, and the menu's chevron at the end. It is never narrower than minW and grows to fit the
 // name and the memory, up to the card's width less the insets.
 const CHIP = {inset: 36, minW: 464, h: 108, icon: 72, iconX: 18, textX: 114, memGap: 24, arrow: 72, arrowEnd: 24};
-const CHIP_COLOUR = [34, 44, 45];
+const CHIP_COLOUR = Color.recentsChip;
 const CHIP_RADIUS = 84;                 // a pill, collapsed or expanded
 // expanded (revealAnim, for the menu): the background grows out at the top and start, taller and wider, and so does
 // the icon; the name's start moves by half the icon's growth, the chevron to the new end, upside down
@@ -92,7 +93,7 @@ const MENU_ALPHA = clampToProgress(LINEAR, 0.48, 0.74), ROWS_ALPHA = clampToProg
 // down by the map's height (Recents._actions)
 const ACTIONS = [329, 1812, 750, 1956];
 const MAP_MARGIN = 42;
-const BUTTON_COLOUR = [31, 41, 42];
+const BUTTON_COLOUR = Color.recentsButton;
 const BUTTON_H = 144, BUTTON_PAD = 48, BUTTON_ICON = 60, BUTTON_ICON_GAP = 24;
 const DISABLED_ALPHA = 0.29;
 const CLEAR_ALL_LEFT = 150;             // its left edge when scrolled to it: the oldest card's left − 48 − its width
@@ -237,15 +238,13 @@ class Chip {
             opacity: 0, offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY,
         });
         // St keeps the radius to half the height: a pill at either height
-        this._pill = new St.Widget({
-            style: `background-color: rgb(${CHIP_COLOUR}); border-radius: ${u(CHIP_RADIUS)}px;`,
-        });
+        this._pill = new St.Widget();
+        themedStyle(this._pill, () => `background-color: rgb(${CHIP_COLOUR}); border-radius: ${u(CHIP_RADIUS)}px;`);
         this.root.add_child(this._pill);
         // the pressed state: a tint over the pill
-        this._press = new St.Widget({
-            style: `background-color: rgba(${Color.onSurface}, ${PRESSED_ALPHA}); border-radius: ${u(CHIP_RADIUS)}px;`,
-            opacity: 0,
-        });
+        this._press = new St.Widget({opacity: 0});
+        themedStyle(this._press,
+            () => `background-color: rgba(${Color.onSurface}, ${PRESSED_ALPHA}); border-radius: ${u(CHIP_RADIUS)}px;`);
         this.root.add_child(this._press);
         const gicon = appGicon(app, path);
         if (gicon) {
@@ -360,10 +359,10 @@ class TaskMenu {
         this.items = items;
         this.height = items.length * MENU.rowH;
         this.root = new St.Widget({
-            style: `background-color: rgb(${CHIP_COLOUR}); border-radius: ${u(MENU.r)}px;`,
             clip_to_allocation: true, opacity: 0,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY,
         });
+        themedStyle(this.root, () => `background-color: rgb(${CHIP_COLOUR}); border-radius: ${u(MENU.r)}px;`);
         this._rows = new Clutter.Actor({width: u(MENU.w), height: u(this.height)});
         this._rows.set_pivot_point(0, 0);
         this.root.add_child(this._rows);
@@ -371,10 +370,10 @@ class TaskMenu {
             const top = i * MENU.rowH;
             // the row's pressed state: a pill just inside the panel's sides
             const press = new St.Widget({
-                style: `background-color: rgba(${Color.onSurface}, ${PRESSED_ALPHA}); ` +
-                    `border-radius: ${u(CHIP_RADIUS)}px;`,
                 x: u(1.5), y: u(top), width: u(MENU.w - 3), height: u(MENU.rowH), opacity: 0,
             });
+            themedStyle(press, () => `background-color: rgba(${Color.onSurface}, ${PRESSED_ALPHA}); ` +
+                `border-radius: ${u(CHIP_RADIUS)}px;`);
             this._rows.add_child(press);
             const icon = new VectorIcon(item.icon, u(MENU.icon), Color.onSurface);
             icon.set_position(u(MENU.iconX), u(top + (MENU.rowH - MENU.icon) / 2));
@@ -609,9 +608,9 @@ class Button {
         this._scale = scale;
         this.root = new St.Widget({
             height: u(BUTTON_H), opacity: 0,
-            style: `background-color: rgb(${BUTTON_COLOUR}); border-radius: ${u(BUTTON_H / 2)}px;`,
             offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY,
         });
+        themedStyle(this.root, () => `background-color: rgb(${BUTTON_COLOUR}); border-radius: ${u(BUTTON_H / 2)}px;`);
         // the button: the icon, a gap, then the label, centred in the pill
         this._content = new Clutter.Actor();
         this._text = new AndroidText(text, 14, 700, {colour: Color.onSurface, embolden: true});
@@ -664,12 +663,25 @@ export function warmUp() {
 // A swiped-away app is asked to close, and its process killed when it hasn't after
 // KILL_MS (a game ignoring the request, an app stuck). Its window, if it goes, takes the kill with it. A SIGKILL, not
 // mutter's kill: for a Wayland client that is a protocol error, which a stuck client never reads.
+// Never an Android app's: its window's client is Waydroid's composer, which draws every Android app, and its death
+// takes SurfaceFlinger and all of them with it. Its close is enough: the composer removes the app's task in Android.
 const KILL_MS = 5000;
 const closing = new Map();      // window -> the kill's timeout
+
+// a window of Waydroid's composer: an Android app's (app id waydroid.<package>), or its own "Waydroid"
+export function isAndroidWindow(win) {
+    const id = win.get_wm_class() ?? '';
+    return id === 'Waydroid' || id.startsWith('waydroid.') ||
+        (Shell.WindowTracker.get_default().get_window_app(win)?.get_id() ?? '').startsWith('waydroid.');
+}
 
 function closeApp(win) {
     if (closing.has(win))
         return;
+    if (isAndroidWindow(win)) {
+        win.delete(global.get_current_time());
+        return;
+    }
     const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, KILL_MS, () => {
         closing.delete(win);
         win.disconnectObject(closing);
@@ -698,6 +710,8 @@ export function forgetClosing() {
     closing.clear();
 }
 
+const ARRIVAL_RETRY_MS = 100;   // a window that came under a finger or while the cards move: a card once they are done
+
 export class Recents {
     // nav: the gesture navigation (the launcher, its icons, the home); running: the app the swipe started over, or
     // null from the home screen
@@ -712,8 +726,8 @@ export class Recents {
         // (a tablet's grid has the phone's scrim too, dark and a little see-through: its own light grey background was
         // too bright, owner 11-20)
         this._scrimAlpha = SCRIM_ALPHA;
-        this._scrim = new Clutter.Actor({width: m.width, height: m.height, opacity: 0,
-            background_color: cogl(SCRIM)});
+        this._scrim = new Clutter.Actor({width: m.width, height: m.height, opacity: 0});
+        themed(this._scrim, () => (this._scrim.background_color = cogl(SCRIM)));
         this.layer.add_child(this._scrim);
 
         // the running task first, then the others, most recent first (from every workspace: the mobile shell gives
@@ -790,10 +804,8 @@ export class Recents {
         this._busy = false;
         this.shown = false;
 
-        global.display.connectObject('window-created', (_d, win) => {
-            if (win.get_window_type() === Meta.WindowType.NORMAL)
-                this._interrupted();
-        }, this);
+        this._arrivals = new Set();                 // the GLib sources looking at windows that came meanwhile
+        global.display.connectObject('window-created', (_d, win) => this._windowCreated(win), this);
         // a tablet turned meanwhile: the layer, the scrim and the grid as the screen is now
         geometry.connectObject('changed', () => this._turned(), this);
         this.layout();
@@ -1907,7 +1919,81 @@ export class Recents {
         this._tween('pullback', PULLBACK_MS, u => this._homeSwipe(t * (1 - u)));
     }
 
-    // The window was asked for elsewhere (a notification, a launch): get out of its way at once
+    // A window that maps by itself while recents is up (an app opening one in the background, a window made again
+    // for an app being closed) becomes a new card in front, minimized: it neither shows nor takes the focus, and
+    // recents stays. Every new window used to make recents go and take the screen: the Android app just swiped away
+    // came back full screen (11-29). Nothing the user asked for can open meanwhile but through recents itself (its
+    // grab holds every touch and key; a card, App info and the taskbar leave it first), except what comes over the
+    // lock screen too: a call coming in, an alarm ringing, for which recents gets out of the way at once.
+    _windowCreated(win) {
+        if (!this.shown || this._busy || win.get_window_type() !== Meta.WindowType.NORMAL)
+            return;
+        // its app, its parent and whether it is in the taskbar come with the client's first requests, before its first
+        // frame (which waits for mutter's configure): looked at as soon as those are in
+        this._later(win, 0);
+    }
+
+    _later(win, ms) {
+        const look = () => {
+            this._arrivals.delete(id);
+            this._arrived(win);
+            return GLib.SOURCE_REMOVE;
+        };
+        const id = ms ? GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, look) : GLib.idle_add(GLib.PRIORITY_HIGH, look);
+        this._arrivals.add(id);
+    }
+
+    _arrived(win) {
+        const actor = win.get_compositor_private();
+        if (this._destroyed || this._busy || !actor || this._tasks.some(t => t.win === win))
+            return;
+        if (showsWhenLocked(win)) {
+            this._interrupted();
+            return;
+        }
+        // a dialog (on its app's card already), the launcher, a shell surface: left as they are
+        if (win.get_window_type() !== Meta.WindowType.NORMAL || !this._nav.isTask(win))
+            return;
+        if (!win.minimized) {
+            Main.wm.skipNextEffect(actor);
+            win.minimize();
+        }
+        // not under a finger, nor while the cards move (a fling, a dismissed card's neighbours closing up): after
+        if (this._touch || this._reflowing || this._scrolling) {
+            this._later(win, ARRIVAL_RETRY_MS);
+            return;
+        }
+        this._addTask(win);
+    }
+
+    // a card in front, as the newest; the cards on screen stay where they are
+    _addTask(win) {
+        const app = Shell.WindowTracker.get_default().get_window_app(win);
+        const path = app ? this._nav.icons.get(app.get_id())?.path : null;
+        const view = new TaskView(win, this._scale, this.layer);
+        const chip = new Chip(app, path || null, this._scale, this.layer);
+        // stacked as the first card is, under the others and the actions
+        this.layer.set_child_above_sibling(view.root, this._scrim);
+        this.layer.set_child_above_sibling(chip.root, view.root);
+        const task = {id: ++taskIds, win, app, view, chip, dx: 0, dy: 0, ry: 0, alpha: 1, radius: null};
+        win.connectObject('unmanaged', () => this._lost(task), this);
+        this._tasks.unshift(task);
+        if (!this._gridMode && this._tasks.length > 1)
+            this._scroll += PITCH;
+        this._scroll = Math.min(this._scroll, this._maxScroll());
+        // the pages moved, not the strip: no tick
+        this._overPage = this._nearestPage();
+        this._empty?.destroy();
+        this._empty = null;
+        task.memoryKey = memoryKey(win, app);
+        measureApps([task.memoryKey], memory => {
+            if (!this._destroyed && memory[task.memoryKey])
+                task.chip.setMemory(memory[task.memoryKey]);
+        });
+        this.layout();
+    }
+
+    // The window must be seen at once (a call coming in, an alarm): get out of its way
     _interrupted() {
         if (!this.shown || this._busy)
             return;
@@ -2105,6 +2191,9 @@ export class Recents {
             Main.popModal(this._grab);
         this._grab = null;
         global.display.disconnectObject(this);
+        for (const id of this._arrivals)
+            GLib.source_remove(id);
+        this._arrivals.clear();
         geometry.disconnectObject(this);
         for (const task of this._tasks) {
             if (task.dismissed && !task.lost)

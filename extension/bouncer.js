@@ -1,9 +1,11 @@
 // The keyguard's bouncers, as the reference phone shows them: the PIN pad
 // and the 3x3 pattern. Each is a full-screen
-// actor in screen px of the 1080x2280 reference that takes the touches on its keys or grid, shows the messages, and
+// actor in screen px of the 1080x2280 reference (its column centred on a phone of another width: a Display size
+// step) that takes the touches on its keys or grid, shows the messages, and
 // emits 'submit' with the secret: the PIN's digits, or the pattern's dots 1-9 in the order they were joined (what
 // vibeos-auth checks, as Phosh's pattern lock had it). keyguard.js checks it and calls back wrong(), lockout() or the
-// disappear animation.
+// disappear animation. The shell's admin prompts (authprompt.js) are the same bouncers, with the action's message in
+// up to three secondary lines ({messageLines: 3}) and Cancel below the keys (belowKeys()).
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -17,16 +19,13 @@ import {Canvas, paintIcon} from './icons.js';
 import {N_, ngettext} from './l10n.js';
 import {Animator, animate, bezier, clamp, FAST_OUT_LINEAR_IN, FAST_OUT_SLOW_IN, lerp, LINEAR,
     LINEAR_OUT_SLOW_IN} from './motion.js';
-import {Color, setSource, SurfaceEffect} from './palette.js';
+import {Color, fontFamily, fonted, pickedFont, setSource, SurfaceEffect, themed} from './palette.js';
 import {AndroidText} from './text.js';
-import {HEIGHT, landscape, px, SCALE, screenPixels, TABLET, WIDTH} from './units.js';
+import {HEIGHT, landscape, px, SCALE, SCREEN_W, screenPixels, TABLET, WIDTH} from './units.js';
 
 const STANDARD = bezier(0.2, 0, 0, 1);
 const STANDARD_DECELERATE = bezier(0, 0, 0, 1);
 const ACCELERATE_DECELERATE = t => 0.5 - 0.5 * Math.cos(Math.PI * t);
-
-// the pressed key: a dark tone of the primary's hue
-const PRIMARY_CONTAINER = [16, 78, 86];
 
 // --- the messages: a primary line and a secondary one, centred
 const MESSAGE_BASELINE = 288;
@@ -43,10 +42,12 @@ const TABLET_LAST_ROW_ABOVE_BOTTOM = {land: 354, port: 420};
 const PHONE_COLUMN = 540;
 
 // how far the phone's layout moves on this screen, as it is turned now: dx, and dy of the messages, the field and the
-// keys (the pattern's grid: dy of the keys' middle)
+// keys (the pattern's grid: dy of the keys' middle). A phone's column is centred on the panel's width, upright, and
+// stays at the reference's heights: none of it moves at a phone's own Display size (1080 px across, 360 dp), and a
+// smaller one (the Galaxy S20 FE at 250 %: 432 dp, 1296 px) no longer leaves it in the left of the screen.
 export function bouncerOffsets() {
     if (!TABLET)
-        return {dx: 0, message: 0, field: 0, keys: 0};
+        return {dx: SCREEN_W / 2 - PHONE_COLUMN, message: 0, field: 0, keys: 0};
     const land = landscape();
     const o = land ? 'land' : 'port';
     return {
@@ -112,21 +113,50 @@ function centredText(parent, sizeSp, wght, cx, baseline) {
     };
 }
 
-// The primary and the two-line secondary message
+// a secondary message in at most @count lines of about @width characters, broken at spaces; what does not fit goes on
+// the last line
+export function wrapLines(text, count, width = 38) {
+    const lines = [];
+    let line = '';
+    for (const word of text.split(/\s+/).filter(w => w)) {
+        if (line && (line + ' ' + word).length > width && lines.length < count - 1) {
+            lines.push(line);
+            line = word;
+        } else {
+            line = line ? `${line} ${word}` : word;
+        }
+    }
+    if (line)
+        lines.push(line);
+    return lines;
+}
+
+// the place under the keys (the pattern's grid is above it too): an admin prompt's Cancel, centred there, in the
+// reference's px as the screen is turned now
+export function belowKeys() {
+    const o = bouncerOffsets();
+    return {x: 540 + o.dx, y: KEY_ROWS[3] + KEY / 2 + o.keys + 120};
+}
+
+// The primary and the secondary message: two lines (the lock screen's), or up to @lines
 class Messages {
-    constructor(parent) {
+    constructor(parent, lines = 2) {
         // A plain actor first, so a message coming or going never changes the parent's first visible child: St
         // restyles the child that gains or loses :first-child, and a restyle redraws every canvas under it
         parent.add_child(new Clutter.Actor());
+        this._lines = lines;
         this._primary = centredText(parent, 18, 600, 540, MESSAGE_BASELINE);
-        this._secondary = [0, 1].map(i => centredText(parent, 14, 600, 540, SECONDARY_BASELINE + i * SECONDARY_LINE));
+        this._secondary = [...Array(lines).keys()].map(i =>
+            centredText(parent, 14, 600, 540, SECONDARY_BASELINE + i * SECONDARY_LINE));
     }
 
     set(primary, secondary = '') {
         this._primary.set(primary);
         // two lines at most, broken at a space near the middle when it is long
         let lines = [secondary];
-        if (secondary.length > 34) {
+        if (this._lines > 2) {
+            lines = wrapLines(secondary, this._lines);
+        } else if (secondary.length > 34) {
             const mid = secondary.lastIndexOf(' ', Math.ceil(secondary.length / 2) + 4);
             if (mid > 0)
                 lines = [secondary.slice(0, mid), secondary.slice(mid + 1)];
@@ -241,11 +271,18 @@ const DIGIT_FONT = `Google Sans Flex ${DIGIT_SIZE * 3}px @wght=600,wdth=100,ROND
 const DIGIT_WIDEST = 1.35;
 let digitBox = null;
 
+// the digits' font: the system's, or the font picked (palette.js fonts), measured again when it changes
+function digitFont() {
+    return Pango.FontDescription.from_string(pickedFont()
+        ? `${fontFamily()} Semi-Bold ${DIGIT_SIZE * 3}px @wght=600,wdth=100,ROND=100` : DIGIT_FONT);
+}
+fonted(null, () => (digitBox = null));
+
 // the canvas for a digit, screen px, even so it centres on a whole pixel: the widest digit's logical box, 1.35 wide
 function digitCanvasSize() {
     if (!digitBox) {
         const layout = Pango.Layout.new(PangoCairo.FontMap.get_default().create_context());
-        layout.set_font_description(Pango.FontDescription.from_string(DIGIT_FONT));
+        layout.set_font_description(digitFont());
         let w = 0, h = 0;
         for (const digit of '0123456789') {
             layout.set_text(digit, -1);
@@ -281,7 +318,7 @@ class DigitFace extends Canvas {
     draw(cr) {
         screenPixels(cr);
         const layout = PangoCairo.create_layout(cr);
-        layout.set_font_description(Pango.FontDescription.from_string(DIGIT_FONT));
+        layout.set_font_description(digitFont());
         layout.set_text(this._digit, -1);
         const [, logical] = layout.get_pixel_extents();
         const [colour] = mixColour([Color.onSurface, 1], [Color.accent1_100, 1], this._press);
@@ -317,7 +354,7 @@ class PinKey extends St.Widget {
         this._layers = new St.Widget({width: px(KEY), height: px(KEY)});
         this.add_child(this._layers);
         this._shape = new KeyShape(action ? SurfaceEffect[3] : SurfaceEffect[1], SQUIRCLE_REST);
-        this._pressedShape = new KeyShape([PRIMARY_CONTAINER, 1], SQUIRCLE_PRESSED);
+        this._pressedShape = new KeyShape([Color.primaryContainer, 1], SQUIRCLE_PRESSED);
         this._pressedShape.opacity = 0;
         this._face = icon ? new IconFace(icon) : new DigitFace(digit);
         this._layers.add_child(this._shape);
@@ -467,7 +504,8 @@ class PinDot extends Canvas {
 export const PinView = GObject.registerClass({
     Signals: {'submit': {param_types: [GObject.TYPE_STRING]}},
 }, class PinView extends St.Widget {
-    constructor() {
+    // messageLines: the secondary message's lines
+    constructor({messageLines = 2} = {}) {
         super();
         this.kind = 'pin';
         this._offsets = bouncerOffsets();
@@ -476,7 +514,7 @@ export const PinView = GObject.registerClass({
         this._enabled = true;
         this._shapes = SHAPES.map(s => [Math.random(), s]).sort((a, b) => a[0] - b[0]).map(([, s]) => s);
 
-        this._messages = new Messages(this);
+        this._messages = new Messages(this, messageLines);
         // the entry field, clipped to its width
         this._field = new St.Widget({x: px(FIELD[0]), y: px(DOT_Y - DOT_CELL / 2), width: px(FIELD[1] - FIELD[0]),
             height: px(DOT_CELL), clip_to_allocation: true});
@@ -793,18 +831,20 @@ function barStyle(colour, alpha) {
 export const PatternView = GObject.registerClass({
     Signals: {'submit': {param_types: [GObject.TYPE_STRING]}},
 }, class PatternView extends St.Widget {
-    constructor() {
+    // messageLines: the secondary message's lines
+    constructor({messageLines = 2} = {}) {
         super();
         this.kind = 'pattern';
         this._offsets = bouncerOffsets();
-        this._messages = new Messages(this);
+        this._messages = new Messages(this, messageLines);
         this._enabled = true;
         this._wrong = false;
         this._pattern = [];         // cell indices 0-8
         this._segments = [];        // {bar, done (ms) or null}
         this._clearId = 0;
 
-        // the grid, so it can rise as one; laid out as on the phone, and moved as one on a tablet
+        // the grid, so it can rise as one; laid out as on the phone, and moved as one: across a phone of another width,
+        // and on a tablet
         this._grid = new St.Widget();
         this.add_child(this._grid);
         this._lines = new St.Widget();
@@ -819,8 +859,9 @@ export const PatternView = GObject.registerClass({
             cell.set_position(px(CELL_X[i % 3] - DOT_ACTIVE / 2), px(CELL_Y[Math.floor(i / 3)] - DOT_ACTIVE / 2));
             this._grid.add_child(cell);
             this._cells.push({cell, dot, size: DOT, colour: 0, anim: null});
-            this._styleDot(i);
         }
+        // the dots in the theme's colours, as it changes too
+        themed(this, () => this._cells.forEach((c, i) => this._styleDot(i)));
         this._current = new St.Widget({visible: false});
         this._lines.add_child(this._current);
 
@@ -837,7 +878,7 @@ export const PatternView = GObject.registerClass({
         this.set_size(px(WIDTH), px(HEIGHT));
         this._messages.moveBy(o.dx, o.message);
         const dy = (KEY_ROWS[0] + KEY_ROWS[3]) / 2 + o.keys - CELL_Y[1];
-        this._gridOffset = TABLET ? [o.dx, dy] : [0, 0];
+        this._gridOffset = TABLET ? [o.dx, dy] : [o.dx, 0];
         this._grid.set_position(px(this._gridOffset[0]), px(this._gridOffset[1]));
         for (const actor of [this._grid, this._lines])
             actor.set_size(px(WIDTH), px(HEIGHT));

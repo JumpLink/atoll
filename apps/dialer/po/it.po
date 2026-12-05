@@ -355,6 +355,10 @@ msgid "Failed to start call recording"
 msgstr "Impossibile avviare la registrazione della chiamata"
 
 #: src/calls.c
+msgid "Call not recorded: the announcement could not be played into the call"
+msgstr "Chiamata non registrata: non è stato possibile riprodurre l’annuncio nella chiamata"
+
+#: src/calls.c
 #, c-format
 msgid "The phone is in gateway mode: calls go over SIP"
 msgstr "Il telefono è in modalità gateway: le chiamate passano tramite SIP"

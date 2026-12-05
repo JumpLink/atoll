@@ -74,16 +74,19 @@ vibe_sources = ['src/dictate-stage.c', 'src/dictate-orb.c', 'src/dictate-history
                 'src/dictate-debuglog-page.c', 'src/dictate-onboarding.c', 'src/dictate-confirm-page.c',
                 'src/dictate-settings.c']
 
-executable('vibeos-vibe', 'src/vibe-main.c', 'src/vibe-window.c', dictate / 'src/dictate-env.c',
-           'src/dictate-talk.c', 'src/dictate-voicematch.c', 'src/dictate-fbank.c', 'src/dictate-voice.c',
-           'src/dictate-phonemes.c', ru_sources, brain_sources, 'src/dictate-access.c', 'src/dictate-cues.c',
-           vibe_sources, tools_sources, resources,
-           link_with: [hearing, text, download], install: true,
-           include_directories: inc, c_args: args,
-           dependencies: [dependency('gtk4', version: '>= 4.14'), dependency('vibeos-1'), dependency('spongy-gtk-1'),
-                          dependency('gstreamer-1.0'), dependency('gstreamer-app-1.0'), dependency('json-glib-1.0'),
-                          dependency('libpulse-mainloop-glib'), cc.find_library('m'), cc.find_library('dl')]
-                          + agent_deps + remote_deps + download_deps + tools_deps)
+vibeos_vibe = executable('vibeos-vibe', 'src/vibe-main.c', 'src/vibe-window.c', dictate / 'src/dictate-env.c',
+                         'src/dictate-talk.c', 'src/dictate-voicematch.c', 'src/dictate-fbank.c',
+                         'src/dictate-voice.c', 'src/dictate-phonemes.c', ru_sources, brain_sources,
+                         'src/dictate-access.c', 'src/dictate-cues.c', 'src/dictate-handsfree.c', vibe_sources,
+                         tools_sources, resources,
+                         link_with: [hearing, text, download], install: true,
+                         include_directories: inc, c_args: args,
+                         dependencies: [dependency('gtk4', version: '>= 4.14'), dependency('vibeos-1'),
+                                        dependency('spongy-gtk-1'), dependency('gstreamer-1.0'),
+                                        dependency('gstreamer-app-1.0'), dependency('json-glib-1.0'),
+                                        dependency('libpulse-mainloop-glib'), cc.find_library('m'),
+                                        cc.find_library('dl')]
+                                       + agent_deps + remote_deps + download_deps + tools_deps)
 
 configure_file(input: 'data/vibeos.Agent.service.in', output: 'vibeos.Agent.service',
                configuration: configuration_data({'bindir': bindir}), install_dir: datadir / 'dbus-1/services')
@@ -93,10 +96,15 @@ install_data('data/vibeos.Agent.svg', install_dir: datadir / 'icons/hicolor/scal
 # Vibe's settings are in Dictate's schema, beside the language the two share: either app installs it (the packages
 # put it in vibeos-speech-common), and its id and keys are the ones Vibe had in vibeos-dictate
 install_data(dictate / 'data/vibeos.Dictate.gschema.xml', install_dir: datadir / 'glib-2.0/schemas')
-# Vibe running with no window while Announce calls is on: the session starts it, and stops it when that goes off
-install_data('data/vibeos.Agent-announce.desktop', install_dir: get_option('sysconfdir') / 'xdg/autostart')
-# Vibe's introduction at the session's start, while it is still to come (the first-run key)
-install_data('data/vibeos.Agent-intro.desktop', install_dir: get_option('sysconfdir') / 'xdg/autostart')
+# Vibe at the session's start, one entry (vibeos-vibe --login, vibe-main.c): its introduction while it is still to
+# come (the first-run key), with no window while Announce calls is on, and ended at once with neither. It has no
+# condition: the session applies none (tests/test-login.sh says why), so --login reads the settings itself.
+autostart = files('data/vibeos.Agent-login.desktop')
+install_data(autostart, install_dir: get_option('sysconfdir') / 'xdg/autostart')
+# the session's start, as systemd's xdg-autostart generator does it: nothing of Vibe left running with nothing to do,
+# one with Announce calls on, and no entry with a condition (tests/test-login.sh; it is skipped without weston)
+test('login', find_program('tests/test-login.sh'),
+     args: [vibeos_vibe, files(dictate / 'data/vibeos.Dictate.gschema.xml'), autostart], timeout: 1500)
 # Vibe's state cues (dictate-cues.c; data/sounds/make-sounds.sh makes them), where they were in vibeos-dictate
 install_data('data/sounds/agent-listening.wav', 'data/sounds/agent-working.wav', 'data/sounds/agent-done.wav',
              'data/sounds/agent-failed.wav', install_dir: datadir / 'vibeos-dictate/sounds')

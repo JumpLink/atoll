@@ -2,6 +2,7 @@ usr/bin/vibeos-dialer
 usr/bin/vibeos-dialer-calls
 usr/lib/systemd/user/vibeos-dialer-calls.service
 usr/share/applications/vibeos.Dialer.desktop
+apps/dialer/data/vibeos.Dialer.metainfo.xml usr/share/metainfo
 usr/share/applications/vibeos.Dialer.InCall.desktop
 usr/share/dbus-1/services/vibeos.Dialer.service
 usr/share/dbus-1/services/vibeos.Dialer.Calls.service

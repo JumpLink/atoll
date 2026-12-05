@@ -7,13 +7,21 @@
 //   silent     feedbackd's Vibrate and Mute profiles, a call, a muted stream, a stream at zero, the event stream's own.
 //   throttle   one volume sound in 100 ms, the first at once.
 //   sounds     Sounds with a recording Player: what is played, for which sink, and what is not.
+//   backspace  a Backspace with nothing to delete (the cursor at the start, nothing selected) does not click, so the
+//              app's own bell is the one sound; one with text before the cursor, a selection, a field that does not
+//              tell its text, and every other key click as before.
+//   stream     the keyboard's stream of silence (ClickStream, a stand-in for pw-cat): held once while the keyboard is
+//              up on a tablet, let go at once (SIGTERM) as it hides, never on a phone, let go when the switch goes
+//              off, started again after it ended on its own, not tried again after it could not start, let go by
+//              destroy; what it runs.
 //   calls      CallWatch against a Phone service and a ModemManager on the test's bus: a call ringing, up and over.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 
 import {
-    CallWatch, callUp, enabled, hasMotor, KEYBOARD_KEY, silence, Sounds, THROTTLE_MS, Throttle, VOLUME_KEY,
+    CallWatch, callUp, CLICK_STREAM_ARGV, CLICK_STREAM_LATENCY, ClickStream, enabled, hasMotor, KEYBOARD_KEY,
+    nothingToDelete, silence, Sounds, THROTTLE_MS, Throttle, VOLUME_KEY,
 } from './sounds.js';
 
 let failures = 0;
@@ -285,6 +293,125 @@ for (const [what, setup] of [
     await waitFor(() => r.player.cached > 0, 2000);
     check('sounds: the click is put in the server\'s cache at start', r.player.cached === 1);
     r.sounds.destroy();
+}
+
+// ---- backspace ---------------------------------------------------------------------------------------------------------
+
+{
+    const r = rig({motor: false});
+    const plays = deleting => {
+        const n = r.player.played.length;
+        r.sounds.keyTap(deleting);
+        return r.player.played.length - n;
+    };
+    check('backspace: an empty field, the cursor at the start: no click', plays(['', 0, 0]) === 0 &&
+        r.logs.at(-1).includes('silent (nothing to delete)'), r.logs.at(-1));
+    check('backspace: text after the cursor, none before: no click', plays(['abc', 0, 0]) === 0);
+    check('backspace: no anchor given, the cursor at the start: no click', plays(['', 0, undefined]) === 0);
+    check('backspace: text before the cursor: a click', plays(['abc', 3, 3]) === 1);
+    check('backspace: a selection from the start: a click (it deletes the selection)', plays(['abc', 0, 3]) === 1);
+    check('backspace: a field that tells no text: a click, as before', plays([null, null, null]) === 1);
+    check('backspace: a text but no cursor: a click', plays(['abc', null, null]) === 1);
+    check('backspace: no surrounding text at all: a click', plays([]) === 1);
+    check('every other key: a click, as before', plays(null) === 1 && plays(undefined) === 1);
+    check('nothingToDelete: by itself', nothingToDelete(['', 0, 0]) && !nothingToDelete(['x', 1, 1]) &&
+        !nothingToDelete() && !nothingToDelete(['x', 0, 1]));
+    feedbackd.set_string('profile', 'silent');
+    check('backspace: with text before the cursor and feedbackd silent: still the silence rules',
+        plays(['ab', 2, 2]) === 0);
+    feedbackd.set_string('profile', 'full');
+    r.sounds.destroy();
+}
+
+// ---- stream ------------------------------------------------------------------------------------------------------------
+
+{
+    let pid = 100;
+    const spawned = [];
+    class FakeProcess {
+        constructor(argv) {
+            this.argv = argv;
+            this.signals = [];
+            this.id = ++pid;
+            this.end = null;
+        }
+
+        get_identifier() {
+            return String(this.id);
+        }
+
+        send_signal(signal) {
+            this.signals.push(signal);
+        }
+
+        wait_async(_cancellable, callback) {
+            this.end = callback;
+        }
+    }
+    const spawn = argv => {
+        const process = new FakeProcess(argv);
+        spawned.push(process);
+        return process;
+    };
+    const make = (motor, s = spawn) => {
+        shell.reset(KEYBOARD_KEY);
+        const stream = new ClickStream({spawn: s});
+        const sounds = new Sounds({settings: shell, feedbackd, motor, calls: {busy: false}, player: new FakePlayer(),
+            mixer: null, log: () => {}, stream});
+        return {stream, sounds};
+    };
+
+    let {stream, sounds} = make(false);
+    check('stream: nothing held before the keyboard shows', spawned.length === 0 && !stream.held);
+    sounds.keyboardShown(true);
+    check('stream: held as the keyboard shows on a tablet', spawned.length === 1 && stream.held);
+    sounds.keyboardShown(true);
+    check('stream: once, however often it is told', spawned.length === 1);
+    const first = spawned[0];
+    sounds.keyboardShown(false);
+    check('stream: let go at once as the keyboard hides (SIGTERM to its own process)',
+        !stream.held && first.signals.length === 1 && first.signals[0] === 15, JSON.stringify(first.signals));
+    sounds.keyboardShown(false);
+    check('stream: and only once', first.signals.length === 1);
+    sounds.keyboardShown(true);
+    check('stream: held again at the next show, by a new process', spawned.length === 2 && stream.held);
+    // the switch turned off while the keyboard is up, and on again
+    shell.set_boolean(KEYBOARD_KEY, false);
+    check('stream: let go when the keyboard\'s sounds are turned off', await waitFor(() => !stream.held) &&
+        spawned[1].signals.includes(15));
+    shell.set_boolean(KEYBOARD_KEY, true);
+    check('stream: held again when they are turned on', await waitFor(() => stream.held) && spawned.length === 3);
+    // pw-cat ended by itself (the sound server restarted): let go, and a new one at the next show
+    spawned[2].end();
+    check('stream: a process that ended by itself is not held', !stream.held);
+    sounds.keyboardShown(false);
+    check('stream: and gets no signal', spawned[2].signals.length === 0);
+    sounds.keyboardShown(true);
+    check('stream: the next show starts a new one', spawned.length === 4 && stream.held);
+    sounds.destroy();
+    check('stream: destroy lets go of it', !stream.held && spawned[3].signals.includes(15));
+
+    ({stream, sounds} = make(true));
+    sounds.keyboardShown(true);
+    check('stream: a phone (a motor, its clicks off by default) holds nothing', spawned.length === 4 && !stream.held);
+    sounds.destroy();
+
+    let tries = 0;
+    ({stream, sounds} = make(false, () => {
+        tries++;
+        throw new Error('no pw-cat');
+    }));
+    sounds.keyboardShown(true);
+    sounds.keyboardShown(false);
+    sounds.keyboardShown(true);
+    check('stream: one that cannot start is not tried again, and the keyboard goes on', tries === 1 && !stream.held);
+    sounds.destroy();
+
+    const argv = CLICK_STREAM_ARGV.join(' ');
+    check('stream: pw-cat playing silence from its input, as an event stream, at 256 frames, ended with the shell',
+        CLICK_STREAM_ARGV[0] === 'setpriv' && argv.includes('--pdeathsig TERM') && argv.includes('pw-cat --playback') &&
+        argv.includes(`--latency ${CLICK_STREAM_LATENCY}`) && CLICK_STREAM_LATENCY === 256 &&
+        argv.includes('--media-role Event') && CLICK_STREAM_ARGV.at(-1) === '-', argv);
 }
 
 // ---- calls -------------------------------------------------------------------------------------------------------------

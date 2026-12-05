@@ -1,4 +1,4 @@
-# U-Boot for the Galaxy S10e (beyond0lte), VibeOS 0.1.4.3 and 0.1.5
+# U-Boot for the Galaxy S10e (beyond0lte), VibeOS 0.1.4.3, 0.1.5 and 0.1.6
 
 The U-Boot the S10e starts Linux from (it sits in the recovery partition, and in the boot partition for a
 whole-phone install). Seven patches to [chiffathefox/u-boot](https://github.com/chiffathefox/u-boot), branch
@@ -20,8 +20,8 @@ for Samsung phones.
 ## What ships
 
 `u-boot.bin`, sha256 `d74392cdce194e2e...` (1038600 bytes; "U-Boot 2026.01-gdec4927b4ad5-dirty"), the kernel of an
-Android boot image: `uboot.img` in the device zip (4 MiB) is that image, and the device packages of 0.1.4.3 and
-0.1.5 write those 4 MiB to the recovery partition (and to boot for a whole-phone install).
+Android boot image: `uboot.img` in the device zip (4 MiB) is that image, and the device packages of 0.1.4.3,
+0.1.5 and 0.1.6 write those 4 MiB to the recovery partition (and to boot for a whole-phone install).
 
 ## Build
 

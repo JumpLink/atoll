@@ -3,6 +3,7 @@
 #include "ringer.h"
 
 #include "gst-start.h"
+#include "vibeos-sounds.h"
 
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
@@ -11,10 +12,13 @@
 #include <pulse/pulseaudio.h>
 #include <string.h>
 
-/* the default ringtone, Orion; without it installed, the freedesktop sound theme's ring
- * (sound-theme-freedesktop), so a call never comes in silent */
-#define DEFAULT_RINGTONE "sounds/android/ringtones/Orion.ogg"
-#define FALLBACK_RINGTONE "sounds/freedesktop/stereo/phone-incoming-call.oga"
+/* A call never comes in silent unless None is chosen: a ringtone that is not there rings the default, Orion
+ * (vibeos-sounds); one that does not play, the default and then the freedesktop sound theme's ring; and with none of
+ * them playing, a tone of the ringer's own, 440 Hz in the ringtone's place (RING_TONE_*) */
+#define RING_TONE_HZ 440.0
+#define RING_TONE_VOLUME 0.5
+#define RING_TONE_ON_MS 1000
+#define RING_TONE_OFF_MS 1000
 /* the default pattern: a second on, a second off */
 #define VIBRATE_ON_MS 1000
 #define VIBRATE_PERIOD_MS 2000
@@ -53,7 +57,14 @@ struct _Ringer {
 
   GstElement *player;
   char *uri;
+  char *chosen;                 /* the ringtone this call rang first */
+  guint fallbacks;              /* what the player rings: 0 the ringtone set, 1 the default, 2 the sound theme's ring */
   gboolean previewing;          /* the player plays a ringtone once, for Settings */
+  GstElement *ring_tone;        /* the last resort, while it rings: a tone, on and off (RING_TONE_*) */
+  GstElement *ring_tone_src;    /* ... its sine, in ring_tone */
+  gboolean ring_tone_wanted;    /* ... once GStreamer is up */
+  gboolean ring_tone_on;
+  guint ring_tone_id;
   guint gst_wait_id;            /* the ringtone waits for GStreamer */
   guint vibrate_id;
 
@@ -94,29 +105,29 @@ ringer_mode (Ringer *self)
   return RINGER_MODE_NORMAL;
 }
 
-/* the file of a sound in the data dirs, as a URI, or NULL */
-static char *
-find_sound (const char *relative_path)
-{
-  const char * const *dirs = g_get_system_data_dirs ();
-
-  for (guint i = 0; dirs[i]; i++)
-    {
-      g_autofree char *path = g_build_filename (dirs[i], relative_path, NULL);
-
-      if (g_file_test (path, G_FILE_TEST_IS_REGULAR))
-        return g_filename_to_uri (path, NULL, NULL);
-    }
-  return NULL;
-}
-
-/* the default ringtone's file, as a URI, or NULL */
+/* the default ringtone's file (Orion, else the sound theme's ring), as a URI, or NULL */
 static char *
 default_ringtone (void)
 {
-  char *uri = find_sound (DEFAULT_RINGTONE);
+  return vibeos_sounds_resolve (VIBEOS_SOUND_RINGTONE, RINGER_DEFAULT, NULL);
+}
 
-  return uri ? uri : find_sound (FALLBACK_RINGTONE);
+/* what rings after self->uri did not play: the default, then the sound theme's ring, each once and each only if it
+ * is not a file that already failed; NULL when there is nothing left to try */
+static char *
+next_fallback (Ringer *self)
+{
+  while (self->fallbacks < 2)
+    {
+      g_autofree char *uri = NULL;
+
+      self->fallbacks++;
+      uri = self->fallbacks == 1 ? vibeos_sounds_default_uri (VIBEOS_SOUND_RINGTONE)
+                                 : vibeos_sounds_theme_uri (VIBEOS_SOUND_RINGTONE);
+      if (uri && g_strcmp0 (uri, self->uri) != 0 && g_strcmp0 (uri, self->chosen) != 0)
+        return g_steal_pointer (&uri);
+    }
+  return NULL;
 }
 
 /* --- the speaker's volume */
@@ -161,7 +172,7 @@ sync_volume (Ringer *self)
 {
   if (!self->pa || pa_context_get_state (self->pa) != PA_CONTEXT_READY)
     return;
-  if ((self->ringing || self->previewing) && self->player)
+  if ((self->ringing || self->previewing) && (self->player || self->ring_tone))
     pa_operation_unref (pa_context_get_sink_info_by_name (self->pa, "@DEFAULT_SINK@", on_sink_ring, self));
   else if (self->saved)
     pa_operation_unref (pa_context_get_sink_info_by_name (self->pa, "@DEFAULT_SINK@", on_sink_restore, self));
@@ -184,6 +195,112 @@ connect_sound_server (Ringer *self)
   pa_context_set_state_callback (self->pa, on_pa_state, self);
   if (pa_context_connect (self->pa, NULL, PA_CONTEXT_NOFAIL, NULL) < 0)
     g_warning ("ringer: cannot reach the sound server: %s", pa_strerror (pa_context_errno (self->pa)));
+}
+
+/* --- the last resort: a tone, on for RING_TONE_ON_MS and off for RING_TONE_OFF_MS, while it rings */
+
+static gboolean
+on_ring_tone_step (gpointer data)
+{
+  Ringer *self = data;
+
+  self->ring_tone_on = !self->ring_tone_on;
+  g_object_set (self->ring_tone_src, "volume", self->ring_tone_on ? RING_TONE_VOLUME : 0.0, NULL);
+  self->ring_tone_id = g_timeout_add (self->ring_tone_on ? RING_TONE_ON_MS : RING_TONE_OFF_MS, on_ring_tone_step,
+                                      self);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+on_ring_tone_message (GstBus *bus, GstMessage *message, gpointer data)
+{
+  Ringer *self = data;
+  g_autoptr(GError) error = NULL;
+
+  if (GST_MESSAGE_TYPE (message) != GST_MESSAGE_ERROR)
+    return G_SOURCE_CONTINUE;
+  gst_message_parse_error (message, &error, NULL);
+  g_warning ("ringer: cannot play the ring tone either: %s", error->message);
+  g_clear_handle_id (&self->ring_tone_id, g_source_remove);
+  gst_start_set_state (self->ring_tone, GST_STATE_NULL, NULL, NULL);
+  return G_SOURCE_CONTINUE;
+}
+
+/* the tone's pipeline: a sine into the speaker, as the ringtone's stream */
+static GstElement *
+make_ring_tone (Ringer *self)
+{
+  g_autoptr(GError) error = NULL;
+  g_autofree char *description = g_strdup_printf ("audiotestsrc name=tone wave=sine freq=%g volume=%g is-live=true ! "
+                                                  "audioconvert ! audioresample ! pulsesink name=sink",
+                                                  RING_TONE_HZ, RING_TONE_VOLUME);
+  GstElement *pipeline = gst_parse_launch (description, &error);
+  g_autoptr(GstElement) sink = NULL;
+  g_autoptr(GstBus) bus = NULL;
+
+  if (!pipeline)
+    {
+      g_warning ("ringer: no ring tone: %s", error ? error->message : "?");
+      return NULL;
+    }
+  sink = gst_bin_get_by_name (GST_BIN (pipeline), "sink");
+  if (sink)
+    {
+      g_autoptr(GstStructure) props = gst_structure_new ("props", "media.role", G_TYPE_STRING, "phone",
+                                                         "application.id", G_TYPE_STRING, "vibeos.Dialer", NULL);
+
+      g_object_set (sink, "stream-properties", props, NULL);
+    }
+  bus = gst_element_get_bus (pipeline);
+  gst_bus_add_watch (bus, on_ring_tone_message, self);
+  return pipeline;
+}
+
+/* GStreamer is up */
+static void
+start_ring_tone_now (Ringer *self)
+{
+  self->ring_tone_wanted = FALSE;
+  if (!self->ringing)
+    return;
+  if (!self->ring_tone)
+    {
+      if (!(self->ring_tone = make_ring_tone (self)))
+        return;
+      /* held by the pipeline, which lives as long as the ringer */
+      self->ring_tone_src = gst_bin_get_by_name (GST_BIN (self->ring_tone), "tone");
+      gst_object_unref (self->ring_tone_src);
+    }
+  g_message ("ringer: no ringtone plays: ringing with a tone");
+  connect_sound_server (self);
+  sync_volume (self);
+  self->ring_tone_on = TRUE;
+  g_object_set (self->ring_tone_src, "volume", RING_TONE_VOLUME, NULL);
+  gst_start_set_state (self->ring_tone, GST_STATE_PLAYING, NULL, NULL);
+  g_clear_handle_id (&self->ring_tone_id, g_source_remove);
+  self->ring_tone_id = g_timeout_add (RING_TONE_ON_MS, on_ring_tone_step, self);
+}
+
+static void start_when_ready (Ringer *self);
+
+static void
+start_ring_tone (Ringer *self)
+{
+  g_clear_pointer (&self->uri, g_free);
+  self->ring_tone_wanted = TRUE;
+  if (gst_start_is_ready ())
+    start_ring_tone_now (self);
+  else
+    start_when_ready (self);
+}
+
+static void
+stop_ring_tone (Ringer *self)
+{
+  self->ring_tone_wanted = FALSE;
+  g_clear_handle_id (&self->ring_tone_id, g_source_remove);
+  if (self->ring_tone)
+    gst_start_set_state (self->ring_tone, GST_STATE_NULL, NULL, NULL);
 }
 
 /* --- the ringtone */
@@ -218,16 +335,21 @@ on_player_message (GstBus *bus, GstMessage *message, gpointer data)
       ringer_preview (self, NULL);
       return G_SOURCE_CONTINUE;
     }
-  /* a ringtone that went missing: the default one, Orion, once */
-  fallback = default_ringtone ();
-  if (fallback && g_strcmp0 (fallback, self->uri) != 0)
+  if (!self->ringing)
+    return G_SOURCE_CONTINUE;
+  gst_start_set_state (self->player, GST_STATE_NULL, NULL, NULL);
+  /* a ringtone that does not play: the default one, Orion, then the sound theme's ring, then a tone */
+  fallback = next_fallback (self);
+  if (!fallback)
     {
-      gst_start_set_state (self->player, GST_STATE_NULL, NULL, NULL);
-      g_free (self->uri);
-      self->uri = g_steal_pointer (&fallback);
-      g_object_set (self->player, "uri", self->uri, NULL);
-      gst_start_set_state (self->player, GST_STATE_PLAYING, NULL, NULL);
+      start_ring_tone (self);
+      return G_SOURCE_CONTINUE;
     }
+  g_message ("ringer: ringing %s instead", fallback);
+  g_free (self->uri);
+  self->uri = g_steal_pointer (&fallback);
+  g_object_set (self->player, "uri", self->uri, NULL);
+  gst_start_set_state (self->player, GST_STATE_PLAYING, NULL, NULL);
   return G_SOURCE_CONTINUE;
 }
 
@@ -286,6 +408,8 @@ on_gst_ready (gboolean ready, gpointer data)
       self->previewing = FALSE;
       sync_volume (self);
     }
+  else if (ready && self->ringing && self->ring_tone_wanted)
+    start_ring_tone_now (self);
   else if (ready && (self->ringing || self->previewing))
     start_player (self);
 }
@@ -311,11 +435,15 @@ play_ringtone (Ringer *self)
   if (self->previewing)
     ringer_preview (self, NULL);
   g_free (self->uri);
-  self->uri = *setting && !g_str_equal (setting, RINGER_DEFAULT) ? g_steal_pointer (&setting)
-                                                                  : default_ringtone ();
+  /* the ringtone set, read at each call; one that is not there, the default */
+  self->uri = vibeos_sounds_resolve (VIBEOS_SOUND_RINGTONE, setting, RINGER_SILENT);
+  self->fallbacks = 0;
+  g_free (self->chosen);
+  self->chosen = g_strdup (self->uri);
   if (!self->uri)
     {
       g_warning ("ringer: no ringtone installed");
+      start_ring_tone (self);
       return;
     }
   start_when_ready (self);
@@ -336,7 +464,8 @@ ringer_preview (Ringer *self, const char *uri)
     }
   if (!uri || !*uri || self->ringing || ringer_mode (self) != RINGER_MODE_NORMAL)
     return;
-  if (g_str_equal (uri, RINGER_DEFAULT) && !(file = default_ringtone ()))
+  /* the default, or a sound that is not there: what a call would ring */
+  if ((g_str_equal (uri, RINGER_DEFAULT) || !vibeos_sounds_exists (uri)) && !(file = default_ringtone ()))
     return;
   g_free (self->uri);
   self->uri = file ? g_steal_pointer (&file) : g_strdup (uri);
@@ -646,6 +775,7 @@ ringer_stop (Ringer *self)
   cancel_player_wait (self);
   if (self->player)
     gst_start_set_state (self->player, GST_STATE_NULL, NULL, NULL);
+  stop_ring_tone (self);
   g_clear_handle_id (&self->vibrate_id, g_source_remove);
   sync_volume (self);
 }
@@ -670,7 +800,8 @@ ringer_new (GSettings *settings)
   self->pa_loop = pa_glib_mainloop_new (NULL);
   /* GStreamer starts with the service, so that it is up by the first call; the ringtone's and the tones' elements are
    * loaded with it */
-  gst_start_begin ((const char * const[]) { "playbin", "pulsesink", "appsrc", "audioconvert", "audioresample", NULL });
+  gst_start_begin ((const char * const[]) { "playbin", "pulsesink", "appsrc", "audioconvert", "audioresample",
+                                            "audiotestsrc", NULL });
   g_mutex_init (&self->tone_lock);
   return self;
 }
@@ -695,6 +826,14 @@ ringer_free (Ringer *self)
       gst_bus_remove_watch (bus);
       gst_object_unref (self->player);
     }
+  if (self->ring_tone)
+    {
+      g_autoptr(GstBus) bus = gst_element_get_bus (self->ring_tone);
+
+      gst_element_set_state (self->ring_tone, GST_STATE_NULL);
+      gst_bus_remove_watch (bus);
+      gst_object_unref (self->ring_tone);
+    }
   if (self->pa)
     {
       pa_context_disconnect (self->pa);
@@ -704,6 +843,7 @@ ringer_free (Ringer *self)
   g_clear_object (&self->feedback);
   g_object_unref (self->settings);
   g_free (self->uri);
+  g_free (self->chosen);
   g_mutex_clear (&self->tone_lock);
   g_free (self);
 }

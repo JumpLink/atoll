@@ -20,6 +20,7 @@
 #include "dictate-enroll.h"
 #include "dictate-engine.h"
 #include "dictate-env.h"
+#include "dictate-handsfree.h"
 #include "dictate-history.h"
 #include "dictate-models.h"
 #include "dictate-onboarding.h"
@@ -49,7 +50,13 @@ typedef struct {
   char *notice_shown;           /* the notice as last shown, for the log */
   VibeosSnackbar *snackbar;
   GSettings *settings;
+  /* a new language from Settings while the window is open (vibeos.Locale.Changed): the session's languages as it set
+   * them, which this process's environment keeps the old ones of until it starts again; NULL until then */
+  GDBusConnection *locale_bus;
+  guint locale_sub;
+  char **session_languages;
   DictateEngine *engine;
+  DictateHandsFree *hands_free; /* the car's or the headset's hands-free profile held through a conversation */
   guint inhibit;                /* the phone kept awake and its screen on while listening */
   char *speaking;               /* the language of the turn going on, for its casing */
   gboolean close_when_idle;     /* closed while listening: it closes once the last words are in */
@@ -71,6 +78,8 @@ typedef struct {
   gboolean ex_done, ex_undo;    /* something was done in it, and can be undone */
   char *ex_access;              /* it needed what this access-* switch keeps off */
   guint intro_id;               /* the introduction about to be shown */
+  GtkWidget *intro;             /* and shown (weak) */
+  guint unseen_id;              /* out of sight: the window closes when this fires with nothing going on */
   guint refusals;               /* commands not carried out for the voice, one after the other */
   gboolean ex_opened;           /* I5: an app was opened in this exchange, and is over Vibe now */
   char **ex_suggestions;        /* K2: replies to tap under the answer */
@@ -211,15 +220,82 @@ language_changed (Window *self, const char *code)
 }
 
 /* the language to listen in, as the models installed now allow: the chosen one, or the default when its model has
- * gone */
+ * gone or none is chosen: the session's (the one Settings set last, while the window is open) */
 static void
 choose_language (Window *self)
 {
   g_autofree char *chosen = g_settings_get_string (self->settings, "language");
   g_autoptr (DictateModel) model = *chosen ? dictate_model_find (chosen) : NULL;
-  g_autofree char *code = model ? g_strdup (chosen) : dictate_language_default ();
+  g_autofree char *code = model ? g_strdup (chosen)
+                                : dictate_language_default_in ((const char *const *) self->session_languages);
 
   language_changed (self, code);
+}
+
+/* The language picked changed: here, or in Settings, which resets it with a new language (ns-system.c,
+ * switch_language) so that the open window takes the session's at once, listening, voice and replies together */
+static void
+on_language_key (GSettings *settings, const char *key, Window *self)
+{
+  choose_language (self);
+}
+
+/* the languages gettext takes from @env (vibeos.Locale.Changed's NAME=VALUE; an empty VALUE is unset), first first:
+ * LANGUAGE's, then the messages' locale (LC_ALL, else LC_MESSAGES, else LANG); NULL without a LANG, which no session
+ * lacks */
+static char **
+session_languages_of (const char *const *env)
+{
+  const char *language = NULL, *all = NULL, *messages = NULL, *lang = NULL;
+
+  for (guint i = 0; env && env[i]; i++)
+    {
+      const char *eq = strchr (env[i], '=');
+      g_autofree char *name = eq && eq[1] ? g_strndup (env[i], eq - env[i]) : NULL;
+
+      if (!name)
+        continue;
+      if (!strcmp (name, "LANGUAGE"))
+        language = eq + 1;
+      else if (!strcmp (name, "LC_ALL"))
+        all = eq + 1;
+      else if (!strcmp (name, "LC_MESSAGES"))
+        messages = eq + 1;
+      else if (!strcmp (name, "LANG"))
+        lang = eq + 1;
+    }
+  if (!lang)
+    return NULL;
+
+  g_autoptr (GStrvBuilder) b = g_strv_builder_new ();
+  g_auto (GStrv) listed = g_strsplit (language ? language : "", ":", -1);
+
+  for (guint i = 0; listed[i]; i++)
+    if (*listed[i])
+      g_strv_builder_add (b, listed[i]);
+  g_strv_builder_add (b, all ? all : messages ? messages : lang);
+  return g_strv_builder_end (b);
+}
+
+/* Settings set a new language (vibeos-locale.h): the window listens and speaks in it at once, unless a language is
+ * picked in Vibe itself (which Settings resets with the change). Vibe itself starts over in it once its window is
+ * gone (vibe-main.c), as Dictate does when it next opens. */
+static void
+on_session_language (GDBusConnection *bus, const char *sender, const char *path, const char *iface,
+                     const char *signal, GVariant *params, gpointer data)
+{
+  Window *self = data;
+  g_autofree const char **env = NULL;
+  char **languages;
+
+  if (!g_variant_is_of_type (params, G_VARIANT_TYPE ("(as)")))
+    return;
+  g_variant_get (params, "(^a&s)", &env);
+  if (!(languages = session_languages_of (env)))
+    return;
+  g_strfreev (self->session_languages);
+  self->session_languages = languages;
+  choose_language (self);
 }
 
 /* the language chosen, with its model (and Agent's voice) on the phone: already there, or downloaded just now */
@@ -245,6 +321,9 @@ static void
 set_inhibit (Window *self, gboolean on)
 {
   GtkApplication *app = gtk_window_get_application (GTK_WINDOW (self->window));
+
+  /* the conversation on or over, for a car's or a headset's hands-free profile (dictate-handsfree.h) */
+  dictate_hands_free_set_busy (self->hands_free, on);
 
   if (on && !self->inhibit && app)
     self->inhibit = gtk_application_inhibit (app, GTK_WINDOW (self->window),
@@ -909,12 +988,15 @@ on_talk_propose (DictateTalk *talk, DictateAction *action, Window *self)
 
 /* ---- what the model side tells besides the reply (dictate-talk.h) ---- */
 
+static void update_seen (Window *self);
+
 /* the window left the foreground (another app, the screen off): a countdown stops, and the card waits */
 static void
 on_window_active (GtkWindow *window, GParamSpec *pspec, Window *self)
 {
   if (!gtk_window_is_active (window))
     countdown_wait (self);
+  update_seen (self);
 }
 
 /* the voice did not match for what was asked: nothing ran, and what Vibe said of it is on the screen */
@@ -1087,18 +1169,21 @@ on_talk_person (DictateTalk *talk, const char *name, Window *self)
     dictate_orb_set_look (dictate_stage_get_orb (DICTATE_STAGE (self->stage)), DICTATE_ORB_CALLER, self->ex_person);
 }
 
-/* holding the power key talks to Vibe (the shell's power-hold-agent), so it is the way back from an app */
+/* holding the power key talks to Vibe (the shell's power-key-hold is 'vibe': Settings > System > Gestures > Press &
+ * hold power button, the power menu unless Vibe is picked), so it is the way back from an app */
 static gboolean
 hold_comes_back (void)
 {
   GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
   g_autoptr (GSettingsSchema) schema = source ? g_settings_schema_source_lookup (source, "vibeos.Shell", TRUE) : NULL;
   g_autoptr (GSettings) shell = NULL;
+  g_autofree char *hold = NULL;
 
-  if (!schema || !g_settings_schema_has_key (schema, "power-hold-agent"))
+  if (!schema || !g_settings_schema_has_key (schema, "power-key-hold"))
     return FALSE;
   shell = g_settings_new ("vibeos.Shell");
-  return g_settings_get_boolean (shell, "power-hold-agent");
+  hold = g_settings_get_string (shell, "power-key-hold");
+  return g_str_equal (hold, "vibe");
 }
 
 /* names and texts written, not spoken (private mode on the speaker) */
@@ -2640,6 +2725,7 @@ intro_maybe (gpointer data)
       || vibeos_page_stack_get_depth (VIBEOS_PAGE_STACK (self->pages)) > 1)
     return G_SOURCE_REMOVE;
   intro = dictate_onboarding_new (self->window, self->settings, self->talk, &hooks);
+  g_set_weak_pointer (&self->intro, intro);
   vibeos_page_stack_push (VIBEOS_PAGE_STACK (self->pages), intro);
   dictate_onboarding_start (intro);
   return G_SOURCE_REMOVE;
@@ -2651,6 +2737,82 @@ on_window_map (GtkWidget *window, Window *self)
   g_message ("window: shown");
   if (!self->intro_id)
     self->intro_id = g_idle_add (intro_maybe, self);
+  update_seen (self);
+}
+
+/* --- out of sight: Vibe's window that nobody can see and that has nothing going on closes, and its models (the
+ * voice, the speech model, the language model on the phone) go with it; with no window left Vibe ends, unless
+ * Announce calls keeps it (vibe-main.c). The owner, 2026-11-27: whatever runs in the background must not drain
+ * the battery. An introduction the session showed under the lock screen kept its window, voice and models all
+ * session (an S20, 11-27).
+ *
+ * Seen is shown, not suspended (the shell suspends a window it hides) and in front: Recents, the shade and the lock
+ * screen take the focus (on_window_active says the same). A window never in front, as one shown at login under the
+ * lock screen, is out of sight. The conversation is kept on the phone (dictate-history.h), so a window closed this
+ * way opens again as it was, as after Recents closed it. A window never shown (a call announced, the power key held
+ * on a locked phone) goes by close_idle () instead. */
+
+#define UNSEEN_CLOSE_S  60      /* out of sight and idle this long, the window closes */
+
+static guint
+unseen_close_s (void)
+{
+  const char *s = g_getenv ("DICTATE_TEST_UNSEEN_S");
+
+  return s && *s ? (guint) g_ascii_strtoull (s, NULL, 10) : UNSEEN_CLOSE_S;
+}
+
+static gboolean
+vibe_seen (Window *self)
+{
+  GtkWindow *window = GTK_WINDOW (self->window);
+
+  return gtk_widget_get_mapped (self->window) && !gtk_window_is_suspended (window) && gtk_window_is_active (window);
+}
+
+/* something that closing would cut short: a call, listening, a reply, the lock screen asked for the PIN, a card
+ * counting down, the introduction saying or hearing a step, a language downloading */
+static gboolean
+vibe_busy (Window *self)
+{
+  return self->ringing || self->announcing || self->held || self->confirming || self->call_on || self->countdown_id
+         || dictate_engine_get_state (self->engine) != DICTATE_IDLE
+         || dictate_talk_get_state (self->talk) != DICTATE_TALK_IDLE
+         || (self->intro && dictate_onboarding_busy (self->intro))
+         || dictate_download_running ();
+}
+
+static gboolean
+on_unseen (gpointer data)
+{
+  Window *self = data;
+
+  /* looked at again in as long */
+  if (vibe_busy (self))
+    return G_SOURCE_CONTINUE;
+  self->unseen_id = 0;
+  g_message ("window: out of sight and idle for %u s: it closes, and Vibe's models with it", unseen_close_s ());
+  gtk_window_close (GTK_WINDOW (self->window));
+  return G_SOURCE_REMOVE;
+}
+
+static void
+update_seen (Window *self)
+{
+  if (!self->talk)
+    return;
+  if (vibe_seen (self))
+    {
+      if (self->unseen_id)
+        g_message ("window: in sight");
+      g_clear_handle_id (&self->unseen_id, g_source_remove);
+    }
+  /* hidden by the app itself, it is closing or was never shown: not this */
+  else if (!self->unseen_id && gtk_widget_get_visible (self->window))
+    {
+      g_message ("window: out of sight");
+      self->unseen_id = g_timeout_add_seconds (unseen_close_s (), on_unseen, self);
+    }
 }
 
 /* the shell's back gesture asks the accessibility tree: a dialog showing means "send Escape", nothing means "leave
@@ -2695,6 +2857,8 @@ window_free (gpointer data)
 
   g_signal_handlers_disconnect_by_data (self->env, self);
   g_clear_handle_id (&self->intro_id, g_source_remove);
+  g_clear_weak_pointer (&self->intro);
+  g_clear_handle_id (&self->unseen_id, g_source_remove);
   g_clear_handle_id (&self->countdown_id, g_source_remove);
   g_clear_handle_id (&self->call_tick_id, g_source_remove);
   if (self->call_fetch)
@@ -2710,6 +2874,7 @@ window_free (gpointer data)
   g_signal_handlers_disconnect_by_data (self->engine, self);
   dictate_engine_stop (self->engine);
   g_clear_object (&self->engine);
+  g_clear_pointer (&self->hands_free, dictate_hands_free_free);
   g_signal_handlers_disconnect_by_data (self->talk, self);
   g_clear_object (&self->talk);
   if (self->confirming)
@@ -2725,6 +2890,10 @@ window_free (gpointer data)
   g_clear_pointer (&self->history, g_ptr_array_unref);
   g_signal_handlers_disconnect_by_data (self->settings, self);
   g_clear_object (&self->settings);
+  if (self->locale_sub)
+    g_dbus_connection_signal_unsubscribe (self->locale_bus, self->locale_sub);
+  g_clear_object (&self->locale_bus);
+  g_strfreev (self->session_languages);
   g_free (self->speaking);
   g_free (self->notice_shown);
   g_free (self);
@@ -2756,6 +2925,9 @@ vibe_window_new (GtkApplication *app)
   self->window = vibeos_window_new (app);
   self->env = dictate_env_start ();
   self->engine = dictate_engine_new ();
+  /* the assistant's microphone: a car's or a headset's while one is connected (dictate-handsfree.h) */
+  dictate_engine_set_role (self->engine, "Assistant");
+  self->hands_free = dictate_hands_free_new ();
   self->talk = dictate_talk_new ();
   self->heard = g_string_new (NULL);
   self->ex_reply = g_string_new (NULL);
@@ -2795,6 +2967,15 @@ vibe_window_new (GtkApplication *app)
   }
 
   g_signal_connect (self->env, "changed", G_CALLBACK (on_env_changed), self);
+  /* the language, picked here or in Settings, followed while the window is open */
+  g_signal_connect (self->settings, "changed::language", G_CALLBACK (on_language_key), self);
+  if (g_application_get_dbus_connection (G_APPLICATION (app)))
+    {
+      self->locale_bus = g_object_ref (g_application_get_dbus_connection (G_APPLICATION (app)));
+      self->locale_sub = g_dbus_connection_signal_subscribe (self->locale_bus, NULL, "vibeos.Locale", "Changed",
+                                                             "/vibeos/Locale", NULL, G_DBUS_SIGNAL_FLAGS_NONE,
+                                                             on_session_language, self, NULL);
+    }
   g_signal_connect (self->engine, "text", G_CALLBACK (on_text), self);
   g_signal_connect (self->engine, "state-changed", G_CALLBACK (on_state_changed), self);
   g_signal_connect (self->engine, "error", G_CALLBACK (on_error), self);
@@ -2821,6 +3002,8 @@ vibe_window_new (GtkApplication *app)
   dictate_owner_probe ();
   vibe_restore (self);
   g_signal_connect (self->window, "notify::is-active", G_CALLBACK (on_window_active), self);
+  g_signal_connect_swapped (self->window, "notify::suspended", G_CALLBACK (update_seen), self);
+  g_signal_connect_swapped (self->window, "unmap", G_CALLBACK (update_seen), self);
   g_signal_connect (self->window, "map", G_CALLBACK (on_window_map), self);
   g_signal_connect (self->window, "close-request", G_CALLBACK (on_close_request), self);
   /* and Agent's model and voice load while the window comes up (language_changed): the first answer is sooner */

@@ -113,20 +113,34 @@ call_notifications_clear_call (CallNotifications *self)
 
 /* --- the missed calls' */
 
+/* @alert: it sounds, the phone's default notification sound, as the "Missed calls" channel does on Android: the
+ * theme name message-new-instant, which the shell plays as that sound (extension/notifysound.js: None silent, nothing
+ * while a call is up). Only when the call was just missed: showing it again (a new name for the number, the service
+ * or the shell restarted) is silent. */
 static void
-post_missed (CallNotifications *self, Missed *missed)
+post_missed (CallNotifications *self, Missed *missed, gboolean alert)
 {
   const char *with_call_back[] = { "default", "", "call-back", _("Call back"), NULL };
   const char *without[] = { "default", "", NULL };
+  GVariant *hints = NULL;
 
+  if (alert)
+    {
+      GVariantBuilder sound;
+
+      g_variant_builder_init (&sound, G_VARIANT_TYPE_VARDICT);
+      g_variant_builder_add (&sound, "{sv}", "sound-name", g_variant_new_string ("message-new-instant"));
+      hints = g_variant_builder_end (&sound);
+    }
   /* a missed call peeks (the "Missed calls" channel is high importance) */
   missed->id = notifier_notify (self->notifier, missed->id, _("Missed call"), missed->who,
                                 missed->number && *missed->number ? with_call_back : without,
-                                NOTIFIER_URGENCY_NORMAL, NULL);
+                                NOTIFIER_URGENCY_NORMAL, hints);
 }
 
 void
-call_notifications_show_missed (CallNotifications *self, gint64 log_id, const char *who, const char *number)
+call_notifications_show_missed (CallNotifications *self, gint64 log_id, const char *who, const char *number,
+                                gboolean alert)
 {
   Missed *missed = g_hash_table_lookup (self->missed, &log_id);
 
@@ -142,7 +156,7 @@ call_notifications_show_missed (CallNotifications *self, gint64 log_id, const ch
   g_free (missed->number);
   missed->who = g_strdup (who);
   missed->number = g_strdup (number);
-  post_missed (self, missed);
+  post_missed (self, missed, alert);
 }
 
 void
@@ -228,7 +242,7 @@ on_restart (gpointer data)
   while (g_hash_table_iter_next (&iter, NULL, &value))
     {
       ((Missed *) value)->id = 0;
-      post_missed (self, value);
+      post_missed (self, value, FALSE);
     }
 }
 

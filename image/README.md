@@ -7,7 +7,7 @@ same session, with `adb sideload`.
 | | |
 |---|---|
 | `build-base.sh` | the base image the system image starts from: Debian sid and Mobian staging with `mmdebstrap` (`base/`: the package list, the apt pin) |
-| `build-chroot.sh`, `build-mutter.sh`, `build-mobile.sh` | an arm64 build chroot; mutter 51.0-3+gp1 in it (`MUTTER`); GNOME Shell mobile in `/opt/gnome-mobile` (`MOBILE`) |
+| `build-chroot.sh`, `build-mutter.sh`, `build-mobile.sh`, `mutter-patches-marker.sh` | an arm64 build chroot; mutter 51.0-3+gp1 in it (`MUTTER`); GNOME Shell mobile in `/opt/gnome-mobile` (`MOBILE`); the list of mutter patches each mutter build installs (`share/vibeos/mutter-patches`) |
 | `build-system.sh` | the system image (root file system): Debian sid, GNOME Shell mobile, VibeOS's packages, the first-boot units |
 | `build-zips.sh` | the zips: `system`, or a device (`s10e`, `s5e`, `poco`, `s20`) from what `build-device.sh` made |
 | `build-device.sh` | the device half of our four devices (S10e, POCO X3 NFC, Tab S5e, S20 FE): device package, payload, boot images |
@@ -16,11 +16,11 @@ same session, with `adb sideload`.
 | `zip/` | the installers that run in recovery: `system-install.sh`, `device-install.sh`, `vibeos-lib.sh` (shared), the updater-scripts |
 | `rootfs/` | what every system image starts with: `vibeos-growroot`, `vibeos-device-setup`, the SSH host-key and snakeoil-certificate units, `vibeos-usb-net` (USB network 172.16.42.1 on the gadget port: developer images only, `VIBEOS_DEV=1`) |
 | `kit/` | the home screen (`home-layout.json`, `90-rom-home.gschema.override`), the GNOME apps removed, the shell drop-in |
-| `splash/trapu/` | the boot splash of every device: Plymouth's `trapu` theme (the Trapu logo on black), each device's panel picture, and the S10e's and S20's power-on `logo.jpg` for `up_param` (the same picture); `make-boot.py` makes them from `trapu-logo.svg` |
+| `splash/vibeos/` | the boot splash of every device: Plymouth's `vibeos` theme (the VibeOS logo on black), each device's panel picture, and the S10e's and S20's power-on `logo.jpg` for `up_param` (the same picture); `make-boot.py` makes them from `vibeos-logo.svg`; `keep-theme.preinst` and `keep-theme.postinst` go into every device package's scripts, so that an upgrade keeps a theme the user chose. The POCO starts Plymouth in its ESP's initrd (the k22 ROM's, never rebuilt): `poco/vibeos-initrd-theme` gives that initrd the chosen theme and changes nothing else in it, the build on `esp.img`, `poco/vibeos-esp-splash` on the phone (the device package's postinst and trigger, and `vibeos-esp-splash.path` when `plymouthd.conf` changes). The S5e's and the Mi Pad's initramfs have no Plymouth |
 | `s20/` | the Galaxy S20 FE's initramfs, built into its kernel (`init`, `build-initramfs.sh`, `reboot2.c`), and its boot image: `make-boot.sh` makes it, `check-boot.py` checks what it starts |
 | `src/` | `s10e-part` (the zips' GPT tool, `vibeos-part` in the zip) and `s10e-logo` (the S10e's and S20's power-on logo): `make -C image/src` |
 | `get-update-binary.sh` | LineageOS's updater out of a LineageOS build zip (not in this repository: it is LineageOS's) |
-| `test/` | `usbnet-test.sh`: `vibeos-usb-net` against a fake configfs on the host; `zip-test.sh`: the zips run by LineageOS's real updater on fake disks; `setup-test.sh`: the first boot's device setup in a chroot; `compare-rootfs.sh`: two system images' packages, /etc and /opt side by side; `qemu-boot.sh`: a system image booted in qemu (virt) up to the session; `device-audit.sh`: what a device folder would publish of the build machine, kernels decompressed first |
+| `test/` | `usbnet-test.sh`: `vibeos-usb-net` against a fake configfs on the host; `zip-test.sh`: the zips run by LineageOS's real updater on fake disks; `setup-test.sh`: the first boot's device setup in a chroot; `compare-rootfs.sh`: two system images' packages, /etc and /opt side by side; `mutter-patches-marker-test.sh`: the list of mutter patches the mutter builds install (`mutter-patches-marker.sh`), on fake build records; `qemu-boot.sh`: a system image booted in qemu (virt) up to the session; `device-audit.sh`: what a device folder would publish of the build machine, kernels decompressed first; `splash-upgrade-test.sh`: a device package's boot splash over an upgrade, by the real dpkg in a made-up root; `esp-splash-test.sh`: the POCO's ESP initrd given the chosen theme on a loop disk laid out as its "linux" partition (root, `sudo`) |
 | `local.conf.example` | the settings every script reads from `image/local.conf` (git ignores it) |
 
 ## How an installation works
@@ -126,10 +126,18 @@ en_GB.UTF-8); `JOBS`; `BUILD_CHROOT`.
 - **Not as in the 0.1.3 image**: Debian's own ModemManager, libcamera and WebKitGTK. The release holds builds of
   ours (`+surya3`, `+surya20`, `+neo1`) that came with the S10e base; their patches, the source they apply to and how
   to rebuild them are in [`patches/`](../patches/README.md); `HOLD_DEBS=DIR` installs and holds such builds
-  instead. The boot splash is Debian's default (a device package sets its own). And the versions: Debian sid moves, so a build today is newer than 0.1.3's of 11-17.
+  instead. From 0.1.7 `build-system.sh` puts WebKitGTK `+neo6` (`WEBKIT=DIR`) over the base's `+neo1` and lifts its
+  hold: the archive carries VibeOS's WebKitGTK, and `vibeos-archive-keyring`'s apt pin
+  (`/etc/apt/preferences.d/vibeos-builds.pref`) keeps it over Debian's, so its next build comes as an update. The boot splash is Debian's default (a device package sets its own). And the versions: Debian sid moves, so a build today is newer than 0.1.3's of 11-17.
 - **What `build-system.sh` removes from either base**: systemd-resolved's copy of the build machine's resolv.conf,
   ssl-cert's snakeoil key and certificate (every device makes its own on the first boot, `vibeos-ssl-cert`), and the
   build machine's name in exim4's settings.
+- **SSH is off in every system image** (from 0.1.7, checked by `build-system.sh`): `ssh.service` and `ssh.socket` are
+  disabled whatever the base had, and there are no host keys (each device makes its own: `vibeos-ssh-keygen` on the
+  first boot). Settings > Network and internet > SSH turns it on, after the screen lock's PIN or pattern. An upgrade
+  by apt keeps each device's own state: openssh-server's scripts keep a disabled `ssh.service` disabled and an
+  enabled one enabled, and no VibeOS package's script touches it. A system zip writes a new root, so it is a new
+  install (SSH off).
 
 How close it comes, checked on 2026-11-22 with `test/compare-rootfs.sh` against the 0.1.3 rootfs.img:
 

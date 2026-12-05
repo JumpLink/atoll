@@ -2,13 +2,21 @@
 // the always-on display, and the session's org.gnome.ScreenSaver.
 //
 // Awake, the screen shows the shell. Asleep, the lock screen is up behind a black layer over everything, and the
-// panel is in its low power mode; with the AOD on (vibeos.Shell aod), that layer shows the AOD (aod.js) and the
-// panel ticks a clock of its own. The display is never turned off: the S10e's DSI link cannot be brought back up
-// once it went down, so mutter keeps the outputs on whatever gnome-settings-daemon asks of them
+// panel is in its low power mode; with the AOD on (vibeos.Shell aod), that layer shows the AOD (aod.js), the time
+// drawn by the shell or a panel's clock of its own. The display is never turned off: the S10e's DSI link cannot be
+// brought back up once it went down, so mutter keeps the outputs on whatever gnome-settings-daemon asks of them
 // (power-save-blocked, patches/mutter/0002) and "off" is a black frame at the panel's lowest brightness.
 //
 // org.gnome.ScreenSaver is active while asleep, as Phosh had it: s10e-sleepd suspends the phone then, and
 // gnome-settings-daemon's blank, which follows it, is refused by mutter.
+//
+// Every lock is the VibeOS keyguard's. GNOME Shell's own screen shield still runs under the extension, and each of
+// its ways in (logind's Lock signal, `loginctl lock-session`, the shell's lock action, its org.gnome.ScreenSaver, the
+// session going idle) built GNOME's own lock screen: an UnlockDialog under the keyguard, with the top modal grab, so
+// that no touch reached the keyguard any more (the S20, 11-30 20:30: woken, the lock screen took no touch; "incorrect
+// pop" from that UnlockDialog as the shell ended). holdShellLock() sends them all to the keyguard and keeps
+// org.gnome.ScreenSaver ours, from the first Power to the end of the shell: a disable and enable of the extension
+// leaves no moment where the shell's own object or shield could come back.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -18,6 +26,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {Aod, Panel} from './aod.js';
+import {keyRepeat} from './keyrepeat.js';
 import {HardwareKeys} from './keys.js';
 import {animate, bezier, LINEAR} from './motion.js';
 import {displayConfig, STATE_TYPE} from './rotation.js';
@@ -35,8 +44,8 @@ const WAKE_FROM_OFF_MS = 667;
 const DECELERATE = t => 1 - (1 - t) * (1 - t);
 // the lock screen's and the bouncer's own screen timeout: shorter than the session's, nobody is using the phone
 const KEYGUARD_TIMEOUT_MS = 10000;
-// a press of the power key held this long is a long press: Agent listens from then on (keylaunch.js), else the power
-// menu
+// a press of the power key held this long is a long press: the power menu, or Vibe (Agent) listens from then on
+// (vibeos.Shell power-key-hold, keylaunch.js)
 const LONG_PRESS_MS = 500;
 // a press whose down comes less than this after a short press's down is a double press (keylaunch.js), as Android's
 // GestureLauncherService counts one, down to down
@@ -71,6 +80,64 @@ function haptic() {
     Gio.DBus.session.call('org.sigxcpu.Feedback', '/org/sigxcpu/Feedback', 'org.sigxcpu.Feedback',
         'TriggerFeedback', new GLib.Variant('(ssa{sv}i)', ['vibeos.Shell', 'button-released', {}, -1]),
         null, Gio.DBusCallFlags.NONE, -1, null, null);
+}
+
+// GNOME's lock entries, held for the life of the shell (holdShellLock): the Power that answers them (null between a
+// disable and the next enable), org.gnome.ScreenSaver's object and name, the screen shield that is held
+const held = {power: null, dbus: null, nameId: 0, shield: null};
+
+// org.gnome.ScreenSaver's methods, for whichever Power is up. Between a disable and the next enable: not active, and a
+// Lock is the lock every enable starts in (extension.js)
+const screenSaver = {
+    Lock() {
+        held.power?.Lock();
+    },
+    GetActive() {
+        return held.power?.GetActive() ?? false;
+    },
+    SetActive(value) {
+        held.power?.SetActive(value);
+    },
+    GetActiveTime() {
+        return held.power?.GetActiveTime() ?? 0;
+    },
+};
+
+// GNOME Shell's screen shield (ui/screenShield.js), each way into its own lock screen sent to the keyguard: lock() (from
+// logind's Lock signal, the lock action, its D-Bus object, a restart's re-lock), activate() and showDialog(); the idle
+// lightbox (_onStatusChanged) does nothing, and no UnlockDialog of its own is ever made (_ensureUnlockDialog). logind's
+// Unlock (deactivate()) is the keyguard's to refuse: a secret or a swipe is the only way off the lock screen, as on
+// Android, where nothing unlocks the keyguard for an app. On the instance, as the shell calls them through `this`.
+function holdShield(shield) {
+    if (!shield || held.shield === shield)
+        return;
+    held.shield = shield;
+    const toKeyguard = why => () => {
+        log(`vibeos: GNOME's lock (${why}) on the VibeOS lock screen`);
+        held.power?.lockFromShell();
+    };
+    shield.lock = toKeyguard('lock');
+    shield.activate = toKeyguard('activate');
+    shield.showDialog = toKeyguard('dialog');
+    shield.deactivate = () => log("vibeos: logind's Unlock refused: only the lock screen's secret or swipe unlocks");
+    shield._onStatusChanged = () => {};
+    shield._ensureUnlockDialog = () => false;
+}
+
+// Once for the shell: the shell's org.gnome.ScreenSaver object steps aside for good (Debian's GNOME Shell exports its
+// shield's own there, shellDBus.js ScreenSaverDBus, and a second export fails), ours takes the path and the name, and
+// the shield's ways in go to the keyguard
+function holdShellLock() {
+    holdShield(Main.screenShield);
+    if (held.dbus)
+        return;
+    const shell = Main.screenShield?._screenSaverDBus?._dbusImpl ?? null;
+    if (shell?.get_object_path?.())
+        shell.unexport();
+    held.dbus = Gio.DBusExportedObject.wrapJSObject(SCREENSAVER_IFACE, screenSaver);
+    held.dbus.export(Gio.DBus.session, '/org/gnome/ScreenSaver');
+    held.nameId = Gio.bus_own_name_on_connection(Gio.DBus.session, 'org.gnome.ScreenSaver',
+        Gio.BusNameOwnerFlags.REPLACE, null, null);
 }
 
 function vibeosSettings() {
@@ -149,11 +216,16 @@ export class Power extends Signals.EventEmitter {
         });
         this._aod = new Aod(this._panel, state);
         this.layer.add_child(this._aod);
+        // a charger plugged in or out while the screen is off (_syncPlugged)
+        this._system = state;
+        this._plugged = state?.battery.plugged ?? false;
+        this._plugWaitId = 0;
+        state?.connectObject('changed', () => this._syncPlugged(), this);
         // the screen as it is turned now: a layer left the size it was built at covered part of a turned screen
         geometry.connectObject('changed', () => this._fit(), this);
 
         this._keys = new HardwareKeys({
-            onPower: (pressed, time) => this._powerKey(pressed, time),
+            onPower: (pressed, time, repeat) => this._powerKey(pressed, time, repeat),
             onWake: () => this._doubleTap(),
         });
 
@@ -182,9 +254,19 @@ export class Power extends Signals.EventEmitter {
         return this._state === State.AWAKE;
     }
 
+    // the screen is off with the AOD on it, from the start of its fade-in to the start of the wake (vibeos.Shell
+    // AodShowing, service.js). A panel with a low power mode stays lit for black too, so only this tells them apart
+    get aodShowing() {
+        return this._state === State.DOZING;
+    }
+
     // --- the keys
 
-    _powerKey(pressed, time) {
+    _powerKey(pressed, time, repeat = false) {
+        if (repeat) {
+            this._powerRepeat();
+            return;
+        }
         const now = GLib.get_monotonic_time();
         // the event's own time where it has one: the gap between two presses as the keys made it
         const at = time || now / 1000;
@@ -195,6 +277,7 @@ export class Power extends Signals.EventEmitter {
         if (pressed) {
             this._pressedAt = now;
             this._pressedTime = at;
+            this._repeated = false;
             // a press with the menu up closes it; the key then does what it would have. First: after the chord, it
             // closed the menu that this very press opened with volume up held (11-24)
             this._menu?.closeNow();
@@ -204,13 +287,13 @@ export class Power extends Signals.EventEmitter {
             this._wokeByPress = !this.interactive;
             if (this._wokeByPress)
                 this.wakeUp('power');
-            // ... and held, has Agent listen, on after it is let go until the speaker pauses (Settings > System >
-            // Gestures, on by default; on a locked phone too, where Agent only reads), else opens the power menu;
-            // either with a long-press tick
+            // ... and held, opens the power menu, or has Agent listen, on after it is let go until the speaker pauses
+            // (Settings > System > Gestures > Press & hold power button: the power menu unless Vibe is picked; on a
+            // locked phone too, where Agent only reads); either with a long-press tick
             this._cancelLongPress();
             this._longPressId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LONG_PRESS_MS, () => {
                 this._longPressId = 0;
-                this._longPress();
+                this._heldLong();
                 return GLib.SOURCE_REMOVE;
             });
             return;
@@ -239,6 +322,39 @@ export class Power extends Signals.EventEmitter {
         this.goToSleep('power');
     }
 
+    // a repeat of the key held down (keyrepeat.js): down still, and a long press waiting for that goes ahead
+    _powerRepeat() {
+        if (this._pressedAt === null || this._pressedAt === undefined)
+            return;
+        this._repeated = true;
+        this._chord?.powerRepeat();
+        if (this._holdDue) {
+            this._cancelLongPress();
+            this._longPress();
+        }
+    }
+
+    // LONG_PRESS_MS after the key's down, and no up: a long press, once the key is known to be down still. An up can go
+    // missing, and a press whose up never came was a long press to the shell however short it was. So the key must be
+    // repeating by now as well (keyrepeat.js), or the press waits for its first repeat; one that is overdue means the
+    // key was let go, and the press is no long press. Not for keys that do not repeat, or not until long after, nor
+    // with a volume key pressed meanwhile, which mutter repeats instead: the up alone tells then.
+    _heldLong() {
+        const r = keyRepeat();
+        if (!r || this._repeated || r.delay > 2 * LONG_PRESS_MS || this._chord?.volumeSince(this._pressedAt / 1000)) {
+            this._longPress();
+            return;
+        }
+        const elapsed = (GLib.get_monotonic_time() - this._pressedAt) / 1000;
+        this._holdDue = true;
+        this._longPressId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.max(0, r.delay + r.slack - elapsed), () => {
+            this._longPressId = 0;
+            this._holdDue = false;
+            log(`vibeos: power key: no repeat ${r.delay + r.slack} ms after its down, so it was let go and its up lost`);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     // the key held LONG_PRESS_MS, neither part of a chord nor a double press
     _longPress() {
         if (this._chord?.powerTaken)
@@ -250,7 +366,9 @@ export class Power extends Signals.EventEmitter {
             this.doublePress.hold(true);
             return;
         }
-        if (!this.interactive)
+        // the power menu, for the key held with the screen on, the lock screen's too, and never for a press that woke the
+        // screen, as Android's default has it (config_supportLongPressPowerWhenNonInteractive)
+        if (!this.interactive || this._wokeByPress)
             return;
         haptic();
         this._menu?.open();
@@ -274,6 +392,7 @@ export class Power extends Signals.EventEmitter {
         if (this._longPressId)
             GLib.source_remove(this._longPressId);
         this._longPressId = 0;
+        this._holdDue = false;
     }
 
     // A down within DOUBLE_PRESS_MS of a short press's down, while a double press opens something. The first press
@@ -313,6 +432,61 @@ export class Power extends Signals.EventEmitter {
         return this._vibeos?.get_boolean('aod') ?? false;
     }
 
+    // The AOD where it stays true. A panel with a low power mode (the S10e's) shows it at a few nits, and its sleep
+    // daemon wakes the phone at every minute for the time. One without (the S20's) shows it at the backlight's level,
+    // and its daemon wakes the phone for it only on a charger (r8s-sleepd aod_clock=charging): on the battery its time
+    // and level would stand still for hours, so there it shows none and is black (the owner, 2026-11-29)
+    get _aodWanted() {
+        return this._aodEnabled && (this._panel.hasLowPower || this._plugged);
+    }
+
+    // A charger plugged in or out while the screen is off: its interrupts wake a sleeping phone, and the AOD comes or
+    // goes at once, with the time and the level as they are now. Only a panel without a low power mode changes
+    _syncPlugged() {
+        const plugged = this._system?.battery.plugged ?? false;
+        if (plugged === this._plugged)
+            return;
+        this._plugged = plugged;
+        this._applyPlugged();
+    }
+
+    _applyPlugged() {
+        const want = this._aodWanted ? State.DOZING : State.ASLEEP;
+        if (this.interactive || want === this._state)
+            return;
+        // a tablet's panel that went off only just now comes back once its wake floor is over, as on a wake
+        if (want === State.DOZING && TABLET && this._outputsAreOff && this._floorLeft() > 0) {
+            if (!this._plugWaitId) {
+                this._plugWaitId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._floorLeft(), () => {
+                    this._plugWaitId = 0;
+                    this._applyPlugged();
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+            return;
+        }
+        log(`vibeos: ${want === State.DOZING ? 'on a charger: the AOD' : 'on the battery: black'}`);
+        this._state = want;
+        this._aod.visible = want === State.DOZING;
+        if (want === State.DOZING) {
+            this._outputsOff(false);
+            this._panel.lowPower(false);
+            this._aod.prepare();
+        } else {
+            this._aod.hidden();
+        }
+        // a sleep's fade still under way ends in the new state by itself (goToSleep)
+        if (!this._fadeAnim) {
+            if (want === State.DOZING) {
+                this._aod.shown();
+            } else {
+                this._panel.lowPower(true);
+                this._outputsOff(true);
+            }
+        }
+        this.emit('state-changed');
+    }
+
     // the layer and the AOD over the whole screen as it is now
     _fit() {
         const monitor = Main.layoutManager.primaryMonitor;
@@ -328,7 +502,7 @@ export class Power extends Signals.EventEmitter {
             return;
         log(`vibeos: going to sleep (${reason})`);
         this._fit();
-        this._state = this._aodEnabled ? State.DOZING : State.ASLEEP;
+        this._state = this._aodWanted ? State.DOZING : State.ASLEEP;
         this._sleptAt = GLib.get_monotonic_time();
         this._menu?.closeNow();
         // As Android's KeyguardViewMediator has a pending lock: a sleep by the power key, while a double press opens an
@@ -571,20 +745,18 @@ export class Power extends Signals.EventEmitter {
 
     // --- org.gnome.ScreenSaver: active while the screen is asleep
 
+    // org.gnome.ScreenSaver and GNOME's other ways into a lock screen, this Power's from now (holdShellLock: once, and
+    // kept after destroy)
     _exportScreenSaver() {
-        // Debian's GNOME Shell exports its screen shield's own object here (shellDBus.js ScreenSaverDBus), and a
-        // second export fails: the extension stopped half built, with no keyboard and its sleep half running. The
-        // phone's sleep is ours, so the shell's object steps aside while the extension runs and comes back after.
-        const shell = Main.screenShield?._screenSaverDBus?._dbusImpl ?? null;
-        if (shell?.get_object_path?.()) {
-            shell.unexport();
-            this._shellScreenSaver = shell;
-        }
-        this._dbus = Gio.DBusExportedObject.wrapJSObject(SCREENSAVER_IFACE, this);
-        this._dbus.export(Gio.DBus.session, '/org/gnome/ScreenSaver');
-        this._nameId = Gio.bus_own_name_on_connection(Gio.DBus.session, 'org.gnome.ScreenSaver',
-            Gio.BusNameOwnerFlags.REPLACE, null, null);
+        holdShellLock();
+        held.power = this;
         this._active = false;
+    }
+
+    // a lock that came through GNOME Shell (holdShield): the keyguard's, under the black layer if the screen is dark
+    lockFromShell() {
+        if (!this._destroyed)
+            this._lockNow();
     }
 
     // Black on a panel without a low power mode (the POCO's) is still a lit panel: it glowed until the phone suspended
@@ -639,11 +811,13 @@ export class Power extends Signals.EventEmitter {
         if (active === this._active)
             return;
         this._active = active;
-        this._dbus?.emit_signal('ActiveChanged', new GLib.Variant('(b)', [active]));
+        if (held.power === this)
+            held.dbus?.emit_signal('ActiveChanged', new GLib.Variant('(b)', [active]));
     }
 
     _emitScreenSaver(signal) {
-        this._dbus?.emit_signal(signal, null);
+        if (held.power === this)
+            held.dbus?.emit_signal(signal, null);
     }
 
     Lock() {
@@ -675,6 +849,10 @@ export class Power extends Signals.EventEmitter {
         if (this._wakeWaitId)
             GLib.source_remove(this._wakeWaitId);
         this._wakeWaitId = 0;
+        if (this._plugWaitId)
+            GLib.source_remove(this._plugWaitId);
+        this._plugWaitId = 0;
+        this._system?.disconnectObject(this);
         if (this._activeId)
             GLib.source_remove(this._activeId);
         this._activeId = 0;
@@ -690,12 +868,9 @@ export class Power extends Signals.EventEmitter {
         this._coverCancellable?.cancel();
         this._upower?.disconnectObject(this);
         this._upower = null;
-        if (this._nameId)
-            Gio.bus_unown_name(this._nameId);
-        this._dbus?.unexport();
-        this._dbus = null;
-        this._shellScreenSaver?.export(Gio.DBus.session, '/org/gnome/ScreenSaver');
-        this._shellScreenSaver = null;
+        // org.gnome.ScreenSaver and the shield stay held (holdShellLock), answered by the next Power
+        if (held.power === this)
+            held.power = null;
         this._panel.wakeGesture(false);
         this._panel.lowPower(false);
         this._outputsOff(false);

@@ -3,8 +3,8 @@
 // and keys come from virtual devices of this shell's own, text from its input method. A program of the test's
 // (probe.py) asks for a program's modes and logs what the terminal sends it.
 //
-//   A  a tap opens the keyboard over the window (X-Vibeos-Keyboard=overlay): the window keeps its size and its
-//      place, and output to the bottom slides the terminal up inside it, the cursor's line over the extra keys.
+//   A  a tap opens the keyboard over the window: the window keeps its size, and output to the bottom has the shell
+//      slide it up until the cursor's line is just over the keys (the extra keys among them); closed, it is back.
 //   B  on the alternate screen (less) two fingers going up 5½ rows past the touch slop send 5 Down keys, and back
 //      down 3½ rows 3 Up; one finger going up 5½ rows 5 more Down keys; with application cursor keys (DECCKM) they
 //      are ESC O B.
@@ -15,16 +15,17 @@
 //   F  two fingers going down 10 rows past the slop scroll the history back 10 rows: the word under the same spot
 //      is 10 lines up; one finger going down 10 rows, 10 more.
 //   G  the selection's end handle dragged 2 rows down takes the selection to there.
-//   K  the extra keys stand on the keyboard: Esc, Tab and the cursor keys send theirs, a held cursor key repeats,
-//      Ctrl and Alt are on for the next key only, typed or of the row, and locked on by a long press until tapped
-//      off; with the keyboard down they are gone.
+//   K  the keyboard's extra keys (vibeos.Shell keyboard-extra-keys on), in its strip's place in the terminal: Esc,
+//      Tab and the cursor keys send theirs, a held cursor key repeats, Ctrl and Alt are on for the next key only, of
+//      the keyboard or of the row, and locked on by a long press until tapped off; with the keyboard down they are
+//      gone, and with the setting off the terminal has the strip.
 //   H  a tap ends the selection; Ctrl+Shift+V pastes into the shell.
 //   P  two fingers going twice as far apart double the text's size: the cursor's cell twice as tall, the program
 //      told half the rows and columns and sent nothing else (no wheel, no click), the size kept in the settings;
 //      back together, back to the size it was.
 //
-// The shell's vibeos.Shell service (the extension's service.js) tells an overlay app how much of its window the
-// keyboard covers; this shell runs no extension, so the test serves that one property itself (KeyboardOverlap).
+// touch.sh runs turn.js the same way (TOUCH_SCRIPT=turn.js): the keyboard and the screen turned, 20 times, against
+// the terminal's size.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -46,8 +47,11 @@ const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAUL
     resolve();
     return GLib.SOURCE_REMOVE;
 }));
+// TEST_SLOW: every wait for the shell or the app this many times longer (an emulated arm64 shell, under load); the
+// gestures keep their own timing
+const SLOW = Number(GLib.getenv('TEST_SLOW') ?? '1');
 async function until(cond, ms) {
-    const end = Date.now() + ms;
+    const end = Date.now() + ms * SLOW;
     while (Date.now() < end) {
         if (cond())
             return true;
@@ -72,6 +76,12 @@ const finger = () => (touch ??= seat().create_virtual_device(Clutter.InputDevice
 async function tap(x, y) {
     finger().notify_touch_down(now(), 0, x, y);
     await sleep(60);
+    touch.notify_touch_up(now(), 0);
+}
+// a tap of 60 ms by the events' times, down and up at once: a key of the keyboard (a shell slower than the tap ran a
+// long press's timer between them and took the tap for a hold)
+function quickTap(x, y) {
+    finger().notify_touch_down(now() - 60000, 0, x, y);
     touch.notify_touch_up(now(), 0);
 }
 // the finger kept down for ms, trembling by a pixel, then (after whileDown) moved to `to` and lifted
@@ -139,53 +149,9 @@ async function swipe1(x, y, dy, ms, hold = 150) {
 }
 // the Terminal's touch slop (term-view.c): a scroll moves the text by the fingers' travel less this
 const SLOP = 8;
-// the extra keys' row (terminal.css: 36 dp keys and 4 dp around them), its keys from the left (term-keys.c)
-const KEYS_H = 44;
+// the extra keys, from the left (keyboard.js EXTRA_KEYS)
 const [ESC, TAB, CTRL, ALT, LEFT, UP, DOWN, RIGHT] = [0, 1, 2, 3, 4, 5, 6, 7];
-const N_KEYS = 8;
 
-// vibeos.Shell's KeyboardOverlap as service.js serves it: from the keyboard's top edge to the bottom of the window in
-// front, when that window's app has the keyboard over it, announced as the keyboard starts to move
-const SHELL_IFACE = `<node><interface name="vibeos.Shell">
-  <property name="KeyboardOverlap" type="u" access="read"/>
-</interface></node>`;
-class KeyboardOverlap {
-    constructor(overlays) {
-        this._overlays = overlays;
-        this._overlap = 0;
-        this._impl = Gio.DBusExportedObject.wrapJSObject(SHELL_IFACE, this);
-        this._impl.export(Gio.DBus.session, '/vibeos/Shell');
-        this._name = Gio.bus_own_name(Gio.BusType.SESSION, 'vibeos.Shell', Gio.BusNameOwnerFlags.NONE, null, null,
-            null);
-        this._id = Main.keyboard.connect('visibility-changed', () => this._update());
-    }
-
-    get KeyboardOverlap() {
-        return this._overlap;
-    }
-
-    _update() {
-        const keyboard = Main.keyboard._keyboard ?? null;
-        const window = global.display.focus_window;
-        const monitor = Main.layoutManager.keyboardMonitor;
-        let overlap = 0;
-        if (Main.keyboard.visible && keyboard && monitor && window && this._overlays(window)) {
-            const top = monitor.y + monitor.height - keyboard.height;
-            const frame = window.get_frame_rect();
-            overlap = Math.max(0, Math.round(frame.y + frame.height - top));
-        }
-        if (overlap === this._overlap)
-            return;
-        this._overlap = overlap;
-        this._impl.emit_property_changed('KeyboardOverlap', GLib.Variant.new_uint32(overlap));
-    }
-
-    destroy() {
-        Main.keyboard.disconnect(this._id);
-        Gio.bus_unown_name(this._name);
-        this._impl.unexport();
-    }
-}
 async function keyCombo(modifiers, keyval) {
     keys ??= seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
     for (const m of modifiers)
@@ -234,14 +200,27 @@ async function shot(name) {
 export async function run() {
     await sleep(1000);
     new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.applications'}).set_boolean('screen-keyboard-enabled', true);
-    new Gio.Settings({schema_id: 'vibeos.Shell'}).set_string('keyboard', 'vibeos');
+    const shellSettings = new Gio.Settings({schema_id: 'vibeos.Shell'});
+    shellSettings.set_string('keyboard', 'vibeos');
     await sleep(300);
     const kb = await import(`file://${DIR}/ext/keyboard/keyboard.js`);
     const {TouchFocusKeyboard} = await import(`file://${DIR}/ext/oskfocus.js`);
+    const {dp} = await import(`file://${DIR}/ext/units.js`);
     const swap = new kb.KeyboardSwap();
     const touchFocus = new TouchFocusKeyboard();
-    const overlap = new KeyboardOverlap(kb.keyboardOverlays);
     check('the extension\'s keyboard is in', swap.active && keyboard()?.constructor.name.includes('VibeosKeyboard'));
+    // the mobile shell's own home bar and its strut taken away, as navigation.js takes them on a VibeOS phone (left,
+    // the work area changes as the keyboard comes and goes, and every maximized window with it)
+    const homeBar = Main.layoutManager.bottomPanelBox ?? null;
+    if (homeBar) {
+        Main.layoutManager.untrackChrome(homeBar);
+        homeBar.hide();
+    }
+    // the touchscreen there from the start, as on a phone: mutter's touch mode comes with the first one, and the
+    // shell's size class with it (xsmall on a phone's screen); a class that changed under A laid the shell out again
+    // there
+    finger();
+    await until(() => seat().touch_mode, 10000);
 
     // the text cursor's cell as mutter has it (the window unslid)
     let cursor = null, cursorMoves = 0;
@@ -263,7 +242,8 @@ export async function run() {
     const tracker = Shell.WindowTracker.get_default();
     const terminal = () => global.display.list_all_windows().find(w =>
         w.get_window_type() === Meta.WindowType.NORMAL && tracker.get_window_app(w)?.get_id() === 'vibeos.Terminal.desktop');
-    await until(() => terminal()?.get_compositor_private()?.mapped, 120000);
+    // (the session starts in the overview, where no window's actor is mapped)
+    await until(() => !!terminal()?.get_compositor_private(), 120000);
     const win = terminal();
     Main.overview.hide();
     await until(() => !Main.overview.visible, 10000);
@@ -272,7 +252,8 @@ export async function run() {
     await until(() => global.display.focus_window === win && terminalFocused(), 15000);
     check('the Terminal is up, its terminal focused', !!win && global.display.focus_window === win &&
         terminalFocused(), global.display.list_all_windows().map(w => `"${w.title}"`).join(' '));
-    check('it has the keyboard over it (X-Vibeos-Keyboard=overlay)', kb.keyboardOverlays(win) && !kb.keyboardFits(win));
+    check('the shell slides it over the keyboard (no X-Vibeos-Keyboard)', !kb.keyboardOverlays(win) &&
+        !kb.keyboardFits(win));
     win.maximize();
     const tall = () => win.get_frame_rect().height > Main.layoutManager.primaryMonitor.height / 2;
     await until(() => win.maximized_vertically && tall(), 10000);
@@ -316,22 +297,21 @@ export async function run() {
     check('A: a tap on the terminal opens the keyboard', Main.keyboard.visible && drawn(), state());
     check('A: the window keeps its size and its place', sameFrame() && resized === 0 && actor.translation_y === 0,
         state());
-    // (GTK tells the input method where the cursor is when the cursor moves, not when the text slides: a key typed
-    // after the slide has the cursor's place as it is drawn)
     type('seq 300\r');
     await sleep(1500);
     type(' ');
     await sleep(500);
-    const keysTop = () => top() - KEYS_H;
-    check('A: output to the bottom slides the terminal up: the cursor\'s line just over the extra keys',
-        cursor.y + cursor.height <= keysTop() && cursor.y + cursor.height > keysTop() - cursor.height, state());
-    check('A: the window still its size and its place', sameFrame() && resized === 0 && actor.translation_y === 0,
-        state());
+    await settled();
+    // the cursor's rectangle is mutter's, where the window is unslid
+    const cursorBottom = () => cursor.y + cursor.height + actor.translation_y;
+    check('A: output to the bottom slides the window up: the cursor\'s line just over the keys',
+        actor.translation_y < 0 && cursorBottom() <= top() + 0.5 && cursorBottom() >= top() - dp(8) - 1, state());
+    check('A: the window still its size', sameFrame() && resized === 0, state());
     await shot('1-keyboard');
     await closeKeyboard();
     type('\x15');
     await sleep(500);
-    check('A: the keyboard closed, the terminal back down', !Main.keyboard.visible &&
+    check('A: the keyboard closed, the window back down', !Main.keyboard.visible && actor.translation_y === 0 &&
         cursor.y + cursor.height > frame0.y + frame0.height - 2 * cursor.height, state());
 
     // the grid: probe.py parks the cursor at row 10, column 5
@@ -419,23 +399,41 @@ export async function run() {
     await closeKeyboard();
 
     // K
+    shellSettings.set_string('keyboard-extra-keys', 'on');
     const keysLog = `${DIR}/keys.log`;
     check('K: the probe is up', await runProbe('alt', keysLog));
     await tap(midX, cellY(30));
     await until(() => Main.keyboard.visible && drawn(), 5000);
     await settled();
     await sleep(300);
-    const keyX = i => monitor.x + monitor.width * (i + 0.5) / N_KEYS;
-    const keyY = () => top() - KEYS_H / 2;
-    // (the shell sends the input method's text at once, and a touch at the next frame: a key typed right after a tap
-    // would reach the Terminal before the tap; and two texts sent at once are one, the second)
-    const pressKey = async i => {
-        await tap(keyX(i), keyY());
-        await sleep(150);
+    const extraRow = () => keyboard()._kbExtra;
+    check('K: the terminal has the extra keys, in the strip\'s place',
+        extraRow().visible && !keyboard()._kbStrip.visible);
+    const view = () => keyboard()._kb.view;
+    const keyAt = i => {
+        const [x, y] = extraRow().get_transformed_position();
+        const place = view().extraKeys[i];
+        return [x + (view().m.insetLeft + place.x + place.w / 2) / view().scale, y + extraRow().height / 2];
     };
-    const typeKey = async text => {
-        type(text);
-        await sleep(150);
+    const letterAt = l => {
+        const [x, y] = keyboard()._kbKeys.get_transformed_position();
+        for (const line of view().rows) {
+            const key = line.keys.find(k => k.key.l === l);
+            if (key) {
+                return [x + (view().m.insetLeft + key.x + key.w / 2) / view().scale,
+                    y + (key.y + key.h / 2) / view().scale];
+            }
+        }
+        return null;
+    };
+    const pressKey = async i => {
+        quickTap(...keyAt(i));
+        await sleep(200);
+    };
+    // a letter of the keyboard, tapped (the modifiers go with the keyboard's own keys, not with text sent past it)
+    const typeKey = async l => {
+        quickTap(...letterAt(l));
+        await sleep(200);
     };
     let mark = sent(keysLog).length;
     const since = () => {
@@ -458,7 +456,7 @@ export async function run() {
     await pressKey(CTRL);
     await typeKey('c');
     s = await step();
-    check('K: Ctrl, then c typed: ^C', s === '\x03', show(s));
+    check('K: Ctrl, then c: ^C', s === '\x03', show(s));
     await typeKey('c');
     s = await step();
     check('K: Ctrl went off after it', s === 'c', show(s));
@@ -475,7 +473,7 @@ export async function run() {
     await typeKey('e');
     s = await step();
     check('K: Ctrl tapped twice is off', s === 'e', show(s));
-    await longPress(keyX(CTRL), keyY(), 800);
+    await longPress(...keyAt(CTRL), 800);
     await sleep(150);
     await typeKey('a');
     await typeKey('b');
@@ -485,15 +483,23 @@ export async function run() {
     await typeKey('d');
     s = await step();
     check('K: a tap puts the lock off', s === 'd', show(s));
-    await longPress(keyX(DOWN), keyY(), 1000);
+    await longPress(...keyAt(DOWN), 1000);
     s = await step();
     check('K: ↓ held repeats', count(s, '\x1b[B') >= 8 && s.replace(/\x1b\[B/g, '') === '', show(s));
+    const rowAt = keyAt(ESC);
     await closeKeyboard();
     await sleep(300);
-    await tap(keyX(ESC), keyY());
+    await tap(...rowAt);
     s = await step();
     check('K: with the keyboard down the extra keys are gone', s === '', show(s));
     await closeKeyboard();
+    shellSettings.set_string('keyboard-extra-keys', 'off');
+    await tap(midX, cellY(30));
+    await until(() => Main.keyboard.visible && drawn(), 5000);
+    await settled();
+    check('K: the setting off, the terminal has the strip', !extraRow().visible && keyboard()._kbStrip.visible);
+    await closeKeyboard();
+    shellSettings.reset('keyboard-extra-keys');
     await quit(keysLog);
 
     // E: lines L0001 to L0300, the prompt under them
@@ -609,7 +615,6 @@ export async function run() {
     await shot('4-end');
 
     proc.force_exit();
-    overlap.destroy();
     touchFocus.destroy();
     swap.destroy();
     say(failures ? `FAILED ${failures}` : 'ALL PASSED');

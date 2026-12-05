@@ -1,0 +1,2 @@
+rm_conffile /etc/xdg/autostart/vibeos.Agent-announce.desktop 1:0.1.6~
+rm_conffile /etc/xdg/autostart/vibeos.Agent-intro.desktop 1:0.1.6~

@@ -17,8 +17,10 @@
 #include "navi-voice.h"
 #ifdef HAVE_DICTATION
 #include "dictate-engine.h"
+#include "dictate-gst.h"
 #include "dictate-models.h"
 #ifdef HAVE_PIPER
+#include "dictate-download.h"
 #include "dictate-download-dialog.h"
 #endif
 
@@ -81,9 +83,11 @@ struct _NaviPanels {
   GtkWidget *search_host;  /* a tablet's: the card over the map the search opens in */
   GtkWidget *place_star;   /* the place card's Save: a star, filled once the place is saved */
   NaviPlace *saved_target; /* the saved place a row's menu was opened for */
-  GObject *dictation;      /* the search's microphone (a DictateEngine), NULL without a speech model */
+  GObject *dictation;      /* the search's microphone (a DictateEngine), from the first search on */
   GtkWidget *search_mic;
   GString *dictated;       /* the sentences heard since the microphone was tapped */
+  guint mic_wait;          /* a tap waiting for GStreamer to be up */
+  guint mic_waits;
   GCancellable *search_cancel;
   guint search_source;
   NaviCategory category;
@@ -935,15 +939,18 @@ search_activated (VibeosSearchView *view, const char *text, NaviPanels *p)
 /* ---- the search's microphone: a place said instead of typed ---- */
 
 #ifdef HAVE_DICTATION
-/* the language heard: the app's (the one Valhalla speaks) where its model is installed, else Dictate's choice (the
- * user's first language with one, else English) */
+/* the language heard: the one Navi speaks (Android's Maps hears in the app's language), its speech model downloaded
+ * at the tap where it is not on the phone yet; where Dictate has none to download for it, Dictate's choice of one that
+ * is on the phone (the user's first language with one, else English) */
 static char *
 dictation_language (void)
 {
-  char code[3];
-  g_strlcpy (code, navi_route_language (), sizeof code);
+  const char *code = navi_route_spoken_code ();
   g_autoptr (DictateModel) model = dictate_model_find (code);
-  return model ? g_strdup (code) : dictate_language_default ();
+  if (model || dictate_pack_find (code, DICTATE_PACK_MODEL))
+    return g_strdup (code);
+  g_autofree char *other = dictate_language_default ();
+  return other ? g_steal_pointer (&other) : g_strdup (code);
 }
 
 static void
@@ -994,14 +1001,18 @@ mic_error (GObject *engine, const char *message, NaviPanels *p)
   gtk_widget_set_visible (p->search_status, TRUE);
 }
 
+static void mic_listen (NaviPanels *p);
+
+/* the language ready to listen in (its model and recogniser on the phone, downloaded just now or before): listening */
 static void
-mic_clicked (GtkWidget *button, NaviPanels *p)
+mic_language_ready (const char *language, gpointer data)
 {
-  DictateEngine *engine = DICTATE_ENGINE (p->dictation);
-  if (dictate_engine_get_state (engine) != DICTATE_IDLE) {
-    dictate_engine_stop (engine);
+  NaviPanels *p = data;
+  /* the search closed meanwhile: the language is there for the next tap */
+  if (!p->search_mic)
     return;
-  }
+  DictateEngine *engine = DICTATE_ENGINE (p->dictation);
+  dictate_engine_set_language (engine, language);
   g_autofree char *reason = NULL;
   if (!dictate_engine_available (engine, &reason)) {
     mic_error (p->dictation, reason, p);
@@ -1011,28 +1022,81 @@ mic_clicked (GtkWidget *button, NaviPanels *p)
   dictate_engine_start (engine);
 }
 
-/* the microphone for the search's bar, NULL where no speech model is installed */
+/* GStreamer up at last (it starts on a thread of its own when the search opens): the tap goes on */
+static gboolean
+mic_gst_waited (gpointer data)
+{
+  NaviPanels *p = data;
+  if (!dictate_gst_ready () && ++p->mic_waits < 50)
+    return G_SOURCE_CONTINUE;
+  p->mic_wait = 0;
+  if (!p->search_mic)
+    return G_SOURCE_REMOVE;
+  if (!dictate_gst_ready ()) {
+    /* the engine's reason, in Dictate's words: the audio has not started */
+    g_autofree char *reason = NULL;
+    dictate_engine_available (DICTATE_ENGINE (p->dictation), &reason);
+    mic_error (p->dictation, reason, p);
+    return G_SOURCE_REMOVE;
+  }
+  mic_listen (p);
+  return G_SOURCE_REMOVE;
+}
+
+/* a tap on the microphone, as in Android's Maps: it listens at once when it can; first it waits for the phone's sound
+ * to have started, and where the language's speech model is not on the phone, Dictate's download offers it (the
+ * language heard is Navi's, else Dictate's choice of one that is on the phone) */
+static void
+mic_listen (NaviPanels *p)
+{
+  if (!dictate_gst_ready ()) {
+    dictate_gst_start (NULL, NULL, NULL);
+    set_text (p->search_status, _("Getting ready…"));
+    gtk_widget_set_visible (p->search_status, TRUE);
+    p->mic_waits = 0;
+    if (!p->mic_wait)
+      p->mic_wait = g_timeout_add (200, mic_gst_waited, p);
+    return;
+  }
+  g_autofree char *language = dictation_language ();
+  dictate_download_ensure (p->navi->win, language, NULL, mic_language_ready, p);
+}
+
+static void
+mic_clicked (GtkWidget *button, NaviPanels *p)
+{
+  DictateEngine *engine = DICTATE_ENGINE (p->dictation);
+  if (dictate_engine_get_state (engine) != DICTATE_IDLE) {
+    dictate_engine_stop (engine);
+    return;
+  }
+  /* tapped again while the sound starts: not listening after all */
+  if (p->mic_wait) {
+    g_clear_handle_id (&p->mic_wait, g_source_remove);
+    gtk_widget_set_visible (p->search_status, FALSE);
+    return;
+  }
+  mic_listen (p);
+}
+
+/* the microphone for the search's bar: always there, as Android's Maps has it; what it needs (GStreamer, the
+ * language's speech model) is made ready by the tap (mic_listen). GStreamer is started now, on its own thread, so
+ * that it is up by then: gst_init () may hang for good (a driver under the plugin scanner), and nothing waits on it */
 static GtkWidget *
 search_mic (NaviPanels *p)
 {
+  if (!dictate_gst_ready ())
+    dictate_gst_start (NULL, NULL, NULL);
   if (!p->dictation) {
-    g_autofree char *language = dictation_language ();
-    if (!language)
-      return NULL; /* no model at all */
-    gst_init (NULL, NULL); /* the microphone is read through GStreamer (the voice may not have started it yet) */
     p->dictation = G_OBJECT (dictate_engine_new ());
     p->dictated = g_string_new (NULL);
-    dictate_engine_set_language (DICTATE_ENGINE (p->dictation), language);
+    /* the assistant's microphone, as Vibe's: a car's or a headset's while one is connected (call-routing.lua) */
+    dictate_engine_set_role (DICTATE_ENGINE (p->dictation), "Assistant");
     /* one turn: it stops by itself once the place has been said */
     dictate_engine_set_turns (DICTATE_ENGINE (p->dictation), TRUE);
     g_signal_connect (p->dictation, "text", G_CALLBACK (mic_text), p);
     g_signal_connect (p->dictation, "state-changed", G_CALLBACK (mic_state), p);
     g_signal_connect (p->dictation, "error", G_CALLBACK (mic_error), p);
-  }
-  g_autofree char *reason = NULL;
-  if (!dictate_engine_available (DICTATE_ENGINE (p->dictation), &reason)) {
-    g_debug ("search: no microphone: %s", reason);
-    return NULL;
   }
   GtkWidget *mic = vibeos_icon_button_new ("audio-input-microphone-symbolic");
   gtk_accessible_update_property (GTK_ACCESSIBLE (mic), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Search by voice"), -1);
@@ -1047,6 +1111,7 @@ search_closed (VibeosSearchView *view, NaviPanels *p)
 #ifdef HAVE_DICTATION
   if (p->dictation && dictate_engine_get_state (DICTATE_ENGINE (p->dictation)) != DICTATE_IDLE)
     dictate_engine_stop (DICTATE_ENGINE (p->dictation));
+  g_clear_handle_id (&p->mic_wait, g_source_remove);
   p->search_mic = NULL;
 #endif
   g_clear_handle_id (&p->search_source, g_source_remove);
@@ -1173,8 +1238,7 @@ open_search (NaviPanels *p, const char *text)
   g_signal_connect (view, "closed", G_CALLBACK (search_closed), p);
 #ifdef HAVE_DICTATION
   p->search_mic = search_mic (p);
-  if (p->search_mic)
-    vibeos_search_view_set_end (VIBEOS_SEARCH_VIEW (view), p->search_mic);
+  vibeos_search_view_set_end (VIBEOS_SEARCH_VIEW (view), p->search_mic);
 #endif
   fill_saved (p);
   if (p->search_host) {
@@ -2744,6 +2808,7 @@ navi_panels_free (NaviPanels *p)
   if (p->go_fill)
     g_object_remove_weak_pointer (G_OBJECT (p->go_fill), (gpointer *) &p->go_fill);
   g_clear_pointer (&p->saved_target, navi_place_free);
+  g_clear_handle_id (&p->mic_wait, g_source_remove);
   if (p->dictation)
     g_signal_handlers_disconnect_by_data (p->dictation, p);
   g_clear_object (&p->dictation);

@@ -234,6 +234,31 @@ on_network_changed (GNetworkMonitor *monitor, gboolean available, DictateEnv *se
   changed (self);
 }
 
+/* GLib's monitor is made on a worker: the NetworkManager one reads NetworkManager's properties synchronously, which
+ * takes 25 s when NetworkManager owns its name and does not answer. Made off the main thread, by a thread with no
+ * main context of its own, it still tells its changes to the main loop */
+static void
+make_monitor (GTask *task, gpointer source, gpointer data, GCancellable *cancellable)
+{
+  g_task_return_pointer (task, g_object_ref (g_network_monitor_get_default ()), g_object_unref);
+}
+
+static void
+on_monitor (GObject *source, GAsyncResult *result, gpointer data)
+{
+  DictateEnv *self = data;
+
+  self->monitor = g_task_propagate_pointer (G_TASK (result), NULL);
+  g_signal_connect (self->monitor, "network-changed", G_CALLBACK (on_network_changed), self);
+  if (g_network_monitor_get_network_available (self->monitor))
+    {
+      self->network_known = TRUE;
+      changed (self);
+    }
+  else if (!self->network_known && !self->settle_id)
+    self->settle_id = g_timeout_add_seconds (NETWORK_SETTLE_S, on_network_settled, self);
+}
+
 /* --- the interface */
 
 DictateEnv *
@@ -244,11 +269,11 @@ dictate_env_start (void)
   if (the_env)
     return the_env;
   self = the_env = g_object_new (DICTATE_TYPE_ENV, NULL);
-  self->monitor = g_object_ref (g_network_monitor_get_default ());
-  g_signal_connect (self->monitor, "network-changed", G_CALLBACK (on_network_changed), self);
-  self->network_known = g_network_monitor_get_network_available (self->monitor);
-  if (!self->network_known)
-    self->settle_id = g_timeout_add_seconds (NETWORK_SETTLE_S, on_network_settled, self);
+  {
+    g_autoptr (GTask) task = g_task_new (NULL, NULL, on_monitor, self);
+
+    g_task_run_in_thread (task, make_monitor);
+  }
   /* a sound file stands in for the microphone in the tests: nothing to ask the sound server */
   if (!g_getenv ("DICTATE_TEST_INPUT"))
     {
@@ -298,7 +323,7 @@ gboolean
 dictate_env_online (DictateEnv *self)
 {
   /* until the monitor has had its say, the network is taken to be there: no notice for a guess */
-  return !self->network_known || g_network_monitor_get_network_available (self->monitor);
+  return !self->network_known || !self->monitor || g_network_monitor_get_network_available (self->monitor);
 }
 
 void

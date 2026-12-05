@@ -1,0 +1,4 @@
+	# the boot splash: the user's own plymouthd.conf, kept over the upgrade (keep-theme.preinst), back over the package's
+	if [ -f "$DPKG_ROOT/etc/plymouth/plymouthd.conf.vibeos-kept" ]; then
+		mv -f "$DPKG_ROOT/etc/plymouth/plymouthd.conf.vibeos-kept" "$DPKG_ROOT/etc/plymouth/plymouthd.conf"
+	fi

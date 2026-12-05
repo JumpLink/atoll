@@ -7,8 +7,11 @@
 // it shows, the panel goes into its low power mode and draws analog hands over the dial drawn here, ticking by itself
 // while the phone sleeps, so nothing has to wake the phone for the time (s10e-sleepd sees the clock run). Against
 // burn-in the content then moves a step every two hours, at the first wake after (s10e-sleepd's hourly one at the
-// latest), and the hands go with it. If the panel refuses its clock, the AOD shows the time instead and wanders a
-// little every minute.
+// latest), and the hands go with it. The device decides whether the shell may use that clock: its udev rule lets the
+// video group write `self_clock` or not (the S10e's no longer does, so its AOD is digital, as the S20's: the hands'
+// upload into the panel's side RAM came with every display stall it had). Without the clock, or if the panel refuses
+// it, the AOD shows the time instead and wanders a little every minute, in the panel's low power mode where the panel
+// has one; the sleep daemon wakes the phone at every minute for it while vibeos.Shell AodShowing says it shows.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -387,10 +390,16 @@ class Aod extends St.BoxLayout {
         this._time.visible = !on;
     }
 
-    // fully faded in: the panel's clock starts, after a moment for the frame with the dial to get there
+    // Fully faded in: the panel's clock starts, after a moment for the frame with the dial to get there. The time drawn
+    // here goes into the panel's low power mode too, as black does (power.js): at its 10 nits, not the backlight's
+    // level, which measured twice the drain on the S10e (2026-11-03). A panel without one is left as it is
     shown() {
         this._clearStart();
-        if (!this._useClock || this._running)
+        if (!this._useClock) {
+            this._panel.lowPower(true);
+            return;
+        }
+        if (this._running)
             return;
         this._startId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CLOCK_DELAY_MS, () => {
             this._startId = 0;

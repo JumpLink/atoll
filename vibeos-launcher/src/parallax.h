@@ -22,6 +22,10 @@ char     *parallax_set_of (const char *file);
 GdkPixbuf *parallax_rest_picture (const char *file, int w, int h, double scale, float zoom);
 void      parallax_free   (Parallax *p);
 void      parallax_resize (Parallax *p, int w, int h, double scale);
+/* A tablet's: its screen turns. The layers for the turned shape are decoded in a thread a few seconds after the
+ * first ones and kept, so that the first turn has them at once: decoding them on the turn took the Xiaomi Pad 5
+ * 1.8 s, while the old shape's stood in, scaled 1.6 times to cover the new one. */
+void      parallax_keep_turned (Parallax *p);
 /* who is called when the picture changes by itself (the tilt moved a layer a px, a turned screen's layers decoded):
  * a frame is wanted */
 void      parallax_set_wake (Parallax *p, void (*wake) (void *data), void *data);

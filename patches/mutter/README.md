@@ -1,6 +1,8 @@
 # mutter: 51.0-3+gp1 and the mobile shell's mutter-mobile 51.1.mobile.22
 
-Five patches to mutter 51, for a phone. They do nothing on a desktop.
+Seven patches to mutter 51, for a phone. The first five do nothing on a desktop; 0006 fixes a desktop's window too
+(one maximized when it went fullscreen and the monitors changed before it came out), and 0007 a crash any Wayland
+client could cause on any mutter.
 
 | Patch | What it does |
 | --- | --- |
@@ -9,8 +11,23 @@ Five patches to mutter 51, for a phone. They do nothing on a desktop.
 | `0003-monitor-allow-a-phone-s-logical-size.patch` | monitor: a phone's logical size is allowed (a 1080x2280 panel at scale 3) |
 | `0004-orientation-manager-export-the-tracking-inhibit.patch` | orientation manager: `meta_orientation_manager_inhibit_tracking()` and `_uninhibit_tracking()` exported (META_EXPORT) |
 | `0005-window-actor-wayland-sync-again-when-a-surface-changes-size.patch` | window actor (Wayland): a fullscreen window syncs again when its surface changes size |
+| `0006-window-a-maximized-window-leaving-fullscreen-fits-the-work-area-as-it-is-now.patch` | window: a maximized (or tiled) window leaving fullscreen is constrained, so it fits the work area as it is now, not as it was when it went fullscreen: the Video Player turned sideways (full screen) and upright again kept its landscape width on the portrait screen |
+| `0007-wayland-a-toplevel-tag-for-a-toplevel-without-a-window-is-ignored.patch` | xdg-toplevel-tag (Wayland): a tag set on a toplevel that has no window just now (a modal dialog unmanaged with its parent) is ignored, as every xdg_toplevel request already does, instead of crashing the compositor and the session |
 
 `series` lists them in order. The build scripts take `0*.patch` from this folder in name order.
+
+0006 and 0007 are in neither build below yet. The next `/opt/gnome-mobile` takes them as they are (0006 applies 159
+lines further down; 0007's file is the same in both mutters). A Debian mutter build with them needs a version after
+51.0-3+gp1: [`image/build-mutter.sh`](../../image/build-mutter.sh) still names its build that, though its changelog
+line now lists 0001-0007.
+
+Each build lists the patches it applied, one file name a line, beside its library: `/opt/gnome-mobile/share/vibeos/mutter-patches`
+([`image/build-mobile.sh`](../../image/build-mobile.sh)) and `/usr/share/vibeos/mutter-patches` in `libmutter-51-0`
+([`image/build-mutter.sh`](../../image/build-mutter.sh)), both from the build's own record of what applied
+([`image/mutter-patches-marker.sh`](../../image/mutter-patches-marker.sh); `image/test/mutter-patches-marker-test.sh`
+checks it on the desk). The shell's extension follows Android apps' orientation tags only when the list beside the
+libmutter it runs on has 0007: a mutter without 0007 is crashed by a tag on a toplevel without a window, and the two
+builds below have no list, so they have no tags.
 
 ## Builds that carry them
 

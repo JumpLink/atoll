@@ -142,7 +142,7 @@ draw_letter (MsgAvatar *self, GtkSnapshot *snapshot, const char *letter, double 
              const GdkRGBA *ink)
 {
   PangoLayout *layout = gtk_widget_create_pango_layout (GTK_WIDGET (self), letter);
-  PangoFontDescription *font = pango_font_description_from_string ("VibeOS Roboto");
+  PangoFontDescription *font = pango_font_description_from_string (vibeos_font_families ("VibeOS Roboto"));
   PangoRectangle extents;
 
   /* medium, which Bold text does not adjust */

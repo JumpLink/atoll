@@ -68,7 +68,7 @@ G_DEFINE_FINAL_TYPE (VibeosTimePicker, vibeos_time_picker, GTK_TYPE_WIDGET)
 static void
 set_font (PangoLayout *layout, int sp)
 {
-  PangoFontDescription *font = pango_font_description_from_string ("VibeOS Roboto");
+  PangoFontDescription *font = pango_font_description_from_string (vibeos_font_families ("VibeOS Roboto"));
   pango_font_description_set_weight (font, vibeos_font_weight (400));
   pango_font_description_set_absolute_size (font, vibeos_sp (sp) * PANGO_SCALE);
   pango_layout_set_font_description (layout, font);

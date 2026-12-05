@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-11-30 20:21+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -253,7 +253,7 @@ msgid "zoom contrast screen reader animations font size bold text display size"
 msgstr "הגדלה זום ניגודיות קורא מסך אנימציות גודל הגופן טקסט מודגש גודל התצוגה"
 
 # android: Settings wifi_settings
-#: src/main.c src/ns-net.c src/ns-pages.c
+#: src/main.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
 msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
@@ -500,6 +500,17 @@ msgstr "לחצן הצד"
 msgid "side key button app recents camera shortcut"
 msgstr "לחצן צד מקש אפליקציה אפליקציות אחרונות מצלמה קיצור דרך"
 
+# android: Settings power_menu_setting_name (adapted)
+#: src/main.c src/ns-buttons.c
+msgid "Press & hold power button"
+msgstr "לחיצה ארוכה על לחצן ההפעלה"
+
+#: src/main.c
+msgid ""
+"power key long press hold menu power off restart digital assistant vibe agent"
+msgstr ""
+"לחצן הפעלה לחיצה ארוכה החזקה תפריט כיבוי הפעלה מחדש עוזר אישי vibe סוכן"
+
 #: src/main.c src/ns-pages.c src/ns-system.c
 msgid "Mouse and touchpad"
 msgstr "עכבר ולוח מגע"
@@ -723,7 +734,7 @@ msgid "Signing in…"
 msgstr "מתבצעת כניסה…"
 
 # android: Settings wifi_add_app_single_network_saving_summary
-#: src/ns-accounts.c
+#: src/ns-accounts.c src/ns-net.c
 msgid "Saving…"
 msgstr "מתבצעת שמירה…"
 
@@ -1111,7 +1122,7 @@ msgstr "יש הרשאה"
 
 # android: Settings autofill_logging_level_entries[0] (several translations, short)
 #: src/ns-apps.c src/ns-bt.c src/ns-buttons.c src/ns-displays.c src/ns-net.c
-#: src/ns-pages.c
+#: src/ns-pages.c src/ns-ssh.c
 msgid "Off"
 msgstr "כבוי"
 
@@ -1491,7 +1502,7 @@ msgid "No Bluetooth adapter"
 msgstr "אין מתאם Bluetooth"
 
 # android: Settings private_space_hide_on_summary (several translations, short)
-#: src/ns-bt.c src/ns-net.c src/ns-pages.c
+#: src/ns-bt.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
 msgid "On"
 msgstr "מצב פעיל"
 
@@ -1537,16 +1548,15 @@ msgid "Shown to Bluetooth devices and on the network."
 msgstr "השם מוצג למכשירי Bluetooth וברשת."
 
 #: src/ns-bt.c
-msgid "Visible to Bluetooth devices"
-msgstr "גלוי למכשירי Bluetooth"
+msgid ""
+"The phone is visible to nearby devices only while the Bluetooth page is open."
+msgstr "הטלפון גלוי למכשירים בקרבת מקום רק כל עוד דף ה-Bluetooth פתוח."
 
 #: src/ns-bt.c
-msgid "Others can find the phone and pair with it"
-msgstr "מכשירים אחרים יכולים למצוא את הטלפון ולבצע איתו התאמה"
-
-#: src/ns-bt.c
-msgid "Others can find the tablet and pair with it"
-msgstr "מכשירים אחרים יכולים למצוא את הטאבלט ולבצע איתו התאמה"
+msgid ""
+"The tablet is visible to nearby devices only while the Bluetooth page is "
+"open."
+msgstr "הטאבלט גלוי למכשירים בקרבת מקום רק כל עוד דף ה-Bluetooth פתוח."
 
 #: src/ns-buttons.c
 msgid "Use double-press"
@@ -1606,33 +1616,46 @@ msgstr "מצב פעיל / פתיחת %s"
 msgid "Recent apps"
 msgstr "האפליקציות האחרונות"
 
+# android: Settings power_menu_long_press_category_title (adapted)
 #: src/ns-buttons.c
-msgid "Hold power button for Vibe"
-msgstr "לחיצה ארוכה על לחצן ההפעלה להפעלת Vibe"
+msgid "Press & hold power button to access"
+msgstr "לחיצה ארוכה על לחצן ההפעלה תפעיל את"
+
+# android: Settings power_menu_long_press_for_assistant_title
+#. the assistant is Vibe, named under the row as its launcher entry is
+#: src/ns-buttons.c
+msgid "Digital assistant"
+msgstr "העוזר האישי"
+
+# android: Settings power_menu_long_press_for_power_menu_title
+#: src/ns-buttons.c
+msgid "Power menu"
+msgstr "תפריט ההפעלה"
+
+# android: Settings power_menu_power_volume_up_hint (adapted)
+#: src/ns-buttons.c
+msgid ""
+"Power menu:\n"
+"Press the power button and the volume up button at the same time"
+msgstr ""
+"כדי להגיע לתפריט ההפעלה:\n"
+"צריך ללחוץ על לחצן ההפעלה ולחצן הגברת עוצמת הקול בו-זמנית"
 
 #: src/ns-buttons.c
 msgid ""
-"Hold it to talk to Vibe; it listens until you stop speaking. Power menu: "
-"power and volume up together"
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked phone, Vibe only answers questions until you unlock it."
 msgstr ""
-"לוחצים לחיצה ארוכה כדי לדבר עם Vibe, והוא מקשיב עד שמפסיקים לדבר. תפריט "
-"ההפעלה: לחצן ההפעלה ולחצן הגברת עוצמת הקול יחד"
+"Vibe מקשיב כל עוד הלחצן לחוץ ועד שמפסיקים לדבר. בטלפון נעול, Vibe רק עונה על "
+"שאלות עד לביטול הנעילה."
 
 #: src/ns-buttons.c
 msgid ""
-"Off: holding the power button opens the power menu. On a locked phone, Vibe "
-"only answers questions until you unlock it."
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked tablet, Vibe only answers questions until you unlock it."
 msgstr ""
-"כבוי: לחיצה ארוכה על לחצן ההפעלה פותחת את תפריט ההפעלה. בטלפון נעול, Vibe רק "
-"עונה על שאלות עד לביטול הנעילה."
-
-#: src/ns-buttons.c
-msgid ""
-"Off: holding the power button opens the power menu. On a locked tablet, Vibe "
-"only answers questions until you unlock it."
-msgstr ""
-"כבוי: לחיצה ארוכה על לחצן ההפעלה פותחת את תפריט ההפעלה. בטאבלט נעול, Vibe רק "
-"עונה על שאלות עד לביטול הנעילה."
+"Vibe מקשיב כל עוד הלחצן לחוץ ועד שמפסיקים לדבר. בטאבלט נעול, Vibe רק עונה על "
+"שאלות עד לביטול הנעילה."
 
 #: src/ns-caps.c
 msgid "About tablet"
@@ -1802,6 +1825,10 @@ msgid "Displays"
 msgstr "מסכים"
 
 #: src/ns-net.c
+msgid "The network service is not running. Networks show here once it starts."
+msgstr "שירות הרשת לא פועל. הרשתות יופיעו כאן ברגע שהוא יתחיל לפעול."
+
+#: src/ns-net.c
 msgid "WPA Enterprise"
 msgstr "WPA Enterprise"
 
@@ -1868,6 +1895,18 @@ msgstr "הסרה"
 msgid "Could not disconnect"
 msgstr "לא ניתן היה להתנתק"
 
+#: src/ns-net.c
+msgid "IP address"
+msgstr "כתובת ה-IP"
+
+#: src/ns-net.c
+msgid "Router"
+msgstr "נתב"
+
+#: src/ns-net.c
+msgid "IPv6 address"
+msgstr "כתובת ה-IPv6"
+
 # android: Settings wifi_signal (several translations, short)
 #: src/ns-net.c
 msgid "Signal strength"
@@ -1888,18 +1927,6 @@ msgstr "תדר"
 #: src/ns-net.c
 msgid "Security"
 msgstr "אבטחה"
-
-#: src/ns-net.c
-msgid "IP address"
-msgstr "כתובת ה-IP"
-
-#: src/ns-net.c
-msgid "Router"
-msgstr "נתב"
-
-#: src/ns-net.c
-msgid "IPv6 address"
-msgstr "כתובת ה-IPv6"
 
 #: src/ns-net.c
 msgid "MAC address"
@@ -2285,6 +2312,122 @@ msgstr "WireGuard (.conf)"
 #: src/ns-net.c
 msgid "Wired and USB"
 msgstr "רשת קווית ו-USB"
+
+#: src/ns-net.c
+msgid "Shared to other devices"
+msgstr "משותפת למכשירים אחרים"
+
+#: src/ns-net.c
+msgid "Link-local only"
+msgstr "קישור מקומי בלבד"
+
+# android: Settings wifi_ip_settings[0]
+#. TRANSLATORS: how a network gives its IPv4 address: by DHCP (the network's server) or as typed in (Static)
+#: src/ns-net.c
+msgid "DHCP"
+msgstr "DHCP"
+
+# android: Settings wifi_ip_settings[1] (several translations, short)
+#: src/ns-net.c
+msgid "Static"
+msgstr "סטטית"
+
+# android: Settings wifi_ip_settings
+#: src/ns-net.c
+msgid "IP settings"
+msgstr "‏הגדרות IP"
+
+# android: Settings ethernet_network_prefix_length
+#: src/ns-net.c
+msgid "Network prefix length"
+msgstr "אורך הקידומת של הרשת"
+
+# android: Settings ethernet_gateway
+#: src/ns-net.c
+msgid "Gateway"
+msgstr "שער"
+
+# android: Settings wifi_details_dns
+#. TRANSLATORS: the DNS servers of a static address, one or more, typed with commas between them
+#: src/ns-net.c
+msgid "DNS"
+msgstr "DNS"
+
+# android: Settings wifi_ip_settings_invalid_ip_address
+#: src/ns-net.c
+msgid "Type a valid IP address."
+msgstr "‏יש להקליד כתובת IP חוקית."
+
+#: src/ns-net.c
+msgid "Type a network prefix length between 1 and 32."
+msgstr "יש להקליד אורך קידומת רשת בין 1 ל-32."
+
+#: src/ns-net.c
+msgid "Type a network prefix length between 1 and 128."
+msgstr "יש להקליד אורך קידומת רשת בין 1 ל-128."
+
+#: src/ns-net.c
+msgid "That is the network's own address or its broadcast address, not a device's."
+msgstr "זו הכתובת של הרשת עצמה או כתובת השידור שלה, לא כתובת של מכשיר."
+
+# android: Settings wifi_ip_settings_invalid_gateway
+#: src/ns-net.c
+msgid "Type a valid gateway address."
+msgstr "יש להקליד כתובת שער חוקית."
+
+#: src/ns-net.c
+msgid "The gateway must be in the same network as the IP address."
+msgstr "השער חייב להיות באותה רשת כמו כתובת ה-IP."
+
+#: src/ns-net.c
+msgid "Type a valid DNS address. Put commas between two or more."
+msgstr "יש להקליד כתובת DNS חוקית. בין כמה כתובות יש להפריד בפסיקים."
+
+#. TRANSLATORS: a wired network's state: its adapter (a USB-C hub's) or USB cable is not there
+#: src/ns-net.c
+msgid "Not plugged in"
+msgstr "לא מחובר"
+
+#. TRANSLATORS: a wired network's state: the adapter is there, its network cable is not
+#: src/ns-net.c
+msgid "No cable"
+msgstr "אין כבל"
+
+# android: Settings wifi_status[8] (several translations, short)
+#: src/ns-net.c
+msgid "Disconnected"
+msgstr "מנותק"
+
+# android: Settings tx_link_speed (several translations)
+#. TRANSLATORS: a link speed in megabits per second
+#: src/ns-net.c
+#, c-format
+msgid "%d Mbps"
+msgstr "%d Mbps"
+
+# android: Settings wifi_speed
+#: src/ns-net.c
+msgid "Link speed"
+msgstr "מהירות קישור"
+
+# android: Settings data_usage_tab_ethernet (several translations, short)
+#: src/ns-net.c
+msgid "Ethernet"
+msgstr "Ethernet"
+
+# android: Settings save (several translations, short)
+#: src/ns-net.c src/ns-system.c src/ns-ui.c
+msgid "Save"
+msgstr "שמירה"
+
+#: src/ns-net.c
+msgid "The proxy is the same on every network."
+msgstr "שרת ה-Proxy זהה בכל הרשתות."
+
+# android: Settings advanced_security_title (several translations, short)
+#: src/ns-net.c
+msgid "Advanced"
+msgstr "אפשרויות מתקדמות"
 
 #: src/ns-net.c
 msgid "Did not work"
@@ -2964,6 +3107,12 @@ msgstr "סגול"
 msgid "Slate"
 msgstr "אפור כחלחל"
 
+#. TRANSLATORS: a font's preview, shown in each font Settings offers: a capital and a small letter of your
+#. * alphabet (in an alphabet without capitals, two of its letters)
+#: src/ns-pages.c
+msgid "Aa"
+msgstr "אב"
+
 #: src/ns-pages.c
 msgid "Parallax wallpaper"
 msgstr "טפט פרלקסה"
@@ -2989,6 +3138,10 @@ msgstr "תמונה"
 #: src/ns-pages.c
 msgid "Style"
 msgstr "סגנון"
+
+#: src/ns-pages.c
+msgid "Font"
+msgstr "גופן"
 
 #: src/ns-pages.c
 msgid "Pack / system"
@@ -3280,6 +3433,18 @@ msgid "Only the person using the tablet can change it: nothing changed."
 msgstr "רק מי שמשתמש בטאבלט יכול לשנות את זה: לא בוצע שינוי."
 
 #: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "נעילת המסך לא שונתה. יש לנסות שוב."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr "pkexec לא מותקן: נעילת המסך לא שונתה."
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "ההחלקה מוגדרת…"
+
+#: src/ns-pattern.c
 msgid "The password was not changed. Try again."
 msgstr "הסיסמה לא שונתה. יש לנסות שוב."
 
@@ -3316,7 +3481,13 @@ msgstr "קוד האימות מוגדר כסיסמה שלך…"
 msgid "Setting the pattern as your password…"
 msgstr "קו ביטול הנעילה מוגדר כסיסמה שלך…"
 
+# android: Settings unlock_set_unlock_none_title
 #. a page of its own that does not scroll: a scrolling page would take the stroke that draws a pattern
+#. ---- the lock type ----
+#: src/ns-pattern.c src/ns-shell.c
+msgid "Swipe"
+msgstr "החלקה"
+
 #: src/ns-pattern.c
 msgid "Set PIN"
 msgstr "הגדרת קוד אימות"
@@ -3419,6 +3590,16 @@ msgstr "הרשאות"
 #: src/ns-perms.c
 msgid "Not sandboxed: full access"
 msgstr "ללא ארגז חול: גישה מלאה"
+
+# android: Settings power_menu_summary_long_press_for_assistant
+#: src/ns-power-hold.c
+msgid "Access digital assistant"
+msgstr "גישה לעוזר האישי"
+
+# android: Settings power_menu_summary_long_press_for_power_menu
+#: src/ns-power-hold.c
+msgid "Access power menu"
+msgstr "גישה לתפריט ההפעלה"
 
 #: src/ns-privacy.c
 msgid "Forever"
@@ -3647,12 +3828,6 @@ msgstr "סינון הקשות חוזרות"
 msgid "A key pressed again at once counts once"
 msgstr "מקש שנלחץ שוב מיד נספר פעם אחת"
 
-# android: Settings unlock_set_unlock_none_title
-#. ---- the lock type ----
-#: src/ns-shell.c
-msgid "Swipe"
-msgstr "החלקה"
-
 # android: Settings unlock_set_unlock_pattern_title
 #: src/ns-shell.c
 msgid "Pattern"
@@ -3681,13 +3856,16 @@ msgstr "זו גם הסיסמה שלך"
 
 #: src/ns-shell.c
 msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
 msgstr ""
-"החלקה מבטלת את הנעילה בלי סיסמה. קו ביטול נעילה וקוד אימות מבטלים את הנעילה "
-"עם הסיסמה שלך: קו או קוד שמוגדרים כאן הופכים לסיסמה שלך (גם ל-sudo, ל-SSH "
-"ולמסוף)."
+"החלקה פותחת את הנעילה בלי סיסמה, וגם התקנה או הסרה של אפליקציות ושינוי "
+"הגדרות לא מבקשים סיסמה. קו פתיחת נעילה וקוד אימות פותחים את הנעילה עם הסיסמה "
+"שלך: קו או קוד שמוגדרים כאן הופכים לסיסמה שלך (גם עבור sudo,‏ SSH והמסוף), "
+"והם נדרשים להתקנת אפליקציות או לשינוי הגדרות כמו במסך הנעילה."
 
 #: src/ns-shell.c
 msgid "On the lock screen"
@@ -3748,6 +3926,14 @@ msgstr "הצעות למילה הבאה"
 #: src/ns-shell.c
 msgid "Use previous word in making suggestions"
 msgstr "שימוש במילה הקודמת לצורך הצעות"
+
+#: src/ns-shell.c
+msgid "Terminal keys"
+msgstr "מקשי מסוף"
+
+#: src/ns-shell.c
+msgid "Esc, Tab, Ctrl, Alt and the arrows above the keyboard in a terminal"
+msgstr "Esc, Tab, Ctrl, Alt והחצים מעל המקלדת במסוף"
 
 #: src/ns-shell.c
 msgid "Typing on the touchscreen opens the on-screen keyboard either way."
@@ -3820,6 +4006,11 @@ msgstr "דפוסי צלילים"
 msgid "Phone ringtone"
 msgstr "הרינגטון של הטלפון"
 
+# android: Settings notification_ringtone_title
+#: src/ns-sound.c
+msgid "Default notification sound"
+msgstr "צליל ברירת המחדל להתראה"
+
 # android: Settings alarm_ringtone_title (several translations)
 #: src/ns-sound.c
 msgid "Default alarm sound"
@@ -3833,6 +4024,11 @@ msgstr "צלילי מערכת"
 #: src/ns-sound.c
 msgid "Dial pad tones"
 msgstr "צלילים של לוח החיוג"
+
+# android: Settings screen_locking_sounds_title
+#: src/ns-sound.c
+msgid "Screen locking sound"
+msgstr "צליל נעילת המסך"
 
 #: src/ns-sound.c
 msgid "Keyboard sounds"
@@ -3849,6 +4045,56 @@ msgstr "עוצמה מעל 100%"
 #: src/ns-sound.c
 msgid "Can distort the sound"
 msgstr "עלול לעוות את הצליל"
+
+#: src/ns-ssh.c
+msgid "Turn on SSH"
+msgstr "הפעלת SSH"
+
+#: src/ns-ssh.c
+msgid "Turning on SSH lets anyone who knows your password log in to this device over the network"
+msgstr "הפעלת SSH מאפשרת לכל מי שיודע את הסיסמה שלך להתחבר למכשיר הזה דרך הרשת"
+
+#: src/ns-ssh.c
+msgid "Turn off SSH"
+msgstr "כיבוי SSH"
+
+#: src/ns-ssh.c
+msgid "Turning off SSH requires authentication"
+msgstr "כיבוי SSH מחייב אימות"
+
+# android: Settings usb_pref
+#. TRANSLATORS: where an SSH login comes in: this device's USB port, connected to a computer
+#: src/ns-ssh.c
+msgid "USB"
+msgstr "USB"
+
+#. TRANSLATORS: where an SSH login comes in: an Ethernet adapter (a USB-C hub's)
+#: src/ns-ssh.c
+msgid "LAN"
+msgstr "LAN"
+
+# android: SystemUI quick_settings_bluetooth_secondary_label_transient (several translations, short)
+#: src/ns-ssh.c
+msgid "Turning on…"
+msgstr "ההפעלה מתבצעת…"
+
+#: src/ns-ssh.c
+msgid "Turning off…"
+msgstr "הכיבוי מתבצע…"
+
+#. TRANSLATORS: SSH is on, and the device is on no network a login could come from
+#: src/ns-ssh.c
+msgid "On · Not connected"
+msgstr "מצב פעיל · לא מחובר"
+
+#. no pkexec: nothing changed
+#: src/ns-ssh.c
+msgid "Could not turn it on"
+msgstr "לא ניתן היה להפעיל"
+
+#: src/ns-ssh.c
+msgid "Could not turn it off"
+msgstr "לא ניתן היה לכבות"
 
 # android: Settings app_locale_preference_title
 #: src/ns-system.c
@@ -3922,11 +4168,6 @@ msgstr "13:00 במקום 1:00 PM"
 #: src/ns-system.c
 msgid "Your name"
 msgstr "השם שלך"
-
-# android: Settings save (several translations, short)
-#: src/ns-system.c src/ns-ui.c
-msgid "Save"
-msgstr "שמירה"
 
 # android: Settings apn_not_set_for_mvno (several translations, short)
 #: src/ns-system.c src/ns-ui.c

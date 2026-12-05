@@ -1,13 +1,15 @@
 #!/bin/sh
 # build-mobile.sh OUT.tar: GNOME Shell mobile in /opt/gnome-mobile, the MOBILE of build-system.sh: the mobile shell
 # project's mutter-mobile and gnome-shell-mobile at tag 51.1.mobile.22 (branch mobile-51), with this repository's
-# patches/mutter (0001-0005) and patches/gnome-shell (0001-0005), built for arm64 in the build chroot
+# patches/mutter (0001-0007) and patches/gnome-shell (0001-0005), built for arm64 in the build chroot
 # (build-chroot.sh; qemu-user on a PC) and installed to /opt/gnome-mobile. OUT.tar holds opt/gnome-mobile.
 #
 #   sudo image/build-mobile.sh OUT.tar           # ~2 h under qemu-user on 8 cores; needs git and the network
 #
 # The VibeOS session's shell runs from there (kit/50-mobile.conf); GDM keeps Debian's gnome-shell. The binaries and
 # libraries get a RUNPATH to /opt/gnome-mobile/lib*: the soname is Debian's mutter's, which is installed too.
+# share/vibeos/mutter-patches lists the mutter patches the build applied (mutter-patches-marker.sh): the shell turns
+# Android apps' orientation tags on only with a mutter whose list has 0007.
 # Settings: BUILD_CHROOT (default OUT/work/build-chroot, made by build-chroot.sh when missing), JOBS (8).
 set -eu
 OUT=${1:?OUT.tar}
@@ -114,7 +116,13 @@ done
 grep -q "^Version: $TAG$" "$W/root$PREFIX/lib/pkgconfig/libmutter-51.pc" || { echo "libmutter-51.pc is not $TAG" >&2; exit 1; }
 log "$(grep -c '^runpath' "$L/runpath.txt") files with RUNPATH $RP; ldd resolves them to the tree"
 
-# 5. the tar
+# 5. the list of the mutter patches applied, as step 2 recorded them: the shell's extension turns Android apps'
+#    orientation tags on only with a mutter whose list has 0007 (a mutter without it crashes on some tags)
+mkdir -p "$W/root$PREFIX/share/vibeos"
+"$T/mutter-patches-marker.sh" "$T/../patches/mutter" "$L/patches.txt" "mutter-mobile: " "$W/root$PREFIX/share/vibeos/mutter-patches"
+log "$PREFIX/share/vibeos/mutter-patches: $(tr '\n' ' ' < "$W/root$PREFIX/share/vibeos/mutter-patches")"
+
+# 6. the tar
 (cd "$W/root" && find opt -type f | LC_ALL=C sort | xargs sha256sum) > "$L/files.sha256"
 tar -C "$W/root" --owner=0 --group=0 --numeric-owner --sort=name -cf "$OUT" opt
 [ -z "${SUDO_USER:-}" ] || chown "$SUDO_USER": "$OUT"

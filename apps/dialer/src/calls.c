@@ -319,14 +319,11 @@ probe_ucm (Calls *self)
     call_audio_ucm_probe (&self->ucm);
 }
 
+/* the call's capture is all a recording needs: the announcement is played where the phone can, never a condition */
 gboolean
 calls_get_can_record (Calls *self)
 {
-  if (!self->ucm.capture_pcm)
-    return FALSE;
-  if (!g_settings_get_boolean (self->settings, "announce-recording"))
-    return TRUE;
-  return self->ucm.playback_pcm && self->announcement;
+  return self->ucm.capture_pcm != NULL;
 }
 
 /* who the recording's file is named after: the contact, else the number ("" for a withheld one) */
@@ -350,7 +347,8 @@ start_recording (Calls *self, Call *call, GError **error)
   g_autofree char *folder = call_recording_folder (self->settings);
   g_autofree char *name = call_recording_file_name (party, now);
   g_autofree char *path = g_build_filename (folder, name, NULL);
-  gboolean announce = g_settings_get_boolean (self->settings, "announce-recording");
+  gboolean announce = g_settings_get_boolean (self->settings, "announce-recording") && self->ucm.playback_pcm
+                      && self->announcement;
   g_autoptr(GError) why = NULL;
 
   if (!calls_get_can_record (self)
@@ -381,7 +379,7 @@ stop_recording (Calls *self)
 
 /* the recorder ended a recording by itself: failed to start, or its audio went */
 static void
-on_recorder_stopped (gboolean failed, gpointer data)
+on_recorder_stopped (CallRecorderEnd end, gpointer data)
 {
   Calls *self = data;
   Call *call = find_call (self, self->recording_call);
@@ -391,7 +389,7 @@ on_recorder_stopped (gboolean failed, gpointer data)
     call->record_ended = TRUE;
   self->recording_call = 0;
   self->recording_since = 0;
-  if (failed)
+  if (end == CALL_RECORDER_FAILED)
     self->callbacks.recording_failed (id, _("Failed to start call recording"), self->data);
   self->callbacks.changed (self->data);
 }
@@ -688,7 +686,7 @@ log_call (Calls *self, Call *call)
       g_autofree char *who = call_title (self, call);
 
       call_notifications_show_missed (self->notifications, id, who,
-                                      call->presentation == PRESENTATION_ALLOWED ? call->number : NULL);
+                                      call->presentation == PRESENTATION_ALLOWED ? call->number : NULL, TRUE);
     }
   self->callbacks.log_changed (self->data);
 }
@@ -701,12 +699,14 @@ end_call (Calls *self, Call *call)
   call->state = CALL_STATE_DISCONNECTED;
   call->end = end_cause (call);
   g_message ("calls: call %u ended (%d)", call->id, call->end);
-  log_call (self, call);
   /* ModemManager keeps a call that ended until someone deletes it */
   if (call->path && modem_is_available (self->modem))
     modem_delete_call (self->modem, call->path);
   call->remove_id = g_timeout_add (end_delay (call->end), remove_call, call);
+  /* the ring stops and the Calls property says the call is over before the log takes it in and a missed call's
+   * notification is posted: the shell, which reads Calls, sounds that notification only with no call up */
   sync_calls (self);
+  log_call (self, call);
 }
 
 /* --- a call from a blocked number */
@@ -1719,7 +1719,7 @@ show_new_missed (Calls *self)
         continue;
       who = call_title (self, &stand_in);
       call_notifications_show_missed (self->notifications, entry->id, who,
-                                      entry->presentation == PRESENTATION_ALLOWED ? entry->number : NULL);
+                                      entry->presentation == PRESENTATION_ALLOWED ? entry->number : NULL, FALSE);
     }
 }
 
@@ -1777,7 +1777,7 @@ calls_new (GDBusConnection *session, GDBusConnection *system, GSettings *setting
                                      g_getenv ("VIBEOS_DIALER_RECORD_SINK"));
   self->announcement = call_recorder_announcement ();
   probe_ucm (self);
-  /* CanRecord follows Announce recording */
+  /* the call screen and Settings follow Announce recording */
   g_signal_connect_swapped (settings, "changed::announce-recording", G_CALLBACK (on_announce_changed), self);
   self->modem = modem_new (system, &modem_callbacks, self);
   return self;

@@ -48,6 +48,8 @@ static struct {
   GAppInfoMonitor *apps_monitor;  /* apps installed and removed */
   guint       apps_id;            /* the app list's read, once they settle and no tile is held */
   guint       locale_id;          /* the texts again in a new language, once no tile is held */
+  GSettings  *fonts;              /* vibeos.Interface for the font picked; NULL without its key */
+  guint       font_id;            /* the texts again in the font picked, once no tile is held */
   GfxTex     *home_target, *bg_target;
   /* a tablet's drawer sheet: the blur it shows, and what it is a blur of. The screen behind the open sheet keeps still
    * (the wallpaper holds while the drawer shows), so a scroll through the list blurs nothing again. What changes in
@@ -275,6 +277,8 @@ wallpaper_load (void)
   if (p) {
     parallax_set_wake (p, wake, NULL);
     parallax_resize (p, N.W, N.H, N.dp);
+    if (N.tablet)
+      parallax_keep_turned (p);
     parallax_run (p, !A.suspended);
   }
   wl_schedule (N.wl);
@@ -449,6 +453,53 @@ layout_changed (GSettings *s, const char *key, gpointer data)
   layout_id = g_timeout_add (LAYOUT_SETTLE_MS, layout_apply, NULL);
 }
 
+/* the font picked in Settings' Wallpaper and style (vibeos.Interface font), as the shell and the apps take it: a
+ * family's name (letters of any script, digits, spaces, '.', '-', '_', as libvibeos has it), NULL for the system's */
+static char *
+font_picked (void)
+{
+  g_autofree char *name = A.fonts ? g_settings_get_string (A.fonts, "font") : NULL;
+
+  if (!name || !*name || !strcmp (name, "system"))
+    return NULL;
+  for (const char *p = name; *p; p++)
+    if (!g_ascii_isalnum (*p) && !strchr (" -_.", *p) && (guchar) *p < 0x80) {
+      g_warning ("the font \"%s\" is not a font's name: the system's", name);
+      return NULL;
+    }
+  return g_steal_pointer (&name);
+}
+
+/* every text the launcher keeps laid out made again in the font picked, the clock's, the labels', the search's, the
+ * menu's and the drop bar's; not while a tile is held, as for a new language */
+static gboolean
+font_apply (gpointer data)
+{
+  if (A.touch >= 0 || N.press.tile || N.launch_t0 || popup_showing () || drag_holding () || drag_busy ())
+    return G_SOURCE_CONTINUE;
+  A.font_id = 0;
+  g_autofree char *picked = font_picked ();
+  text_set_picked (picked);
+  /* every layout is made again below (the menu's when it next opens, the stats' each second) */
+  text_clear_glyphs ();
+  home_font_changed ();
+  tiles_font_changed ();
+  drawer_font_changed ();
+  popup_font_changed ();
+  drag_font_changed ();
+  home_layout ();
+  drawer_layout ();
+  wl_schedule (N.wl);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+font_changed (GSettings *s, const char *key, gpointer data)
+{
+  if (!A.font_id)
+    A.font_id = g_timeout_add (50, font_apply, NULL);
+}
+
 static bool
 init_gpu (void)
 {
@@ -460,6 +511,18 @@ init_gpu (void)
   g_signal_connect (A.bg, "changed", G_CALLBACK (wallpaper_changed), NULL);
   g_signal_connect (A.iface, "changed::color-scheme", G_CALLBACK (wallpaper_changed), NULL);
   g_signal_connect (A.iface, "changed::clock-format", G_CALLBACK (clock_format_changed), NULL);
+  /* the font picked, before any text is laid out */
+  {
+    GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
+    g_autoptr (GSettingsSchema) schema = source ? g_settings_schema_source_lookup (source, "vibeos.Interface", TRUE)
+                                                : NULL;
+    if (schema && g_settings_schema_has_key (schema, "font")) {
+      A.fonts = g_settings_new_full (schema, NULL, NULL);
+      g_signal_connect (A.fonts, "changed::font", G_CALLBACK (font_changed), NULL);
+      g_autofree char *picked = font_picked ();
+      text_set_picked (picked);
+    }
+  }
   int cols, rows;
   layout_forget_old ();
   layout_read (&cols, &rows);
@@ -570,8 +633,11 @@ on_frame (gpointer data, gint64 time)
     gfx_resize (N.W, N.H);
     A.gfx_w = N.W;
     A.gfx_h = N.H;
-    if (A.par)
+    if (A.par) {
       parallax_resize (A.par, N.W, N.H, N.dp);
+      if (N.tablet)
+        parallax_keep_turned (A.par);
+    }
     tiles_relabel ();               /* the columns' widths changed */
     home_layout ();
     drawer_layout ();

@@ -59,8 +59,10 @@ typedef struct {
 
 static struct {
   FT_Library  ft;
-  GHashTable *fonts;           /* "family|weight|px" -> TextFont */
+  GHashTable *fonts;           /* "picked|family|weight|px|axes" -> TextFont */
+  char       *picked;          /* the font picked, before VibeOS Roboto; NULL for the system's */
   GHashTable *glyphs;          /* guint64* -> Glyph */
+  GPtrArray  *retired;         /* Glyphs text_clear_glyphs emptied: a layout made before may still point at one */
   GfxTex     *atlas;
   int         shelf_x, shelf_y, shelf_h;
   bool        full;
@@ -135,10 +137,40 @@ text_font (const char *family, int weight, float px)
   return text_font_axes (family, weight, px, NULL);
 }
 
+void
+text_set_picked (const char *family)
+{
+  g_free (T.picked);
+  T.picked = family && *family ? g_strdup (family) : NULL;
+}
+
+void
+text_clear_glyphs (void)
+{
+  GHashTableIter it;
+  gpointer key, value;
+
+  if (!T.retired)
+    T.retired = g_ptr_array_new_with_free_func (g_free);
+  g_hash_table_iter_init (&it, T.glyphs);
+  while (g_hash_table_iter_next (&it, &key, &value)) {
+    /* emptied, not freed: drawn, it is a quad of no size */
+    memset (value, 0, sizeof (Glyph));
+    g_ptr_array_add (T.retired, value);
+    g_free (key);
+    g_hash_table_iter_steal (&it);
+  }
+  /* the new glyphs write their whole cells, border and all, over what was there */
+  T.shelf_x = T.shelf_y = T.shelf_h = 0;
+  T.full = false;
+}
+
 TextFont *
 text_font_axes (const char *family, int weight, float px, const char *axes)
 {
-  char *key = g_strdup_printf ("%s|%d|%.2f|%s", family, weight, px, axes ? axes : "");
+  /* the system's family takes the font picked first; its axes are VibeOS Roboto's, which a font without them ignores */
+  const char *first = T.picked && !strcmp (family, "VibeOS Roboto") ? T.picked : NULL;
+  char *key = g_strdup_printf ("%s|%s|%d|%.2f|%s", first ? first : "", family, weight, px, axes ? axes : "");
   TextFont *f = g_hash_table_lookup (T.fonts, key);
   if (f) {
     g_free (key);
@@ -150,6 +182,8 @@ text_font_axes (const char *family, int weight, float px, const char *axes)
   f->weight = weight;
   f->axes = g_strdup (axes);
   FcPattern *pat = FcPatternCreate ();
+  if (first)
+    FcPatternAddString (pat, FC_FAMILY, (const FcChar8 *) first);
   FcPatternAddString (pat, FC_FAMILY, (const FcChar8 *) family);
   FcPatternAddInteger (pat, FC_WEIGHT, FcWeightFromOpenType (weight));
   FcPatternAddDouble (pat, FC_PIXEL_SIZE, px);

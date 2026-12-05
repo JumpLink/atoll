@@ -1,6 +1,8 @@
-/* The dates and times as text (cal-format.c), in the C locale's English. */
+/* The dates and times as text (cal-format.c), in the C locale's English; and an event's time as a moment
+ * (cal-store.c). */
 #include "../src/cal-format.h"
 #include "../src/cal-model.h"
+#include "../src/cal-store.h"
 
 #include <locale.h>
 
@@ -79,6 +81,34 @@ test_week_start_locale (void)
 #endif
 }
 
+/* a time in a zone as a moment, again and again: the zone, libical-glib's own and shared (UTC's here, as EDS's
+ * clients keep it as their default), lives on. It was unreffed at each: freed, it crashed the reminder service as its
+ * store went (a new language) */
+static void
+test_zoned_time (void)
+{
+  ICalTimezone *utc = i_cal_timezone_get_utc_timezone ();
+  ICalTimezone *berlin = i_cal_timezone_get_builtin_timezone ("Europe/Berlin");
+
+  g_object_add_weak_pointer (G_OBJECT (utc), (gpointer *) &utc);
+  g_object_add_weak_pointer (G_OBJECT (berlin), (gpointer *) &berlin);
+  for (int i = 0; i < 5; i++)
+    {
+      g_autoptr(ICalTime) a = i_cal_time_new_from_timet_with_zone (1795622640, FALSE, utc);
+      g_autoptr(ICalTime) b = i_cal_time_new_from_timet_with_zone (1795622640, FALSE, berlin);
+
+      /* in their zones, as EDS gives an event's times */
+      i_cal_time_set_timezone (a, utc);
+      i_cal_time_set_timezone (b, berlin);
+
+      g_assert_cmpint (cal_ical_time_to_unix (a), ==, 1795622640);
+      cal_ical_time_to_unix (b);
+    }
+  g_assert_nonnull (utc);
+  g_assert_nonnull (berlin);
+  g_assert_true (I_CAL_IS_TIMEZONE (i_cal_timezone_get_utc_timezone ()));
+}
+
 int
 main (int argc, char **argv)
 {
@@ -89,5 +119,6 @@ main (int argc, char **argv)
   g_test_add_func ("/format/reminder-minutes", test_reminder_minutes);
   g_test_add_func ("/format/week-start", test_week_start);
   g_test_add_func ("/format/week-start-locale", test_week_start_locale);
+  g_test_add_func ("/store/zoned-time", test_zoned_time);
   return g_test_run ();
 }

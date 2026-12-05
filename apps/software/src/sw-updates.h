@@ -8,7 +8,11 @@
  * refreshes Mine. The count shows on the Mine tab. Without the window, `vibeos-software --check-updates` (sw-check.h)
  * asks from a timer and suggests the new ones in a notification.
  *
- * Software does not install updates by itself: Update and Update all on Mine do, through App Installer. */
+ * Software does not install updates by itself: Update and Update all on Mine do, through App Installer.
+ *
+ * The System update (VibeOS itself, docs/api.md §12.2) is kept apart from the apps' entries: sw_updates_get_system.
+ * The packages it moves are not app updates; an app entry whose new version needs it carries "needs_system_update".
+ * While it is being installed, the installed list changes all the time: nothing is asked until it ends. */
 #pragma once
 
 #include "sw-api.h"
@@ -24,8 +28,14 @@ SwUpdates  *sw_updates_get_default (void);
 void        sw_updates_check       (SwUpdates *self, gboolean asked);
 /* the update entry of `package` (app, installed_version, version, download_size, installed_size, release), or NULL */
 JsonObject *sw_updates_get         (SwUpdates *self, const char *package);
-/* every entry, by app name */
+/* every app's entry, by app name (not the System update) */
 GPtrArray  *sw_updates_list        (SwUpdates *self);
+/* the System update's entry, or NULL */
+JsonObject *sw_updates_get_system  (SwUpdates *self);
+/* `package` is one the System update moves: updated with it, never on its own */
+gboolean    sw_updates_in_system   (SwUpdates *self, const char *package);
+/* the entry of `package` can be installed only once the System update is in */
+gboolean    sw_updates_needs_system (SwUpdates *self, const char *package);
 gboolean    sw_updates_is_checking (SwUpdates *self);
 /* the last check's error, or NULL */
 const SwApiError *sw_updates_get_error (SwUpdates *self);

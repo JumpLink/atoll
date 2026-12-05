@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Vibe's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Agent</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Vibe</name>
+  <summary>Talk with your phone: an assistant that runs it by voice</summary>
+  <description>
+    <p>Vibe is a spoken conversation: it listens, answers from a language model (VibeOS's server, or a GGUF file on the phone through llama.cpp) and speaks the answer with a Piper voice. It can look up and act on the phone's contacts, calendar, calls and messages, as its settings allow, and says who is calling when a call rings. Holding the power key talks to it.</p>
+    <p>It hears with Dictate's recognisers, from the same packages (vibeos-dictate-moonshine, vibeos-dictate-vosk and one per language). English's voice comes in the vibeos-dictate-voice-en package, which VibeOS's system image has installed; the others are downloaded with their language when it is chosen.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Agent.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

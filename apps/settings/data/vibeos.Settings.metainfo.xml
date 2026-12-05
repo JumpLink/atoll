@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Settings's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Settings</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Settings</name>
+  <summary>Wi-Fi, sound, display, apps and more</summary>
+  <description>
+    <p>VibeOS Settings is the settings app of VibeOS: connections (Wi-Fi, Bluetooth, mobile network, hotspot), sounds, notifications, display, battery, wallpaper and parallax sets, the home screen's icon pack and shapes, the lock screen (PIN, pattern, password), location, accounts, apps, language, date and time, accessibility, the device's details and the permissions of the apps installed from Software, on phones and tablets alike. VibeOS opens it wherever GNOME opens a Settings panel.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Settings.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

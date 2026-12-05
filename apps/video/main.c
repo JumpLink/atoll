@@ -89,7 +89,7 @@ typedef struct {
   gboolean paused, buffering, seeking, ended, have_file, dragging, setting_seek, named, fullscreen, cropped;
   /* the sound: played to nothing (mpv's ao "null"), as nothing took it; PipeWire lists a real output: 1, or none: 0,
    * or not known: -1; the watch for a film that does not move (since when it last moved, and from where) */
-  gboolean silent, watching;
+  gboolean silent, watching, outputs_observed;
   int outputs;
   gint64 moved_at;
   double watch_from;
@@ -609,6 +609,19 @@ on_render (GtkGLArea *area, GdkGLContext *context, Player *p)
   return TRUE;
 }
 
+/* mpv's audio-device-list, the outputs there are as they come and go: observed only once the sound server has
+ * answered (our PulseAudio context is ready, PipeWire's pulse server). mpv reads it by connecting to PipeWire in its
+ * core, with no time limit: a server that takes the connection and does not answer held the core for good, and the
+ * window waited on it for its first frame. Until then the outputs are not known (-1), as without PipeWire */
+static void
+observe_outputs (Player *p)
+{
+  if (!p->mpv || !p->pa_up || p->outputs_observed)
+    return;
+  p->outputs_observed = TRUE;
+  mpv_observe_property (p->mpv, 0, "audio-device-list", MPV_FORMAT_NODE);
+}
+
 static gboolean
 start_mpv (Player *p)
 {
@@ -670,8 +683,8 @@ start_mpv (Player *p)
   mpv_observe_property (p->mpv, 0, "eof-reached", MPV_FORMAT_FLAG);
   mpv_observe_property (p->mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG);
   mpv_observe_property (p->mpv, 0, "seeking", MPV_FORMAT_FLAG);
-  /* the outputs there are, as they come and go */
-  mpv_observe_property (p->mpv, 0, "audio-device-list", MPV_FORMAT_NODE);
+  /* the outputs there are: once the sound server answers (observe_outputs) */
+  observe_outputs (p);
   mpv_observe_property (p->mpv, 0, "media-title", MPV_FORMAT_STRING);
   mpv_observe_property (p->mpv, 0, "video-params/aspect", MPV_FORMAT_DOUBLE);
   mpv_observe_property (p->mpv, 0, "video-params/rotate", MPV_FORMAT_INT64);
@@ -1375,6 +1388,7 @@ pa_state_changed (pa_context *c, void *data)
   Player *p = data;
   pa_context_state_t s = pa_context_get_state (c);
   p->pa_up = s == PA_CONTEXT_READY;
+  observe_outputs (p);
 }
 
 static void

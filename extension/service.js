@@ -9,6 +9,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {dismissKeyboard, keyboardOverlays} from './keyboard/keyboard.js';
 import {LaunchTransition} from './launch.js';
 import {Navigation} from './navigation.js';
+import {ORIENTATION_TAGS} from './rotation.js';
 import {setExpectWindow} from './settings.js';
 
 const IFACE = `<node>
@@ -57,11 +58,22 @@ const IFACE = `<node>
     <!-- how much of the window in front the on-screen keyboard covers: the logical pixels from the keys' top edge down
          to the window's bottom, 0 when the keyboard is down. A window the shell slides up over the keys, or fits
          above them, is not counted; one whose app's desktop file says X-Vibeos-Keyboard=overlay is, and the app
-         makes room itself (keyboard.js). Changes are announced as the keyboard starts to come up and to go down. -->
+         makes room itself (keyboard.js). Changes are announced as the keyboard starts to come up and to go down,
+         and whenever the keys' height, the window in front or its size or place change while they are up (a turn of
+         the screen). -->
     <property name="KeyboardOverlap" type="u" access="read"/>
+    <!-- true when the shell follows a window's toplevel tag "vibeos-orientation:landscape" or ":portrait" until the
+         phone is next turned (rotation.js): with a mutter that has the tags and whose patch list, beside its library,
+         has 0007 (share/vibeos/mutter-patches). Android apps' composer tags an app's window only for a shell that says
+         so, asked once per start of Android, after Android has started (vibeos-android-boot-guard) -->
+    <property name="OrientationTags" type="b" access="read"/>
     <!-- the screen's brightness as the quick settings' slider shows it and sets it, 0..1; -1 when the phone has no
          backlight the shell drives. For Agent, which sets it when asked ("brightness to 50 percent") -->
     <property name="Brightness" type="d" access="readwrite"/>
+    <!-- the always-on display shows: the screen is off with vibeos.Shell aod on (power.js). For the sleep daemon
+         (s10e-sleepd), which wakes a sleeping phone at every minute for the AOD's time. A panel with a low power mode
+         (the S10e's) is lit for black as well, so the panel cannot tell the AOD from black. Changes are announced -->
+    <property name="AodShowing" type="b" access="read"/>
     <!-- the apps open now, the ones recents shows a card for, the most recently used first: each app's id (its
          desktop file's, without ".desktop") and its name. For Agent, which answers "which apps are open?" -->
     <method name="RunningApps">
@@ -100,8 +112,13 @@ export class Service {
         this._volumeKeys = new Map();   // app id -> {sender, watch}: who took the volume keys
         this._confirming = false;       // an app's ConfirmOwner waits for the bouncer
         this._overlap = 0;
+        this._power = null;
+        this._powerId = 0;
+        this._aodShowing = false;       // as last announced
         this._sizedKeyboard = null;     // the keyboard whose height is watched
+        this._sizedWindow = null;       // and the window in front, whose size and place are
         Main.keyboard.connectObject('visibility-changed', () => this._updateOverlap(), this);
+        global.display.connectObject('notify::focus-window', () => this._updateOverlap(), this);
         this._impl = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
         this._impl.export(Gio.DBus.session, '/vibeos/Shell');
         this._nameId = Gio.bus_own_name(Gio.BusType.SESSION, 'vibeos.Shell',
@@ -163,7 +180,10 @@ export class Service {
     }
 
     // The keys' top edge against the bottom of the window in front. The keyboard is measured, not where it is in its
-    // slide: the app hears the end of the slide at its start, and moves with it.
+    // slide: the app hears the end of the slide at its start, and moves with it. Measured again whenever either
+    // changes: turned, the keys get their new height a frame before the app's window its new size, and an overlap
+    // worked out only then, against the window as it was, stayed (2026-11-30: the Terminal's text slid far up in
+    // landscape, or left under the keys back upright).
     _updateOverlap() {
         const keyboard = Main.keyboard._keyboard ?? null;
         if (keyboard !== this._sizedKeyboard) {
@@ -173,8 +193,16 @@ export class Service {
                 this._sizedKeyboard = null;
             }, this);
         }
-        let overlap = 0;
         const window = global.display.focus_window;
+        if (window !== this._sizedWindow) {
+            this._sizedWindow?.disconnectObject(this);
+            this._sizedWindow = window;
+            window?.connectObject('size-changed', () => this._updateOverlap(),
+                'position-changed', () => this._updateOverlap(), 'unmanaged', () => {
+                    this._sizedWindow = null;
+                }, this);
+        }
+        let overlap = 0;
         const monitor = Main.layoutManager.keyboardMonitor;
         if (Main.keyboard.visible && keyboard && monitor && window && keyboardOverlays(window)) {
             const top = monitor.y + monitor.height - keyboard.height;
@@ -236,7 +264,27 @@ export class Service {
 
     // power.js's Power: whether the screen is on, and waking it
     setPower(power) {
+        if (this._powerId)
+            this._power.disconnect(this._powerId);
         this._power = power;
+        this._powerId = power?.connect('state-changed', () => this._syncAod()) ?? 0;
+        this._syncAod();
+    }
+
+    get AodShowing() {
+        return this._power?.aodShowing ?? false;
+    }
+
+    _syncAod() {
+        const showing = this.AodShowing;
+        if (showing === this._aodShowing)
+            return;
+        this._aodShowing = showing;
+        this._impl.emit_property_changed('AodShowing', GLib.Variant.new_boolean(showing));
+    }
+
+    get OrientationTags() {
+        return ORIENTATION_TAGS;
     }
 
     LaunchFullScreen(appId) {
@@ -341,12 +389,17 @@ export class Service {
 
     destroy() {
         Main.keyboard.disconnectObject(this);
+        global.display.disconnectObject(this);
         this._sizedKeyboard?.disconnectObject(this);
+        this._sizedWindow?.disconnectObject(this);
         setExpectWindow(null);
         this._launch.destroy();
         this._nav.destroy();
         for (const appId of [...this._volumeKeys.keys()])
             this._giveVolumeKeysBack(appId);
+        if (this._powerId)
+            this._power.disconnect(this._powerId);
+        this._powerId = 0;
         Gio.bus_unown_name(this._nameId);
         this._impl.unexport();
     }

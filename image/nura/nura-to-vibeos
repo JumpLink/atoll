@@ -47,7 +47,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 import apkdb, bootimg, cpio, debfetch, debver, extract  # noqa: E402
 
-VERSION = '0.1.5-nura5'
+VERSION = '0.1.6-nura6'
 EPOCH = 1795262400  # 2026-11-21 12:00 UTC, as the 0.1.3 zips: every timestamp in the zip
 UA = {'User-Agent': 'nura-to-vibeos/0.1'}
 
@@ -320,8 +320,13 @@ def device_row(nura_dev):
 
 def mask_units(P, units):
     """the units masked in the payload root P, as empty files under /etc/systemd/system (see the presets in
-    build_payload); the ones it masked, without those already there"""
+    build_payload); the ones it masked, without those already there. Each also gets an empty deb-systemd-helper state
+    file: the package of such a unit is installed at the first boot (81voltd on the 6T), and its postinst's
+    deb-systemd-helper enable runs "systemctl preset" for a unit it has no state for, which fails on a masked unit
+    ("systemctl preset failed on 81voltd.service: No such file or directory" in the first boot's dpkg output). With
+    the state there, as after an administrator's disable, it presets nothing and links nothing"""
     d, done = os.path.join(P, 'etc/systemd/system'), []
+    st = os.path.join(P, 'var/lib/systemd/deb-systemd-helper-enabled')
     for unit in units:
         if not unit.endswith(('.service', '.socket', '.timer')) or '/' in unit or '*' in unit:
             die('devices.txt: mask %r: not a unit name' % unit)
@@ -329,18 +334,25 @@ def mask_units(P, units):
         if not os.path.lexists(os.path.join(d, unit)):
             open(os.path.join(d, unit), 'wb').close()
             done.append(unit)
+        os.makedirs(st, exist_ok=True)
+        if not os.path.lexists(os.path.join(st, unit + '.dsh-also')):
+            open(os.path.join(st, unit + '.dsh-also'), 'wb').close()
     return done
 
 
 def watchdog_dropins(P):
     """the two systemd settings of a phone whose reboot can hang in the modem's shutdown path (table column
-    watchdog): the hardware watchdog resets it, and rmtfs's stop no longer waits the default 90 s"""
+    watchdog): the hardware watchdog resets it, rmtfs's stop no longer waits the default 90 s, and the final
+    kill does not wait for an rmtfs stuck in that path, so / is read-only before the reset"""
     for rel, body in (
         ('etc/systemd/system.conf.d/90-fajita-watchdog.conf',
          '# qcom_wdt accepts at most 31 s. A reboot that hangs in the modem/rmtfs shutdown path is reset by the\n'
          '# hardware watchdog instead of hanging forever.\n[Manager]\nRuntimeWatchdogSec=30s\nRebootWatchdogSec=30s\n'),
         ('etc/systemd/system/rmtfs.service.d/90-fajita-stop.conf',
-         '# rmtfs blocks its stop for the default 90 s when the modem is gone.\n[Service]\nTimeoutStopSec=15s\n')):
+         '# rmtfs blocks its stop for the default 90 s when the modem is gone. If the modem\'s stop hangs in the kernel,\n'
+         '# rmtfs cannot exit: SurviveFinalKillSignal keeps systemd-shutdown\'s final kill from waiting for it (without\n'
+         '# petting the watchdog), so / is remounted read-only before the reset. rmtfs -P keeps nothing on / open.\n'
+         '[Unit]\nSurviveFinalKillSignal=yes\n\n[Service]\nTimeoutStopSec=15s\n')):
         os.makedirs(os.path.dirname(os.path.join(P, rel)), exist_ok=True)
         with open(os.path.join(P, rel), 'w') as f:
             f.write(body)

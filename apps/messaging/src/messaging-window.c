@@ -380,16 +380,52 @@ on_open_conversation (GtkWidget *list, gint64 id, gpointer data)
   open_conversation (data, id, NULL, FALSE, row);
 }
 
+/* a window that may be gone by the time the service answers, and the draft for the conversation */
+typedef struct
+{
+  GtkWidget *window;
+  char *draft;
+} Asking;
+
+static Asking *
+asking_new (GtkWidget *window, const char *draft)
+{
+  Asking *asking = g_new0 (Asking, 1);
+
+  asking->window = window;
+  g_object_add_weak_pointer (G_OBJECT (window), (gpointer *) &asking->window);
+  asking->draft = g_strdup (draft);
+  return asking;
+}
+
+static void
+asking_free (Asking *asking)
+{
+  if (asking->window)
+    g_object_remove_weak_pointer (G_OBJECT (asking->window), (gpointer *) &asking->window);
+  g_free (asking->draft);
+  g_free (asking);
+}
+
+static void
+on_picked_conversation (GObject *source, GAsyncResult *result, gpointer data)
+{
+  Asking *asking = data;
+  gint64 id = sms_client_get_conversation_finish (SMS_CLIENT (source), result);
+
+  /* New chat becomes the conversation, in its place */
+  if (asking->window && id > 0)
+    open_conversation (shell_of (asking->window), id, NULL, TRUE, NULL);
+  asking_free (asking);
+}
+
 static void
 on_picked (ContactPicker *picker, const char *number, gpointer data)
 {
   Shell *shell = data;
   const char *numbers[] = { number, NULL };
-  gint64 id = sms_client_get_conversation (shell->client, numbers);
 
-  /* New chat becomes the conversation, in its place */
-  if (id > 0)
-    open_conversation (shell, id, NULL, TRUE, NULL);
+  sms_client_get_conversation (shell->client, numbers, on_picked_conversation, asking_new (shell->window, NULL));
 }
 
 /* New chat: in two panes in the conversation's pane, where the conversation it starts then takes its place; else
@@ -670,16 +706,26 @@ messaging_window_open_conversation (GtkWidget *window, gint64 conversation, cons
   open_conversation (shell, conversation, draft, FALSE, NULL);
 }
 
+static void
+on_numbers_conversation (GObject *source, GAsyncResult *result, gpointer data)
+{
+  Asking *asking = data;
+  gint64 id = sms_client_get_conversation_finish (SMS_CLIENT (source), result);
+
+  if (asking->window && id > 0)
+    messaging_window_open_conversation (asking->window, id, asking->draft);
+  else if (asking->window)
+    on_start_chat (shell_of (asking->window)->list, shell_of (asking->window));
+  asking_free (asking);
+}
+
 void
 messaging_window_open_numbers (GtkWidget *window, const char * const *numbers, const char *draft)
 {
   Shell *shell = shell_of (window);
-  gint64 id = sms_client_get_conversation (shell->client, numbers);
 
-  if (id > 0)
-    messaging_window_open_conversation (window, id, draft);
-  else
-    on_start_chat (shell->list, shell);
+  /* the window is up meanwhile: the conversation opens over it when the service answers */
+  sms_client_get_conversation (shell->client, numbers, on_numbers_conversation, asking_new (window, draft));
 }
 
 void

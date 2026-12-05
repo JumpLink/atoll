@@ -10,3 +10,6 @@ application/x-deb=vibeos.Installer.desktop
 # link, xdg-open on a directory, the file chooser's "Open With". Nautilus, where it is installed, still opens
 # them when asked by name.
 inode/directory=vibeos.Files.desktop;org.gnome.Nautilus.desktop;
+# Android apps (the store package vibeos-android-apps) installs an APK opened in Files with Android's own installer,
+# which asks first. Where it is not installed, the line is skipped: GLib ignores a default with no desktop file.
+application/vnd.android.package-archive=vibeos.AndroidApps.desktop

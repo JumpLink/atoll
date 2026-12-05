@@ -10,4 +10,3 @@ DBusActivatable=true
 Categories=System;TerminalEmulator;GTK;
 Keywords=Terminal;Shell;Command;Prompt;Console;
 X-Purism-FormFactor=Workstation;Mobile;
-X-Vibeos-Keyboard=overlay

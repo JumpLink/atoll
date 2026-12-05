@@ -32,7 +32,7 @@ PangoLayout *
 cal_paint_layout (GtkWidget *widget, const char *text, double size, int weight)
 {
   PangoLayout *layout = gtk_widget_create_pango_layout (widget, text);
-  PangoFontDescription *font = pango_font_description_from_string (CAL_FONT);
+  PangoFontDescription *font = pango_font_description_from_string (vibeos_font_families (CAL_FONT));
 
   pango_font_description_set_absolute_size (font, vibeos_sp (size) * PANGO_SCALE);
   pango_font_description_set_weight (font, weight);

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-installer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-26 01:54+0100\n"
+"POT-Creation-Date: 2026-11-30 22:38+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -81,6 +81,30 @@ msgstr "ההתקנה שלה תסיר את %s. %s"
 #: src/inst-job.c
 msgid "Cannot be installed"
 msgstr "לא ניתן להתקין"
+
+#. TRANSLATORS: %s is the app's name
+#: src/inst-job.c
+#, c-format
+msgid ""
+"The new version of %s comes with the system update. Install the system "
+"update in Software (Mine), and it is updated with it."
+msgstr ""
+"הגרסה החדשה של %s מגיעה עם עדכון המערכת. יש להתקין את עדכון המערכת "
+"באפליקציית תוכנות (שלי), והאפליקציה תתעדכן יחד איתו."
+
+#. TRANSLATORS: %s is a package's name ("libvibeos-1-0")
+#: src/inst-job.c
+#, c-format
+msgid ""
+"It needs a newer %s, which comes with the system update. Install the system "
+"update in Software (Mine) first, then try again."
+msgstr ""
+"נדרשת גרסה חדשה יותר של %s, שמגיעה עם עדכון המערכת. יש להתקין קודם את עדכון "
+"המערכת באפליקציית תוכנות (שלי), ואז לנסות שוב."
+
+#: src/inst-job.c
+msgid "Needs the system update first"
+msgstr "נדרש קודם עדכון מערכת"
 
 #: src/inst-job.c src/inst-view.c
 msgid "Not uninstalled"
@@ -353,6 +377,135 @@ msgstr "אפליקציה לדוגמה"
 #, c-format
 msgid "%s %s is installed already."
 msgstr "כבר יש במכשיר את %s %s."
+
+#. TRANSLATORS: two package names
+#: src/inst-system.c
+#, c-format
+msgid "%s and %s"
+msgstr "%s ו-%s"
+
+#. TRANSLATORS: three package names
+#: src/inst-system.c
+#, c-format
+msgid "%s, %s and %s"
+msgstr "%s, %s ו-%s"
+
+#. TRANSLATORS: three package names, then how many more
+#: src/inst-system.c
+#, c-format
+msgid "%s, %s, %s and %u more"
+msgid_plural "%s, %s, %s and %u more"
+msgstr[0] "%s, %s, %s ועוד אחת"
+msgstr[1] "%s, %s, %s ועוד שתיים"
+msgstr[2] "%s, %s, %s ועוד %u"
+
+#: src/inst-system.c
+msgid "VibeOS is up to date."
+msgstr "VibeOS מעודכנת."
+
+#. TRANSLATORS: %s is VibeOS's version, 0.1.7
+#: src/inst-system.c
+#, c-format
+msgid "VibeOS %s is installed. Restart the phone to finish."
+msgstr "VibeOS %s הותקנה. יש להפעיל מחדש את הטלפון כדי לסיים."
+
+#: src/inst-system.c
+msgid "The system update is installed. Restart the phone to finish."
+msgstr "עדכון המערכת הותקן. יש להפעיל מחדש את הטלפון כדי לסיים."
+
+#: src/inst-system.c
+#, no-c-format
+msgid ""
+"The battery is too low for a system update. Charge it to at least 30 % or "
+"connect the charger, then try again."
+msgstr ""
+"הסוללה חלשה מדי לעדכון מערכת. יש לטעון אותה ל-30% לפחות או לחבר מטען, ואז "
+"לנסות שוב."
+
+#: src/inst-system.c
+msgid ""
+"There is not enough free space for the system update. Free up some space, "
+"then try again."
+msgstr "אין מספיק מקום פנוי לעדכון המערכת. יש לפנות מקום ולנסות שוב."
+
+#: src/inst-system.c
+msgid ""
+"The system update could not be downloaded. Check the internet connection and "
+"try again."
+msgstr ""
+"לא ניתן היה להוריד את עדכון המערכת. יש לבדוק את החיבור לאינטרנט ולנסות שוב."
+
+#. TRANSLATORS: %s names packages ("vibeos-navi")
+#: src/inst-system.c
+#, c-format
+msgid ""
+"The system update would remove %s, so it was not installed. Try again later: "
+"a corrected update will follow."
+msgstr ""
+"עדכון המערכת היה מסיר את %s, ולכן הוא לא הותקן. אפשר לנסות שוב מאוחר יותר: "
+"יגיע עדכון מתוקן."
+
+#: src/inst-system.c
+#, c-format
+msgid "Part of the system update is not available yet (%s). Try again later."
+msgstr "חלק מעדכון המערכת עדיין לא זמין (%s). אפשר לנסות שוב מאוחר יותר."
+
+#: src/inst-system.c
+#, c-format
+msgid ""
+"%s is kept at its version on this phone, and the system update would have to "
+"change it. It was not installed."
+msgstr ""
+"הגרסה של %s נעולה בטלפון הזה, ועדכון המערכת היה צריך לשנות אותה. העדכון לא "
+"הותקן."
+
+#: src/inst-system.c
+msgid ""
+"The system update does not fit the software on this phone now, so it was not "
+"installed. Try again later."
+msgstr ""
+"עדכון המערכת לא מתאים כרגע לתוכנה בטלפון הזה, ולכן הוא לא הותקן. אפשר לנסות "
+"שוב מאוחר יותר."
+
+#: src/inst-system.c
+msgid ""
+"Installing the system update went wrong. Restart the phone: it finishes what "
+"it can, and then you can install the update again."
+msgstr ""
+"משהו השתבש בהתקנת עדכון המערכת. יש להפעיל מחדש את הטלפון: הוא ישלים את מה "
+"שאפשר, ואחר כך אפשר יהיה להתקין את העדכון שוב."
+
+#: src/inst-system.c
+msgid ""
+"The last system update was cut short. The phone finished what it could; "
+"install the update again to complete it."
+msgstr ""
+"עדכון המערכת האחרון נקטע. הטלפון השלים את מה שהיה אפשר; יש להתקין את העדכון "
+"שוב כדי להשלים אותו."
+
+#: src/inst-system.c
+msgid "The system update went wrong. Try again later."
+msgstr "משהו השתבש בעדכון המערכת. אפשר לנסות שוב מאוחר יותר."
+
+#: src/inst-system.c
+msgid "The system update could not be started."
+msgstr "לא ניתן היה להתחיל את עדכון המערכת."
+
+#: src/inst-system.c
+msgid "The system update was not started."
+msgstr "עדכון המערכת לא התחיל."
+
+#: src/inst-system.c
+msgid ""
+"The system update needs the phone's owner to confirm it, and that was not "
+"possible."
+msgstr "עדכון המערכת דורש אישור של בעלי הטלפון, והדבר לא התאפשר."
+
+#: src/inst-system.c
+msgid ""
+"The system update could not be started: App Installer's helper is missing."
+msgstr ""
+"לא ניתן היה להתחיל את עדכון המערכת: תוכנית העזר של מתקין האפליקציות חסרה."
 
 #. TRANSLATORS: %s is a list of names ("libfoo, libbar"), %u how many more there are
 #: src/inst-view.c

@@ -59,6 +59,7 @@ typedef struct {
   GString *heard;               /* the turn's words */
   guint listens;
   gboolean saying, listening, over, enrolled;
+  gboolean met;                 /* it was shown: the window in front, Vibe's voice saying a step, or words heard */
   gboolean deaf;                /* the microphone or the model failed: the rest is tapped through */
   char *tapped;                 /* the step's hint for tapping, shown once it is deaf */
   GPtrArray *chips;             /* the access step's, their key in "dictate-access" */
@@ -134,6 +135,18 @@ heard_has (const char *heard, const char *alternatives)
 
 static void listen (Intro *in);
 
+/* It was shown (`how`): it is not shown again, at this login's end or at any later one, however far it got. Marked at
+ * once, not when it goes: a session that ends with it on screen (the phone switched off) has had it. */
+static void
+shown (Intro *in, const char *how)
+{
+  if (in->met)
+    return;
+  in->met = TRUE;
+  g_settings_set_boolean (in->settings, "first-run", FALSE);
+  g_message ("intro: shown (%s): it plays no more", how);
+}
+
 /* --- the steps */
 
 static void
@@ -166,9 +179,16 @@ say (Intro *in, const char *text)
     {
       in->saying = TRUE;
       dictate_talk_announce (in->talk, in->language, text);
+      if (dictate_talk_get_state (in->talk) != DICTATE_TALK_IDLE)
+        {
+          shown (in, "it spoke");
+          return;
+        }
+      /* no voice for the language: nothing is said, and the step is listened for at once, as with replies only
+       * written (it waited for the end of a saying that never began, never listened, and kept the window busy) */
+      in->saying = FALSE;
     }
-  else
-    listen (in);
+  listen (in);
 }
 
 static void
@@ -221,6 +241,8 @@ on_engine_text (DictateEngine *engine, GStrv finished, const char *partial, Intr
       if (in->heard->len)
         g_string_append_c (in->heard, ' ');
       g_string_append (in->heard, finished[i]);
+      if (*finished[i])
+        shown (in, "words heard");
     }
 }
 
@@ -787,13 +809,25 @@ go (Intro *in, Step step)
   show_step (in);
 }
 
+/* the window in front: someone is there (a tap brings it to the front) */
+static void
+on_window_active (GtkWindow *window, GParamSpec *pspec, GtkWidget *page)
+{
+  Intro *in = g_object_get_data (G_OBJECT (page), "dictate-onboarding");
+
+  if (in && gtk_window_is_active (window))
+    shown (in, "in front");
+}
+
 static void
 intro_free (gpointer data)
 {
   Intro *in = data;
 
-  /* however it ends, it is not shown again */
-  g_settings_set_boolean (in->settings, "first-run", FALSE);
+  /* shown or over, first-run went false then (shown (), finish ()); never shown (never in front, nothing said or
+   * heard: the session's, under the lock screen with no voice, closed out of sight), it is still to come */
+  if (!in->met && !in->over)
+    g_message ("intro: it went with nobody there: still to come");
   g_signal_handlers_disconnect_by_data (in->engine, in);
   g_signal_handlers_disconnect_by_data (in->talk, in);
   dictate_engine_stop (in->engine);
@@ -839,6 +873,7 @@ dictate_onboarding_new (GtkWidget *window, GSettings *settings, DictateTalk *tal
   g_signal_connect (in->engine, "error", G_CALLBACK (on_engine_error), in);
   g_signal_connect (in->talk, "state-changed", G_CALLBACK (on_talk_state), in);
   g_object_set_data_full (G_OBJECT (in->page), "dictate-onboarding", in, intro_free);
+  g_signal_connect_object (window, "notify::is-active", G_CALLBACK (on_window_active), in->page, 0);
   return in->page;
 }
 
@@ -848,5 +883,15 @@ dictate_onboarding_start (GtkWidget *onboarding)
   Intro *in = g_object_get_data (G_OBJECT (onboarding), "dictate-onboarding");
 
   in->step = HELLO;
+  if (gtk_window_is_active (GTK_WINDOW (in->window)))
+    shown (in, "in front");
   show_step (in);
+}
+
+gboolean
+dictate_onboarding_busy (GtkWidget *onboarding)
+{
+  Intro *in = g_object_get_data (G_OBJECT (onboarding), "dictate-onboarding");
+
+  return in && !in->over && (in->saying || in->listening || dictate_engine_get_state (in->engine) != DICTATE_IDLE);
 }

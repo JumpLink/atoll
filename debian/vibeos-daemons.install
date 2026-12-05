@@ -7,3 +7,8 @@ usr/lib/systemd/system/vibeos-wakeup.service
 usr/share/dbus-1/system.d/vibeos.Wakeup.conf
 usr/bin/vibeos-theme
 usr/share/glib-2.0/schemas/vibeos.Theme.gschema.xml
+usr/libexec/vibeos-set-screen-lock
+usr/libexec/vibeos-swipe-migrate
+usr/share/polkit-1/actions/org.vibeos.set-screen-lock.policy
+usr/share/polkit-1/rules.d/45-vibeos-swipe.rules
+usr/share/polkit-1/rules.d/50-vibeos-set-screen-lock.rules

@@ -1,10 +1,13 @@
 /* dictate-owner: see dictate-owner.h. */
 #include "dictate-owner.h"
 
+#include <grp.h>
+
 #define SHELL_NAME      "vibeos.Shell"
 #define SHELL_PATH      "/vibeos/Shell"
 #define SHELL_INTERFACE "vibeos.Shell"
 #define CONFIRM_TIMEOUT_MS (5 * 60 * 1000)      /* the bouncer may be up a while: a reply no later than this */
+#define SWIPE_GROUP     "vibeos-swipe"          /* root's state for the Swipe lock (vibeos-set-screen-lock) */
 
 static gboolean shell_confirms;                 /* the shell has ConfirmOwner */
 
@@ -44,9 +47,19 @@ dictate_owner_has_secret (void)
 
   if (!shell_confirms || !schema || !g_settings_schema_has_key (schema, "lock-type"))
     return FALSE;
+  /* a swipe has no secret: nothing would confirm the owner. Swipe is root's state, the user in the group vibeos-swipe,
+   * as the lock screen reads it (keyguard.js); lock-type "swipe" only on a system without that group */
+  {
+    struct group *gr = getgrnam (SWIPE_GROUP);
+    if (gr) {
+      for (char **m = gr->gr_mem; m && *m; m++)
+        if (!g_strcmp0 (*m, g_get_user_name ()))
+          return FALSE;
+      return TRUE;
+    }
+  }
   shell = g_settings_new_full (schema, NULL, NULL);
   type = g_settings_get_string (shell, "lock-type");
-  /* a swipe has no secret: nothing would confirm the owner */
   return g_strcmp0 (type, "swipe") != 0;
 }
 

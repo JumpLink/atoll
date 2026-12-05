@@ -15,7 +15,8 @@
 
 struct _SwUpdates {
   GObject       parent_instance;
-  GHashTable   *entries;      /* package -> JsonObject */
+  GHashTable   *entries;      /* package -> JsonObject: the apps */
+  JsonObject   *system;       /* the System update, or NULL */
   gboolean      checking, again, checked;
   SwApiError    error;
   gboolean      has_error;
@@ -27,6 +28,9 @@ struct _SwUpdates {
   gint64        answered_at;  /* and when the last check answered */
   gint64        saved_at;     /* the suggested-updates file's change time when Software last wrote it */
   gint64        refreshed_for; /* that file's change time Software last checked again for (sw_updates_mark_seen) */
+  GNetworkMonitor *monitor;   /* GLib's, for a metered network: NULL until it is made (sw_api_when_network_known) */
+  gboolean      waiting;      /* a check nobody asked for came before it, and is made when it is */
+  gboolean      system_ended; /* the System update's end was answered with a check */
 };
 
 G_DEFINE_FINAL_TYPE (SwUpdates, sw_updates, G_TYPE_OBJECT)
@@ -35,13 +39,34 @@ static guint changed_signal;
 
 static void check_now (SwUpdates *self);
 
-/* the setting allows a check nobody asked for */
+/* the setting allows a check nobody asked for; not known before the network monitor is made, and made then */
 static gboolean
 may_check (SwUpdates *self)
 {
   g_autofree char *mode = self->settings ? g_settings_get_string (self->settings, "update-mode") : g_strdup ("wifi");
 
-  return sw_check_allowed (mode, g_network_monitor_get_network_metered (g_network_monitor_get_default ()));
+  if (!self->monitor)
+    {
+      self->waiting = TRUE;
+      return FALSE;
+    }
+  return sw_check_allowed (mode, g_network_monitor_get_network_metered (self->monitor));
+}
+
+/* GLib's network monitor is made on a worker (sw_api_when_network_known): the NetworkManager one reads NetworkManager's
+ * properties synchronously, which takes 25 s when NetworkManager owns its name and does not answer, and the window
+ * would show nothing so long */
+static void
+on_network_known (gpointer data)
+{
+  SwUpdates *self = data;
+
+  self->monitor = g_object_ref (g_network_monitor_get_default ());
+  if (self->waiting)
+    {
+      self->waiting = FALSE;
+      sw_updates_check (self, FALSE);
+    }
 }
 
 static void
@@ -66,12 +91,18 @@ on_checked (SwApiResult *result, const SwApiError *error, gpointer data)
   else
     {
       g_hash_table_remove_all (self->entries);
+      g_clear_pointer (&self->system, json_object_unref);
       for (guint i = 0; list && i < json_array_get_length (list); i++)
         {
           JsonObject *entry = sw_json_array_object (list, i);
           const char *package = sw_json_string (sw_json_object (entry, "app"), "package");
 
-          if (package)
+          if (sw_check_is_system (entry))
+            {
+              if (!self->system)
+                self->system = json_object_ref (entry);
+            }
+          else if (package)
             g_hash_table_replace (self->entries, g_strdup (package), json_object_ref (entry));
         }
       self->checked = TRUE;
@@ -170,6 +201,9 @@ sw_updates_mark_seen (SwUpdates *self)
   if (app && g_application_get_is_registered (app) && !g_application_get_is_remote (app))
     g_application_withdraw_notification (app, SW_CHECK_NOTIFICATION_ID);
   list = sw_updates_list (self);
+  /* as the timer's check keeps them: the System update too */
+  if (self->system)
+    g_ptr_array_insert (list, 0, self->system);
   suggested = sw_suggested_load (path);
   if (!sw_suggested_replace (suggested, list))
     return;
@@ -192,8 +226,9 @@ on_recheck (gpointer data)
 static void
 on_installed_changed (SwInstaller *installer, const char *package, SwUpdates *self)
 {
-  /* the installed list (not a job's progress) changed: after a while, in case more follows */
-  if (package)
+  /* the installed list (not a job's progress) changed: after a while, in case more follows; not while the System
+   * update replaces package after package (it is asked once that ends) */
+  if (package || sw_installer_system_busy (installer))
     return;
   if (self->checked || self->has_error)
     {
@@ -218,10 +253,46 @@ on_package_changed (SwInstaller *installer, const char *package, const char *old
     }
 }
 
+/* the System update ended (or was learnt at start, ended already): what is left to update now */
+static void
+on_system_changed (SwInstaller *installer, SwUpdates *self)
+{
+  const SwSystem *system = sw_installer_get_system (installer);
+
+  if (system->phase == SW_SYSTEM_DONE || system->phase == SW_SYSTEM_REFUSED || system->phase == SW_SYSTEM_FAILED)
+    {
+      if (self->system_ended)
+        return;
+      self->system_ended = TRUE;
+      g_clear_handle_id (&self->recheck, g_source_remove);
+      self->recheck = g_timeout_add (RECHECK_MS, on_recheck, self);
+    }
+  else
+    self->system_ended = FALSE;
+}
+
 JsonObject *
 sw_updates_get (SwUpdates *self, const char *package)
 {
   return package ? g_hash_table_lookup (self->entries, package) : NULL;
+}
+
+JsonObject *
+sw_updates_get_system (SwUpdates *self)
+{
+  return self->system;
+}
+
+gboolean
+sw_updates_in_system (SwUpdates *self, const char *package)
+{
+  return sw_check_system_has (self->system, package);
+}
+
+gboolean
+sw_updates_needs_system (SwUpdates *self, const char *package)
+{
+  return sw_json_bool (sw_updates_get (self, package), "needs_system_update", FALSE);
 }
 
 static int
@@ -287,7 +358,9 @@ sw_updates_init (SwUpdates *self)
     }
   g_signal_connect (sw_installer_get_default (), "changed", G_CALLBACK (on_installed_changed), self);
   g_signal_connect (sw_installer_get_default (), "package-changed", G_CALLBACK (on_package_changed), self);
+  g_signal_connect (sw_installer_get_default (), "system-changed", G_CALLBACK (on_system_changed), self);
   self->tick = g_timeout_add_seconds (TICK_S, on_tick, self);
+  sw_api_when_network_known (on_network_known, self);
 }
 
 SwUpdates *

@@ -13,6 +13,14 @@ import {SingleStack} from './stack.js';
 export const LAUNCHER = ['/usr/local/bin/vibeos-launcher'];
 const RESPAWN_MS = 1000;
 
+// The mobile shell takes the focus window out of fullscreen at the end of a drag down from the screen's top edge
+// (windowManager.js), and at home that window is the launcher's: pulling the shade down from home took its
+// fullscreen away. mutter then gave it back the size it had before it went fullscreen, which can be from the other
+// way round, and the launcher drew in part of the screen (1280 × 800 on the Xiaomi Pad 5 standing upright,
+// 2026-11-27). The gesture is off while the launcher has the focus, and a launcher's window that leaves fullscreen
+// anyway is made fullscreen again.
+const UNFULLSCREEN_GESTURE = 'Window unfullscreen top drag';
+
 // mutter's suspend state of a window seen (META_WINDOW_SUSPEND_STATE_ACTIVE; the enum is private to mutter, not in its
 // typelib: 1 active, 2 hidden, 3 suspended)
 const SUSPEND_ACTIVE = 1;
@@ -41,12 +49,18 @@ export class Home {
         this._window = null;
         this._respawnId = 0;
         this._fitId = 0;
+        this._fullscreenLater = 0;
         this._destroyed = false;
         // the display's last user time as the phone last went home: no app comes up by itself after it until the user
         // touches something again (attention.js)
         this.homeAt = 0;
 
         global.display.connectObject('window-created', (_d, win) => this._windowCreated(win), this);
+        // after the shell's own rule for the gesture (on while the focus window is fullscreen), which these signals
+        // run first: its handlers were connected as the shell started
+        this._unfullscreenGesture = global.stage.get_actions().find(a => a.name === UNFULLSCREEN_GESTURE) ?? null;
+        global.display.connectObject('notify::focus-window', () => this._holdGesture(),
+            'in-fullscreen-changed', () => this._holdGesture(), this);
         // A turn of the screen: the launcher's window is asked for the turned screen's size. Left alone it kept the
         // size it had, cut to fit (800 × 800 on the tablet turned upright), and the launcher drew in that square.
         Main.layoutManager.connectObject('monitors-changed', () => {
@@ -160,7 +174,33 @@ export class Home {
                 const state = suspendState(win);
                 if (state === SUSPEND_ACTIVE || state === null)
                     this._fitWindow(win, 'seen again');
-            }, this);
+            },
+            'notify::fullscreen', () => this._keepFullscreen(win), this);
+        this._holdGesture();
+    }
+
+    // the mobile shell's top-edge unfullscreen gesture, off at home (UNFULLSCREEN_GESTURE)
+    _holdGesture() {
+        const gesture = this._unfullscreenGesture;
+        if (gesture && this.isHome(global.display.focus_window))
+            gesture.enabled = false;
+    }
+
+    // The launcher's window out of fullscreen: fullscreen again, once mutter's own change of the state is done, and
+    // fitted. Only on a change, so a refusal cannot make a loop.
+    _keepFullscreen(win) {
+        if (win !== this._window || win.is_fullscreen() || this._fullscreenLater)
+            return;
+        const rect = win.get_frame_rect();
+        console.log(`vibeos: home: the launcher's window left fullscreen (now ${rect.width}x${rect.height}): ` +
+            'fullscreen again');
+        this._fullscreenLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._fullscreenLater = 0;
+            if (win === this._window && !win.is_fullscreen())
+                win.make_fullscreen();
+            this._fitWindow(win, 'fullscreen again');
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     // A turn of the screen before the launcher's first frame: the shell keeps its window at the turned screen's size,
@@ -197,6 +237,13 @@ export class Home {
             GLib.source_remove(this._respawnId);
         if (this._fitId)
             GLib.source_remove(this._fitId);
+        if (this._fullscreenLater)
+            global.compositor.get_laters().remove(this._fullscreenLater);
+        // the shell's own rule for the gesture again
+        if (this._unfullscreenGesture) {
+            const focus = global.display.focus_window;
+            this._unfullscreenGesture.enabled = !!focus && focus.is_fullscreen();
+        }
         this._client?.get_subprocess()?.force_exit();
         this._client = null;
     }

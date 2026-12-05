@@ -378,6 +378,56 @@ class StripCanvas extends ScreenCanvas {
     }
 });
 
+// The extra keys' row, in the strip's place (keyboard.js): each key's label in the middle of its place on the strip's
+// band, flat as the Terminal's row was; pressed on the letter keys' colour, a modifier on for the next key on the
+// functional keys', one locked on in the accent. setKeys(labels, places) once per layout, setState({pressed, on,
+// locked}) as the keys are used: the index under the finger (-1 for none) and the sets of indices on and locked.
+export const ExtraKeysCanvas = GObject.registerClass(
+class ExtraKeysCanvas extends ScreenCanvas {
+    setKeys(labels, places) {
+        this._labels = labels;
+        this._places = places;
+        this.queue_repaint();
+    }
+
+    setState(state) {
+        this._state = state;
+        this.queue_repaint();
+    }
+
+    paint(cr, v) {
+        const m = v.m;
+        fillBand(cr, v, m.strip);
+        if (!this._places)
+            return;
+        cr.translate(m.insetLeft, 0);
+        const {pressed = -1, on = new Set(), locked = new Set()} = this._state ?? {};
+        const size = m.suggestionText;
+        this._places.forEach((k, i) => {
+            let fill = null, colour = v.colors.text;
+            if (locked.has(i)) {
+                fill = v.colors.tool;
+                colour = v.colors.background;
+            } else if (on.has(i)) {
+                fill = i === pressed ? v.colors.functionalPressed : v.colors.functional;
+                colour = v.colors.functionalText;
+            } else if (i === pressed) {
+                fill = v.colors.letter;
+            }
+            if (fill) {
+                roundRect(cr, k.x, k.y, k.w, k.h, m.corner);
+                setSource(cr, fill);
+                cr.fill();
+            }
+            const label = this._labels[i];
+            const t = text(label, size, false);
+            const squeeze = Math.min(1, k.w * MAX_LABEL_RATIO / t.width);
+            drawText(cr, label, size, false, k.x + k.w / 2, Math.round(k.y + k.h / 2 + CAP_HEIGHT * size / 2),
+                {colour, scaleX: squeeze});
+        });
+    }
+});
+
 // The tablet keyboard's navigation bar: the hide chevron and the input switcher (with more than one input source).
 // No gesture handle: the tablet shows none, the keyboard up or not (owner, 11-21).
 export const NavCanvas = GObject.registerClass(

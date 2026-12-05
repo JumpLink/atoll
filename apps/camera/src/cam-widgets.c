@@ -53,7 +53,7 @@ static PangoLayout *
 make_layout (GtkWidget *widget, const char *text, double size, int weight)
 {
   PangoLayout *layout = gtk_widget_create_pango_layout (widget, text);
-  PangoFontDescription *font = pango_font_description_from_string (FAMILY);
+  PangoFontDescription *font = pango_font_description_from_string (vibeos_font_families (FAMILY));
 
   pango_font_description_set_absolute_size (font, size * PANGO_SCALE);
   /* a weight from 700 up is Bold text's, which draws the regular ones 300 heavier */

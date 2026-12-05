@@ -11,6 +11,7 @@ struct _StopwatchClient
   GDBusProxy *proxy;
   Stopwatch *stopwatch;
   GCancellable *fetching;
+  GCancellable *connecting;     /* the proxy being made */
 };
 
 G_DEFINE_FINAL_TYPE (StopwatchClient, stopwatch_client, G_TYPE_OBJECT)
@@ -85,6 +86,8 @@ stopwatch_client_dispose (GObject *object)
   if (self->fetching)
     g_cancellable_cancel (self->fetching);
   g_clear_object (&self->fetching);
+  g_cancellable_cancel (self->connecting);
+  g_clear_object (&self->connecting);
   g_clear_object (&self->proxy);
   g_clear_pointer (&self->stopwatch, stopwatch_free);
   G_OBJECT_CLASS (stopwatch_client_parent_class)->dispose (object);
@@ -99,21 +102,35 @@ stopwatch_client_class_init (StopwatchClientClass *klass)
 }
 
 static void
-stopwatch_client_init (StopwatchClient *self)
+on_proxy (GObject *source, GAsyncResult *result, gpointer data)
 {
   g_autoptr(GError) error = NULL;
+  GDBusProxy *proxy = g_dbus_proxy_new_for_bus_finish (result, &error);
+  StopwatchClient *self;
 
-  self->stopwatch = stopwatch_new ();
-  self->proxy = g_dbus_proxy_new_for_bus_sync (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES, NULL,
-                                               SERVICE, PATH, INTERFACE, NULL, &error);
-  if (!self->proxy)
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  self = data;
+  g_clear_object (&self->connecting);
+  if (!proxy)
     {
       g_warning ("no session bus for the clock service: %s", error->message);
       return;
     }
+  self->proxy = proxy;
   g_signal_connect (self->proxy, "g-signal", G_CALLBACK (on_signal), self);
   g_signal_connect (self->proxy, "notify::g-name-owner", G_CALLBACK (on_owner), self);
   fetch (self);
+}
+
+static void
+stopwatch_client_init (StopwatchClient *self)
+{
+  self->stopwatch = stopwatch_new ();
+  /* not waited for: the service is started on the way, and the window is up before it answers */
+  self->connecting = g_cancellable_new ();
+  g_dbus_proxy_new_for_bus (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES, NULL, SERVICE, PATH,
+                            INTERFACE, self->connecting, on_proxy, self);
 }
 
 StopwatchClient *
@@ -145,6 +162,11 @@ on_done (GObject *source, GAsyncResult *result, gpointer data)
 static void
 call (StopwatchClient *self, const char *method)
 {
+  if (!self->proxy)
+    {
+      g_warning ("%s: the clock service is not reached yet", method);
+      return;
+    }
   g_dbus_proxy_call (self->proxy, method, NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_done, (gpointer) method);
 }
 

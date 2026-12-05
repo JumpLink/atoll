@@ -108,7 +108,7 @@ alarm_day_init (AlarmDay *self)
 static void
 alarm_day_set_font (AlarmDay *self)
 {
-  PangoFontDescription *font = pango_font_description_from_string ("VibeOS Roboto");
+  PangoFontDescription *font = pango_font_description_from_string (vibeos_font_families ("VibeOS Roboto"));
 
   pango_font_description_set_weight (font, vibeos_font_weight (400));
   pango_font_description_set_absolute_size (font, 18 * PANGO_SCALE);

@@ -357,6 +357,10 @@ msgid "Failed to start call recording"
 msgstr "Impossible de lancer l'enregistrement de l'appel"
 
 #: src/calls.c
+msgid "Call not recorded: the announcement could not be played into the call"
+msgstr "Appel non enregistré : l’annonce n’a pas pu être diffusée dans l’appel"
+
+#: src/calls.c
 #, c-format
 msgid "The phone is in gateway mode: calls go over SIP"
 msgstr "Le téléphone est en mode passerelle : les appels passent par SIP"

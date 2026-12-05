@@ -60,7 +60,7 @@ What works on each device, and its downloads, are on [vibeos.top](https://vibeos
 <td width="50%" valign="top"><img src="docs/icons/dictate.png" width="64" height="64" align="left" alt=""><b>Dictate</b><br><code>vibeos-dictate</code><br>Speech to text on the device itself, with nothing sent anywhere, in English, German, Spanish, French, Italian or Russian</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/icons/vibe.png" width="64" height="64" align="left" alt=""><b>Vibe</b><br><code>vibeos-vibe</code><br>An assistant you talk to, by holding the power key: it answers aloud, turns on the torch and the phone's switches, searches the web and finds a place's opening hours on OpenStreetMap; the answers come from a language model on VibeOS's server</td>
+<td width="50%" valign="top"><img src="docs/icons/vibe.png" width="64" height="64" align="left" alt=""><b>Vibe</b><br><code>vibeos-vibe</code><br>An assistant you talk to (open it and speak, or hold the power key once Settings → System → Gestures → Press &amp; hold power button gives it to Vibe; it opens the power menu otherwise): it answers aloud, turns on the torch and the phone's switches, searches the web and finds a place's opening hours on OpenStreetMap; the answers come from a language model on VibeOS's server</td>
 <td width="50%" valign="top"><img src="docs/icons/software.png" width="64" height="64" align="left" alt=""><b>Software</b><br><code>vibeos-software</code><br>The app store, on the VibeOS store at vibeos.top: featured apps, apps and games by category, search, an app's page with screenshots, ratings and reviews, updates and Update all, and a store account to review apps and see them on every device. Installing, updating and uninstalling go through App Installer</td>
 </tr>
 <tr>
@@ -133,6 +133,7 @@ shell; the device images do.
 | `vibeos-launcher` | The home screen |
 | `vibeos-dialer`, `vibeos-messaging`, `vibeos-contacts`, `vibeos-browser`, `vibeos-camera`, `vibeos-files`, `vibeos-clock`, `vibeos-calendar`, `vibeos-calculator`, `vibeos-weather`, `vibeos-compass`, `vibeos-dictate`, `vibeos-vibe`, `vibeos-software`, `vibeos-installer`, `vibeos-settings`, `vibeos-terminal`, `vibeos-video` | The apps |
 | `vibeos-speech-common` | The speech settings Dictate and Vibe share (the vibeos.Dictate schema) |
+| `vibeos-sounds` | LineageOS's ringtones, notification sounds and alarm sounds, with its defaults (Orion, Argon, Hassium): what Settings picks from and the Phone, Messages, the Clock and the shell play (`sounds/README`) |
 | `vibeos-navi` | Navi, car navigation with MapLibre Native inside; built on its own by `apps/navi/pkg/build-deb.sh` |
 | `vibeos-sandbox` | The sandbox the apps installed from Software run in, with Android's permissions: they ask for the camera, the microphone and the location |
 | `vibeos-iconpack-vibeos` | The VibeOS icons, the default: large Material Symbols glyphs on squircles in each app's colour |
@@ -141,6 +142,7 @@ shell; the device images do.
 | `sim-apn` | Sets up a mobile data profile for every new SIM |
 | `vibeos-unifiedpush` | Push messages for the apps: one connection to the push server for all of them (UnifiedPush) |
 | `libvibeos-1-0`, `libspongy-1-0`, `libspongy-gtk-1-0`, `gir1.2-spongy-1`, `fonts-vibeos-roboto` | The apps' Material 3 widgets, Android-style scroll physics, and Roboto |
+| `fonts-vibeos-sansflex` | Google Sans Flex, unmodified from Google's release: the shell's own font where it is installed, and a choice in Settings' Font (`vibeos` recommends it) |
 
 Dictate's and Vibe's speech recognisers are [Moonshine](https://github.com/moonshine-ai/moonshine) (MIT; English, German,
 Spanish, with punctuation) and [Vosk](https://alphacephei.com/vosk/) (Apache-2.0; French, Italian, Russian). They are
@@ -221,7 +223,6 @@ To run without a display manager, see `/usr/share/doc/vibeos-session/README.Debi
 - **Other icon packs and parallax wallpaper sets.** Only VibeOS, gnome-free and the NASA solar system are here.
   VibeOS finds icon packs in `vibeos-launcher/iconpacks` and parallax sets in `vibeos-launcher/parallax`, in
   `~/.local/share` or any system data directory (`/usr/share`), and VibeOS Settings lists both.
-- **Android's ringtones.** The dialer falls back to the freedesktop sound theme's ringtone.
 
 ## Build from source
 
@@ -245,6 +246,7 @@ device zip for each phone, both installed from LineageOS's recovery) are made wi
 VibeOS's own code is under the [MIT license](LICENSE). Icons, images and the world-clock table converted from AOSP
 and LineageOS are Apache-2.0, as are the Material Symbols glyphs of both icon packs. The solar-system wallpaper's
 planets, Moon and Sun are NASA's public-domain images; its README credits each one. The calculator's constructive
-reals are under the SGI/HP CRCalc notice, and Roboto is OFL-1.1. [`debian/copyright`](debian/copyright) lists every
-file. The patches in [`patches/`](patches/README.md) are under the licences of what they change (the mutter patches
-are GPL-2.0-or-later, like mutter); each folder's README names its licence.
+reals are under the SGI/HP CRCalc notice, and Roboto and Google Sans Flex are OFL-1.1 ("Google Sans Flex" is Google's
+trademark: [`fonts/sansflex/TRADEMARKS.txt`](fonts/sansflex/TRADEMARKS.txt)). [`debian/copyright`](debian/copyright)
+lists every file. The patches in [`patches/`](patches/README.md) are under the licences of what they change (the
+mutter patches are GPL-2.0-or-later, like mutter); each folder's README names its licence.

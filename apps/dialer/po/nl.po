@@ -353,6 +353,10 @@ msgid "Failed to start call recording"
 msgstr "Het opnemen van het gesprek kon niet worden gestart"
 
 #: src/calls.c
+msgid "Call not recorded: the announcement could not be played into the call"
+msgstr "Gesprek niet opgenomen: de aankondiging kon niet in het gesprek worden afgespeeld"
+
+#: src/calls.c
 #, c-format
 msgid "The phone is in gateway mode: calls go over SIP"
 msgstr "De telefoon staat in gatewaymodus: gesprekken lopen via SIP"

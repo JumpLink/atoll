@@ -1,8 +1,8 @@
 /* Mine: what this phone has.
  *
- * The tab: the account's picture (its page, or signing in), All apps, the jobs App Installer is running for Software
- * (installing, updating, uninstalling, waiting their turn), and the updates the store has (sw-updates.h), each with
- * Update, and Update all. A refresh asks the store for updates whatever the update setting says. Updates Mine has
+ * The tab: the account's picture (its page, or signing in), All apps, the System update first while there is one
+ * (sw-system.c), the jobs App Installer is running for Software (installing, updating, uninstalling, waiting their
+ * turn), and the updates the store has (sw-updates.h), each with Update, and Update all (the System update first). A refresh asks the store for updates whatever the update setting says. Updates Mine has
  * shown count as suggested: the notification of updates (sw-check.h) goes, and does not come back for them.
  *
  * All apps: On this device is what dpkg says is installed, as the store's rows (POST /apps/lookup, 500 packages a
@@ -75,15 +75,8 @@ update_jobs (Mine *m)
 static void
 on_update_all (GtkWidget *button, Mine *m)
 {
-  g_autoptr (GPtrArray) list = sw_updates_list (sw_updates_get_default ());
-
-  for (guint i = 0; i < list->len; i++)
-    {
-      JsonObject *app = sw_json_object (g_ptr_array_index (list, i), "app");
-
-      sw_installer_install (sw_installer_get_default (), sw_json_string (app, "package"), sw_json_string (app, "name"),
-                            button);
-    }
+  /* the System update first, the apps' updates queued after it */
+  sw_system_start (button, TRUE);
 }
 
 static void
@@ -117,10 +110,12 @@ update_updates (Mine *m)
   g_autoptr (GPtrArray) list = sw_updates_list (updates);
   const SwApiError *error = sw_updates_get_error (updates);
   g_autofree char *count = list->len ? g_strdup_printf ("%u", list->len) : NULL;
+  /* the System update (its own card, above) counts for Update all */
+  guint all = list->len + (sw_updates_get_system (updates) ? 1 : 0);
 
   clear (m->updates);
   gtk_box_append (GTK_BOX (m->updates), sw_section_header_new (_("Updates"), count,
-                                                               list->len > 1 ? _("Update all") : NULL,
+                                                               all > 1 ? _("Update all") : NULL,
                                                                G_CALLBACK (on_update_all), m));
   if (sw_updates_is_checking (updates) && !list->len)
     {
@@ -153,8 +148,10 @@ update_updates (Mine *m)
       JsonObject *entry = g_ptr_array_index (list, i), *app = sw_json_object (entry, "app");
       g_autofree char *size = sw_format_size (sw_json_int (entry, "download_size", 0));
       const char *version = sw_json_string (sw_json_object (entry, "release"), "version");
-      g_autofree char *line = g_strdup_printf ("%s%s%s", version ? version : sw_json_string (entry, "version"),
-                                               *size ? " · " : "", size);
+      g_autofree char *line = sw_json_bool (entry, "needs_system_update", FALSE)
+                                ? g_strdup (_("Updated after the system update"))
+                                : g_strdup_printf ("%s%s%s", version ? version : sw_json_string (entry, "version"),
+                                                   *size ? " · " : "", size);
 
       if (app)
         gtk_box_append (GTK_BOX (m->updates), sw_app_row_new (app, line));
@@ -238,6 +235,8 @@ sw_mine_new (void)
   sheet = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_add_css_class (sheet, "sw-mine-sheet");
   gtk_widget_set_vexpand (sheet, TRUE);
+  /* the System update first, as Android's */
+  gtk_box_append (GTK_BOX (sheet), sw_system_card_new ());
   m->jobs = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_add_css_class (m->jobs, "sw-mine-section");
   gtk_box_append (GTK_BOX (sheet), m->jobs);

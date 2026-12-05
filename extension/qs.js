@@ -19,7 +19,7 @@ import {addEndMark} from './endmark.js';
 import {Canvas, hasIcon, paintIcon, VectorIcon} from './icons.js';
 import {_, DATE_SHORT, formatDate, N_, ngettext, pgettext} from './l10n.js';
 import {animate, animateSpring, clamp, lerp, Spring} from './motion.js';
-import {Color, cogl, font, mix, rgba, setSource, SurfaceEffect, TabletShade} from './palette.js';
+import {Color, cogl, font, fontName, mix, rgba, setSource, SurfaceEffect, TabletShade, themed} from './palette.js';
 import {openSettings} from './settings.js';
 import {BAR_HEIGHT, inkBox, SYSTEM_SPAN, SystemIcons} from './statusbar.js';
 import {px, screenPixels, SCALE, SCREEN_H, SCREEN_W, TABLET} from './units.js';
@@ -112,23 +112,26 @@ const PHONE_SMALL_COLORS = {
     inactive: {bg: PHONE_TILE, fg: [Color.onSurface, 1]},
     unavailable: {bg: PHONE_UNAVAILABLE, fg: TABLET_DIM},
 };
-// a phone's tiles in their order: the large ones (the first two rows on the first pull), then the small ones
-const PHONE_LARGE = ['wifi', 'bluetooth', 'mobile', 'dnd'];
+// a phone's tiles in their order: the large ones (the first two rows on the first pull), then the small ones. Ethernet
+// only while an adapter is in (spec.present): Wi-Fi, Bluetooth, Mobile data and Ethernet are then the first pull's,
+// the owner's order, and Modes moves to the third row.
+const PHONE_LARGE = ['wifi', 'bluetooth', 'mobile', 'ethernet', 'dnd'];
 const PHONE_SMALL = ['airplane', 'rotation', 'flashlight', 'saver', 'location', 'dark', 'nightlight'];
 
 const MOBILE_ICONS = ['ic_signal_cellular_0_4_bar', 'ic_signal_cellular_1_4_bar', 'ic_signal_cellular_2_4_bar',
     'ic_signal_cellular_3_4_bar', 'ic_signal_cellular_4_4_bar'];
 
 // The tiles, in a tablet's order (a phone's is PHONE_LARGE, PHONE_SMALL; no power-profiles-daemon: battery saver shows
-// unavailable). state: 'active' | 'inactive' | 'unavailable'. A phone's large tile shows phoneLabel and phoneSecondary
-// where a spec has them.
+// unavailable). state: 'active' | 'inactive' | 'unavailable'. A wide tile's second line is secondary; a phone's large
+// tile shows phoneLabel and phoneSecondary instead where a spec has them. A spec with present() is shown only while it
+// says so.
 const TILES = [
     {
         id: 'wifi', label: N_('Wi-Fi'), panel: 'wifi',
         icon: s => !s.wifi.enabled ? 'ic_signal_wifi_off'
             : s.wifi.connected ? `ic_wifi_${[0, 1, 2, 2, 3][s.wifi.level] ?? 0}` : 'ic_wifi_0',
         state: s => !s.wifi.available ? 'unavailable' : s.wifi.enabled ? 'active' : 'inactive',
-        phoneSecondary: s => s.wifi.enabled && s.wifi.connected ? s.wifi.name : '',
+        secondary: s => s.wifi.enabled && s.wifi.connected ? s.wifi.name : '',
         toggle: s => s.setWifiEnabled(!s.wifi.enabled),
     },
     {
@@ -136,7 +139,7 @@ const TILES = [
         icon: s => !s.bluetooth.powered ? 'qs_bluetooth_icon_off'
             : s.bluetooth.connected ? 'qs_bluetooth_icon_on' : 'qs_bluetooth_icon_disconnected',
         state: s => !s.bluetooth.available ? 'unavailable' : s.bluetooth.powered ? 'active' : 'inactive',
-        phoneSecondary: s => s.bluetooth.powered && s.bluetooth.connected ? s.bluetooth.name : '',
+        secondary: s => s.bluetooth.powered && s.bluetooth.connected ? s.bluetooth.name : '',
         toggle: s => s.setBluetooth(!s.bluetooth.powered),
     },
     {
@@ -171,6 +174,18 @@ const TILES = [
             : s.mobile.dataEnabled ? s.mobile.operator || pgettext('mobile data', 'On') : pgettext('mobile data', 'Off'),
         phoneSecondary: s => !s.mobile.present ? _('No SIM') : s.mobile.dataEnabled ? s.mobile.operator : '',
         toggle: s => s.setMobileData(!s.mobile.dataEnabled),
+    },
+    {
+        // a USB Ethernet adapter (a hub's), while one is in. Its icon is the status bar's LAN (Font Awesome Free's
+        // network-wired). On and off as Wi-Fi's, off kept across a replug and a restart (state.js setEthernet); on
+        // while it is up, a connection started by hand too. Its details: Settings' Network and VPN, at the adapter's
+        // own page.
+        id: 'ethernet', label: N_('Ethernet'), panel: 'ethernet',
+        icon: () => 'fa_network_wired',
+        present: s => s.ethernet.present,
+        state: s => s.ethernet.on || s.ethernet.enabled ? 'active' : 'inactive',
+        secondary: s => s.ethernet.connected ? _('Connected') : s.ethernet.enabled ? _('Connecting…') : '',
+        toggle: s => s.setEthernet(!(s.ethernet.on || s.ethernet.enabled)),
     },
     {
         id: 'rotation', label: N_('Auto-rotate'), panel: 'display',
@@ -266,17 +281,14 @@ class Tile extends St.Button {
         this._content.add_child(this._icon);
         if (this.wide) {
             const ellipsize = Pango.EllipsizeMode.END;
-            this._label = new Clutter.Text({font_name: TILE_LABEL_FONT, text: label, ellipsize});
-            this._secondary = new Clutter.Text({font_name: TILE_SECONDARY_FONT, ellipsize});
+            this._label = new Clutter.Text({font_name: fontName(TILE_LABEL_FONT), text: label, ellipsize});
+            this._secondary = new Clutter.Text({font_name: fontName(TILE_SECONDARY_FONT), ellipsize});
             this._content.add_child(this._label);
             this._content.add_child(this._secondary);
         }
 
         // the press highlight
-        this._highlight = new St.Widget({
-            style: `background-color: ${rgba(Color.onSurface, 0.15)};`,
-            opacity: 0,
-        });
+        this._highlight = new St.Widget({opacity: 0});
         this._content.add_child(this._highlight);
         this.connect('notify::pressed', () => {
             this._highlight.opacity = this.pressed ? 255 : 0;
@@ -322,6 +334,8 @@ class Tile extends St.Button {
         this._heightPx = TILE_H;
         this._applyStyle();
         this._sync();
+        // its colours are the palette's arrays: drawn again in the theme's as it changes
+        themed(this, () => this._applyStyle(), false);
     }
 
     _sync() {
@@ -470,6 +484,7 @@ class LevelSlider extends St.Widget {
         this._autoOn = !!spec.button.on();
         this._autoT = this._autoOn ? 1 : 0;
         this._styleAuto();
+        themed(this, () => this._styleAuto(), false);
 
         // the track icon cross-fades between the two segments (appear 100 ms after 33, disappear 50 ms)
         this._iconOnActive = false;
@@ -719,15 +734,15 @@ const PILL_GAP = 24;                    // the pill's end before the settings bu
 const ActiveAppsPill = GObject.registerClass(
 class ActiveAppsPill extends St.Button {
     constructor(onTap) {
-        super({
-            reactive: true, can_focus: true, visible: false, height: px(FOOTER_BUTTON),
-            style: `background-color: ${colorStyle(TABLET_TILE)}; border-radius: ${px(FOOTER_BUTTON / 2)}px;`,
-        });
+        super({reactive: true, can_focus: true, visible: false, height: px(FOOTER_BUTTON)});
         this._box = new St.Widget({x_expand: true, y_expand: true});
         this.set_child(this._box);
         this._info = new VectorIcon('ic_qs_footer_info', px(PILL_ICON), Color.onSurface);
-        this._text = new Clutter.Text({font_name: PILL_FONT, color: cogl(Color.onSurface),
-            ellipsize: Pango.EllipsizeMode.END});
+        this._text = new Clutter.Text({font_name: fontName(PILL_FONT), ellipsize: Pango.EllipsizeMode.END});
+        themed(this, () => {
+            this.style = `background-color: ${colorStyle(TABLET_TILE)}; border-radius: ${px(FOOTER_BUTTON / 2)}px;`;
+            this._text.color = cogl(Color.onSurface);
+        });
         this._chevron = new VectorIcon('ic_chevron_end', px(PILL_ICON), Color.onSurface);
         for (const child of [this._info, this._text, this._chevron])
             this._box.add_child(child);
@@ -840,9 +855,16 @@ class FooterButton extends St.Button {
         super({
             x: px(x), y: 0, width: px(FOOTER_BUTTON), height: px(FOOTER_BUTTON),
             reactive: true, can_focus: true, accessible_name: name,
-            style: `background-color: ${colorStyle(bg)}; border-radius: ${px(FOOTER_BUTTON / 2)}px;`,
         });
         this.set_child(new VectorIcon(icon, px(FOOTER_ICON), fg));
+        this._bg = bg;
+        themed(this, () => this.setFill(this._bg));
+    }
+
+    // its fill, [rgb, alpha] (a tablet's settings button is a tile's)
+    setFill(bg) {
+        this._bg = bg;
+        this.style = `background-color: ${colorStyle(bg)}; border-radius: ${px(FOOTER_BUTTON / 2)}px;`;
     }
 });
 
@@ -854,10 +876,11 @@ class ShadeHeader extends St.Widget {
         super({width: px(SCREEN_W), height: px(TABLET_HEADER_H)});
         this._state = state;
 
-        this._clock = new Clutter.Text({font_name: CLOCK_FONT, color: cogl(Color.white)});
-        this._bigClock = new Clutter.Text({font_name: CLOCK_BIG_FONT, color: cogl(Color.white), visible: false});
-        this._date = new Clutter.Text({font_name: DATE_FONT, color: cogl(Color.white)});
-        this._carrier = new Clutter.Text({font_name: CARRIER_FONT, color: cogl(Color.white), opacity: 0});
+        this._clock = new Clutter.Text({font_name: fontName(CLOCK_FONT), color: cogl(Color.white)});
+        this._bigClock = new Clutter.Text({font_name: fontName(CLOCK_BIG_FONT), color: cogl(Color.white),
+            visible: false});
+        this._date = new Clutter.Text({font_name: fontName(DATE_FONT), color: cogl(Color.white)});
+        this._carrier = new Clutter.Text({font_name: fontName(CARRIER_FONT), color: cogl(Color.white), opacity: 0});
         // the icons are the status bar's, on a canvas of its size: a drawing area of a fractional size stretches its
         // whole-pixel texture over it, and two sizes would draw the same icons a fraction apart
         this._icons = new SystemIcons(state, {height: BAR_HEIGHT, span: SYSTEM_SPAN});
@@ -935,6 +958,7 @@ class ShadeHeader extends St.Widget {
         }
         if (this._icons.end !== line.systemEnd)
             this._icons.setEnd(line.systemEnd);
+        this._icons.setStart(line.systemStart ?? -Infinity);
         this._icons.setCenterY(line.centerY);
         this.setProgress(this._q);
     }
@@ -1061,9 +1085,23 @@ class QSPanel extends St.Widget {
         this._tiles = specs.map(([spec, kind]) => {
             const tile = new Tile(spec, state, (t, longPress) => shade.onTileActivated?.(t, longPress), kind);
             tile.kind = kind;
+            tile.spec = spec;
             this.add_child(tile);
             return tile;
         });
+        // a tile that comes and goes (Ethernet): the grid laid out again without it
+        this._present = this._presentKey();
+        state.connectObject('changed', () => {
+            const key = this._presentKey();
+            if (key === this._present)
+                return;
+            this._present = key;
+            if (this._layout) {
+                this.setLayout(this._layout);
+                if (this._lastFor)
+                    this.layoutFor(this._lastFor);
+            }
+        }, this);
 
         this._footer = new St.Widget({width: px(SCREEN_W), height: px(FOOTER_BUTTON)});
         const settings = new FooterButton('ic_qs_footer_settings', SurfaceEffect[1], Color.onSurface, 0,
@@ -1096,6 +1134,21 @@ class QSPanel extends St.Widget {
         this._q = -1;
     }
 
+    _presentKey() {
+        return this._tiles.map(tile => tile.spec.present?.(this._state) ?? true).join();
+    }
+
+    // the tiles shown now; the others hidden
+    _shownTiles() {
+        return this._tiles.filter(tile => {
+            const shown = tile.spec.present?.(this._state) ?? true;
+            tile._hidden = !shown;
+            if (!shown)
+                tile.visible = false;
+            return shown;
+        });
+    }
+
     get brightnessDragging() {
         return this._brightness.dragging;
     }
@@ -1120,7 +1173,7 @@ class QSPanel extends St.Widget {
         this.set_size(px(layout.width), px(layout.height));
         this._header.setTablet(layout.header);
         const tileW = (qs.width - (TABLET_COLUMNS - 1) * ROW_GAP) / TABLET_COLUMNS;
-        this._tiles.forEach((tile, i) => {
+        this._shownTiles().forEach((tile, i) => {
             tile._row = Math.floor(i / TABLET_COLUMNS);
             tile._col = i % TABLET_COLUMNS;
             tile.setWidthPx(tileW);
@@ -1135,8 +1188,7 @@ class QSPanel extends St.Widget {
             this._activeApps.x = px(qs.left);
             this._activeApps.setWidthPx(qs.settingsCX - FOOTER_BUTTON / 2 - PILL_GAP - qs.left);
         }
-        this._settingsButton.style = `background-color: ${colorStyle(TABLET_TILE)}; ` +
-            `border-radius: ${px(FOOTER_BUTTON / 2)}px;`;
+        this._settingsButton.setFill(TABLET_TILE);
     }
 
     // A phone's: the large tiles two to a row, the small ones four to a row under them
@@ -1146,9 +1198,10 @@ class QSPanel extends St.Widget {
         this._header.setPhone(layout.header);
         const largeW = (qs.width - (qs.columns - 1) * qs.gap) / qs.columns;
         const smallW = (qs.width - (qs.smallColumns - 1) * qs.gap) / qs.smallColumns;
-        const largeRows = Math.ceil(this._tiles.filter(tile => tile.kind === 'large').length / qs.columns);
+        const tiles = this._shownTiles();
+        const largeRows = Math.ceil(tiles.filter(tile => tile.kind === 'large').length / qs.columns);
         let large = 0, small = 0;
-        for (const tile of this._tiles) {
+        for (const tile of tiles) {
             if (tile.kind === 'large') {
                 tile._row = Math.floor(large / qs.columns);
                 tile._x = qs.left + large % qs.columns * (largeW + qs.gap);
@@ -1170,6 +1223,7 @@ class QSPanel extends St.Widget {
     // @contentAlpha: the header's; @mirror: all but the brightness slider fade while it is dragged; @slide: a tablet's
     // quick settings on their way down, how far above their places they are (screen px, 0 or less)
     layoutFor({q, contentAlpha, mirror = 0, slide = 0}) {
+        this._lastFor = {q, contentAlpha, mirror, slide};
         if (!this._layout)
             return;
         if (this._layout.phone)
@@ -1192,6 +1246,8 @@ class QSPanel extends St.Widget {
         const footer = clamp((q - FOOTER_FADE_FROM) / (1 - FOOTER_FADE_FROM));
         const shift = (q - 1) * (qs.gridTop - qs.qqsTop);
         for (const tile of this._tiles) {
+            if (tile._hidden)
+                continue;
             const qqs = tile._row < qs.qqsRows;
             const qsY = qs.gridTop + tile._row * qs.pitch;
             const y = qqs ? lerp(qs.qqsTop + tile._row * qs.pitch, qsY, q) : qsY + shift;
@@ -1228,6 +1284,8 @@ class QSPanel extends St.Widget {
         const footer = landscape ? 1 : clamp((q - FOOTER_FADE_FROM) / (1 - FOOTER_FADE_FROM));
         const shift = (q - 1) * (qs.gridTop - qs.qqsTop);
         for (const tile of this._tiles) {
+            if (tile._hidden)
+                continue;
             const qqs = tile._row < qs.qqsRows;
             const qsY = qs.gridTop + tile._row * (TILE_H + ROW_GAP);
             const y = qqs ? lerp(qs.qqsTop + tile._row * (TILE_H + ROW_GAP), qsY, q) : qsY + shift;

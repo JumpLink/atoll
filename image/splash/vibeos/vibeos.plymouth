@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=VibeOS
+Description=The VibeOS logo in the Vibe gradient on black, kept up until the phone's shell draws
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/vibeos
+ScriptFile=/usr/share/plymouth/themes/vibeos/vibeos.script

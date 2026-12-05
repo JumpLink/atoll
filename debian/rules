@@ -16,6 +16,8 @@ BUILDDIRS := $(foreach p,$(PROJECTS),obj-$(firstword $(subst :, ,$(p))))
 # the libraries being built come before anything installed (a hand-built libspongy or libvibeos in /usr/local)
 export PKG_CONFIG_PATH := $(CURDIR)/obj-top/meson-uninstalled:$(CURDIR)/obj-libvibeos/meson-uninstalled
 TEST_LIBS := $(CURDIR)/obj-top/libspongy:$(CURDIR)/obj-libvibeos:$(CURDIR)/obj-top/libtonal
+# the extension's theme test against the vibeos-theme being built (extension/tests/theme-colors.sh)
+TEST_ENV := LD_LIBRARY_PATH=$(TEST_LIBS) VIBEOS_THEME_TOOL=$(CURDIR)/obj-top/libtonal/vibeos-theme
 
 %:
 	dh $@
@@ -34,7 +36,7 @@ override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 	set -e; for p in $(PROJECTS); do \
 		b=obj-$${p%%:*}; s=$${p#*:}; \
-		LD_LIBRARY_PATH=$(TEST_LIBS) dh_auto_test --sourcedirectory=$$s --builddirectory=$$b; \
+		$(TEST_ENV) dh_auto_test --sourcedirectory=$$s --builddirectory=$$b; \
 	done
 endif
 
@@ -61,6 +63,10 @@ override_dh_installsystemd:
 	dh_installsystemd -pvibeos-daemons --no-enable --no-start --restart-after-upgrade input-boost.service
 	dh_installsystemd -pvibeos-daemons vibeos-wakeup.service
 	dh_installsystemd -psim-apn
+	# the System update's units: never stopped by an upgrade of vibeos-installer, which they install themselves
+	# (its preinst would stop recover, and so the install it runs, at its own unpack)
+	dh_installsystemd -pvibeos-installer --no-start --no-stop-on-upgrade vibeos-system-update-recover.service \
+		vibeos-system-update-complete.service
 
 # The apps and the launcher need the very libraries they were built with: libvibeos's, libspongy's and libtonal's
 # interfaces change from one release to the next (vibeos_device_scale returns a double now, not an int), and an app

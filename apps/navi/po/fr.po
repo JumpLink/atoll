@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-navi\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 19:04+0100\n"
+"POT-Creation-Date: 2026-11-30 10:49+0100\n"
 "PO-Revision-Date: 2026-11-24 03:41+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: French\n"
@@ -803,10 +803,6 @@ msgid "Best"
 msgstr "Meilleur"
 
 #: src/navi-window.c
-msgid "Navigating"
-msgstr "Navigation en cours"
-
-#: src/navi-window.c
 msgid "Navi cannot reach a road there. Choose a place on a road in Europe."
 msgstr ""
 "Navi ne trouve pas de route à cet endroit. Choisissez un lieu sur une route "
@@ -833,6 +829,10 @@ msgstr "Repère placé"
 #: src/navi-window.c
 msgid "Place"
 msgstr "Lieu"
+
+#: src/navi-window.c
+msgid "Navigating"
+msgstr "Navigation en cours"
 
 #. TRANSLATORS: under a language in the list; %s is a speech recogniser (Vosk)
 #: ../dictate/src/dictate-download-dialog.c
@@ -881,24 +881,6 @@ msgstr ""
 #, c-format
 msgid "%s. Nothing of it was kept on the phone."
 msgstr "%s. Rien n'a été conservé sur le téléphone."
-
-#. TRANSLATORS: said aloud while a language downloads; %s is its name for itself (Deutsch)
-#: ../dictate/src/dictate-download-dialog.c
-#, c-format
-msgid "Downloading %s: a quarter done."
-msgstr "Téléchargement de la langue %s : on en est au quart."
-
-#. TRANSLATORS: said aloud while a language downloads; %s is its name for itself (Deutsch)
-#: ../dictate/src/dictate-download-dialog.c
-#, c-format
-msgid "Downloading %s: half done."
-msgstr "Téléchargement de la langue %s : on en est à la moitié."
-
-#. TRANSLATORS: said aloud while a language downloads; %s is its name for itself (Deutsch)
-#: ../dictate/src/dictate-download-dialog.c
-#, c-format
-msgid "Downloading %s: three quarters done."
-msgstr "Téléchargement de la langue %s : on en est aux trois quarts."
 
 # android: SystemUI screen_record_video_preview_elapsed_time_a11y_template
 #. TRANSLATORS: the progress, two sizes: 12.3 MB of 90.4 MB
@@ -1015,6 +997,10 @@ msgstr ""
 #: ../dictate/src/dictate-download-dialog.c
 msgid "There is nothing to download for it."
 msgstr "Il n'y a rien à télécharger pour cette langue."
+
+#: ../dictate/src/dictate-download-dialog.c
+msgid "Language"
+msgstr "Langue"
 
 #. TRANSLATORS: %s is what went wrong, from the network or the file system
 #: ../dictate/src/dictate-download.c

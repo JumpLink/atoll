@@ -279,7 +279,8 @@ class Modem:
             self.next_notification = max(self.next_notification, nid)
             self.notifications[nid] = {'app': app, 'title': title, 'body': body, 'actions': actions[::2],
                                        'desktop-entry': hints.get('desktop-entry'),
-                                       'no-peek': hints.get('x-vibeos-no-peek', False)}
+                                       'no-peek': hints.get('x-vibeos-no-peek', False),
+                                       'sound-file': hints.get('sound-file')}
             return inv.return_value(GLib.Variant('(u)', (nid,)))
         if method == 'CloseNotification':
             if self.notifications.pop(args[0], None) is not None:

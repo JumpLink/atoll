@@ -117,10 +117,14 @@
       <summary>Double-press power button to open</summary>
       <description>The app (a desktop file id) that a second press of the power key within 300 ms of the first opens, waking the screen; a locked phone asks for the unlock first. Empty: off, and the key only turns the screen off and on. An app that is not installed counts as off.</description>
     </key>
-    <key name="power-hold-agent" type="b">
-      <default>true</default>
-      <summary>Hold power button for Vibe</summary>
-      <description>On: holding the power key for half a second has Vibe listen, while the key is held and after it is let go, until the speaker pauses (on a locked phone Vibe only reads until the phone is unlocked), and the power menu is the power key and volume up together. Off: holding the power key opens the power menu, as it did before. Without Vibe installed, holding the key opens the power menu.</description>
+    <key name="power-key-hold" type="s">
+      <choices>
+        <choice value="power-menu"/>
+        <choice value="vibe"/>
+      </choices>
+      <default>'power-menu'</default>
+      <summary>Press and hold power button</summary>
+      <description>What holding the power key for half a second does, with the screen on and on the lock screen (Settings &gt; System &gt; Gestures &gt; Press &amp; hold power button). 'power-menu': the power menu opens. 'vibe': Vibe listens, while the key is held and after it is let go, until the speaker pauses, from a dark screen too (on a locked phone Vibe only reads until the phone is unlocked); without Vibe installed, the power menu opens. Either way the power key and volume up together open the power menu, and a press that woke the screen opens no power menu.</description>
     </key>
     <key name="side-key-app" type="s">
       <default>'vibeos.Camera.desktop'</default>
@@ -156,6 +160,16 @@
       <summary>Next-word suggestions</summary>
       <description>Between words the strip suggests the next one, from the words typed before and the language's commonest pairs (LatinIME's "Use previous word in making suggestions").</description>
     </key>
+    <key name="keyboard-extra-keys" type="s">
+      <choices>
+        <choice value="auto"/>
+        <choice value="on"/>
+        <choice value="off"/>
+      </choices>
+      <default>'auto'</default>
+      <summary>Extra keys in a terminal</summary>
+      <description>The VibeOS keyboard's row of Esc, Tab, Ctrl, Alt and the arrows, in its suggestion strip's place while a terminal's field has the focus. auto: on a tablet (a smallest width of 600 dp or more), off on a phone. on, off: as Settings > Keyboard sets it.</description>
+    </key>
     <key name="keyboard-fit-apps" type="as">
       <default>[]</default>
       <summary>Apps the keyboard is fitted above</summary>
@@ -175,6 +189,21 @@
       <default>false</default>
       <summary>Volume change sound</summary>
       <description>The sound theme's audio-volume-change, played through the output whose volume is changing at each step of the volume keys and of the volume panel's slider, at most ten times a second. The default is the device's, not this key's: until the user sets it, it is on where there is no vibration motor (a tablet) and off where there is one (a phone). Whether a value was set is the key's user value (g_settings_get_user_value is NULL while it was not). Silent in feedbackd's Vibrate and Mute modes, during a call, and while the output is muted or at zero.</description>
+    </key>
+    <key name="notification-sound" type="s">
+      <default>''</default>
+      <summary>Default notification sound</summary>
+      <description>A sound file's URI; 'none' for no sound; empty or 'default' for the default, Argon (LineageOS's, from vibeos-sounds). Messages notifies with it (the notification's sound-file), and the shell plays it for every notification that asks for a sound theme's sound; a notification that names a file of its own plays that file. A file that is not there plays the default. Silent in feedbackd's Vibrate and Mute modes, in Do Not Disturb and during a call.</description>
+    </key>
+    <key name="lockscreen-sounds" type="b">
+      <default>true</default>
+      <summary>Screen locking sound</summary>
+      <description>On a tablet, LineageOS's lock sound as the screen locks (the power key, the screen timeout, the cover, a lock action) and its unlock sound as the lock screen is unlocked (vibeos-sounds' ui/Lock.ogg and ui/Unlock.ogg), 6 dB under the event sounds' volume, as Android's lockscreen_sounds_enabled. Neither for the lock the session starts in, nor when the screen only wakes to the lock screen. A phone plays neither, and Settings shows the switch on a tablet only (the device's own panel 600 dp or more at its smallest). Silent in feedbackd's Vibrate and Mute modes, in Do Not Disturb, during a call and while the output is muted or at zero.</description>
+    </key>
+    <key name="ethernet-enabled" type="b">
+      <default>true</default>
+      <summary>Ethernet on</summary>
+      <description>The quick settings' Ethernet tile, as Wi-Fi's: off disconnects every USB Ethernet adapter (a hub's) and keeps it from connecting by itself, across a replug and a restart, until the tile turns it on again. A connection started by hand (Settings' Network and VPN) is let be.</description>
     </key>
 </schema>
 </schemalist>

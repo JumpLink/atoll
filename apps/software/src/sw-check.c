@@ -57,8 +57,30 @@ sw_check_request (GHashTable *installed, const char *arch)
       json_builder_end_object (b);
     }
   json_builder_end_array (b);
+  /* the store answers VibeOS's own packages as one System update */
+  json_builder_set_member_name (b, "features");
+  json_builder_begin_array (b);
+  json_builder_add_string_value (b, "system-update");
+  json_builder_end_array (b);
   json_builder_end_object (b);
   return json_builder_get_root (b);
+}
+
+gboolean
+sw_check_is_system (JsonObject *entry)
+{
+  return entry && !g_strcmp0 (sw_json_string (entry, "kind"), "system");
+}
+
+gboolean
+sw_check_system_has (JsonObject *system, const char *package)
+{
+  JsonArray *packages = sw_json_array (system, "packages");
+
+  for (guint i = 0; package && packages && i < json_array_get_length (packages); i++)
+    if (!g_strcmp0 (sw_json_string (sw_json_array_object (packages, i), "package"), package))
+      return TRUE;
+  return FALSE;
 }
 
 static const char *
@@ -78,7 +100,11 @@ entry_name (JsonObject *entry)
 static int
 by_name (gconstpointer a, gconstpointer b)
 {
-  return g_utf8_collate (entry_name (*(JsonObject **) a) ?: "", entry_name (*(JsonObject **) b) ?: "");
+  JsonObject *x = *(JsonObject **) a, *y = *(JsonObject **) b;
+
+  if (sw_check_is_system (x) != sw_check_is_system (y))
+    return sw_check_is_system (x) ? -1 : 1;
+  return g_utf8_collate (entry_name (x) ?: "", entry_name (y) ?: "");
 }
 
 GPtrArray *
@@ -262,6 +288,23 @@ sw_check_notification_text (GPtrArray *entries, GPtrArray *fresh, char **title, 
   *title = *body = NULL;
   if (!entries || !entries->len)
     return;
+  /* the System update is named whenever it is there (it comes first) */
+  if (sw_check_is_system (g_ptr_array_index (entries, 0)))
+    {
+      g_autofree char *version = sw_check_display_version (g_ptr_array_index (entries, 0));
+      guint apps = entries->len - 1;
+
+      *title = g_strdup (_("System update"));
+      if (!apps)
+        /* TRANSLATORS: %s is VibeOS's new version, 0.1.7 */
+        *body = g_strdup_printf (_("VibeOS %s is ready to install."), version);
+      else
+        /* TRANSLATORS: %s is VibeOS's new version, %u how many apps have updates besides */
+        *body = g_strdup_printf (g_dngettext (NULL, "VibeOS %s is ready to install, and %u app can be updated.",
+                                              "VibeOS %s is ready to install, and %u apps can be updated.", apps),
+                                 version, apps);
+      return;
+    }
   /* the updates not suggested before first: they are why the notification is here */
   for (guint i = 0; fresh && i < fresh->len; i++)
     g_ptr_array_add (order, g_ptr_array_index (fresh, i));

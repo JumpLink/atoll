@@ -45,6 +45,109 @@ case "$(readlink -f "$W")" in */research-dl/*) exit 1 ;; esac
 # enable UNIT...: the links "systemctl enable" makes, made in the package's own tree (the zip has no systemctl)
 enable() { systemctl --root="$P" enable "$@" > "$L/enable.txt" 2>&1 || { cat "$L/enable.txt" >&2; exit 1; }; }
 mask() { for u; do mkdir -p "$P/etc/systemd/system"; ln -sfn /dev/null "$P/etc/systemd/system/$u"; done; }
+# gnss BOX SLEEPCONF (the S10e and the S20, 0.1.6): GNSS_DEBS, the folder of the tested GNSS set (DEBS.SHA256SUMS,
+# vibeos-gnss and this phone's vibeos-gnss-box-BOX, at a release version): both go into debs/, which the first boot
+# installs in one dpkg -i (vibeos-device-setup; the box depends on vibeos-gnss). With them the sleep daemon's file
+# SLEEPCONF (from the stage) must run gnss-sleep before and after a sleep (the stage's GNSS copy), and without them it
+# must not (gnss-sleep would not be there). GNSS_DEBS unset: no GNSS, as before 0.1.6
+gnss() {
+	if [ -z "${GNSS_DEBS:-}" ]; then
+		! grep -q gnss-sleep "$2" || { echo "$2 runs gnss-sleep, but there is no GNSS_DEBS" >&2; exit 1; }
+		log "GNSS: none (no GNSS_DEBS)"
+		return 0
+	fi
+	grep -q '^before_sleep=.*/usr/lib/vibeos-gnss/gnss-sleep before' "$2" && grep -q '^after_sleep=.*/usr/lib/vibeos-gnss/gnss-sleep after' "$2" ||
+		{ echo "$2: no gnss-sleep hooks (with GNSS_DEBS the stage's GNSS copy)" >&2; exit 1; }
+	(cd "$GNSS_DEBS" && sha256sum -c --quiet DEBS.SHA256SUMS) || { echo "$GNSS_DEBS: DEBS.SHA256SUMS fails" >&2; exit 1; }
+	for g in vibeos-gnss vibeos-gnss-box-$1; do
+		f=$(ls "$GNSS_DEBS"/${g}_*_arm64.deb 2> /dev/null || true)
+		[ -n "$f" ] && [ "$(echo "$f" | wc -l)" = 1 ] || { echo "$GNSS_DEBS: not one $g package" >&2; exit 1; }
+		grep -q "  ${f##*/}\$" "$GNSS_DEBS/DEBS.SHA256SUMS" || { echo "$f: not in DEBS.SHA256SUMS" >&2; exit 1; }
+		[ "$(dpkg-deb -f "$f" Package)" = "$g" ] || { echo "$f: not $g" >&2; exit 1; }
+		v=$(dpkg-deb -f "$f" Version)
+		case $v in *~*) echo "$f: $v is not a release version" >&2; exit 1 ;; esac
+		cp "$f" "$W/debs/"
+		log "GNSS: $g $v ($(sha256sum < "$f" | cut -c1-16)) in debs/; $2 runs gnss-sleep"
+	done
+}
+
+# ssc_iio [STAGE-VERSION] (the devices whose sensors are behind Qualcomm's sensor core, SSC: the S5e, the POCO, the Mi
+# Pad): iio-sensor-proxy as VibeOS builds it, 3.9-1+vibeos1 (SSC_IIO: the VibeOS archive's file, refused unless it is
+# byte for byte SSC_IIO_SHA256), in debs/, in place of the system's Debian 3.9-1: the SSC drivers (libssc) wait for the
+# sensor core, and with it a sensor is found and opened while D-Bus calls come in (a claim waits, Has goes to every
+# client), and the SSC light level is smoothed. STAGE-VERSION: the stage's own iio-sensor-proxy of that version, which it
+# replaces; without it debs/ must have none. vibeos-device-setup leaves a +vibeosN build unheld, so the archive updates
+# it. A Nura conversion for an SSC phone (the OnePlus 6T) gives nura-to-vibeos the same file in --device-debs, checked
+# against this sum first. The Exynos phones (the S10e, the S20: sensors on the shub, not SSC) keep Debian's
+SSC_IIO_SHA256=32314796a904b8cebaa69b395ef4a9c198b94716136295dcf731b614d184afce
+ssc_iio() {
+	f=${SSC_IIO:?set SSC_IIO (image/local.conf): iio-sensor-proxy_3.9-1+vibeos1_arm64.deb}
+	[ "$(sha256sum < "$f" | cut -d' ' -f1)" = $SSC_IIO_SHA256 ] || { echo "$f: not iio-sensor-proxy 3.9-1+vibeos1 ($SSC_IIO_SHA256)" >&2; exit 1; }
+	[ "$(dpkg-deb -f "$f" Package) $(dpkg-deb -f "$f" Version)" = "iio-sensor-proxy 3.9-1+vibeos1" ] ||
+		{ echo "$f: not iio-sensor-proxy 3.9-1+vibeos1" >&2; exit 1; }
+	if [ -n "${1:-}" ]; then
+		[ -f "$W/debs/iio-sensor-proxy_${1}_arm64.deb" ] || { echo "the stage has no iio-sensor-proxy $1" >&2; exit 1; }
+		rm "$W/debs/iio-sensor-proxy_${1}_arm64.deb"
+	fi
+	! ls "$W"/debs/iio-sensor-proxy_*.deb > /dev/null 2>&1 || { echo "debs/ has another iio-sensor-proxy: $(ls "$W"/debs/iio-sensor-proxy_*.deb)" >&2; exit 1; }
+	cp "$f" "$W/debs/iio-sensor-proxy_3.9-1+vibeos1_arm64.deb"
+	log "debs: iio-sensor-proxy 3.9-1+vibeos1 ($(echo $SSC_IIO_SHA256 | cut -c1-16)), in place of ${1:+the stage's $1 and }the system's Debian 3.9-1"
+}
+
+# boost LINE...: input-boost (vibeos-daemons: the GPU's and CPUs' clock floors while the screen is touched) with this
+# device's floors, LINE... as its drop-in; the postinst enables it (the unit is the system's, not in this tree) and
+# takes over from a touchboost.py still running (boost_handover). The package depends on VIBEOS_DAEMONS_MIN, the first
+# vibeos-daemons whose input-boost reads these settings
+boost() {
+	: "${VIBEOS_DAEMONS_MIN:?set VIBEOS_DAEMONS_MIN (image/local.conf): the first vibeos-daemons that reads the device floors of input-boost}"
+	dpkg --validate-version "$VIBEOS_DAEMONS_MIN" 2>/dev/null || { echo "VIBEOS_DAEMONS_MIN=$VIBEOS_DAEMONS_MIN: not a version" >&2; exit 1; }
+	install -d "$P/etc/systemd/system/input-boost.service.d"
+	printf '%s\n' "# $DEV's floors for input-boost (man input-boost)" "$@" > "$P/etc/systemd/system/input-boost.service.d/device.conf"
+	chmod 644 "$P/etc/systemd/system/input-boost.service.d/device.conf"
+	POSTINST_EXTRA="$POSTINST_EXTRA input-boost.service"
+	# the drop-in's environment as shell words, for the postinst's input-boost --rest: Environment=A=b or
+	# Environment="A=b c" (one assignment a line, no quote or specifier inside)
+	BOOST_ENV=
+	for l; do
+		case $l in Environment=*) ;; *) continue ;; esac
+		w=${l#Environment=}; w=${w#\"}; w=${w%\"}
+		case $w in *[\"\'%\\]*) echo "boost: $l: a quote, % or \\ in it" >&2; exit 1 ;; esac
+		BOOST_ENV="$BOOST_ENV '$w'"
+	done
+	POSTINST_BOOST=$(boost_handover)
+	log "input-boost: its drop-in device.conf ($(sha256sum < "$P/etc/systemd/system/input-boost.service.d/device.conf" | cut -c1-16)), enabled by the postinst; Depends: vibeos-daemons (>= $VIBEOS_DAEMONS_MIN)"
+}
+# boost_handover: the postinst's part, at configure. A touchboost.py running (0.1.5's POCO and Tab S5e: the upgrade
+# has removed its files, not stopped it) gives way to input-boost now, not at the next boot; never are both
+# writing min_freq. The POCO's touchboost.py leaves its floors where they are on a stop (no SIGTERM handler):
+# input-boost --rest puts them at rest, with this device's settings, also when input-boost then fails to start. An
+# input-boost running already (a developer install) is restarted with the drop-in
+boost_handover() {
+	cat <<EOT
+if systemctl is-active -q touchboost.service 2>/dev/null; then
+		systemctl stop touchboost.service || true
+		if systemctl is-active -q touchboost.service 2>/dev/null; then
+			echo "touchboost.service did not stop: input-boost starts at the next boot" >&2
+		else
+			env -i$BOOST_ENV /usr/sbin/input-boost --rest || true
+			systemctl daemon-reload || true
+			systemctl restart input-boost.service || true
+		fi
+	elif systemctl is-active -q input-boost.service 2>/dev/null; then
+		systemctl daemon-reload || true
+		systemctl restart input-boost.service || true
+	fi
+EOT
+}
+# no_touchboost: the stage's own touch boost (touchboost.py and its unit, the POCO's and the Tab S5e's) left out:
+# input-boost does what it did. Not conffiles, so an upgrade from a package that had them removes them
+no_touchboost() {
+	for f in usr/local/sbin/touchboost.py etc/systemd/system/touchboost.service etc/systemd/system/touchboost.service.d \
+		etc/systemd/system/multi-user.target.wants/touchboost.service; do
+		[ -e "$P/$f" ] || [ -L "$P/$f" ] || continue
+		rm -rf "${P:?}/$f"; log "/$f: left out (input-boost)"
+	done
+}
 # not_held UNIT TIME WHY: a start timeout for a oneshot the GUI waits for (they wait for ever by default; a hang
 # would keep gdm from ever starting). Past TIME it is stopped and the boot goes on
 not_held() {
@@ -134,7 +237,8 @@ regdb_append() {
 	log "initramfs $(basename "$1"): regulatory.db and .p7s appended (at byte $n, padded to $(((n + 3) / 4 * 4)))"
 	REGDB_RD=done
 }
-DEPS= DESC= KVER= POSTINST_EXTRA= POSTINST_SH= REGDB_KERNEL= REGDB_RD=
+DEPS= DESC= KVER= POSTINST_EXTRA= POSTINST_SH= REGDB_KERNEL= REGDB_RD= POSTINST_BOOST=
+POSTINST_LATE= POSTINST_TRIGGERED= TRIGGERS=
 
 case $DEV in
 s10e)
@@ -146,6 +250,20 @@ s10e)
 	(cd "$ST/root" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
 	(cd "$P/usr/lib/firmware" 2>/dev/null && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$L/stage-firmware.txt"
 	echo "stage firmware: $(wc -l < "$L/stage-firmware.txt") files from $ST/root: $(tr '\n' ' ' < "$L/stage-firmware.txt")" >> "$L/firmware.txt"
+	# The panel's analog AOD hands are off from 0.1.7: the S10e's screen-off clock is the shell's digital one, and
+	# the hands' upload into the panel's side RAM is what jammed DSI and once inverted the panel (11-27, 11-28).
+	# Without their image the driver's clock start (a write of "analog ..." to self_clock, which only root may do)
+	# fails at request_firmware, before any panel write. vibeos-device-s10e 0.1.4.3 to 0.1.6 owned the image, so an
+	# upgrade removes it; a copy that no package owns and that is that image, the postinst renames (never deletes).
+	HANDS=usr/lib/firmware/samsung/s6e3fa7-beyond0-aod-hands.bin
+	[ ! -e "$P/$HANDS" ] || { echo "$ST/root/$HANDS: the AOD hands image does not ship from 0.1.7: leave it out of the stage" >&2; exit 1; }
+	POSTINST_SH='# the AOD hands image of 0.1.6 and before, off: renamed if no package owns it and it is that image
+	f=/usr/lib/firmware/samsung/s6e3fa7-beyond0-aod-hands.bin
+	if [ -f $f ] && ! dpkg-query -S $f > /dev/null 2>&1 &&
+		[ "$(sha256sum < $f | cut -d " " -f 1)" = aa542e5bbe35702d6c136be0e02605e02493ea4be04c824195e870ab9509f95d ]; then
+		mv $f $f.off-0.1.7
+	fi'
+	log "S10e: no AOD hands image ($HANDS) from 0.1.7; the postinst renames an unowned copy to .off-0.1.7"
 	# The kernel (from 0.1.5) is 7.2.15-s10e-2 #58, the one the S10e has run since 11-23: S10E_IMAGE, its Image byte
 	# for byte (source: linux-beyond0lte's main at e4852ec, config mobian/kernel.config), and S10E_MODULES, its
 	# modules_install tree, in place of the stage's 7.2.15-s10e modules. updates/hci_uart.ko is hci_uart with
@@ -171,9 +289,21 @@ s10e)
 	zstd -q -19 -f "$S10E_SHUB" -o "$SH" && chmod 644 "$SH"
 	[ "$(sha256sum < "$SH" | cut -c1-16)" = 65f247c2e0e20566 ] || { echo "$SH: not the S10e's compressed copy" >&2; exit 1; }
 	install -D -m 644 "$S10E_HCI_UART" "$P/usr/lib/modules/$KVER/updates/hci_uart.ko"
+	# the display-stall fix v4 (11-28, passed on the S10e): DECON resets its FIFOs after a stuck packet and waits for a
+	# late DSI answer, and the panel takes the AOD's hands upload off the AOD's entry and has INVOFF and SWRESET in its
+	# init sequence again (linux-9820 s10e-7.2.15 at 169e80acf874, built against this kernel: its vermagic, the
+	# kernel's symbol CRCs; the panel module takes four new exports of the DECON one). S10E_DISPLAY: the directory with
+	# the two modules, in updates/ as on the phone
+	DS=${S10E_DISPLAY:?set S10E_DISPLAY}
+	for e in exynos9820-decon-kms:a009b8e126e26ea6 panel-samsung-s6e3fa7-beyond0:f9b9d8877ed257c1; do
+		m=${e%%:*}
+		[ "$(sha256sum < "$DS/$m.ko" | cut -c1-16)" = "${e#*:}" ] || { echo "$DS/$m.ko: not the v4 module (${e#*:})" >&2; exit 1; }
+		[ "$(/usr/sbin/modinfo -F vermagic "$DS/$m.ko" | cut -d' ' -f1)" = $KVER ] || { echo "$DS/$m.ko: not for $KVER" >&2; exit 1; }
+		install -D -m 644 "$DS/$m.ko" "$P/usr/lib/modules/$KVER/updates/$m.ko"
+	done
 	depmod -b "$P/usr" $KVER 2>> "$L/depmod.txt"
 	install -m 755 "$S10E_IMAGE" "$P/boot/s10e/Image"
-	log "/boot/s10e/Image <- $S10E_IMAGE ($(sha256sum < "$S10E_IMAGE" | cut -c1-16)); updates/hci_uart.ko <- $S10E_HCI_UART; bcm4775-shub <- $S10E_SHUB"
+	log "/boot/s10e/Image <- $S10E_IMAGE ($(sha256sum < "$S10E_IMAGE" | cut -c1-16)); updates/hci_uart.ko <- $S10E_HCI_UART; bcm4775-shub <- $S10E_SHUB; updates/ display v4 <- $S10E_DISPLAY"
 	cp "$P/boot/s10e/Image" "$P/boot/s10e/Image.prev"		# U-Boot's second menu entry
 	REGDB_KERNEL=$P/boot/s10e/Image
 	# the initramfs's /init <- s10e/init (11-23, owner: nothing stops the boot to the GUI): Mobian always boots,
@@ -205,12 +335,21 @@ s10e)
 	[ "$(grep -o ' panic=10 softlockup_panic=1 ' "$P/boot/s10e/bootargs.env" | wc -l)" = 1 ] ||
 		{ echo "bootargs.env: not one softlockup_panic=1 after panic=10" >&2; exit 1; }
 	# UCM: S10e.conf with the Voice Call verb (VoiceCall.conf), which the card has only with the call's own PCMs
-	# (hw:,4 "Call Record" first: a kernel whose ABOX driver makes them); on 7.2.15-s10e-2 it has HiFi alone, as
-	# with the stage's S10e.conf. exynos-callaudio-pw (the stage's) and the Phone app's call recording use them.
+	# (hw:,4 "Call Record" first: a kernel whose ABOX driver makes them, linux-beyond0lte's "the call's own PCMs"
+	# commit on); kernel #58 of 7.2.15-s10e-2 has HiFi alone, as with the stage's S10e.conf. exynos-callaudio-pw (the
+	# stage's) and the Phone app's call recording use them.
 	[ "$(sha256sum < "$P/usr/share/alsa/ucm2/conf.d/S10e/S10e.conf" | cut -c1-16)" = bb5d0855c9c4c7ff ] ||
 		{ echo "the stage's S10e.conf is not bb5d0855 (its HiFi-only one): look at it before replacing it" >&2; exit 1; }
 	install -m 644 "$T/s10e/ucm/S10e.conf" "$T/s10e/ucm/VoiceCall.conf" "$P/usr/share/alsa/ucm2/conf.d/S10e/"
 	log "UCM S10e: S10e.conf and VoiceCall.conf <- s10e/ucm ($(sha256sum < "$T/s10e/ucm/S10e.conf" | cut -c1-16), $(sha256sum < "$T/s10e/ucm/VoiceCall.conf" | cut -c1-16))"
+	# WirePlumber: each of the card's PCMs in the one sample format it takes. The stage's rule gave every node of the
+	# card S32LE, which the call's own PCMs refuse (Call Record is S16_LE, Call Voice and Call Local S24_LE in 32):
+	# PipeWire then offers them no format, and nothing records the call or plays into it.
+	WR=$P/etc/wireplumber/wireplumber.conf.d/60-s10e-audio.conf
+	[ "$(sha256sum < "$WR" | cut -c1-16)" = ccd163c1d38a3ef9 ] ||
+		{ echo "the stage's 60-s10e-audio.conf is not ccd163c1 (S32LE for every node): look at it before replacing it" >&2; exit 1; }
+	install -m 644 "$T/s10e/60-s10e-audio.conf" "$WR"
+	log "WirePlumber S10e: 60-s10e-audio.conf <- s10e/60-s10e-audio.conf ($(sha256sum < "$T/s10e/60-s10e-audio.conf" | cut -c1-16))"
 	# Samsung's firmware from the vendor partition (audio DSP, Wi-Fi, Bluetooth, the video codec): what
 	# s10e-firstboot copies on a first boot, bundled here (11-21). Source: a root copy of our S10e (s10e-firstboot's
 	# copies from that phone's vendor partition, 2026-10-29).
@@ -226,20 +365,35 @@ s10e)
 	# brcmfmac as s10e-minimal does, under its lock (s10e-minimal comes from the stage)
 	install -D -m 755 "$T/s10e/s10e-wifi-revive" "$P/usr/local/sbin/s10e-wifi-revive"
 	install -D -m 644 "$T/s10e/s10e-wifi-revive.service" "$P/etc/systemd/system/s10e-wifi-revive.service"
+	# the shutdown's two bounds (U48, as the POCO's U46): reboot.target's job gives up after 60 s, not 30 min, and
+	# the SoC watchdog gets 30 s once systemd-shutdown runs, not the stage's "off" (90-s10e-watchdog.conf; 95 sorts
+	# after it and wins). Its driver refuses more than 82 s, and systemd then shuts down with no watchdog at all.
+	install -D -m 644 "$T/s10e/reboot-job-timeout.conf" "$P/usr/lib/systemd/system/reboot.target.d/60-job-timeout.conf"
+	install -D -m 644 "$T/s10e/95-s10e-shutdown-bound.conf" "$P/usr/lib/systemd/system.conf.d/95-s10e-shutdown-bound.conf"
+	[ "$(ls "$P/etc/systemd/system.conf.d" "$P/usr/lib/systemd/system.conf.d" 2> /dev/null | grep '\.conf$' | LC_ALL=C sort | tail -n 1)" = 95-s10e-shutdown-bound.conf ] ||
+		{ echo "a system.conf.d file sorts after 95-s10e-shutdown-bound.conf" >&2; exit 1; }
+	# the shutdown's watchdog is the one WatchdogDevice names: without it systemd takes /dev/watchdog0, which softdog
+	# can win at boot, and a softdog cannot reset a stalled kernel
+	grep -qx 'WatchdogDevice=/dev/watchdog-s10e' "$P/etc/systemd/system.conf.d/90-s10e-watchdog.conf" ||
+		{ echo "the stage's 90-s10e-watchdog.conf does not name /dev/watchdog-s10e" >&2; exit 1; }
 	install -d -m 700 "$P/var/lib/exynos-cp"; install -d "$P/var/lib/s10e"
 	identity s10e "Galaxy S10e" Samsung "Galaxy S10e"
+	gnss s10e "$P/etc/s10e-sleepd.conf"
 	video h264,hevc		# MFC; VP9 not tried yet
 	enable exynos-modem.service s10e-sleepd.service s10e-gpu-load.service s10e-touch-bind.service \
 		s10e-bt-addr.service s10e-arm-reset.service s10e-boot-ok.service s10e-usb-net.service s10e-usb-watch.service \
 		s10e-firstboot.service s10e-dp-audio.service s10e-cec-recheck.timer s10e-wifi-revive.service
 	mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+	# the Mali-G76 floored at 572 MHz while touched (156 MHz rest: the first frames of a gesture at a quarter of the
+	# clock they needed, 2026-11-04); panfrost is loaded by s10e-gpu-load
+	boost "[Unit]" "After=s10e-gpu-load.service" "[Service]" "Environment=INPUT_BOOST_GPU_HZ=572000000"
 	# boot: U-Boot (recovery, and boot for a whole-phone install): the first 4 MiB of v51-pinsleep (the S10e
 	# kit's default since 11-1x, r7's zip); the kernel, initramfs and arguments are in /boot/s10e above
 	head -c 4194304 "${S10E_UBOOT:?set S10E_UBOOT}" > "$W/boot/uboot.img"
-	# the power-on logo, which the device zip puts into up_param: logo.jpg is splash/trapu's (the Trapu logo where
+	# the power-on logo, which the device zip puts into up_param: logo.jpg is splash/vibeos's (the VibeOS logo where
 	# Plymouth's boot.png has it), the two unlocked-bootloader warnings are the kit's (black)
 	cp "$K/tools/s10e-logo" "$W/boot/s10e-logo"; mkdir -p "$W/boot/boot-logo"
-	cp "$T/splash/trapu/s10e/logo.jpg" "$K/boot-logo/svb_orange.jpg" "$K/boot-logo/booting_warning.jpg" "$W/boot/boot-logo/"
+	cp "$T/splash/vibeos/s10e/logo.jpg" "$K/boot-logo/svb_orange.jpg" "$K/boot-logo/booting_warning.jpg" "$W/boot/boot-logo/"
 	DESC="Galaxy S10e (beyond0lte): kernel 7.2.15-s10e-2 in /boot/s10e (U-Boot in recovery boots it), its modules, the vendor firmware, modem, sleep, GPU, audio, camera and sensor settings"
 	;;
 poco)
@@ -252,6 +406,17 @@ poco)
 	KIMG=${POCO_K22_IMG:?set POCO_K22_IMG}
 	[ -d "$KR/usr/lib/modules/7.2.15-surya" ] || { echo "mount the k22 root at $KR first" >&2; exit 1; }
 	(cd "$ST/root" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
+	# touchboost.py's floors (0.1.5: a540e67a), in input-boost: the CPUs at the Zix/Android input-boost values and
+	# the Adreno 618 at 565 MHz while touched, the GPU's rest the 267 MHz its udev rule sets (61-gpu-devfreq.rules);
+	# the GPU held while a camera streams (it debayers every frame: the 20 MP front camera made 23 fps instead of 28
+	# at 267 MHz, 2026-10-14), every floor while a video records (camss and venus up: the soft ISP and the
+	# conversion for the encoder are 2.5 cores at 1080p60)
+	no_touchboost
+	boost "[Service]" "Environment=INPUT_BOOST_GPU=/sys/class/devfreq/5000000.gpu" \
+		"Environment=INPUT_BOOST_GPU_HZ=565000000" "Environment=INPUT_BOOST_GPU_REST=267000000" \
+		"Environment=\"INPUT_BOOST_CPU=policy0=1324800 policy6=1209600\"" \
+		"Environment=INPUT_BOOST_GPU_WHILE=/sys/devices/platform/soc@0/ace0000.camss/power/runtime_status" \
+		"Environment=\"INPUT_BOOST_ALL_WHILE=/sys/devices/platform/soc@0/ace0000.camss/power/runtime_status /sys/devices/platform/soc@0/aa00000.video-codec/power/runtime_status\""
 	# The stage's /var/lib/hexagonrpc/surya/persist is our POCO's own sensor registry (copied from its persist
 	# partition on 10-05, then written by its ADSP: calibration among it): never shipped. The directory goes in
 	# empty. On the first boot the postinst seeds it from the registry the payload ships anyway (sensors/registry:
@@ -281,8 +446,43 @@ poco)
 	# WirePlumber picks one while an app plays a call (communication-profile.lua, opted in for this card only)
 	! grep -q 'SectionDevice."Earpiece"' "$P/usr/share/alsa/ucm2/Xiaomi/surya/HiFi.conf" || { echo "HiFi.conf: the stage has an Earpiece already" >&2; exit 1; }
 	cat "$T/poco/ucm-hifi-earpiece.conf" >> "$P/usr/share/alsa/ucm2/Xiaomi/surya/HiFi.conf"
+	# Call recording: the Voice Call verb gets "Capture Voice" (hw:0,8, both sides of the call) and "Play Voice"
+	# (hw:0,9, into the call's uplink), and the card's fixed boot sequence their routes, in a kernel and device tree
+	# with the q6voice in-call record and music ports and their PCMs (23surya, 0.1.7's device tree); with the 0.1.6
+	# kernel, or 23surya on 0.1.6's device tree (a POCO updated from 0.1.6), both files read as before
+	# (test/ucm-record-poco-test.sh). The Phone app records the call with them
+	U=$P/usr/share/alsa/ucm2
+	[ "$(sha256sum < "$U/Xiaomi/surya/VoiceCall.conf" | cut -c1-16)" = 44658f28200b5fc1 ] &&
+		[ "$(sha256sum < "$U/conf.d/sm8250/POCO X3.conf" | cut -c1-16)" = 0102098267c9f2b4 ] ||
+		{ echo "the stage's VoiceCall.conf or POCO X3.conf is not 0.1.6's: look at them before adding call recording" >&2; exit 1; }
+	cat "$T/poco/ucm-voicecall-record.conf" >> "$U/Xiaomi/surya/VoiceCall.conf"
+	cat "$T/poco/ucm-card-record.conf" >> "$U/conf.d/sm8250/POCO X3.conf"
+	log "UCM POCO: call recording in VoiceCall.conf and POCO X3.conf ($(sha256sum < "$U/Xiaomi/surya/VoiceCall.conf" | cut -c1-16), $(sha256sum < "$U/conf.d/sm8250/POCO X3.conf" | cut -c1-16))"
 	install -D -m 644 "$T/poco/communication-profile.lua" "$P/usr/share/wireplumber/scripts/vibeos/communication-profile.lua"
 	install -D -m 644 "$T/poco/61-vibeos-communication-profile.conf" "$P/usr/share/wireplumber/wireplumber.conf.d/61-vibeos-communication-profile.conf"
+	# The Wi-Fi stays connected through a sleep: NetworkManager arms WoWLAN with the "disconnect" trigger only (no
+	# packet wakes the phone, owner 2026-11-27). Without it mac80211 deauthenticated at every suspend and the link
+	# came back ~4 s after each wake (C1, 2026-11-30)
+	install -D -m 644 "$T/poco/61-surya-wowlan.conf" "$P/usr/lib/NetworkManager/conf.d/61-surya-wowlan.conf"
+	# qrtr_smd before the remote processors start, or the ADSP's QRTR HELLO can be lost at boot: no sound until
+	# neo-audio-heal restarts it (U40, 2026-11-30; the file says how)
+	install -D -m 644 "$T/poco/vibeos-qrtr-smd.conf" "$P/usr/lib/modprobe.d/vibeos-qrtr-smd.conf"
+	# neo-audio-heal checks ~5 s after the ADSP is up, not 40 s after multi-user.target (sound at ~13 s instead of
+	# ~76 s on a boot that lost the ADSP's QRTR link); same restart conditions (U40)
+	for f in usr/local/sbin/neo-audio-heal etc/systemd/system/neo-audio-heal.service; do
+		[ -f "$P/$f" ] || { echo "the POCO stage has no /$f" >&2; exit 1; }
+	done
+	install -m 755 "$T/poco/neo-audio-heal" "$P/usr/local/sbin/neo-audio-heal"
+	install -m 644 "$T/poco/neo-audio-heal.service" "$P/etc/systemd/system/neo-audio-heal.service"
+	# a modem stop that hangs in the kernel (rmtfs -s, ~1 shutdown in 42) holds the shutdown for ~30 s at most, and
+	# / still goes read-only before the reset: the file says how (U46)
+	install -D -m 644 "$T/poco/rmtfs-stop-bound.conf" "$P/usr/lib/systemd/system/rmtfs.service.d/60-stop-bound.conf"
+	# the shutdown's two bounds (U46): reboot.target's job gives up after 60 s, not 30 min, and the hardware watchdog
+	# gets 30 s once systemd-shutdown runs, not the stage's 2 min (60-watchdog.conf; 65 sorts after it and wins)
+	install -D -m 644 "$T/poco/reboot-job-timeout.conf" "$P/usr/lib/systemd/system/reboot.target.d/60-job-timeout.conf"
+	install -D -m 644 "$T/poco/65-shutdown-bound.conf" "$P/usr/lib/systemd/system.conf.d/65-shutdown-bound.conf"
+	[ "$(ls "$P/etc/systemd/system.conf.d" "$P/usr/lib/systemd/system.conf.d" 2> /dev/null | grep '\.conf$' | LC_ALL=C sort | tail -n 1)" = 65-shutdown-bound.conf ] ||
+		{ echo "a system.conf.d file sorts after 65-shutdown-bound.conf" >&2; exit 1; }
 	POSTINST_SH='# the sensor registry: a copy the ADSP may write, seeded once from the shipped one, never replaced
 	S=/var/lib/hexagonrpc/surya/persist
 	if getent passwd fastrpc > /dev/null; then
@@ -290,7 +490,29 @@ poco)
 		chown -R fastrpc:fastrpc $S
 	fi'
 	KVER=7.2.15-surya
-	rm -rf "$P/usr/lib/modules"; modules $KVER "$KR/usr/lib/modules"
+	# The modules: 7.2.15-23surya's (POCO_MODULES, the build's lib/modules), not the k22 root's 22surya. Case A: the
+	# same Image, .config and vermagic as 22surya (the ESP's kernel and initrd stay), so they must be the k22 root's
+	# modules by name and vermagic, with the same built-in list, and exactly the K1 build's files
+	# (poco/kernel-23surya.sha256)
+	KM=${POCO_MODULES:?set POCO_MODULES: the lib/modules folder of the 23surya build, holding $KVER}
+	[ -d "$KM/$KVER/kernel" ] || { echo "POCO_MODULES: no $KVER/kernel in $KM" >&2; exit 1; }
+	(cd "$KM/$KVER" && find . -name '*.ko*' -type f | LC_ALL=C sort) > "$W/modules-23surya.txt"
+	(cd "$KR/usr/lib/modules/$KVER" && find . -name '*.ko*' -type f | LC_ALL=C sort) > "$W/modules-22surya.txt"
+	cmp -s "$W/modules-23surya.txt" "$W/modules-22surya.txt" ||
+		{ echo "POCO_MODULES: not the k22 root's module names ($(wc -l < "$W/modules-23surya.txt") vs $(wc -l < "$W/modules-22surya.txt"))" >&2; exit 1; }
+	cmp -s "$KM/$KVER/modules.builtin" "$KR/usr/lib/modules/$KVER/modules.builtin" ||
+		{ echo "POCO_MODULES: modules.builtin is not the k22 root's (a different built-in set)" >&2; exit 1; }
+	[ "$(cd "$KM/$KVER" && xargs sha256sum < "$W/modules-23surya.txt" | sha256sum | cut -d' ' -f1)" = \
+		"$(sed -n 's/^\([0-9a-f]\{64\}\)  modules$/\1/p' "$T/poco/kernel-23surya.sha256")" ] ||
+		{ echo "POCO_MODULES: not the K1 build's modules (poco/kernel-23surya.sha256)" >&2; exit 1; }
+	vm() { case $1 in *.zst) zstd -qdc "$1" ;; *.xz) xz -dc "$1" ;; *) cat "$1" ;; esac | tr '\0' '\n' | sed -n 's/^vermagic=//p' | head -n 1; }
+	VM=$(vm "$KR/usr/lib/modules/$KVER/$(head -n 1 "$W/modules-22surya.txt")")
+	[ -n "$VM" ] || { echo "no vermagic in the k22 root's modules" >&2; exit 1; }
+	while IFS= read -r m; do
+		[ "$(vm "$KM/$KVER/$m")" = "$VM" ] || { echo "POCO_MODULES: $m's vermagic is not '$VM'" >&2; exit 1; }
+	done < "$W/modules-23surya.txt"
+	rm -rf "$P/usr/lib/modules"; modules $KVER "$KM"
+	log "modules $KVER: 23surya's, $(wc -l < "$W/modules-23surya.txt") (the k22 root's names, built-in list and vermagic '$VM'; K1's files)"
 	# the files the k22 root's packages do not own under the stage's firmware are the stage's own (PAYLOAD);
 	# Debian's firmware-atheros/-qcom-soc/-qcom-dsp come as their packages (debs/), at the k22 versions
 	(cd "$P/usr/lib/firmware" && find . -type f | sed 's|^\./||') > "$L/stage-firmware.txt"
@@ -298,7 +520,7 @@ poco)
 	# what build.sh did in the chroot, as files: the units it enabled (and masked), the kernel hooks diverted
 	for u in surya-grow-root.service neo-charge-guard.service neo-gps-unlock.service neo-audio-heal.service \
 		hexagonrpcd-resume.service hexagonrpcd-adsp-rootpd.service hexagonrpcd-adsp-sensorspd.service surya-sleepd.service \
-		surya-cameras.service surya-call-uplink.service touchboost.service; do
+		surya-cameras.service surya-call-uplink.service; do
 		[ -e "$P/etc/systemd/system/$u" ] || [ -e "$P/usr/lib/systemd/system/$u" ] || [ -e "$P/lib/systemd/system/$u" ] ||
 			{ echo "  $u: not in the stage, postinst enables it" >> "$L/build.txt"; POSTINST_EXTRA="$POSTINST_EXTRA $u"; continue; }
 		enable "$u"
@@ -333,7 +555,7 @@ poco)
 		{ echo "the POCO stage still names a reboot parameter or the Android restart" >&2; exit 1; }
 	identity poco "POCO X3 NFC" Xiaomi "POCO X3 NFC"
 	video h264,hevc		# venus; VP9 fails with decode errors and half the frames
-	DEPS="gdisk, cloud-guest-utils, hexagonrpcd, rmtfs, qrtr-tools, tqftpserv, qcom-phone-utils"
+	DEPS="gdisk, cloud-guest-utils, hexagonrpcd, rmtfs, qrtr-tools, tqftpserv, qcom-phone-utils, python3, zstd"	# the last two: vibeos-initrd-theme
 	# the extra Debian/Mobian packages (k22 versions, fetched by build-system.sh) and the POCO's own builds
 	[ -n "${TEST_OUT:-}" ] || cp $O/work/downloads/poco/*.deb "$W/debs/"
 	# Debian's firmware packages at the k22 versions: what the archive no longer has (firmware-atheros and
@@ -356,6 +578,7 @@ poco)
 		case ${f##*/} in linux-image-*) continue ;; gstreamer1.0-libcamera_*) continue ;; esac	# kernel: files only; gst: system's +surya21
 		cp "$f" "$W/debs/"
 	done
+	ssc_iio		# iio-sensor-proxy 3.9-1+vibeos1 (the system's libssc2)
 	# boot: U-Boot for BOOT, made here by poco/mkrecovery.py from LineageOS 22.2 surya 20261102's boot.img (its
 	# header and DTB byte for byte, gzip(u-boot.bin) as the kernel) and POCO_UBOOT, the U-Boot build whose recovery
 	# image the k22 zip carried (POCOs ran it from recovery since 11-09): checked first, by making that
@@ -396,6 +619,19 @@ poco)
 	mcopy -o -i "$W/boot/esp.img" "$ME/new.conf" ::/loader/entries/mobian.conf
 	mcopy -i "$W/boot/esp.img" ::/loader/entries/mobian.conf - | diff "$ME/mobian.conf" - > "$L/esp-entry.diff" || true
 	rm -rf "${ME:?}"
+	# The ESP's two dtbs: 7.2.15-23surya's (POCO_ESP_DTBS, a folder with both), over the k22 ROM's 22surya pair, each
+	# checked against poco/kernel-23surya.sha256 and read back; U-Boot loads the panel's one. The kernel and the
+	# initrd stay the k22 ROM's (case A: 23surya's Image is 22surya's, and none of the changed modules is in the
+	# initrd). An upgraded POCO keeps the dtbs it has: no ESP writer for upgrades in 0.1.7 (U39)
+	ED=${POCO_ESP_DTBS:?set POCO_ESP_DTBS: a folder with the 23surya sm7150-xiaomi-surya-huaxing.dtb and -tianma.dtb}
+	for d in sm7150-xiaomi-surya-huaxing.dtb sm7150-xiaomi-surya-tianma.dtb; do
+		[ "$(sha256sum < "$ED/$d" | cut -d' ' -f1)" = "$(sed -n "s/^\([0-9a-f]\{64\}\)  $d\$/\1/p" "$T/poco/kernel-23surya.sha256")" ] ||
+			{ echo "POCO_ESP_DTBS: $d is not the K1 build's (poco/kernel-23surya.sha256)" >&2; exit 1; }
+		was=$(mcopy -i "$W/boot/esp.img" "::/dtb/qcom/$d" - | sha256sum | cut -c1-16)
+		mcopy -o -i "$W/boot/esp.img" "$ED/$d" "::/dtb/qcom/$d"
+		mcopy -i "$W/boot/esp.img" "::/dtb/qcom/$d" - | cmp -s - "$ED/$d" || { echo "ESP: $d not written" >&2; exit 1; }
+		log "ESP dtb/qcom/$d <- 23surya's ($(sha256sum < "$ED/$d" | cut -c1-16); was $was)"
+	done
 	# POCO_ESP_KERNEL: the same kernel built again (7.2.15-surya, its EFI zboot vmlinuz.efi), e.g. with a neutral
 	# banner, on the ESP instead of the k22 ROM's. Written over the old file's own clusters, so the FAT, the
 	# directory entry and FSInfo stay as they were: it must be the same size, in one run of clusters
@@ -421,24 +657,69 @@ poco)
 		mcopy -i "$W/boot/esp.img" ::/vmlinuz-mobian - | cmp -s - "$POCO_ESP_KERNEL" || { echo "ESP: vmlinuz-mobian not replaced" >&2; exit 1; }
 		log "ESP vmlinuz-mobian <- $POCO_ESP_KERNEL ($(sha256sum < "$POCO_ESP_KERNEL" | cut -c1-16)), in its own clusters"
 	fi
-	DESC="POCO X3 NFC (surya): kernel 7.2.15-22surya modules (the kernel and initramfs are on the ESP), the POCO's firmware, hexagonrpcd, sensors, UCM, sleep, cameras and tuning"
+	# the boot splash in the ESP's initrd: given this package's theme below (after the splash), and kept as
+	# plymouthd.conf chooses on the phone by vibeos-esp-splash: the postinst (after the splash's own part), a theme
+	# package's files (the trigger), plymouth-set-default-theme (vibeos-esp-splash.path)
+	install -D -m 755 "$T/poco/vibeos-initrd-theme" "$P/usr/libexec/vibeos-device/vibeos-initrd-theme"
+	install -m 755 "$T/poco/vibeos-esp-splash" "$P/usr/libexec/vibeos-device/vibeos-esp-splash"
+	install -D -m 644 "$T/poco/vibeos-esp-splash.service" "$P/usr/lib/systemd/system/vibeos-esp-splash.service"
+	install -m 644 "$T/poco/vibeos-esp-splash.path" "$P/usr/lib/systemd/system/vibeos-esp-splash.path"
+	POSTINST_EXTRA="$POSTINST_EXTRA vibeos-esp-splash.path"
+	POSTINST_LATE='# the boot splash in the ESP'"'"'s initrd: the theme plymouthd.conf chooses (vibeos-esp-splash)
+	if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+		systemctl start vibeos-esp-splash.path 2> /dev/null || true
+		/usr/libexec/vibeos-device/vibeos-esp-splash || echo "vibeos-device-poco: the boot splash in the ESP'"'"'s initrd is unchanged" >&2
+	fi'
+	POSTINST_TRIGGERED=$POSTINST_LATE
+	TRIGGERS='interest-noawait /usr/share/plymouth/themes'
+	DESC="POCO X3 NFC (surya): kernel 7.2.15-23surya modules (the kernel, initramfs and device trees are on the ESP), the POCO's firmware, hexagonrpcd, sensors, UCM, sleep, cameras and tuning"
 	;;
 s5e)
 	# The Tab S5e: device stage device-20261111-dual (device.sh, read from the tablet 11-11; its firmware from
 	# the tablet's vendor/modem partitions), with the tablet's kernel since 11-19 (7.2.15-gts4lv-uc: slot image
 	# linux-k11-uc.img e57e0831, modules from that build's modules_install) and the two device files the tablet
-	# changed since, from work-20261119/tabk: touchboost.py 4d633e7c, and gts4lv-powerkey as the tablet runs it
-	# on 11-24 (5ef44a11: radios left as they are for a sleep since 11-20, the power key passed on to the shell,
-	# and only the upside-down portrait swaps the volume keys, as the volume slider is vertical)
+	# changed since, from work-20261119/tabk: gts4lv-powerkey as the tablet runs it on 11-24 (5ef44a11: radios
+	# left as they are for a sleep since 11-20, the power key passed on to the shell, and only the upside-down
+	# portrait swaps the volume keys, as the volume slider is vertical). Its touchboost.py (0.1.5: tabk's, c083032f)
+	# is input-boost since 0.1.6
 	ST=${S5E_STAGE:?set S5E_STAGE}
 	TK=${S5E_TABK:?set S5E_TABK}
 	[ "$(sha256sum < "$TK/gts4lv-powerkey.20261124" | cut -c1-16)" = 5ef44a117b8b5dda ] ||
 		{ echo "$TK/gts4lv-powerkey.20261124: not the tablet's of 11-24 (5ef44a11)" >&2; exit 1; }
 	(cd "$ST/root" && tar -cf - .) | tar -C "$P" -xpf - --no-same-owner
+	# the stage's "Android" app (restart into LineageOS) gets its AppStream entry, which the stage has none of: the
+	# store's developer line, age rating and description for it (s5e/de.gts4lv.BootAndroid.metainfo.xml)
+	[ -f "$P/usr/share/applications/de.gts4lv.BootAndroid.desktop" ] ||
+		{ echo "no de.gts4lv.BootAndroid.desktop in the S5e stage" >&2; exit 1; }
+	install -D -m 644 "$T/s5e/de.gts4lv.BootAndroid.metainfo.xml" "$P/usr/share/metainfo/de.gts4lv.BootAndroid.metainfo.xml"
+	log "/usr/share/metainfo/de.gts4lv.BootAndroid.metainfo.xml <- s5e/ (the Android app's AppStream entry)"
 	KVER=7.2.15-gts4lv-uc
 	rm -rf "$P/usr/lib/modules"; modules $KVER "${S5E_MODULES:?set S5E_MODULES}"
-	for f in $(cd "$P" && find . -name touchboost.py | sed 's|^\./||'); do install -m 755 "$TK/touchboost.py" "$P/$f"; log "/$f <- tabk/touchboost.py"; done
+	# touchboost.py's floors, in input-boost: the CPUs at 1.32 and 1.36 GHz, the Adreno 615 at 355 MHz while touched (its
+	# drop-in gpu.conf), at rest at its lowest; the GPU yielded while a game holds it (gts4lv-gpu-boost's
+	# /run/gts4lv-gpu-boost: a touch's release used to put it back to 180 MHz in the middle of a match), held while
+	# a camera streams, every floor while a video records
+	no_touchboost
+	boost "[Service]" "Environment=INPUT_BOOST_GPU=/sys/class/devfreq/5000000.gpu" "Environment=INPUT_BOOST_GPU_HZ=355000000" \
+		"Environment=\"INPUT_BOOST_CPU=policy0=1324800 policy6=1363200\"" \
+		"Environment=INPUT_BOOST_GPU_YIELD=/run/gts4lv-gpu-boost" \
+		"Environment=INPUT_BOOST_GPU_WHILE=/sys/devices/platform/soc@0/acb3000.isp/power/runtime_status" \
+		"Environment=\"INPUT_BOOST_ALL_WHILE=/sys/devices/platform/soc@0/acb3000.isp/power/runtime_status /sys/devices/platform/soc@0/aa00000.video-codec/power/runtime_status\""
 	for f in $(cd "$P" && find . -name gts4lv-powerkey -type f | sed 's|^\./||'); do install -m 755 "$TK/gts4lv-powerkey.20261124" "$P/$f"; log "/$f <- tabk/gts4lv-powerkey.20261124"; done
+	# gts4lv-modem's RAM copies of the modem's own storage (modemst1/2, fsg, fsc in /run/gts4lv/efs: this tablet's NV
+	# data, which rmtfs serves the modem) and its rmtfs and tqftpserv logs were world-readable (0644 in a 0755 folder):
+	# root's alone now, UMask=0077 for the unit (rmtfs and tqftpserv are its own children, root's; nothing else reads
+	# them). /run/gts4lv itself stays 0755 when this unit is the first to make it (the init's dualboot marker in it is
+	# the Boot Android launcher's TryExec, read in the user's session)
+	U=$P/etc/systemd/system/gts4lv-modem.service
+	grep -qx 'ExecStart=/usr/local/sbin/gts4lv-modem' "$U" && grep -q 'mkdir -p /run/gts4lv/efs' "$P/usr/local/sbin/gts4lv-modem" &&
+		grep -q 'rmtfs -r -o /run/gts4lv/efs' "$P/usr/local/sbin/gts4lv-modem" || { echo "$U: not the gts4lv-modem that copies the modem storage" >&2; exit 1; }
+	! grep -q '^User=\|^UMask=' "$U" || { echo "$U: a User= or UMask= of its own" >&2; exit 1; }
+	mkdir -p "$U.d"
+	printf '%s\n' '[Service]' '# the modem storage copies (/run/gts4lv/efs) and the logs of rmtfs and tqftpserv: root'"'"'s alone' 'UMask=0077' \
+		'ExecStartPre=/usr/bin/mkdir -p -m 0755 /run/gts4lv' > "$U.d/50-vibeos-private.conf"
+	chmod 644 "$U.d/50-vibeos-private.conf"
+	log "gts4lv-modem: UMask=0077 (the modem storage copies and their logs root's alone; /run/gts4lv 0755)"
 	(cd "$P/usr/lib/firmware" && find . -type f | sed 's|^\./||') > "$L/stage-firmware.txt"
 	echo "stage firmware: $(wc -l < "$L/stage-firmware.txt") files from $ST/root (the tablet's vendor/modem partitions, 11-11)" >> "$L/firmware.txt"
 	# the SSC's sensor configs (sensors/config, 18 files): Samsung's per-model values, as the tablet's persist keeps
@@ -446,6 +727,7 @@ s5e)
 	# tablet's own registry at the first start). Ruling 2026-11-27: shipped as they are
 	echo "sensor config: Samsung per-model (from the vendor persist layout); each tablet uses its own persist calibration at first boot" >> "$L/firmware.txt"
 	for u in $(sed -e 's/#.*//' "$ST/enable"); do
+		[ "$u" != touchboost.service ] || continue	# input-boost (above)
 		[ -e "$P/etc/systemd/system/$u" ] || [ -e "$P/usr/lib/systemd/system/$u" ] || [ -e "$P/lib/systemd/system/$u" ] ||
 			{ POSTINST_EXTRA="$POSTINST_EXTRA $u"; continue; }
 		enable "$u"
@@ -455,15 +737,9 @@ s5e)
 	DEPS="hexagonrpcd, rmtfs, qrtr-tools, tqftpserv"
 	[ -n "${TEST_OUT:-}" ] || cp $O/work/downloads/s5e/*.deb "$W/debs/"
 	cp "$ST"/debs/*.deb "$W/debs/"
-	# iio-sensor-proxy: VibeOS's 3.9-1+vibeos1 (S5E_IIO, checked by its sha256) in place of the stage's
-	# 3.9-1+gts4lv3, whose early claim and light smoothing it has; vibeos-device-setup leaves it unheld, so the
-	# VibeOS archive updates it. It runs on this package's libssc.so.2, as +gts4lv3 did.
-	[ -f "$W/debs/iio-sensor-proxy_3.9-1+gts4lv3_arm64.deb" ] || { echo "$ST/debs: no iio-sensor-proxy 3.9-1+gts4lv3" >&2; exit 1; }
-	[ "$(sha256sum < "${S5E_IIO:?set S5E_IIO}" | cut -c1-16)" = 32314796a904b8ce ] ||
-		{ echo "$S5E_IIO: not iio-sensor-proxy 3.9-1+vibeos1 (32314796)" >&2; exit 1; }
-	rm "$W/debs/iio-sensor-proxy_3.9-1+gts4lv3_arm64.deb"
-	cp "$S5E_IIO" "$W/debs/iio-sensor-proxy_3.9-1+vibeos1_arm64.deb"
-	log "debs: iio-sensor-proxy 3.9-1+vibeos1 <- $S5E_IIO, in place of the stage's 3.9-1+gts4lv3"
+	# iio-sensor-proxy: VibeOS's 3.9-1+vibeos1 (ssc_iio) in place of the stage's 3.9-1+gts4lv3, whose early claim and
+	# light smoothing it has. It runs on this package's libssc.so.2, as +gts4lv3 did.
+	ssc_iio 3.9-1+gts4lv3
 	# boot: the recovery partition as the tablet has it since 11-19 (U-Boot dual + LineageOS recovery in its
 	# first 34 MiB, from the 11-19 backup), with linux-k11-uc.img (kernel + initramfs + DT) at 34 MiB; the
 	# installer writes the extent list at its end. The kit's extents and keepmisc tools.
@@ -656,8 +932,42 @@ s20)
 	[ "$(sha256sum < "${S20_SHUB:?set S20_SHUB}" | cut -c1-16)" = 3b2a01e5dffdeabd ] || { echo "$S20_SHUB is not HUBB23030400 (3b2a01e5)" >&2; exit 1; }
 	install -D -m 644 "$S20_SHUB" "$P/usr/lib/firmware/brcm/bcm4775b1-shub-r8s.patch"
 	echo "usr/lib/firmware/brcm/bcm4775b1-shub-r8s.patch 3b2a01e5dffdeabd github.com/LineageOS/android_kernel_samsung_universal9830 97369af7bbd66581d3e993fea083f3eed02d3c20 drivers/sensorhub/brcm/bbdpl/r_os/bbd_patch_file_r8.h" >> "$L/firmware.txt"
+	# A call's audio (owner 11-30: calls on every phone, and recorded). The ABOX firmware carries the call between the
+	# modem, the mics and the amps: calliope (both cores, SRAM and DRAM: the kernel boots it for a call) and the speech
+	# enhancement it loads when there (rxse, txse1, txse2), from the stock vendor image's /firmware as LineageOS bundles
+	# its vendor files. S20_VENDOR_IMG: that image, the vendor partition of the phone's stock super (the same on every
+	# S20 FE of that firmware: no per-unit data in it)
+	VI=${S20_VENDOR_IMG:-$G/stock-super/vendor.img}
+	rm -rf "${W:?}/abox-fw"; mkdir -p "$W/abox-fw"
+	for f in calliope_sram.bin:fe0e100dfbb95015 calliope_dram.bin:b505c14b6d252681 calliope_sram_2.bin:5b60d9bccd02c40a \
+		calliope_dram_2.bin:e3122d57e0b79bf1 rxse.bin:226688bc8016bc2e txse1.bin:5b9fbc7afb30abef txse2.bin:a5a95223e7d3bd5b; do
+		n=${f%%:*}
+		debugfs -R "dump /firmware/$n $W/abox-fw/$n" "$VI" 2> /dev/null
+		[ -s "$W/abox-fw/$n" ] && [ "$(sha256sum < "$W/abox-fw/$n" | cut -c1-16)" = "${f#*:}" ] ||
+			{ echo "$VI: no /firmware/$n, or not the stock one (${f#*:})" >&2; exit 1; }
+		install -D -m 644 "$W/abox-fw/$n" "$P/usr/lib/firmware/$n"
+		echo "usr/lib/firmware/$n ${f#*:} the stock vendor image's /firmware/$n" >> "$L/firmware.txt"
+	done
+	rm -rf "${W:?}/abox-fw"
+	# cpd (s5123-cp) runs exynos-callaudio as a call's audio starts and once the last call is gone; exynos-callaudiod
+	# is the session's org.mobian_project.CallAudio in place of callaudiod (the speaker, the mics' mute, the volume
+	# keys in a call). cpd runs nothing when exynos-callaudio is not there, as in 0.1.6. exynos-callaudio-pw: the card's
+	# PipeWire profile, Voice Call for a call when the kernel has hw:,2 "Call Record" (the UCM below)
+	install -D -m 755 "$T/s20/exynos-callaudio" "$P/usr/local/sbin/exynos-callaudio"
+	install -D -m 755 "$T/s20/exynos-callaudio-pw" "$P/usr/local/sbin/exynos-callaudio-pw"
+	install -D -m 755 "$T/s20/exynos-callaudiod" "$P/usr/local/bin/exynos-callaudiod"
+	install -D -m 644 "$T/s20/org.mobian_project.CallAudio.service" \
+		"$P/usr/local/share/dbus-1/services/org.mobian_project.CallAudio.service"
 	# Bluetooth's files (the stock vendor image's htbtfw20.tlv, htnv20.bin) wait until Bluetooth works (owner)
 	S10E_STAGE=${S10E_STAGE:?set S10E_STAGE} S20_DIR=$G S20_SLEEP=${S20_SLEEP:?set S20_SLEEP} sh "$T/s20-files.sh" "$P"
+	# UCM: r8s.conf with the Voice Call verb (VoiceCall.conf), which the card has only with hw:,2 "Call Record" (a
+	# kernel whose ABOX driver makes it: linux-r8s's "Call Record, both sides of a call" on); the 0.1.6 kernel has
+	# HiFi alone, as with the kit's r8s.conf. exynos-callaudio and the Phone app's call recording use it
+	U=$P/usr/share/alsa/ucm2/Samsung/r8s
+	[ "$(sha256sum < "$U/r8s.conf" | cut -c1-16)" = 1e34dddafe373434 ] ||
+		{ echo "the kit's r8s.conf is not 1e34ddda (its HiFi-only one): look at it before replacing it" >&2; exit 1; }
+	install -m 644 "$T/s20/ucm/r8s.conf" "$T/s20/ucm/VoiceCall.conf" "$U/"
+	log "UCM S20 FE: r8s.conf and VoiceCall.conf <- s20/ucm ($(sha256sum < "$U/r8s.conf" | cut -c1-16), $(sha256sum < "$U/VoiceCall.conf" | cut -c1-16))"
 	enable r8s-usb-net.service r8s-boot-ok.service r8s-sleepd.service s5123-modem.service r8s-efs-import.service
 	not_held r8s-efs-import.service 1min "Ordered before NetworkManager, which gdm waits for (network.target, systemd-user-sessions)."
 	# no swap line: since 11-20 the S20's old super is Lineage's again, and its fstab has the root only. No ssh:
@@ -666,18 +976,19 @@ s20)
 	mask console-setup.service keyboard-setup.service exim4.service lm-sensors.service systemd-binfmt.service \
 		proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount neard.service
 	identity r8s "Galaxy S20 FE" Samsung "Galaxy S20 FE"
+	gnss s20 "$P/etc/r8s-sleepd.conf"
 	video h264,hevc		# MFC; VP9 not tried yet
 	cp "$SB" "$W/boot/boot.img"
 	# the power-on logo, which the device zip puts into up_param as the S10e's does: src/s10e-logo (the same tar
-	# rewrite; up_param is the S10e's format), logo.jpg from splash/trapu (the Trapu logo where Plymouth's boot.png
+	# rewrite; up_param is the S10e's format), logo.jpg from splash/vibeos (the VibeOS logo where Plymouth's boot.png
 	# has it, 1080x2400) and the S20's two unlocked-bootloader warnings (black, on the S20 since 11-17)
 	[ "$(od -An -tx1 -j 16 -N 4 "$T/src/s10e-logo" 2>/dev/null | tr -d ' \n')" = 0200b700 ] ||
 		{ echo "no static aarch64 $T/src/s10e-logo: make -C $T/src" >&2; exit 1; }
 	cp "$T/src/s10e-logo" "$W/boot/s10e-logo"; mkdir -p "$W/boot/boot-logo"
-	cp "$T/splash/trapu/s20/logo.jpg" "$G/boot-logo/svb_orange.jpg" "$G/boot-logo/booting_warning.jpg" "$W/boot/boot-logo/"
+	cp "$T/splash/vibeos/s20/logo.jpg" "$G/boot-logo/svb_orange.jpg" "$G/boot-logo/booting_warning.jpg" "$W/boot/boot-logo/"
 	[ "$(cd "$W/boot/boot-logo" && cat svb_orange.jpg booting_warning.jpg | sha256sum | cut -c1-16)" = bfda3d08a8e0c914 ] ||
 		{ echo "$G/boot-logo: not the S20's warnings of 11-17" >&2; exit 1; }
-	DESC="Galaxy S20 FE (r8s, G780F): the modules of kernel $KVER (in BOOT with U-Boot), Wi-Fi and sensor-hub firmware, the modem stack with the phone's own NV and Wi-Fi MAC read from its EFS, sleep, the quiet boot, the r8s settings (USB network, watchdog, sensors, UCM, panel cutout, GPU)"
+	DESC="Galaxy S20 FE (r8s, G780F): the modules of kernel $KVER (in BOOT with U-Boot), Wi-Fi and sensor-hub firmware, the modem stack with the phone's own NV and Wi-Fi MAC read from its EFS, call audio (the ABOX firmware) and its recording, sleep, the quiet boot, the r8s settings (USB network, watchdog, sensors, UCM, panel cutout, GPU)"
 	;;
 nabu)
 	# The Xiaomi Pad 5 (nabu, SM8150) with VibeOS in slot b: boot_b holds the boot image (header v0: kernel
@@ -746,32 +1057,52 @@ nabu)
 	DEPS="hexagonrpcd, rmtfs, qrtr-tools, tqftpserv, qbootctl"
 	(cd "$ST/debs" && sha256sum -c --quiet ../debs.sha256) || { echo "$ST/debs: not the stage's packages" >&2; exit 1; }
 	cp "$ST"/debs/*.deb "$W/debs/"
+	ssc_iio		# iio-sensor-proxy 3.9-1+vibeos1 (the system's libssc2)
 	# boot: boot_b's image, byte for byte the one the tablet boots (b3, 2026-11-25: this kernel, NABU_MODULES's
 	# nt36523_ts in its initramfs, no bring-up masks on its command line)
 	BI=${NABU_BOOT:?set NABU_BOOT}
 	[ "$(sha256sum < "$BI" | cut -c1-16)" = cc210283410b6be0 ] || { echo "$BI: not the boot_b image b3" >&2; exit 1; }
-	cp "$BI" "$W/boot/boot_b.img"
+	install -m 644 "$BI" "$W/boot/boot_b.img"	# readable: the input is root's 0600 (test/device-audit.sh)
 	log "boot_b $(sha256sum < "$W/boot/boot_b.img" | cut -c1-16)"
 	DESC="Xiaomi Pad 5 (nabu): kernel 7.3.6-nabu modules (the kernel and initramfs are in boot_b; qcom-camss with the camera fix from vibeos-nabu-7.3.6 e0a119144716), the tablet's firmware, hexagonrpcd and the SLPI's sensors, UCM, speaker protection, video, clock and boot settings, the restart into LineageOS (slot a)"
 	;;
 *) echo "unknown device $DEV" >&2; exit 1 ;;
 esac
 
-# The boot splash, every device's: Plymouth's trapu theme (splash/trapu: the Trapu logo on black, its pictures made by
+# The boot splash, every device's: Plymouth's vibeos theme (splash/vibeos: the VibeOS logo on black, its pictures made by
 # make-boot.py) with this device's panel picture, and the plymouthd.conf that chooses it (the system image's names
 # debian-swirl: this one is diverted, below). A stage's debian-swirl does not go into the package. On the POCO,
-# Plymouth starts in the ESP's initrd, which carries its own theme: the POCO shows trapu when it shuts down or
-# restarts, and its boot keeps the initrd's until that initrd has trapu.
-SPL=$T/splash/trapu
+# Plymouth starts in the ESP's initrd, which carries its own theme: that initrd gets this one below (up to 0.1.6 it
+# kept the k22 ROM's debian-swirl, so the POCO's boot never showed the logo). The S5e's and the Mi Pad's initramfs
+# have no Plymouth (checked 11-30): their splash is the root's.
+SPL=$T/splash/vibeos
 case $DEV in s10e) PANEL='1080x2280' ;; s20|poco) PANEL='1080x2400' ;; s5e) PANEL='2560x1600' ;; nabu) PANEL='1600x2560' ;; esac
 [ "$(python3 -I -c 'import struct, sys; b = open(sys.argv[1], "rb").read(24)
 print("%dx%d" % struct.unpack(">II", b[16:24]) if b[:8] == b"\x89PNG\r\n\x1a\n" else "")' "$SPL/$DEV/boot.png")" = $PANEL ] &&
-	[ -s "$SPL/$DEV/logo.png" ] || { echo "splash/trapu/$DEV: no boot.png of the panel's $PANEL, or no logo.png" >&2; exit 1; }
+	[ -s "$SPL/$DEV/logo.png" ] || { echo "splash/vibeos/$DEV: no boot.png of the panel's $PANEL, or no logo.png" >&2; exit 1; }
 rm -rf "${P:?}/usr/share/plymouth/themes/debian-swirl"
-install -D -m 644 "$SPL/trapu.plymouth" "$P/usr/share/plymouth/themes/trapu/trapu.plymouth"
-install -m 644 "$SPL/trapu.script" "$SPL/$DEV/boot.png" "$SPL/$DEV/logo.png" "$P/usr/share/plymouth/themes/trapu/"
+install -D -m 644 "$SPL/vibeos.plymouth" "$P/usr/share/plymouth/themes/vibeos/vibeos.plymouth"
+install -m 644 "$SPL/vibeos.script" "$SPL/$DEV/boot.png" "$SPL/$DEV/logo.png" "$P/usr/share/plymouth/themes/vibeos/"
 install -D -m 644 "$SPL/plymouthd.conf" "$P/etc/plymouth/plymouthd.conf"
-log "splash: trapu, boot.png $PANEL ($(sha256sum < "$SPL/$DEV/boot.png" | cut -c1-16))"
+# not a conffile, so an upgrade writes it: the preinst keeps a theme the user chose, and the postinst puts it back
+# (splash/vibeos/keep-theme.*, test/splash-upgrade-test.sh); one choosing an earlier release's name of this theme
+# takes this one
+SPLASH_POSTINST=$(cat "$SPL/keep-theme.postinst")
+log "splash: vibeos, boot.png $PANEL ($(sha256sum < "$SPL/$DEV/boot.png" | cut -c1-16))"
+# the POCO's ESP initrd (the k22 ROM's) with this package's theme and plymouthd.conf: vibeos-initrd-theme changes
+# only those, every other entry stays byte for byte, and checks the result before writing it; read back from the ESP
+if [ $DEV = poco ]; then
+	ME=$(mktemp -d "$O/tmp/espi.XXXXXX")
+	mcopy -n -i "$W/boot/esp.img" ::/initrd-mobian "$ME/old"
+	python3 -I "$T/poco/vibeos-initrd-theme" --root "$P" "$ME/old" "$ME/new" > "$ME/out" ||
+		{ echo "ESP: vibeos-initrd-theme failed" >&2; exit 1; }
+	[ ! -f "$ME/new" ] || mcopy -o -i "$W/boot/esp.img" "$ME/new" ::/initrd-mobian
+	mcopy -n -i "$W/boot/esp.img" ::/initrd-mobian "$ME/back"
+	python3 -I "$T/poco/vibeos-initrd-theme" --root "$P" --check "$ME/back" > /dev/null ||
+		{ echo "ESP: initrd-mobian does not have the vibeos theme" >&2; exit 1; }
+	log "ESP initrd-mobian: $(cat "$ME/out") ($(sha256sum < "$ME/old" | cut -c1-16) -> $(sha256sum < "$ME/back" | cut -c1-16))"
+	rm -rf "${ME:?}"
+fi
 
 # the regulatory database (see regdb_cpio): the signers this kernel's cfg80211 trusts, and a built-in cfg80211 must
 # have its initramfs carry the database. The S20's initramfs is built into its kernel (in S20_BOOT, not built
@@ -810,7 +1141,8 @@ for f in "$W"/debs/firmware-*.deb; do
 	done || exit 1
 	rm -rf "${FX:?}"
 done
-# the package
+# the package; input-boost's device floors need the vibeos-daemons that reads them (boost)
+[ -z "$POSTINST_BOOST" ] || DEPS="${DEPS:+$DEPS, }vibeos-daemons (>= $VIBEOS_DAEMONS_MIN)"
 cat > "$P/DEBIAN/control" <<EOF
 Package: vibeos-device-$DEV
 Version: $V
@@ -837,14 +1169,22 @@ if [ "\$1" = configure ]; then
 	for u in $POSTINST_EXTRA; do
 		case \$u in --global:*) systemctl --global enable "\${u#--global:}" || true ;; *) systemctl enable "\$u" 2>/dev/null || true ;; esac
 	done
+	$POSTINST_BOOST
 	depmod -a $KVER || true
 	$POSTINST_SH
 	$REGDB_SH
+$SPLASH_POSTINST
+	$POSTINST_LATE
 	glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null || true
+fi
+if [ "\$1" = triggered ]; then
+	$POSTINST_TRIGGERED
+	:
 fi
 exit 0
 EOF
 chmod 755 "$P/DEBIAN/postinst"
+[ -z "$TRIGGERS" ] || { echo "$TRIGGERS" > "$P/DEBIAN/triggers"; chmod 644 "$P/DEBIAN/triggers"; }
 # vibeos-growroot (the system's, the first boot) is a oneshot, and vibeos-device-setup, ordered before gdm, waits for it
 case $DEV in s10e|s5e|poco|s20|nabu)
 	not_held vibeos-growroot.service 10min "The system's first-boot grow; vibeos-device-setup, ordered before gdm, comes after it." ;;
@@ -877,18 +1217,19 @@ LC_ALL=C comm -12 "$L/package-files.txt" "$SYSFILES" > "$L/diverted.txt"
 [ ! -s "$L/diverted.txt" ] || log "diverted from the system's packages: $(sed 's/.*/"&"/' "$L/diverted.txt" | tr '\n' ' ')"
 # each path single-quoted in the scripts (the check above leaves no quote in them; the POCO's UCM has a space)
 dv() { while IFS= read -r f; do printf "\tdpkg-divert --package vibeos-device-$DEV --no-rename --$1 --divert '%s.vibeos-distrib' '%s' > /dev/null\n" "$f" "$f"; done < "$L/diverted.txt"; }
-if [ -s "$L/diverted.txt" ] || [ $DEV = poco ]; then
-	{
-		printf '#!/bin/sh\nset -e\nif [ "$1" = install ] || [ "$1" = upgrade ]; then\n'
-		dv add
-		# qcom-phone-utils' kernel hook would repack every kernel into the "boot" partition (LineageOS's):
-		# diverted, as the POCO kit's build.sh did, before anything can run it
-		[ $DEV != poco ] || printf '\tdpkg-divert --package vibeos-device-poco --local --rename --divert /etc/kernel/zz-qcom-bootimg.off --add /etc/kernel/postinst.d/zz-qcom-bootimg > /dev/null\n'
-		printf 'fi\nexit 0\n'
-	} > "$P/DEBIAN/preinst"
-	chmod 755 "$P/DEBIAN/preinst"
-	sh -n "$P/DEBIAN/preinst"
-fi
+{
+	printf '#!/bin/sh\nset -e\nif [ "$1" = install ] || [ "$1" = upgrade ]; then\n'
+	dv add
+	# qcom-phone-utils' kernel hook would repack every kernel into the "boot" partition (LineageOS's):
+	# diverted, as the POCO kit's build.sh did, before anything can run it
+	[ $DEV != poco ] || printf '\tdpkg-divert --package vibeos-device-poco --local --rename --divert /etc/kernel/zz-qcom-bootimg.off --add /etc/kernel/postinst.d/zz-qcom-bootimg > /dev/null\n'
+	printf '\t:\nfi\n'
+	# the boot splash's theme the user chose, kept over an upgrade (see SPLASH_POSTINST)
+	sed "s/@PACKAGE@/vibeos-device-$DEV/g" "$SPL/keep-theme.preinst"
+	printf 'exit 0\n'
+} > "$P/DEBIAN/preinst"
+chmod 755 "$P/DEBIAN/preinst"
+sh -n "$P/DEBIAN/preinst"
 {
 	printf '#!/bin/sh\nset -e\nif [ "$1" = remove ] || [ "$1" = abort-install ]; then\n'
 	dv remove
@@ -926,6 +1267,9 @@ done
 (cd "$X" && tar --owner=0 --group=0 --numeric-owner --sort=name -cf "$W/payload.tar" .)
 rm -rf "$X"
 mkdir -p "$OUT"
+# every file of the device folder readable by anyone (no secret in it): an input copied from root's 0600 (the Mi Pad's
+# boot_b.img) left an image test/device-audit.sh, run as the build user, could not read ("no kernel found")
+chmod -R a+rX "$W/debs" "$W/payload.tar" "$W/boot"
 mv "$W/debs" "$W/payload.tar" "$W/boot" "$OUT/"
 cp "$L/firmware.txt" "$OUT/firmware-sources.txt"
 (cd "$OUT" && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum) > "$OUT/SHA256SUMS"

@@ -62,6 +62,10 @@ G_DECLARE_FINAL_TYPE (CtStore, ct_store, CT, STORE, GObject)
 
 CtStore    *ct_store_new (GSettings *settings);
 gboolean    ct_store_is_ready (CtStore *self);
+/* the address book service (evolution-data-server) could not be reached: ready, with no contacts, until
+ * ct_store_retry reaches it ("changed" as it starts, "ready" as it ends) */
+gboolean    ct_store_is_unavailable (CtStore *self);
+void        ct_store_retry (CtStore *self);
 
 /* every contact (CtEntry, refs owned by the array) in no particular order */
 GPtrArray  *ct_store_dup_entries (CtStore *self);

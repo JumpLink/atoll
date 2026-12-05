@@ -2,19 +2,29 @@
  * server here), connected once at start (ns_sound_init) and followed by its subscription. The sound mode and the
  * vibration strength are feedbackd's settings, which the volume panel, the Phone and the Clock all follow.
  *
- * Ringtones are the apps' own: nothing on the phone plays a sound theme's event sounds. The Phone app (its ringer,
- * apps/dialer/src/ringer.c) plays vibeos.Dialer ringtone at ring-volume, the Clock (alarm-klaxon.c) plays
- * vibeos.Clock default-alarm-ringtone at alarm-volume; both set the speaker to that volume while they ring. The
- * sounds to pick from are the ones those apps list: sounds/android/ringtones and sounds/android/alarms in the
- * system data dirs. */
+ * The sound patterns are the apps' keys: the Phone app (its ringer, apps/dialer/src/ringer.c) plays vibeos.Dialer
+ * ringtone at ring-volume, the Clock (alarm-klaxon.c) plays vibeos.Clock default-alarm-ringtone at alarm-volume
+ * (both set the speaker to that volume while they ring), and Messages and the shell play vibeos.Shell
+ * notification-sound (apps/messaging/src/sms-service.c, extension/notifysound.js). The sounds to pick from are
+ * vibeos-sounds' (LineageOS's ringtones, notification sounds and alarm sounds, in sounds/vibeos of the system data
+ * dirs), as those apps list and name them (sounds/lib/vibeos-sounds.h).
+ *
+ * Each slider shows what its value does as Android's do, once the user's finger stops on it or lets go (ns-preview.h):
+ * Media volume plays the shell's volume sound on its output (nothing when something already plays there), Ring
+ * volume a second of the ringtone by the Phone's call service and Alarm volume a second of the alarm sound by the
+ * Clock's service, each at its volume the way a call or an alarm would ring, and Vibration intensity one buzz at the
+ * new strength through feedbackd. */
 #include "ns-caps.h"
 #include "ns-motor.h"
 #include "ns-pages.h"
+#include "ns-preview.h"
 #include "ns-sound.h"
 #include "ns-ui.h"
+#include "vibeos-sounds.h"
 
 #include <pulse/glib-mainloop.h>
 #include <pulse/pulseaudio.h>
+#include <stdlib.h>
 
 static pa_context *ctx;
 static gboolean ready;
@@ -22,6 +32,7 @@ static gboolean ready;
 typedef struct {
   GtkWidget *media, *mic, *outs;    /* two scales, the output card */
   char      *sink, *source;         /* the defaults */
+  guint32    sink_index;
   guint8     sink_ch, source_ch;
   char      *sink_list;             /* the sinks last listed, to rebuild the card only when they change */
   GPtrArray *names;
@@ -31,6 +42,7 @@ typedef struct {
 static Sound *shown;                /* the open page's, or NULL */
 
 static void refresh (void);
+static gboolean media_frozen (void);
 
 static void
 subscribed (pa_context *c, pa_subscription_event_type_t t, uint32_t idx, void *data)
@@ -97,7 +109,10 @@ sink_got (pa_context *c, const pa_sink_info *i, int eol, void *data)
   if (eol || !i || !shown)
     return;
   shown->sink_ch = i->volume.channels;
-  show_scale (shown->media, percent (&i->volume, i->mute));
+  shown->sink_index = i->index;
+  /* not the ring or the alarm volume the Phone or the Clock set the speaker to for a preview, for a moment */
+  if (!media_frozen ())
+    show_scale (shown->media, percent (&i->volume, i->mute));
 }
 
 static void
@@ -215,79 +230,93 @@ sound_free (Sound *s)
   g_free (s);
 }
 
-/* ---- ringtones: the Phone's and the Clock's ---- */
+/* ---- sound patterns: the Phone's ringtone, the notification sound, the Clock's alarm sound ---- */
 
-/* A sound the apps can play: its file's URI, and its title, the file's name without the extension (how both apps
- * title them) */
-typedef struct {
-  char *uri, *title;
-} Tone;
+/* A sound the apps can play, as vibeos-sounds lists it: its file's URI, and its title (the index's, from the file's
+ * TITLE tag, else the file's name without the extension) */
+typedef VibeosSound Tone;
+
+/* ---- the previews: one sound at a time (a picked ringtone, a volume slider's), stopped by the next one and when
+ * the picker or the page is left ---- */
+
+/* the Phone's call service (PreviewRingtone: a ringtone played once at the ring volume, the way a call rings; ""
+ * stops it) and the Clock's (PlaySound: a sound at the alarm volume for as long as asked; StopSound) */
+#define PHONE "vibeos.Dialer.Calls", "/vibeos/Dialer/Calls", "vibeos.Dialer.Calls"
+#define CLOCK "vibeos.Clock.Alarms", "/vibeos/Clock/App", "vibeos.Clock.App"
+/* the shell's sound for a step of the volume (extension/sounds.js VOLUME_EVENT, from the freedesktop theme) */
+#define VOLUME_SOUND "sounds/freedesktop/stereo/audio-volume-change.oga"
+
+typedef struct _Preview Preview;
+
+static GSubprocess *preview;        /* a sound played here: a picked ringtone, the media slider's volume sound */
+static guint32 preview_pid;         /* the process of the last one, which is not something else playing */
+static NsPreviewSound running;      /* the slider's preview that plays now */
+static guint running_end;           /* its time is up */
+static guint thaw;                  /* the media slider shows the speaker's volume again */
+static guint media_query;           /* the media slider's latest look at what plays on its output */
+static gboolean media_busy;
+static Preview *waiting;            /* the slider whose preview waits for the speaker to be put back */
+static guint handover;
+
+static GDBusConnection *
+session_bus (void)
+{
+  GApplication *app = g_application_get_default ();
+  return app ? g_application_get_dbus_connection (app) : NULL;
+}
 
 static void
-tone_free (Tone *t)
+service_call (const char *name, const char *path, const char *iface, const char *method, GVariant *params)
 {
-  g_free (t->uri);
-  g_free (t->title);
-  g_free (t);
+  GDBusConnection *bus = session_bus ();
+  if (bus)
+    g_dbus_connection_call (bus, name, path, iface, method, params, NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL,
+                            NULL);
+  else if (params)
+    g_variant_unref (g_variant_ref_sink (params));
 }
 
-static char *
-title_of (const char *uri)
+static gboolean
+thawed (gpointer data)
 {
-  g_autofree char *path = g_filename_from_uri (uri, NULL, NULL);
-  char *base = g_path_get_basename (path ? path : uri);
-  char *dot = strrchr (base, '.');
-  if (dot && dot != base)
-    *dot = 0;
-  return base;
+  thaw = 0;
+  refresh ();
+  return G_SOURCE_REMOVE;
 }
 
-static gint
-tone_by_title (gconstpointer a, gconstpointer b)
+static gboolean
+media_frozen (void)
 {
-  return g_utf8_collate ((*(Tone **) a)->title, (*(Tone **) b)->title);
+  return running == NS_PREVIEW_RING || running == NS_PREVIEW_ALARM || thaw;
 }
 
-/* every sound in `subdir` of the system data dirs, by title; a title in two dirs is the first dir's, as in the
- * Phone app's own list */
-static GPtrArray *
-tones_in (const char *subdir)
-{
-  GPtrArray *tones = g_ptr_array_new_with_free_func ((GDestroyNotify) tone_free);
-  g_autoptr (GHashTable) seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-  const char *const *dirs = g_get_system_data_dirs ();
-  for (guint i = 0; dirs[i]; i++) {
-    g_autofree char *path = g_build_filename (dirs[i], subdir, NULL);
-    g_autoptr (GDir) dir = g_dir_open (path, 0, NULL);
-    for (const char *n; dir && (n = g_dir_read_name (dir));) {
-      if (!g_str_has_suffix (n, ".ogg") && !g_str_has_suffix (n, ".wav") && !g_str_has_suffix (n, ".mp3")
-          && !g_str_has_suffix (n, ".flac"))
-        continue;
-      g_autofree char *file = g_build_filename (path, n, NULL);
-      Tone *t = g_new0 (Tone, 1);
-      t->uri = g_filename_to_uri (file, NULL, NULL);
-      t->title = title_of (t->uri ? t->uri : file);
-      if (!t->uri || g_hash_table_contains (seen, t->title)) {
-        tone_free (t);
-        continue;
-      }
-      g_hash_table_add (seen, g_strdup (t->title));
-      g_ptr_array_add (tones, t);
-    }
-  }
-  g_ptr_array_sort (tones, tone_by_title);
-  return tones;
-}
-
-/* the preview: one sound at a time, stopped by the next one and when the picker is left */
-static GSubprocess *preview;
-
+/* what plays stops: the sound played here, the Phone's ringtone, the Clock's alarm sound */
 static void
-preview_stop (void)
+running_stop (void)
 {
   if (preview)
     g_subprocess_force_exit (preview);
   g_clear_object (&preview);
+  g_clear_handle_id (&running_end, g_source_remove);
+  media_query++;
+  if (running == NS_PREVIEW_RING)
+    service_call (PHONE, "PreviewRingtone", g_variant_new ("(s)", ""));
+  else if (running == NS_PREVIEW_ALARM)
+    service_call (CLOCK, "StopSound", NULL);
+  if (running == NS_PREVIEW_RING || running == NS_PREVIEW_ALARM) {
+    /* the app puts the speaker back; the media slider shows it once it has */
+    g_clear_handle_id (&thaw, g_source_remove);
+    thaw = g_timeout_add (NS_PREVIEW_HANDOVER_MS, thawed, NULL);
+  }
+  running = NS_PREVIEW_NONE;
+}
+
+static void
+preview_stop (void)
+{
+  running_stop ();
+  g_clear_handle_id (&handover, g_source_remove);
+  waiting = NULL;
 }
 
 static void
@@ -302,30 +331,285 @@ sound_back (NsPage *page)
   preview_stop ();
 }
 
+/* @path played here, on the output named @sink (NULL for the default one) */
+static void
+play_here (const char *path, const char *sink)
+{
+  g_autofree char *pw = g_find_program_in_path ("pw-play");
+  if (sink)
+    preview = g_subprocess_new (G_SUBPROCESS_FLAGS_NONE, NULL, pw ? "pw-play" : "paplay", pw ? "--target" : "-d",
+                                sink, path, NULL);
+  else
+    preview = g_subprocess_new (G_SUBPROCESS_FLAGS_NONE, NULL, pw ? "pw-play" : "paplay", path, NULL);
+  const char *id = preview ? g_subprocess_get_identifier (preview) : NULL;
+  if (id)
+    preview_pid = (guint32) strtoul (id, NULL, 10);
+}
+
 static void
 preview_play (const char *uri)
 {
   preview_stop ();
   g_autofree char *path = g_filename_from_uri (uri, NULL, NULL);
-  g_autofree char *pw = g_find_program_in_path ("pw-play");
   if (path)
-    preview = g_subprocess_new (G_SUBPROCESS_FLAGS_NONE, NULL, pw ? "pw-play" : "paplay", path, NULL);
+    play_here (path, NULL);
 }
 
-/* One app's sound setting, a string key: '' (or "default") plays the app's default file, `none` (when the app has
- * that choice) plays nothing, anything else is a sound's URI */
+/* ---- the sliders' previews (ns-preview.h) ---- */
+
+struct _Preview {
+  GtkRange       *range;
+  NsPreviewSound  sound;        /* what it plays; NONE for Vibration intensity, which buzzes */
+  GSettings      *settings;     /* the key's: the Phone's, for its ringtone */
+  NsSettle        settle;
+  guint           timer;
+};
+
+static gint64
+now_ms (void)
+{
+  return g_get_monotonic_time () / 1000;
+}
+
+/* One buzz at the slider's strength. feedbackd reads max-haptic-strength from dconf for each vibration it plays and
+ * caps it at that: the binding has written the new value, and g_settings_sync waits until dconf has it, so the
+ * buzz is felt as everything else will vibrate now. Through feedbackd's Haptic, as the Phone and the Clock vibrate
+ * (and so not in Mute, where feedbackd vibrates for nobody). */
+static void
+buzz (Preview *p)
+{
+  double strength = ns_preview_strength (gtk_range_get_value (p->range));
+  GDBusConnection *bus = session_bus ();
+  if (strength <= 0 || !bus || !ns_motor_present ())
+    return;
+  g_settings_sync ();
+  GVariantBuilder steps;
+  g_variant_builder_init (&steps, G_VARIANT_TYPE ("a(du)"));
+  g_variant_builder_add (&steps, "(du)", strength, (guint32) NS_PREVIEW_BUZZ_MS);
+  g_dbus_connection_call (bus, "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback.Haptic",
+                          "Vibrate", g_variant_new ("(sa(du))", "vibeos.Settings", &steps), NULL,
+                          G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL, NULL, NULL);
+}
+
+static gboolean
+running_ended (gpointer data)
+{
+  running_end = 0;
+  running_stop ();
+  return G_SOURCE_REMOVE;
+}
+
+static void
+running_for (NsPreviewSound sound)
+{
+  running = sound;
+  running_end = g_timeout_add (NS_PREVIEW_SOUND_MS, running_ended, NULL);
+}
+
+/* the shell's volume sound on the media slider's output, at the volume the slider just gave it */
+static void
+media_play (void)
+{
+  if (!shown || !shown->sink)
+    return;
+  g_autofree char *file = NULL;
+  const char *const *dirs = g_get_system_data_dirs ();
+  for (guint i = 0; dirs[i] && !file; i++) {
+    char *f = g_build_filename (dirs[i], VOLUME_SOUND, NULL);
+    if (g_file_test (f, G_FILE_TEST_IS_REGULAR))
+      file = f;
+    else
+      g_free (f);
+  }
+  if (!file)
+    return;
+  play_here (file, shown->sink);
+  running_for (NS_PREVIEW_MEDIA);
+}
+
+/* what plays on the media slider's output: something already does (music, a video), and the user hears it at the
+ * new volume, or nothing does and the volume sound plays */
+static void
+media_inputs_got (pa_context *c, const pa_sink_input_info *i, int eol, void *data)
+{
+  if (GPOINTER_TO_UINT (data) != media_query)
+    return;
+  if (!eol && i) {
+    if (shown && i->sink == shown->sink_index) {
+      const char *pid = pa_proplist_gets (i->proplist, PA_PROP_APPLICATION_PROCESS_ID);
+      if (ns_preview_stream_plays (i->corked, pa_proplist_gets (i->proplist, PA_PROP_MEDIA_ROLE),
+                                   pid ? (guint32) strtoul (pid, NULL, 10) : 0, preview_pid))
+        media_busy = TRUE;
+    }
+    return;
+  }
+  if (eol > 0 && !media_busy)
+    media_play ();
+}
+
+static void
+preview_sound (Preview *p)
+{
+  /* nothing to hear at 0: a muted output, a silent ring */
+  if (gtk_range_get_value (p->range) < 0.5)
+    return;
+  switch (p->sound) {
+  case NS_PREVIEW_MEDIA:
+    if (!ready || !shown || !shown->sink)
+      return;
+    media_busy = FALSE;
+    op (pa_context_get_sink_input_info_list (ctx, media_inputs_got, GUINT_TO_POINTER (++media_query)));
+    break;
+  case NS_PREVIEW_RING: {
+    if (!ns_caps_has (NS_CAP_MODEM))
+      return;
+    g_autofree char *tone = ns_has_key (p->settings, "ringtone") ? g_settings_get_string (p->settings, "ringtone")
+                                                                  : NULL;
+    const char *uri = ns_preview_ringtone (tone);
+    if (!uri)
+      return;
+    /* the ring volume in dconf first, where the Phone reads it as it sets the speaker; it plays nothing in Vibrate
+     * and Mute (no call rings there either) or while a call is on */
+    g_settings_sync ();
+    service_call (PHONE, "PreviewRingtone", g_variant_new ("(s)", uri));
+    running_for (NS_PREVIEW_RING);
+    break;
+  }
+  case NS_PREVIEW_ALARM:
+    /* the default alarm sound, as the Clock's own Alarm volume plays it, for as long as Settings asks; it stops by
+     * itself if Settings goes */
+    g_settings_sync ();
+    service_call (CLOCK, "PlaySound", g_variant_new ("(su)", "", (guint32) NS_PREVIEW_SOUND_MS));
+    running_for (NS_PREVIEW_ALARM);
+    break;
+  default:
+    break;
+  }
+}
+
+static gboolean
+handed_over (gpointer data)
+{
+  handover = 0;
+  Preview *p = waiting;
+  waiting = NULL;
+  if (p)
+    preview_sound (p);
+  return G_SOURCE_REMOVE;
+}
+
+/* the slider's preview, now: the buzz at once, a sound after the one before it has stopped */
+static void
+preview_now (Preview *p)
+{
+  if (p->sound == NS_PREVIEW_NONE) {
+    buzz (p);
+    return;
+  }
+  /* still waiting for the speaker: this one plays then, instead */
+  if (handover) {
+    waiting = p;
+    return;
+  }
+  /* (`thaw` runs once the Phone or the Clock has had the time to put the speaker back) */
+  gboolean wait = ns_preview_waits (running, thaw != 0);
+  running_stop ();
+  if (!wait) {
+    preview_sound (p);
+    return;
+  }
+  waiting = p;
+  handover = g_timeout_add (NS_PREVIEW_HANDOVER_MS, handed_over, NULL);
+}
+
+static gboolean
+preview_timer (gpointer data)
+{
+  Preview *p = data;
+  gint64 wait;
+  p->timer = 0;
+  if (ns_settle_check (&p->settle, now_ms (), &wait))
+    preview_now (p);
+  else if (wait > 0)
+    p->timer = g_timeout_add ((guint) wait, preview_timer, p);
+  return G_SOURCE_REMOVE;
+}
+
+/* The user moved the slider: GtkRange emits change-value for a drag, a tap, a key or a scroll, and never for a value
+ * set in code (the GSettings binding, the sound server's volume), so neither those nor the page opening preview */
+static gboolean
+preview_moved (GtkRange *r, GtkScrollType scroll, double value, Preview *p)
+{
+  ns_settle_moved (&p->settle, now_ms ());
+  if (!p->timer)
+    p->timer = g_timeout_add (NS_PREVIEW_SETTLE_MS, preview_timer, p);
+  return FALSE;
+}
+
+static gboolean
+preview_released (gpointer data)
+{
+  Preview *p = data;
+  p->timer = 0;
+  preview_now (p);
+  return G_SOURCE_REMOVE;
+}
+
+/* the finger or the pointer let go: the preview once the range has handled the release */
+static gboolean
+preview_event (GtkEventControllerLegacy *c, GdkEvent *event, Preview *p)
+{
+  GdkEventType type = gdk_event_get_event_type (event);
+  if ((type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL)
+      && ns_settle_released (&p->settle)) {
+    g_clear_handle_id (&p->timer, g_source_remove);
+    p->timer = g_idle_add (preview_released, p);
+  }
+  return GDK_EVENT_PROPAGATE;
+}
+
+static void
+preview_free (Preview *p)
+{
+  g_clear_handle_id (&p->timer, g_source_remove);
+  if (waiting == p)
+    waiting = NULL;
+  g_free (p);
+}
+
+/* @scale previews its value when the user moves it: @sound, or a buzz for NS_PREVIEW_NONE */
+static void
+preview_wire (GtkWidget *scale, NsPreviewSound sound, GSettings *settings)
+{
+  Preview *p = g_new0 (Preview, 1);
+  p->range = GTK_RANGE (scale);
+  p->sound = sound;
+  p->settings = settings;
+  g_signal_connect (scale, "change-value", G_CALLBACK (preview_moved), p);
+  /* the release, seen on its way to the range, before the range's own gestures take it */
+  GtkEventController *c = gtk_event_controller_legacy_new ();
+  gtk_event_controller_set_propagation_phase (c, GTK_PHASE_CAPTURE);
+  g_signal_connect (c, "event", G_CALLBACK (preview_event), p);
+  gtk_widget_add_controller (scale, c);
+  g_object_set_data_full (G_OBJECT (scale), "ns-preview", p, (GDestroyNotify) preview_free);
+}
+
+/* One app's sound setting, a string key: '' (or "default") plays the default sound of its kind, `none` (when the app
+ * has that choice) plays nothing, anything else is a sound's URI */
 typedef struct {
-  GSettings  *s;
-  const char *key;
-  const char *default_title;   /* what '' plays: "Orion", "Hassium" */
-  const char *none;            /* the key's value for no sound, or NULL */
-  GPtrArray  *tones;           /* the picker's rows after None: the list, and the current sound if not in it */
+  GSettings      *s;
+  const char     *key;
+  VibeosSoundKind kind;
+  char           *default_uri;  /* what '' plays (Orion, Argon, Hassium), or NULL when it is not installed */
+  const char     *none;         /* the key's value for no sound, or NULL */
+  GPtrArray      *tones;        /* the picker's rows after None: the list, and the current sound if not in it */
 } ToneKey;
 
 static void
 tone_key_free (ToneKey *k)
 {
   g_ptr_array_unref (k->tones);
+  g_free (k->default_uri);
   g_free (k);
 }
 
@@ -353,16 +637,17 @@ tone_index (ToneKey *k)
   if (k->none && !g_strcmp0 (cur, k->none))
     return 0;
   gboolean unset = !*cur || !g_strcmp0 (cur, "default");
-  for (guint i = 0; i < k->tones->len; i++) {
+  const char *want = unset ? k->default_uri : cur;
+  for (guint i = 0; want && i < k->tones->len; i++) {
     Tone *t = k->tones->pdata[i];
-    if (unset ? !g_strcmp0 (t->title, k->default_title) : !g_strcmp0 (t->uri, cur))
+    if (!g_strcmp0 (t->uri, want))
       return i + first;
   }
   return G_MAXUINT;
 }
 
-/* The key changed, here or in the app itself (the Phone's own ringtone list): the row shows what is set now. A
- * sound not in the list still gets its title, from its file name. */
+/* The key changed, here or in the app itself (the Phone's own ringtone list, the Clock's): the row shows what is set
+ * now. A sound not in the list still gets its title. */
 static void
 tone_changed (GSettings *s, const char *key, GtkWidget *row)
 {
@@ -371,28 +656,29 @@ tone_changed (GSettings *s, const char *key, GtkWidget *row)
   ns_row_pick_select (row, at);
   if (at == G_MAXUINT) {
     g_autofree char *cur = g_settings_get_string (s, key);
-    g_autofree char *title = !*cur || !g_strcmp0 (cur, "default") ? g_strdup (k->default_title) : title_of (cur);
+    g_autofree char *title = !*cur || !g_strcmp0 (cur, "default") ? g_strdup (vibeos_sounds_default_title (k->kind))
+                                                                   : vibeos_sounds_title (cur);
     ns_row_set_subtitle (row, title);
   }
 }
 
 static GtkWidget *
-tone_row (GtkWidget *g, const char *title, GSettings *s, const char *key, const char *subdir,
-          const char *default_title, const char *none)
+tone_row (GtkWidget *g, const char *title, GSettings *s, const char *key, VibeosSoundKind kind, const char *none)
 {
   ToneKey *k = g_new0 (ToneKey, 1);
   k->s = s;
   k->key = key;
-  k->default_title = default_title;
+  k->kind = kind;
+  k->default_uri = vibeos_sounds_default_uri (kind);
   k->none = none;
-  k->tones = tones_in (subdir);
+  k->tones = vibeos_sounds_list (kind);
 
   /* A sound picked from elsewhere (the Clock's own "Add") gets a row of its own, so the picker shows what is set */
   g_autofree char *cur = g_settings_get_string (s, key);
   if (tone_index (k) == G_MAXUINT && *cur && g_strcmp0 (cur, "default")) {
     Tone *t = g_new0 (Tone, 1);
     t->uri = g_strdup (cur);
-    t->title = title_of (cur);
+    t->title = vibeos_sounds_title (cur);
     g_ptr_array_add (k->tones, t);
   }
 
@@ -426,12 +712,13 @@ level_set (const GValue *value, const GVariantType *type, gpointer data)
 }
 
 static GtkWidget *
-level_row (GtkWidget *g, const char *title, const char *icon, GSettings *s, const char *key)
+level_row (GtkWidget *g, const char *title, const char *icon, GSettings *s, const char *key, NsPreviewSound sound)
 {
   GtkWidget *scale;
   GtkWidget *row = ns_row_volume (g, title, icon, 0, 100, 1, &scale);
   g_settings_bind_with_mapping (s, key, gtk_range_get_adjustment (GTK_RANGE (scale)), "value",
                                 G_SETTINGS_BIND_DEFAULT, level_get, level_set, NULL, NULL);
+  preview_wire (scale, sound, s);
   return row;
 }
 
@@ -514,9 +801,6 @@ shell_switch_row (GtkWidget *group, const char *title, GSettings *s, const char 
 }
 
 /* Not on this page, and why:
- * - A notification and a chat sound (Phosh's sound theme links for message-new-sms and message-new-instant):
- *   GNOME Shell plays a notification's sound only when the notification names one (a sound-name or sound-file
- *   hint), and the Messages service sends none. It needs that hint from the app, with a key to choose it by.
  * - "Flash for notifications" (feedbackd prefer-flash): feedbackd lights an LED only for the events it is sent,
  *   and nothing sends it one: the Phone and the Clock vibrate through its Haptic interface, notifications do not
  *   go through it at all.
@@ -538,6 +822,7 @@ ns_page_sound (GtkWidget *row, gpointer data)
   GSettings *fb = ns_page_settings (page, "org.sigxcpu.feedbackd");
   GSettings *phone = ns_page_settings (page, "vibeos.Dialer");
   GSettings *clock = ns_page_settings (page, "vibeos.Clock");
+  GSettings *shell = ns_page_settings (page, "vibeos.Shell");
   GtkWidget *g;
 
   /* Android 17's order: where the sound goes, then each volume in a row of its own (Media first), then the rest */
@@ -550,11 +835,13 @@ ns_page_sound (GtkWidget *row, gpointer data)
   g = ns_group (c, NULL);
   ns_row_volume (g, _("Media volume"), "audio-x-generic-symbolic", 0, top, 1, &s->media);
   g_signal_connect (s->media, "value-changed", G_CALLBACK (volume_set), NULL);
+  preview_wire (s->media, NS_PREVIEW_MEDIA, NULL);
   /* what is for calls shows with a modem only */
   if (ns_has_key (phone, "ring-volume"))
-    ns_caps_bind_visible (level_row (g, _("Ring volume"), "call-start-symbolic", phone, "ring-volume"), NS_CAP_MODEM);
+    ns_caps_bind_visible (level_row (g, _("Ring volume"), "call-start-symbolic", phone, "ring-volume",
+                                     NS_PREVIEW_RING), NS_CAP_MODEM);
   if (ns_has_key (clock, "alarm-volume"))
-    level_row (g, _("Alarm volume"), "alarm-symbolic", clock, "alarm-volume");
+    level_row (g, _("Alarm volume"), "alarm-symbolic", clock, "alarm-volume", NS_PREVIEW_ALARM);
   GtkWidget *mr = ns_row_volume (g, _("Microphone"), "audio-input-microphone-symbolic", 0, 100, 1, &s->mic);
   gtk_widget_set_visible (mr, FALSE);
   g_signal_connect (s->mic, "value-changed", G_CALLBACK (volume_set), GINT_TO_POINTER (1));
@@ -574,6 +861,8 @@ ns_page_sound (GtkWidget *row, gpointer data)
       ns_row_scale (g, _("Vibration intensity"), "phone-symbolic", 0, 100, 10, &scale);
       g_settings_bind_with_mapping (fb, "max-haptic-strength", gtk_range_get_adjustment (GTK_RANGE (scale)), "value",
                                     G_SETTINGS_BIND_DEFAULT, level_get, level_set, NULL, NULL);
+      /* moved by the user: one buzz at the new strength */
+      preview_wire (scale, NS_PREVIEW_NONE, fb);
     }
     if (ns_has_key (phone, "vibrate-when-ringing") && has_vibrator ())
       ns_caps_bind_visible (ns_row_switch (g, _("Vibrate while ringing"),
@@ -586,32 +875,39 @@ ns_page_sound (GtkWidget *row, gpointer data)
       ns_caps_bind_visible (g, NS_CAP_MODEM);
   }
 
-  if (phone || clock) {
+  gboolean notification = ns_has_key (shell, "notification-sound");
+  if (phone || clock || notification) {
     g = ns_group (c, _("Sound patterns"));
-    /* the defaults are the apps' own (ringer.c DEFAULT_RINGTONE, alarm-klaxon.c's kinds[]) */
+    /* Android's order; the defaults are LineageOS's (vibeos-sounds' index), as the apps play them. None is each
+     * key's own value for no sound (the Clock's "silent" is its own Silent) */
     if (ns_has_key (phone, "ringtone"))
-      ns_caps_bind_visible (tone_row (g, _("Phone ringtone"), phone, "ringtone", "sounds/android/ringtones", "Orion",
-                                      "none"), NS_CAP_MODEM);
+      ns_caps_bind_visible (tone_row (g, _("Phone ringtone"), phone, "ringtone", VIBEOS_SOUND_RINGTONE, "none"),
+                            NS_CAP_MODEM);
+    if (notification)
+      tone_row (g, _("Default notification sound"), shell, "notification-sound", VIBEOS_SOUND_NOTIFICATION, "none");
     if (ns_has_key (clock, "default-alarm-ringtone"))
-      tone_row (g, _("Default alarm sound"), clock, "default-alarm-ringtone", "sounds/android/alarms", "Hassium", NULL);
+      tone_row (g, _("Default alarm sound"), clock, "default-alarm-ringtone", VIBEOS_SOUND_ALARM, "silent");
   }
 
   /* "Other sounds and vibrations" of Android's Sound settings: the dial pad's tones (a phone's, so with a modem
-   * only), then the touch sounds (the keyboard's), then the volume's own, which the shell plays too */
-  GSettings *shell = ns_page_settings (page, "vibeos.Shell");
+   * only), the screen locking sound (a tablet's alone: the owner wants no lock sounds on a phone), then the touch
+   * sounds (the keyboard's), then the volume's own, which the shell plays too */
   gboolean dial = ns_has_key (phone, "dtmf-tone-when-dialing");
+  gboolean locking = ns_has_key (shell, "lockscreen-sounds") && ns_is_tablet_device ();
   gboolean keys = ns_has_key (shell, "keyboard-sounds");
   gboolean steps = ns_has_key (shell, "volume-change-sound");
-  if (dial || keys || steps) {
+  if (dial || locking || keys || steps) {
     g = ns_group (c, _("System sounds"));
     if (dial)
       ns_caps_bind_visible (ns_row_switch (g, _("Dial pad tones"), NULL, phone, "dtmf-tone-when-dialing"), NS_CAP_MODEM);
+    if (locking)
+      ns_row_switch (g, _("Screen locking sound"), NULL, shell, "lockscreen-sounds");
     if (keys)
       shell_switch_row (g, _("Keyboard sounds"), shell, "keyboard-sounds");
     if (steps)
       shell_switch_row (g, _("Volume change sound"), shell, "volume-change-sound");
     /* the dial pad's tones alone: the card goes with them on a device with no modem */
-    if (dial && !keys && !steps)
+    if (dial && !locking && !keys && !steps)
       ns_caps_bind_visible (g, NS_CAP_MODEM);
   }
 

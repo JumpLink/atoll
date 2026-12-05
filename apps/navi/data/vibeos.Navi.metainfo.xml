@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Navi's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Navi</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Navi</name>
+  <summary>Turn-by-turn directions for driving</summary>
+  <description>
+    <p>Navi gives turn-by-turn directions for driving: a vector map from VibeOS's map server, routes with lanes, speed limits and speed cameras, spoken prompts, search with a microphone, saved places, and a reminder to leave.</p>
+    <p>MapLibre Native, which draws the map, is built into Navi's own library in /usr/lib/vibeos-navi, next to the libvibeos Navi was built with; no system library is replaced (libvibeos-1-0 still provides its settings schema).</p>
+    <p>The prompts are spoken in Agent's voice, the one Agent's settings choose for the language (and its man or woman, where the voice has both), found in vibeos-dictate/voices/LANGUAGE under the user's or the system's data directories. A language Agent has no voice for is not spoken, as Agent does not speak it; Settings downloads its voice. The search's microphone uses vibeos-dictate's speech models.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Navi.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

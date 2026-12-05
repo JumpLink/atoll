@@ -23,10 +23,15 @@ call_audio_ucm = static_library('call-audio-ucm', 'src/call-audio-ucm.c', depend
 pulse = dependency('libpulse-mainloop-glib')
 call_speaker = static_library('call-speaker', 'src/call-speaker.c', dependencies: [gio, pulse])
 
+# the phone's ringtones (vibeos-sounds, sounds/lib in the source): the ringer and the ringtone picker
+sounds_inc = include_directories('../../sounds/lib')
+sounds = static_library('sounds', '../../sounds/lib/vibeos-sounds.c', include_directories: sounds_inc,
+                        dependencies: gio)
+
 # the service: the calls with the app closed, ringing, the call log, the notifications
 executable('vibeos-dialer-calls', 'src/calls-service.c', 'src/calls.c', 'src/modem.c', 'src/ringer.c',
            'src/call-notifications.c', 'src/notifier.c', 'src/phone.c', 'src/call-recorder.c', 'src/gst-start.c',
-           link_with: [common, call_audio_ucm, call_speaker], install: true,
+           link_with: [common, call_audio_ucm, call_speaker, sounds], include_directories: sounds_inc, install: true,
            dependencies: [gio, ebook, m, dependency('gstreamer-1.0'), dependency('gstreamer-app-1.0'), pulse])
 
 # the app: its tabs and dialpad, and the in-call screen (vibeos-dialer --incall)
@@ -38,7 +43,7 @@ executable('vibeos-dialer', 'src/dialer-main.c', 'src/dialer-window.c', 'src/dia
            'src/call-details.c', 'src/call-stats.c', 'src/dialer-settings.c', 'src/popup-menu.c', 'src/empty-view.c',
            'src/call-dates.c', 'src/text.c', 'src/incall-window.c', 'src/incall-view.c', 'src/incall-button.c',
            'src/answer-view.c', 'src/avatar.c', 'src/caller.c', 'src/calls-client.c', 'src/phone.c', resources,
-           link_with: [common, call_audio_ucm], install: true,
+           link_with: [common, call_audio_ucm, sounds], include_directories: sounds_inc, install: true,
            dependencies: [gio, ebook, m, gtk, dependency('vibeos-1'), dependency('spongy-gtk-1')])
 
 unit = configuration_data({'bindir': bindir})
@@ -74,6 +79,11 @@ foreach name : ['call-log', 'phone-number', 'blocked-numbers']
        env: test_env)
 endforeach
 
+# the in-call screen's start: by the client's "ready", the calls the service has are known (a bus of the test's own)
+test('calls-client', executable('test-calls-client', 'tests/test-calls-client.c', 'src/calls-client.c',
+                                link_with: common, dependencies: [gio, ebook, dependency('sqlite3')]),
+     env: test_env)
+
 # the settings' defaults, from the schema compiled into the build directory
 test_schemas = custom_target('test-schemas', input: 'data/vibeos.Dialer.gschema.xml', output: 'gschemas.compiled',
                              build_by_default: true,
@@ -91,11 +101,22 @@ test('call-audio-ucm', executable('test-call-audio-ucm', 'tests/test-call-audio-
 test('call-speaker', executable('test-call-speaker', 'tests/test-call-speaker.c', link_with: call_speaker,
                                 dependencies: [gio, pulse]),
      env: test_env)
+# the recorder, GStreamer's test elements for the sound server's source and sinks: an announcement played, and one a
+# sink never takes and one a sink fails on, neither of them recorded
+test('call-recorder', executable('test-call-recorder', 'tests/test-call-recorder.c', 'src/call-recorder.c',
+                                 'src/call-recording.c', 'src/gst-start.c',
+                                 dependencies: [gio, dependency('gstreamer-1.0'), pulse]),
+     timeout: 180, env: test_env + ['G_TEST_SRCDIR=' + meson.current_source_dir(),
+                                   'GST_REGISTRY_1_0=' + meson.current_build_dir() / 'test-call-recorder-registry.bin'])
 
 # the call flows end to end, against a mock modem, shell and notification server on buses of their own; GStreamer's
 # registry made first takes up to a minute under arm64 emulation
 test('calls-flow', find_program('python3'), timeout: 180, env: test_env,
      args: [files('tests/test-calls.py'), meson.current_build_dir(), meson.current_source_dir()])
+# the ringtone: the key read at each call, and each fallback when the sound chosen cannot ring (a file not there, a file
+# that does not play, nothing installed), down to the ringer's own tone; None rings without a sound
+test('ringtone', find_program('python3'), timeout: 240, env: test_env,
+     args: [files('tests/test-ringtone.py'), meson.current_build_dir(), meson.current_source_dir()])
 # the same with a GStreamer whose start never finishes (a plugin scanner that sleeps for good)
 test('calls-gst-hang', find_program('python3'), timeout: 180, env: test_env,
      args: [files('tests/test-calls-gst-hang.py'), meson.current_build_dir(), meson.current_source_dir()])

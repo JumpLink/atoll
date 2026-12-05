@@ -612,6 +612,24 @@ progressbar.sw-histogram-bar progress {
   margin: 0 24dp 8dp 24dp;
 }
 
+/* the System update: Mine's first card, and its page */
+.sw-system {
+  margin: 0 24dp 8dp 24dp;
+}
+
+.sw-system-page .sw-system {
+  margin-top: 16dp;
+}
+
+.sw-system-version {
+  font-size: 18sp;
+  font-weight: 500;
+}
+
+.sw-system-info {
+  border-radius: 12dp;
+}
+
 /* ---- the account ---- */
 
 .sw-avatar {

@@ -11,6 +11,7 @@ typedef struct {
   char *default_sink;
   gboolean headphones;
   char *sink;
+  gboolean hands_free;
   int pending;                  /* answers still awaited; -1 failed */
 } Ask;
 
@@ -78,50 +79,90 @@ on_server (pa_context *c, const pa_server_info *info, void *data)
   pa_operation_unref (pa_context_get_sink_info_by_name (c, info->default_sink_name, on_sink, ask));
 }
 
-gboolean
-dictate_output_headphones (char **sink)
+/* a hands-free device's loopback source (WirePlumber's, with autoswitch): there while one is connected */
+static void
+on_source (pa_context *c, const pa_source_info *info, int eol, void *data)
 {
-  const char *test = g_getenv ("DICTATE_TEST_ROUTE");
+  Ask *ask = data;
+  const char *loopback;
+
+  if (eol)
+    {
+      ask->pending--;
+      return;
+    }
+  loopback = info ? pa_proplist_gets (info->proplist, "bluez5.loopback") : NULL;
+  if (loopback && !strcmp (loopback, "true"))
+    ask->hands_free = TRUE;
+}
+
+static void
+ask_server_info (pa_context *c, Ask *ask)
+{
+  pa_operation_unref (pa_context_get_server_info (c, on_server, ask));
+}
+
+static void
+ask_sources (pa_context *c, Ask *ask)
+{
+  pa_operation_unref (pa_context_get_source_info_list (c, on_source, ask));
+}
+
+/* asks the sound server (first), and waits for the answers, ASK_TIMEOUT_US at most: ask->pending is 0 when they all
+ * came */
+static void
+ask_run (Ask *ask, void (*first) (pa_context *c, Ask *ask))
+{
   pa_mainloop *loop;
-  Ask ask = { 0 };
   gint64 deadline = g_get_monotonic_time () + ASK_TIMEOUT_US;
   gboolean asked = FALSE;
 
-  if (sink)
-    *sink = NULL;
-  if (test)
-    return !strcmp (test, "headphones");
   loop = pa_mainloop_new ();
-  ask.context = pa_context_new (pa_mainloop_get_api (loop), "Vibe");
-  if (pa_context_connect (ask.context, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL) < 0)
-    ask.pending = -1;
-  while (ask.pending >= 0 && g_get_monotonic_time () < deadline)
+  ask->context = pa_context_new (pa_mainloop_get_api (loop), "Vibe");
+  if (pa_context_connect (ask->context, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL) < 0)
+    ask->pending = -1;
+  while (ask->pending >= 0 && g_get_monotonic_time () < deadline)
     {
-      pa_context_state_t state = pa_context_get_state (ask.context);
+      pa_context_state_t state = pa_context_get_state (ask->context);
 
       if (!PA_CONTEXT_IS_GOOD (state))
         {
-          ask.pending = -1;
+          ask->pending = -1;
           break;
         }
       if (state == PA_CONTEXT_READY && !asked)
         {
           asked = TRUE;
-          ask.pending = 1;
-          pa_operation_unref (pa_context_get_server_info (ask.context, on_server, &ask));
+          ask->pending = 1;
+          first (ask->context, ask);
         }
-      if (asked && ask.pending == 0)
+      if (asked && ask->pending == 0)
         break;
       /* at most 50 ms at a time, so that the deadline holds */
       pa_mainloop_prepare (loop, 50 * 1000);
       pa_mainloop_poll (loop);
       pa_mainloop_dispatch (loop);
     }
+  if (!asked && ask->pending == 0)
+    ask->pending = -1;
+  pa_context_disconnect (ask->context);
+  pa_context_unref (ask->context);
+  pa_mainloop_free (loop);
+}
+
+gboolean
+dictate_output_headphones (char **sink)
+{
+  const char *test = g_getenv ("DICTATE_TEST_ROUTE");
+  Ask ask = { 0 };
+
+  if (sink)
+    *sink = NULL;
+  if (test)
+    return !strcmp (test, "headphones");
+  ask_run (&ask, ask_server_info);
   if (ask.pending != 0)
     g_debug ("output: the sound server did not answer: taken as a speaker");
-  pa_context_disconnect (ask.context);
-  pa_context_unref (ask.context);
-  pa_mainloop_free (loop);
   g_free (ask.default_sink);
   if (ask.pending != 0 || !ask.headphones)
     {
@@ -133,4 +174,16 @@ dictate_output_headphones (char **sink)
   else
     g_free (ask.sink);
   return TRUE;
+}
+
+gboolean
+dictate_output_hands_free (void)
+{
+  const char *test = g_getenv ("DICTATE_TEST_HANDS_FREE");
+  Ask ask = { 0 };
+
+  if (test)
+    return !strcmp (test, "1");
+  ask_run (&ask, ask_sources);
+  return ask.pending == 0 && ask.hands_free;
 }

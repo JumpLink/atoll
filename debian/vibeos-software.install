@@ -1,5 +1,6 @@
 usr/bin/vibeos-software
 usr/share/applications/vibeos.Software.desktop
+apps/software/data/vibeos.Software.metainfo.xml usr/share/metainfo
 usr/share/dbus-1/services/vibeos.Software.service
 usr/share/glib-2.0/schemas/vibeos.Software.gschema.xml
 usr/share/icons/hicolor/scalable/apps/vibeos.Software.svg

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-installer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-26 01:54+0100\n"
+"POT-Creation-Date: 2026-11-30 22:38+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -82,6 +82,31 @@ msgstr "Його встановлення видалить %s. %s"
 #: src/inst-job.c
 msgid "Cannot be installed"
 msgstr "Неможливо встановити"
+
+#. TRANSLATORS: %s is the app's name
+#: src/inst-job.c
+#, c-format
+msgid ""
+"The new version of %s comes with the system update. Install the system "
+"update in Software (Mine), and it is updated with it."
+msgstr ""
+"Нова версія %s входить в оновлення системи. Установіть оновлення системи в "
+"Центрі додатків (Мої), і додаток оновиться разом із ним."
+
+#. TRANSLATORS: %s is a package's name ("libvibeos-1-0")
+#: src/inst-job.c
+#, c-format
+msgid ""
+"It needs a newer %s, which comes with the system update. Install the system "
+"update in Software (Mine) first, then try again."
+msgstr ""
+"Потрібна новіша версія %s, яка входить в оновлення системи. Спершу "
+"установіть оновлення системи в Центрі додатків (Мої), а потім повторіть "
+"спробу."
+
+#: src/inst-job.c
+msgid "Needs the system update first"
+msgstr "Спершу потрібне оновлення системи"
 
 #: src/inst-job.c src/inst-view.c
 msgid "Not uninstalled"
@@ -370,6 +395,141 @@ msgstr "Зразок додатка"
 #, c-format
 msgid "%s %s is installed already."
 msgstr "%s %s уже встановлено."
+
+#. TRANSLATORS: two package names
+#: src/inst-system.c
+#, c-format
+msgid "%s and %s"
+msgstr "%s і %s"
+
+#. TRANSLATORS: three package names
+#: src/inst-system.c
+#, c-format
+msgid "%s, %s and %s"
+msgstr "%s, %s і %s"
+
+#. TRANSLATORS: three package names, then how many more
+#: src/inst-system.c
+#, c-format
+msgid "%s, %s, %s and %u more"
+msgid_plural "%s, %s, %s and %u more"
+msgstr[0] "%s, %s, %s і ще %u"
+msgstr[1] "%s, %s, %s і ще %u"
+msgstr[2] "%s, %s, %s і ще %u"
+
+#: src/inst-system.c
+msgid "VibeOS is up to date."
+msgstr "Установлено останню версію VibeOS."
+
+#. TRANSLATORS: %s is VibeOS's version, 0.1.7
+#: src/inst-system.c
+#, c-format
+msgid "VibeOS %s is installed. Restart the phone to finish."
+msgstr "VibeOS %s установлено. Перезапустіть телефон, щоб завершити."
+
+#: src/inst-system.c
+msgid "The system update is installed. Restart the phone to finish."
+msgstr "Оновлення системи установлено. Перезапустіть телефон, щоб завершити."
+
+#: src/inst-system.c
+#, no-c-format
+msgid ""
+"The battery is too low for a system update. Charge it to at least 30 % or "
+"connect the charger, then try again."
+msgstr ""
+"Заряд батареї замалий для оновлення системи. Зарядіть її щонайменше до 30 % "
+"або під’єднайте зарядний пристрій, а потім повторіть спробу."
+
+#: src/inst-system.c
+msgid ""
+"There is not enough free space for the system update. Free up some space, "
+"then try again."
+msgstr ""
+"Недостатньо вільного місця для оновлення системи. Звільніть місце й "
+"повторіть спробу."
+
+#: src/inst-system.c
+msgid ""
+"The system update could not be downloaded. Check the internet connection and "
+"try again."
+msgstr ""
+"Не вдалося завантажити оновлення системи. Перевірте з’єднання з Інтернетом і "
+"повторіть спробу."
+
+#. TRANSLATORS: %s names packages ("vibeos-navi")
+#: src/inst-system.c
+#, c-format
+msgid ""
+"The system update would remove %s, so it was not installed. Try again later: "
+"a corrected update will follow."
+msgstr ""
+"Оновлення системи видалило б %s, тому його не установлено. Повторіть спробу "
+"пізніше: вийде виправлене оновлення."
+
+#: src/inst-system.c
+#, c-format
+msgid "Part of the system update is not available yet (%s). Try again later."
+msgstr ""
+"Частина оновлення системи ще недоступна (%s). Повторіть спробу пізніше."
+
+#: src/inst-system.c
+#, c-format
+msgid ""
+"%s is kept at its version on this phone, and the system update would have to "
+"change it. It was not installed."
+msgstr ""
+"Версію %s на цьому телефоні закріплено, а оновленню системи довелося б її "
+"змінити. Оновлення не установлено."
+
+#: src/inst-system.c
+msgid ""
+"The system update does not fit the software on this phone now, so it was not "
+"installed. Try again later."
+msgstr ""
+"Оновлення системи зараз несумісне з програмами на цьому телефоні, тому його "
+"не установлено. Повторіть спробу пізніше."
+
+#: src/inst-system.c
+msgid ""
+"Installing the system update went wrong. Restart the phone: it finishes what "
+"it can, and then you can install the update again."
+msgstr ""
+"Під час установлення оновлення системи сталася помилка. Перезапустіть "
+"телефон: він завершить усе, що зможе, а потім ви зможете установити "
+"оновлення знову."
+
+#: src/inst-system.c
+msgid ""
+"The last system update was cut short. The phone finished what it could; "
+"install the update again to complete it."
+msgstr ""
+"Останнє оновлення системи було перервано. Телефон завершив усе, що зміг; "
+"установіть оновлення знову, щоб завершити його."
+
+#: src/inst-system.c
+msgid "The system update went wrong. Try again later."
+msgstr "Під час оновлення системи сталася помилка. Повторіть спробу пізніше."
+
+#: src/inst-system.c
+msgid "The system update could not be started."
+msgstr "Не вдалося запустити оновлення системи."
+
+#: src/inst-system.c
+msgid "The system update was not started."
+msgstr "Оновлення системи не запущено."
+
+#: src/inst-system.c
+msgid ""
+"The system update needs the phone's owner to confirm it, and that was not "
+"possible."
+msgstr "Оновлення системи має підтвердити власник телефону, але це не вдалося."
+
+#: src/inst-system.c
+msgid ""
+"The system update could not be started: App Installer's helper is missing."
+msgstr ""
+"Не вдалося запустити оновлення системи: відсутня допоміжна програма "
+"Установника додатків."
 
 #. TRANSLATORS: %s is a list of names ("libfoo, libbar"), %u how many more there are
 #: src/inst-view.c

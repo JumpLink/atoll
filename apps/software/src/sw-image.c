@@ -1,5 +1,6 @@
 /* SwImage: see sw-image.h */
 #include "sw-image.h"
+#include "sw-api.h"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <glib/gstdio.h>
@@ -255,24 +256,31 @@ on_downloaded (GObject *source, GAsyncResult *res, gpointer data)
 }
 
 static void
-on_disk_read (GObject *source, GAsyncResult *res, gpointer data)
+download (gpointer data)
 {
   Pending *p = data;
-  g_autoptr (GdkTexture) texture = g_task_propagate_pointer (G_TASK (res), NULL);
-  g_autoptr (SoupMessage) msg = NULL;
+  g_autoptr (SoupMessage) msg = soup_message_new ("GET", p->url);
 
-  if (texture)
-    {
-      pending_finish (p, texture);
-      return;
-    }
-  msg = soup_message_new ("GET", p->url);
   if (!msg)
     {
       pending_finish (p, NULL);
       return;
     }
   soup_session_send_and_read_async (session, msg, G_PRIORITY_DEFAULT, NULL, on_downloaded, p);
+}
+
+static void
+on_disk_read (GObject *source, GAsyncResult *res, gpointer data)
+{
+  Pending *p = data;
+  g_autoptr (GdkTexture) texture = g_task_propagate_pointer (G_TASK (res), NULL);
+
+  if (texture)
+    {
+      pending_finish (p, texture);
+      return;
+    }
+  sw_api_when_network_known (download, p);
 }
 
 static void
@@ -341,7 +349,10 @@ forget (SwImage *image, const char *url)
 
 struct _SwImage {
   GtkWidget     parent_instance;
-  char         *url;
+  char         *url;          /* the picture's: the one asked for, or its larger copy */
+  char         *small_url;    /* with a larger copy (sw_image_set_url_large): the picture asked for */
+  char         *large_url;    /* its larger copy, until it is decided which of the two to load */
+  int           small_width, small_height;  /* the picture asked for, in its own pixels */
   char         *fallback;
   GdkPaintable *picture;
   GdkTexture   *sized;        /* the picture as drawn now, made for the widget's size in screen pixels */
@@ -349,6 +360,7 @@ struct _SwImage {
   int           width, height;
   double        radius, aspect;
   gboolean      requested, failed, contain;
+  gboolean      stand_in;     /* the picture is small_url's, drawn while `url` (the larger copy) loads */
   GPtrArray    *watched;      /* GtkAdjustment */
   guint         tick;
 };
@@ -368,9 +380,24 @@ forget_sized (SwImage *self)
 static void
 image_set_texture (SwImage *self, GdkTexture *texture, gboolean failed)
 {
+  /* the larger copy could not be had: the picture asked for, still drawn, or loaded now */
+  if (failed && self->small_url && g_strcmp0 (self->url, self->small_url))
+    {
+      g_free (self->url);
+      self->url = g_strdup (self->small_url);
+      if (self->stand_in)
+        {
+          self->stand_in = FALSE;
+          g_signal_emit (self, signals[LOADED], 0);
+        }
+      else
+        request (self, self->url);
+      return;
+    }
   forget_sized (self);
   g_set_object (&self->picture, (GdkPaintable *) texture);
   self->failed = failed;
+  self->stand_in = FALSE;
   gtk_widget_queue_draw (GTK_WIDGET (self));
   g_signal_emit (self, signals[LOADED], 0);
 }
@@ -465,7 +492,8 @@ sized_for (SwImage *self, GdkTexture *texture, int width, int height)
 
   if (self->sized && gdk_texture_get_width (self->sized) == width && gdk_texture_get_height (self->sized) == height)
     return self->sized;
-  if (!self->url)
+  /* a stand-in is not `url`'s picture: no copy of it is kept under `url` */
+  if (!self->url || self->stand_in)
     return NULL;
   key = g_strdup_printf ("%dx%d %s", width, height, self->url);
   if ((found = sized_lookup (key)))
@@ -520,13 +548,52 @@ near_screen (SwImage *self)
          && bounds.origin.y + bounds.size.height >= -h && bounds.origin.y <= 2 * h;
 }
 
+/* something to load: the picture, or the choice of its larger copy still to make */
+static gboolean
+to_load (SwImage *self)
+{
+  return !self->requested && self->url && (!self->picture || self->large_url);
+}
+
+/* whether the picture asked for would be drawn larger than it is, in screen pixels (a screen with more pixels than
+ * the store's 540 px screenshots have): then its larger copy is loaded instead */
+static gboolean
+wants_large (SwImage *self)
+{
+  int w = self->width >= 0 ? self->width : gtk_widget_get_width (GTK_WIDGET (self));
+  int h = self->height >= 0 ? self->height : gtk_widget_get_height (GTK_WIDGET (self));
+  double sw = self->small_width, sh = self->small_height, scale;
+
+  if (w <= 0 || h <= 0 || sw <= 0 || sh <= 0)
+    return FALSE;
+  /* filling the box (what sticks out cut off), or all of it fitting in it */
+  scale = self->contain ? MIN (w / sw, h / sh) : MAX (w / sw, h / sh);
+  return scale * vibeos_device_scale (GTK_WIDGET (self)) > 1.05;
+}
+
 static void
 check (SwImage *self)
 {
-  if (self->requested || !self->url || self->picture || !near_screen (self))
+  if (!to_load (self) || !near_screen (self))
+    return;
+  /* near the screen, its scale known: the larger copy, or the picture asked for after all; one that is in already
+   * stays drawn until the larger one comes in */
+  if (self->large_url)
+    {
+      if (wants_large (self))
+        {
+          g_free (self->url);
+          self->url = g_steal_pointer (&self->large_url);
+          self->stand_in = self->picture != NULL;
+          forget_sized (self);
+        }
+      else
+        g_clear_pointer (&self->large_url, g_free);
+    }
+  unwatch (self);
+  if (self->picture && !self->stand_in)
     return;
   self->requested = TRUE;
-  unwatch (self);
   request (self, self->url);
 }
 
@@ -562,7 +629,7 @@ start_watching (SwImage *self)
 {
   GtkWidget *widget = GTK_WIDGET (self);
 
-  if (self->requested || !self->url || self->picture)
+  if (!to_load (self))
     return;
   for (GtkWidget *w = gtk_widget_get_parent (widget); w; w = gtk_widget_get_parent (w))
     if (SPONGY_IS_SCROLL_VIEW (w))
@@ -600,7 +667,7 @@ sw_image_size_allocate (GtkWidget *widget, int width, int height, int baseline)
 {
   SwImage *self = SW_IMAGE (widget);
 
-  if (!self->requested && self->url && !self->picture && !self->tick && gtk_widget_get_mapped (widget))
+  if (to_load (self) && !self->tick && gtk_widget_get_mapped (widget))
     self->tick = gtk_widget_add_tick_callback (widget, on_tick, NULL, NULL);
 }
 
@@ -737,6 +804,8 @@ sw_image_finalize (GObject *object)
   SwImage *self = SW_IMAGE (object);
 
   g_free (self->url);
+  g_free (self->small_url);
+  g_free (self->large_url);
   g_free (self->fallback);
   g_ptr_array_unref (self->watched);
   G_OBJECT_CLASS (sw_image_parent_class)->finalize (object);
@@ -779,24 +848,58 @@ sw_image_new (int width, int height, double radius)
   return GTK_WIDGET (self);
 }
 
-void
-sw_image_set_url (SwImage *self, const char *url)
+/* `url`'s picture, or with `large_url` the larger copy where the widget needs more pixels than `url`'s has */
+static void
+set_url (SwImage *self, const char *url, const char *large_url, int width, int height)
 {
   GdkTexture *texture;
 
-  if (!g_strcmp0 (self->url, url) && (self->picture || self->requested))
-    return;
   unwatch (self);
   forget (self, self->url);
-  g_free (self->url);
-  self->url = url && *url ? g_strdup (url) : NULL;
-  self->requested = self->failed = FALSE;
-  texture = sw_image_cache_lookup (self->url);
+  g_clear_pointer (&self->url, g_free);
+  g_clear_pointer (&self->small_url, g_free);
+  g_clear_pointer (&self->large_url, g_free);
+  self->requested = self->failed = self->stand_in = FALSE;
+  if (url && *url)
+    {
+      self->url = g_strdup (url);
+      if (large_url && *large_url && width > 0 && height > 0)
+        {
+          self->small_url = g_strdup (url);
+          self->large_url = g_strdup (large_url);
+          self->small_width = width;
+          self->small_height = height;
+        }
+    }
+  /* the larger copy in memory already (the viewer showed it, or this page did before): that one, at once */
+  if (self->large_url && (texture = sw_image_cache_lookup (self->large_url)))
+    {
+      g_free (self->url);
+      self->url = g_steal_pointer (&self->large_url);
+    }
+  else
+    texture = sw_image_cache_lookup (self->url);
   forget_sized (self);
   g_set_object (&self->picture, (GdkPaintable *) texture);
   if (gtk_widget_get_mapped (GTK_WIDGET (self)))
     start_watching (self);
   gtk_widget_queue_draw (GTK_WIDGET (self));
+}
+
+void
+sw_image_set_url (SwImage *self, const char *url)
+{
+  if (!g_strcmp0 (self->url, url) && !self->small_url && (self->picture || self->requested))
+    return;
+  set_url (self, url, NULL, 0, 0);
+}
+
+void
+sw_image_set_url_large (SwImage *self, const char *url, int width, int height, const char *large_url)
+{
+  if (self->small_url && !g_strcmp0 (self->small_url, url) && (self->picture || self->requested || self->large_url))
+    return;
+  set_url (self, url, large_url, width, height);
 }
 
 void
@@ -821,6 +924,9 @@ sw_image_set_paintable (SwImage *self, GdkPaintable *paintable)
   forget (self, self->url);
   forget_sized (self);
   g_clear_pointer (&self->url, g_free);
+  g_clear_pointer (&self->small_url, g_free);
+  g_clear_pointer (&self->large_url, g_free);
+  self->stand_in = FALSE;
   g_set_object (&self->picture, paintable);
   gtk_widget_queue_draw (GTK_WIDGET (self));
 }

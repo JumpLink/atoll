@@ -1,17 +1,23 @@
 // bt-agent.js (run by bt-agent.sh): bluetooth.js against a BlueZ stand-in on the test's own bus. The stand-in owns
-// org.bluez on a connection of its own and has an adapter and four devices; the questions go to a stand-in for the
-// dialogs (pairdialog.js), answered here. Nothing reaches a real BlueZ, adapter or device.
+// org.bluez on a connection of its own and has an adapter and its devices; the questions go to a stand-in for the
+// dialogs (pairdialog.js), answered here; Settings' half (PairTapped) is called as Settings calls it. Nothing
+// reaches a real BlueZ, adapter or device.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 
-import {AGENT_NAME, AGENT_PATH, Bluetooth} from './bluetooth.js';
+import {AGENT_NAME, AGENT_PATH, Bluetooth, CONSENT_PATH, REMOVE} from './bluetooth.js';
 
 const HFP = '0000111e-0000-1000-8000-00805f9b34fb';
 const A2DP_SINK = '0000110b-0000-1000-8000-00805f9b34fb';
 const HID = '00001124-0000-1000-8000-00805f9b34fb';
 const ADAPTER = '/org/bluez/hci0';
-const TIMING = {start: 100, powerOn: 100, retry: [100, 100, 100, 100], reasonWait: 200, connect: 2000};
+const TIMING = {start: 100, powerOn: 100, retry: [100, 100, 100, 100], reasonWait: 200, connect: 2000, tapped: 400,
+    refused: 300};
+// Class of Device: a car kit (audio/video, hands-free), headphones, a hi-fi set
+const HANDS_FREE = 0x200408;
+const HEADPHONES = 0x240418;
+const HIFI = 0x240428;
 
 const bluezBus = Gio.DBusConnection.new_for_address_sync(GLib.getenv('DBUS_SESSION_BUS_ADDRESS'),
     Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, null, null);
@@ -43,7 +49,7 @@ function check(ok, what) {
 
 const TYPES = {
     Alias: 's', Name: 's', Icon: 's', Adapter: 'o', UUIDs: 'as', Paired: 'b', Bonded: 'b', Trusted: 'b',
-    Blocked: 'b', Connected: 'b', Powered: 'b',
+    Blocked: 'b', Connected: 'b', Powered: 'b', Class: 'u',
 };
 
 const DEVICE_XML = `<node><interface name="org.bluez.Device1">
@@ -53,6 +59,7 @@ const DEVICE_XML = `<node><interface name="org.bluez.Device1">
   <property name="Alias" type="s" access="read"/>
   <property name="Name" type="s" access="read"/>
   <property name="Icon" type="s" access="read"/>
+  <property name="Class" type="u" access="read"/>
   <property name="Adapter" type="o" access="read"/>
   <property name="UUIDs" type="as" access="read"/>
   <property name="Paired" type="b" access="read"/>
@@ -64,6 +71,7 @@ const DEVICE_XML = `<node><interface name="org.bluez.Device1">
 </interface></node>`;
 
 const ADAPTER_XML = `<node><interface name="org.bluez.Adapter1">
+  <method name="RemoveDevice"><arg type="o" direction="in"/></method>
   <property name="Powered" type="b" access="readwrite"/>
 </interface></node>`;
 
@@ -115,8 +123,8 @@ class Props {
 class Device extends Props {
     constructor(address, props) {
         super(DEVICE_XML, `${ADAPTER}/dev_${address}`, 'org.bluez.Device1', {
-            Adapter: ADAPTER, Icon: 'audio-card', Name: props.Alias, Paired: false, Bonded: false, Trusted: false,
-            Blocked: false, Connected: false, ...props,
+            Adapter: ADAPTER, Icon: 'audio-card', Class: 0, Name: props.Alias, Paired: false, Bonded: false,
+            Trusted: false, Blocked: false, Connected: false, ...props,
         });
         this.connects = 0;
         this.connectResults = [];
@@ -163,6 +171,18 @@ class Device extends Props {
     }
 }
 
+class Adapter extends Props {
+    constructor() {
+        super(ADAPTER_XML, ADAPTER, 'org.bluez.Adapter1', {Powered: true});
+        this.removed = [];
+    }
+
+    RemoveDeviceAsync([path], invocation) {
+        this.removed.push(path);
+        invocation.return_value(null);
+    }
+}
+
 class Manager {
     constructor() {
         this.agent = null;
@@ -196,7 +216,7 @@ class Manager {
     }
 }
 
-const adapter = new Props(ADAPTER_XML, ADAPTER, 'org.bluez.Adapter1', {Powered: true});
+const adapter = new Adapter();
 const car = new Device('00_00_00_00_00_01', {Alias: 'Car', UUIDs: [HFP, A2DP_SINK], Paired: true, Bonded: true,
     Trusted: true});
 const headset = new Device('00_00_00_00_00_02', {Alias: 'Headset', UUIDs: [HFP], Paired: true, Bonded: true});
@@ -205,7 +225,19 @@ const keyboard = new Device('00_00_00_00_00_03', {Alias: 'Keyboard', UUIDs: [HID
 const newCar = new Device('00_00_00_00_00_04', {Alias: 'New car', UUIDs: [HFP, A2DP_SINK]});
 const speaker = new Device('00_00_00_00_00_05', {Alias: 'Speaker', UUIDs: [A2DP_SINK]});
 const stereo = new Device('00_00_00_00_00_06', {Alias: 'Stereo', UUIDs: [HFP, A2DP_SINK]});
-const devices = [car, headset, keyboard, newCar, speaker, stereo];
+// bonded later with no question here (another program's Pair, or BlueZ's own autopair before the fix)
+const silent = new Device('00_00_00_00_00_10', {Alias: 'Silent car', UUIDs: [HFP, A2DP_SINK], Class: HANDS_FREE});
+// paired before with no question, never trusted
+const stranger = new Device('00_00_00_00_00_11', {Alias: 'Stranger', UUIDs: [HFP], Paired: true, Bonded: true,
+    Class: HANDS_FREE});
+// Pair tapped in Settings, bonded without a code
+const tapped = new Device('00_00_00_00_00_12', {Alias: 'Tapped speaker', UUIDs: [A2DP_SINK]});
+// Pair tapped in Settings, bonded long after
+const late = new Device('00_00_00_00_00_13', {Alias: 'Late speaker', UUIDs: [A2DP_SINK]});
+const buds = new Device('00_00_00_00_00_14', {Alias: 'Buds', UUIDs: [A2DP_SINK], Class: HEADPHONES});
+const kit = new Device('00_00_00_00_00_15', {Alias: 'Car kit', UUIDs: [HFP], Class: HANDS_FREE});
+const hifi = new Device('00_00_00_00_00_16', {Alias: 'Hi-fi', UUIDs: [A2DP_SINK], Class: HIFI});
+const devices = [car, headset, keyboard, newCar, speaker, stereo, silent, stranger, tapped, late, buds, kit, hifi];
 const manager = new Manager();
 
 const objectManager = {
@@ -240,6 +272,21 @@ function agentCall(method, signature, args, replyType = null) {
             Gio.DBusCallFlags.NONE, 5000, null, (bus, res) => {
                 try {
                     resolve({value: bus.call_finish(res).deepUnpack()});
+                } catch (e) {
+                    resolve({error: Gio.DBusError.get_remote_error(e) ?? e.message});
+                }
+            });
+    });
+}
+
+// Settings' call when the user taps Pair: {} or {error}
+function pairTapped(path) {
+    return new Promise(resolve => {
+        bluezBus.call(AGENT_NAME, CONSENT_PATH, 'vibeos.BluetoothAgent', 'PairTapped', new GLib.Variant('(o)', [path]),
+            null, Gio.DBusCallFlags.NONE, 5000, null, (bus, res) => {
+                try {
+                    bus.call_finish(res);
+                    resolve({});
                 } catch (e) {
                     resolve({error: Gio.DBusError.get_remote_error(e) ?? e.message});
                 }
@@ -296,7 +343,8 @@ async function main() {
     await sleep(300);
     check(car.connects === 1, 'the trusted car connected once at the start');
     check(headset.connects === 0 && keyboard.connects === 0, 'an untrusted headset and a keyboard not connected');
-    check(headset.trustWrites.length === 0, 'a device paired before is not made trusted');
+    check(headset.trustWrites.length === 0 && stranger.trustWrites.length === 0,
+        'a device paired before is not made trusted');
 
     // a PIN typed
     let reply = agentCall('RequestPinCode', '(o)', [newCar.path], '(s)');
@@ -348,12 +396,16 @@ async function main() {
     newCar.set('Paired', true);
     r = await agentCall('AuthorizeService', '(os)', [newCar.path, HFP], null);
     check(!r.error && ui.questions.length === 5, 'a device just paired here connects its services unasked');
-    // ... and the headset paired before, not trusted: asked
+    // ... and the headset paired before, not trusted: asked whether it may connect; Allow trusts it
     reply = agentCall('AuthorizeService', '(os)', [headset.path, HFP], null);
-    await waitFor(() => ui.questions.length === 6, 'the headset\'s service question');
+    await waitFor(() => ui.questions.length === 6, 'the headset\'s question');
+    check(ui.last.question.kind === 'connect' && ui.last.question.name === 'Headset',
+        'a paired, untrusted device asks "wants to connect"');
     ui.last.reply(true);
     r = await reply;
     check(!r.error, 'a paired, untrusted device asked about and allowed');
+    await waitFor(() => headset.Trusted, 'the headset trusted');
+    check(headset.trustWrites.length === 1, 'Allow trusts it from then on');
 
     // bonded: trusted
     newCar.set('Bonded', true);
@@ -430,6 +482,94 @@ async function main() {
     check(bt.pairAgain(stereo.path), 'a pairing started again from the phone');
     await waitFor(() => stereo.pairs === 1 && stereo.Connected && stereo.Trusted, 'paired again, connected, trusted');
     check(stereo.connects === 1, 'the device paired again is connected once');
+
+    // ---- consent: a bond is trusted only with the user's yes behind it
+
+    // bonded with no question here (the car of the owner's drive, with BlueZ's autopair): not trusted, and its first
+    // connection asks; a no holds for its other services, and asks again later
+    silent.set('Paired', true);
+    silent.set('Bonded', true);
+    await sleep(300);
+    check(silent.trustWrites.length === 0 && !silent.Trusted, 'a device bonded with no question here is not trusted');
+    let n = ui.questions.length;
+    reply = agentCall('AuthorizeService', '(os)', [silent.path, HFP], null);
+    await waitFor(() => ui.questions.length === n + 1, 'the silent car\'s question');
+    check(ui.last.question.kind === 'connect' && ui.last.question.name === 'Silent car' && !ui.last.question.retry,
+        'its first connection asks "wants to connect"');
+    ui.last.reply(null);
+    r = await reply;
+    check(r.error === 'org.bluez.Error.Rejected', 'no answer refuses it');
+    r = await agentCall('AuthorizeService', '(os)', [silent.path, A2DP_SINK], null);
+    check(r.error === 'org.bluez.Error.Rejected' && ui.questions.length === n + 1,
+        'its next service, right after, is refused unasked');
+    await sleep(TIMING.refused + 50);
+    reply = agentCall('AuthorizeService', '(os)', [silent.path, HFP], null);
+    await waitFor(() => ui.questions.length === n + 2, 'the silent car asked again');
+    ui.last.reply(true);
+    r = await reply;
+    await waitFor(() => silent.Trusted, 'the silent car trusted');
+    check(!r.error && silent.trustWrites.length === 1, 'later, Allow lets it in and trusts it');
+
+    // ... Remove: refused, unpaired, never trusted
+    n = ui.questions.length;
+    reply = agentCall('AuthorizeService', '(os)', [stranger.path, HFP], null);
+    await waitFor(() => ui.questions.length === n + 1, 'the stranger\'s question');
+    ui.last.reply(REMOVE);
+    r = await reply;
+    await waitFor(() => adapter.removed.includes(stranger.path), 'the stranger removed');
+    check(r.error === 'org.bluez.Error.Rejected' && stranger.trustWrites.length === 0,
+        'Remove refuses it and unpairs it');
+
+    // Pair tapped in Settings, a device that bonds without a code (BlueZ asks the agent nothing): trusted, its
+    // services in unasked
+    n = ui.questions.length;
+    r = await pairTapped(tapped.path);
+    check(!r.error, 'Settings tells the agent of a Pair tapped');
+    tapped.set('Paired', true);
+    tapped.set('Bonded', true);
+    r = await agentCall('AuthorizeService', '(os)', [tapped.path, A2DP_SINK], null);
+    await waitFor(() => tapped.Trusted, 'the tapped speaker trusted');
+    check(!r.error && ui.questions.length === n && tapped.trustWrites.length === 1,
+        'a bond from a Pair tapped in Settings is trusted, its services let in unasked');
+
+    // ... a tap counts for its own bonding, not for one long after
+    await pairTapped(late.path);
+    await sleep(TIMING.tapped + 100);
+    late.set('Paired', true);
+    late.set('Bonded', true);
+    await sleep(300);
+    check(late.trustWrites.length === 0, 'a Pair tapped long before the bonding is no yes to it');
+
+    // Android's "0000": once, unasked, for headphones the user tapped Pair on; then asked
+    r = await pairTapped(buds.path);
+    r = await agentCall('RequestPinCode', '(o)', [buds.path], '(s)');
+    check(r.value?.[0] === '0000' && ui.questions.length === n, 'headphones the user tapped Pair on: "0000", unasked');
+    reply = agentCall('RequestPinCode', '(o)', [buds.path], '(s)');
+    await waitFor(() => ui.questions.length === n + 1, 'the headphones\' second PIN request');
+    check(ui.last.question.kind === 'pin', 'the second PIN request asks');
+    ui.last.reply('1234');
+    r = await reply;
+    check(r.value?.[0] === '1234', 'the PIN typed goes to BlueZ');
+    // ... never for a car kit (it has a PIN of its own), nor for a device the user did not tap
+    await pairTapped(kit.path);
+    reply = agentCall('RequestPinCode', '(o)', [kit.path], '(s)');
+    await waitFor(() => ui.questions.length === n + 2, 'the car kit\'s PIN question');
+    ui.last.reply(null);
+    r = await reply;
+    check(r.error === 'org.bluez.Error.Rejected', 'a car kit the user tapped Pair on is asked its PIN');
+    reply = agentCall('RequestPinCode', '(o)', [hifi.path], '(s)');
+    await waitFor(() => ui.questions.length === n + 3, 'the hi-fi\'s PIN question');
+    ui.last.reply(null);
+    r = await reply;
+    check(r.error === 'org.bluez.Error.Rejected', 'a hi-fi set that starts the pairing itself is asked its PIN');
+
+    // a device paired before that pairs again (a new link key): asked, as any pairing
+    reply = agentCall('RequestPinCode', '(o)', [car.path], '(s)');
+    await waitFor(() => ui.questions.length === n + 4, 'the car\'s new pairing');
+    check(ui.last.question.kind === 'pin' && ui.last.question.name === 'Car', 'a trusted car pairing again is asked');
+    ui.last.reply(null);
+    r = await reply;
+    check(r.error === 'org.bluez.Error.Rejected', '... and refused stays refused');
 
     // BlueZ restarts: registered again
     unownBluez();

@@ -110,6 +110,7 @@ WANT_ALL="--pdc-activate-config=software,$NL
 # run NAME SIM-IMSI NAS-HOME ACTIVE PROFILES CONF WANT-OUTPUT WANT-CALLS: the script with that IMSI on the SIM and
 # that home network from NAS ("" = no answer), that config active, those profiles and that config file ("" =
 # none); its last line and the changes it asked for, one per line ("" for none)
+# The IMSIs below are synthetic, none a subscriber's: a public MCC and MNC, then 1234567890 or 9876543210.
 run() {
 	: > "$W/calls"; echo "$4" > "$W/active"; printf '%s\n' "$5" > "$W/profiles"
 	if [ -n "$6" ]; then printf '%s\n' "$6" > "$W/conf"; else rm -f "$W/conf"; fi

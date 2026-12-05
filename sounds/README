@@ -1,0 +1,87 @@
+vibeos-sounds: LineageOS's ringtones, notification sounds and alarm sounds
+==========================================================================
+
+What a LineageOS phone build installs as its ringtones, notification sounds and alarm sounds, as LineageOS installs
+them: the same files, under the same names, in Ogg Vorbis, in
+
+    /usr/share/sounds/vibeos/ringtones/       110 files, 12.4 MB
+    /usr/share/sounds/vibeos/notifications/    86 files,  2.1 MB
+    /usr/share/sounds/vibeos/alarms/           26 files,  4.1 MB
+
+and the lock screen's two sounds, which a tablet's shell plays as it locks and as it is unlocked (see "The lock
+screen's sounds" below), in
+
+    /usr/share/sounds/vibeos/ui/                2 files,   16 KB
+
+with index, which names each sound as LineageOS shows it (the file's TITLE tag, else its file name without the
+extension) and holds LineageOS's defaults:
+
+    ringtone              Orion    (ro.config.ringtone, vendor/lineage/config/telephony.mk)
+    notification sound    Argon    (ro.config.notification_sound, vendor/lineage/config/common_mobile.mk)
+    alarm sound           Hassium  (ro.config.alarm_alert, vendor/lineage/config/common_mobile.mk)
+
+SHA256SUMS has each file's digest, the lock screen's two too (they are in no picker, so not in index). The other
+UI effect sounds (keypresses, charging, camera, dock, NFC) are not here.
+
+Where they come from
+--------------------
+
+LineageOS 24.0 (the lineage-24.0 branches), at these commits:
+
+    https://github.com/LineageOS/android_frameworks_base   7d9b4820ef6ac0d72dfd1616094f53b18726e7fe
+        data/sounds: the AOSP sounds (LineageOS's frameworks/base, which its manifest names)
+    https://github.com/LineageOS/android_vendor_lineage    8afe6fddc5caa13222b5e992a57a84f321d203c1
+        config/common_mobile.mk, telephony.mk, aosp_audio.mk, lineage_audio.mk: which files a phone installs, and
+        the defaults; prebuilt/common/media/audio: LineageOS's own sounds
+    https://github.com/LineageOS/android                   913c6baa35ffa32be9ae33368cac69dbec6ead4b
+        the manifest (frameworks/base is LineageOS/android_frameworks_base)
+
+The files are the ones a phone build copies into product/media/audio/{alarms,notifications,ringtones}: from
+frameworks/base/data/sounds/AudioPackage14.mk (inherited by common_mobile.mk), vendor/lineage/config/aosp_audio.mk
+and vendor/lineage/config/lineage_audio.mk, each under the name it is installed as (Pyxis.ogg, which two of them
+copy, is the first one's, as the build keeps it). Left out:
+
+  - the Plasma Mobile sounds (vendor/lineage/audio: 19 ringtones, each installed as an alarm sound too, and 4
+    notification sounds, 10.2 MB), which are under three Creative Commons licences, author by author, and one of
+    which has no licence in their NOTICE;
+  - Sheep.mp3 (lineage_audio.mk), the one ringtone that is not Ogg;
+  - ChargingStarted.ogg and WirelessChargingStarted.ogg, UI effects that aosp_audio.mk copies in among the
+    notification sounds.
+
+The lock screen's sounds
+------------------------
+
+ui/Lock.ogg and ui/Unlock.ogg are the files a LineageOS build installs as product/media/audio/ui/Lock.ogg and
+product/media/audio/ui/Unlock.ogg, the sounds SystemUI's KeyguardViewMediator plays as the device locks and unlocks
+(Settings.Global lock_sound and unlock_sound, whose defaults are SettingsProvider's def_lock_sound and
+def_unlock_sound, those two paths). frameworks/base/data/sounds/AudioPackage14.mk, which config/common_mobile.mk
+inherits, names them in EFFECT_FILES and copies them from data/sounds/effects/ogg; no other makefile copies anything to
+those two names. So they are frameworks/base's
+
+    data/sounds/effects/ogg/Lock.ogg      8308 bytes, git blob 7e989114b9108d576b56ab9980feaa107f70a472
+        sha256 a175cfea43efeb2b28849f6e4871a07a5de0c6ac3bea48f6f470f5993a172e97
+        Ogg Vorbis, 44.1 kHz, stereo, 0.227 s
+    data/sounds/effects/ogg/Unlock.ogg    7853 bytes, git blob 851eed5063ff8125c5c9f3fd6dd36ea3c7305612
+        sha256 dc1e1a54e93e25cd7fa087a1343ad7d3dbdf8cef660dbb2f10eb7bb699af4e7a
+        Ogg Vorbis, 44.1 kHz, stereo, 0.189 s
+
+at the commit above, unchanged; not data/sounds/effects/Lock.ogg and Unlock.ogg, nor the _48k copies in effects/ogg,
+which the build does not install. The lineage-22.1 and lineage-22.2 branches have the same two blobs, so a LineageOS
+22 tablet (the Xiaomi Pad 5's) plays these very files.
+
+All of them, the lock screen's two too, are under the Apache License 2.0: frameworks/base's data/sounds/Android.bp
+declares default_applicable_licenses: ["Android-Apache-2.0"] (frameworks/base's NOTICE), and vendor/lineage's LICENSE
+covers its prebuilt sounds (Copyright The CyanogenMod Project, The LineageOS Project). debian/copyright has the notices.
+
+Taking them again
+-----------------
+
+With the three repositories checked out at those commits (frameworks/base sparse, data/sounds alone) in DL:
+
+    DL/frameworks_base    LineageOS/android_frameworks_base
+    DL/vendor_lineage     LineageOS/android_vendor_lineage
+
+    python3 -I sounds/tools/lineage-sounds.py import DL sounds    # copies the files (ui/ too), writes index, SHA256SUMS
+    python3 -I sounds/tools/lineage-sounds.py check sounds        # what the meson test checks
+
+The tool reads the makefiles and the sound files as data and runs nothing from the checkouts.

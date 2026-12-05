@@ -18,6 +18,7 @@
 #include "calls-client.h"
 #include "phone-number.h"
 #include "ringer.h"
+#include "vibeos-sounds.h"
 
 #include <glib/gi18n.h>
 #include <glib/gstdio.h>
@@ -48,9 +49,6 @@
 #define CHOICE_TEXT     47      /* the text's start past the radio's */
 #define CHOICE_RADIO    26      /* the radio's ring in from the dialog's edge; in a dialog the larger text sits 1
                                  * nearer than CHOICE_TEXT */
-#define RINGTONES_DIR   "sounds/android/ringtones"
-#define DEFAULT_TITLE   "Orion" /* the default ringtone (ringer.c) */
-#define DEFAULT_FILE    RINGTONES_DIR "/" DEFAULT_TITLE ".ogg"
 
 /* the switch's and the radio's colours: the theme's roles (the thumb white in both modes), read as they draw */
 #define TRACK_ON        VIBEOS_PRIMARY
@@ -546,92 +544,21 @@ on_display_options (DialerSettings *self)
 /* ---- the ringtone picker: the phone's ringtones, "None" first (the default is not offered, as this row sets it)
  * ------------------------------------------------------------------------------------------------------------- */
 
-typedef struct
-{
-  char *uri;
-  char *title;
-} Ringtone;
-
-static void
-ringtone_free (Ringtone *ringtone)
-{
-  g_free (ringtone->uri);
-  g_free (ringtone->title);
-  g_free (ringtone);
-}
-
-static int
-by_title (gconstpointer a, gconstpointer b)
-{
-  return g_utf8_collate ((*(Ringtone **) a)->title, (*(Ringtone **) b)->title);
-}
-
-/* a sound's title: its file's name without the extension (the ringtones' TITLE tags are the same) */
-static char *
-title_of (const char *uri)
-{
-  g_autofree char *path = g_filename_from_uri (uri, NULL, NULL);
-  g_autofree char *base = g_path_get_basename (path ? path : uri);
-  char *dot = strrchr (base, '.');
-
-  if (dot && dot != base)
-    *dot = 0;
-  return g_strdup (base);
-}
-
-/* every ringtone in the data dirs, by title; a name in two dirs is the first dir's */
+/* the phone's ringtones (vibeos-sounds.h), in Android's order */
 static GPtrArray *
 list_ringtones (void)
 {
-  GPtrArray *ringtones = g_ptr_array_new_with_free_func ((GDestroyNotify) ringtone_free);
-  g_autoptr(GHashTable) seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-  const char * const *dirs = g_get_system_data_dirs ();
-
-  for (guint i = 0; dirs[i]; i++)
-    {
-      g_autofree char *path = g_build_filename (dirs[i], RINGTONES_DIR, NULL);
-      g_autoptr(GDir) dir = g_dir_open (path, 0, NULL);
-      const char *name;
-
-      while (dir && (name = g_dir_read_name (dir)))
-        {
-          g_autofree char *file = g_build_filename (path, name, NULL);
-          Ringtone *ringtone;
-
-          if (!g_str_has_suffix (name, ".ogg") && !g_str_has_suffix (name, ".wav") && !g_str_has_suffix (name, ".mp3")
-              && !g_str_has_suffix (name, ".flac"))
-            continue;
-          ringtone = g_new0 (Ringtone, 1);
-          ringtone->uri = g_filename_to_uri (file, NULL, NULL);
-          ringtone->title = title_of (ringtone->uri);
-          if (!ringtone->uri || g_hash_table_contains (seen, ringtone->title))
-            {
-              ringtone_free (ringtone);
-              continue;
-            }
-          g_hash_table_add (seen, g_strdup (ringtone->title));
-          g_ptr_array_add (ringtones, ringtone);
-        }
-    }
-  g_ptr_array_sort (ringtones, by_title);
-  return ringtones;
+  return vibeos_sounds_list (VIBEOS_SOUND_RINGTONE);
 }
 
-/* Orion is installed (the Android sounds are not in the packages): else the default ringtone is the sound theme's
- * ring (ringer.c), which the picker lists as "Default" */
+/* Orion is installed (vibeos-sounds): else the default ringtone is the sound theme's ring (ringer.c), which the
+ * picker lists as "Default" */
 static gboolean
 have_default_title (void)
 {
-  const char * const *dirs = g_get_system_data_dirs ();
+  g_autofree char *uri = vibeos_sounds_default_uri (VIBEOS_SOUND_RINGTONE);
 
-  for (guint i = 0; dirs[i]; i++)
-    {
-      g_autofree char *path = g_build_filename (dirs[i], DEFAULT_FILE, NULL);
-
-      if (g_file_test (path, G_FILE_TEST_IS_REGULAR))
-        return TRUE;
-    }
-  return FALSE;
+  return uri != NULL;
 }
 
 /* what the "Phone ringtone" row says: the ringtone's title, or "None" */
@@ -643,8 +570,8 @@ ringtone_title (DialerSettings *self)
   if (g_str_equal (setting, RINGER_SILENT))
     return g_strdup (_("None"));
   if (!*setting || g_str_equal (setting, RINGER_DEFAULT))
-    return g_strdup (have_default_title () ? DEFAULT_TITLE : _("Default"));
-  return title_of (setting);
+    return g_strdup (have_default_title () ? vibeos_sounds_default_title (VIBEOS_SOUND_RINGTONE) : _("Default"));
+  return vibeos_sounds_title (setting);
 }
 
 /* whether @uri (NULL: None) is the ringtone set; an unset one is the default's file */
@@ -652,7 +579,7 @@ static gboolean
 is_current (DialerSettings *self, const char *uri)
 {
   g_autofree char *setting = g_settings_get_string (self->settings, "ringtone");
-  g_autofree char *title = NULL;
+  g_autofree char *default_uri = NULL;
 
   if (!uri)
     return g_str_equal (setting, RINGER_SILENT);
@@ -660,8 +587,8 @@ is_current (DialerSettings *self, const char *uri)
     return !*setting || g_str_equal (setting, RINGER_DEFAULT);
   if (!*setting || g_str_equal (setting, RINGER_DEFAULT))
     {
-      title = title_of (uri);
-      return g_str_equal (title, DEFAULT_TITLE);
+      default_uri = vibeos_sounds_default_uri (VIBEOS_SOUND_RINGTONE);
+      return g_strcmp0 (default_uri, uri) == 0;
     }
   return g_str_equal (setting, uri);
 }
@@ -725,7 +652,7 @@ on_ringtone (DialerSettings *self)
     add_ringtone_row (self, page, _("Default"), RINGER_DEFAULT);
   for (guint i = 0; i < ringtones->len; i++)
     {
-      Ringtone *ringtone = ringtones->pdata[i];
+      VibeosSound *ringtone = ringtones->pdata[i];
 
       add_ringtone_row (self, page, ringtone->title, ringtone->uri);
     }
@@ -760,8 +687,8 @@ on_sounds (DialerSettings *self)
  * "Record every call" and "Announce recording" (both sides hear "This call is now being recorded"), and "Storage
  * location", the folder picker. What the phone's sound card can do decides what the switches may do
  * (call-audio-ucm.h): with no way to record a call both are dimmed and say so; with no way to play the announcement
- * to the other person, calls are recorded only with Announce recording off, as the service records them. A dimmed
- * switch shows what happens, off. */
+ * to the other person, Announce recording is dimmed and says so, and calls are recorded without it, as the service
+ * records them. A dimmed switch shows what happens, off. */
 
 typedef struct
 {
@@ -790,7 +717,7 @@ sync_recording (DialerSettings *self, RecordingPage *rp, gboolean animate)
   void (*set_active) (SettingsSwitch *, gboolean) = animate ? settings_switch_set_active : settings_switch_jump;
   gboolean can_record = rp->ucm.capture_pcm != NULL, can_announce = rp->ucm.playback_pcm != NULL;
   gboolean announce = g_settings_get_boolean (self->settings, "announce-recording");
-  gboolean allowed = can_record && (can_announce || !announce);
+  gboolean allowed = can_record;
   g_autofree char *folder = call_recording_folder (self->settings);
   g_autofree char *shown = call_recording_folder_display (folder);
 
@@ -799,13 +726,11 @@ sync_recording (DialerSettings *self, RecordingPage *rp, gboolean animate)
               allowed && g_settings_get_boolean (self->settings, "record-calls"));
   if (!can_record)
     set_summary (rp->record_summary, _("This device can't record calls"));
-  else if (!allowed)
-    set_summary (rp->record_summary, _("To record calls on this device, turn off Announce recording"));
   else
     set_summary (rp->record_summary, NULL);
 
-  gtk_widget_set_sensitive (rp->announce, can_record);
-  set_active (g_object_get_data (G_OBJECT (rp->announce), "switch"), announce);
+  gtk_widget_set_sensitive (rp->announce, can_record && can_announce);
+  set_active (g_object_get_data (G_OBJECT (rp->announce), "switch"), announce && can_record && can_announce);
   set_summary (rp->announce_summary, can_record && !can_announce
                                        ? _("This device can't play it to the other person")
                                        : _("Both sides hear “This call is now being recorded” when recording starts"));
@@ -818,9 +743,6 @@ on_recording_setting (GSettings *settings, const char *key, GtkWidget *page)
   DialerSettings *self = g_object_get_data (G_OBJECT (page), "settings");
   RecordingPage *rp = g_object_get_data (G_OBJECT (page), "recording");
 
-  /* turning the announcement on where it cannot be played stops the recording, visibly */
-  if (!g_strcmp0 (key, "announce-recording") && g_settings_get_boolean (settings, key) && !rp->ucm.playback_pcm)
-    g_settings_set_boolean (settings, "record-calls", FALSE);
   sync_recording (self, rp, TRUE);
 }
 

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Video Player's AppStream entry: what the store (vibeos.top) and software centres show for it -->
+<component type="desktop-application">
+  <id>vibeos.Video</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Video Player</name>
+  <summary>Play videos</summary>
+  <description>
+    <p>VibeOS Video Player plays videos with mpv (libmpv, drawn through its OpenGL renderer) under an Android player's controls: back and the title at the top, skip back, play/pause and skip forward in the middle, the time and a seek bar at the bottom. A tap shows or hides them, a double tap on either side skips 10 seconds, and where a film was left is remembered. Files on a share play through GVfs's FUSE path, the share mounted on demand. It is the default application for videos.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <launchable type="desktop-id">vibeos.Video.desktop</launchable>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+</component>

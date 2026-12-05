@@ -36,6 +36,8 @@
 #define TICK_US 16667       /* the filter's step, 1/60 s: its constants are per step, whatever the frame rate */
 #define TICK_MS 16          /* the timer that takes the steps, while the picture moves */
 #define PIECE_TILE 16       /* texels: a layer is drawn as the tiles of it that are not clear (pieces.h) */
+/* a tablet's layers for the turned screen are decoded this long after its first (parallax_keep_turned) */
+#define KEEP_DELAY_S 5
 
 typedef struct {
   char   *file;
@@ -58,6 +60,9 @@ struct Parallax {
   int         tex_w, tex_h;   /* the screen the layers' textures were made for (the old one until a decode is in) */
   int         kept_w, kept_h; /* … and the one the kept textures were made for; 0 for none */
   GCancellable *decoding;     /* the layers being decoded for w × h in a thread */
+  struct Decode *decode;      /* … what for, while it runs */
+  bool        turnable;     /* a tablet's: its screen turns, so the layers are kept for both shapes */
+  guint       keep_id;      /* the decode for the turned shape, waiting to start */
   bool        running;
   char       *accel[3];
   char       *rate;
@@ -783,6 +788,7 @@ parallax_free (Parallax *p)
   if (!p)
     return;
   follow_stop (p);
+  g_clear_handle_id (&p->keep_id, g_source_remove);
   if (p->decoding) {
     g_cancellable_cancel (p->decoding);
     g_clear_object (&p->decoding);
@@ -839,8 +845,9 @@ parallax_rest_picture (const char *file, int w, int h, double scale, float zoom)
   return out;
 }
 
-typedef struct {
+typedef struct Decode {
   guint       n;
+  bool        keep;         /* for the turned shape, kept: the screen is not that shape (yet) */
   char      **files;
   int        *bw, *bh;
   GdkPixbuf **out;
@@ -885,6 +892,21 @@ decode_done (GObject *source, GAsyncResult *res, gpointer data)
     return;                 /* the picture or its parallax is gone, or the screen turned back first */
   Parallax *p = data;
   Decode *d = g_task_get_task_data (task);
+  p->decode = NULL;
+  g_clear_object (&p->decoding);
+  if (d->keep) {
+    for (guint i = 0; i < d->n && i < p->layers->len; i++) {
+      Layer *l = p->layers->pdata[i];
+      gfx_tex_free (l->kept);
+      l->kept = d->out[i] ? image_texture (d->out[i]) : NULL;
+      g_clear_pointer (&l->kept_pieces, g_array_unref);
+      l->kept_pieces = g_steal_pointer (&d->pieces[i]);
+    }
+    p->kept_w = d->w;
+    p->kept_h = d->h;
+    g_message ("parallax: %u layers for %dx%d decoded, kept for a turn", p->layers->len, d->w, d->h);
+    return;
+  }
   for (guint i = 0; i < d->n && i < p->layers->len; i++) {
     Layer *l = p->layers->pdata[i];
     gfx_tex_free (l->kept);
@@ -899,10 +921,63 @@ decode_done (GObject *source, GAsyncResult *res, gpointer data)
   p->tex_w = d->w;
   p->tex_h = d->h;
   p->gen++;
-  g_clear_object (&p->decoding);
   g_message ("parallax: %u layers for %dx%d decoded", p->layers->len, d->w, d->h);
   if (p->wake)
     p->wake (p->wake_data);
+}
+
+/* the layers decoded for a w × h screen in a thread: to take over (@keep false), or to be kept for a turn */
+static void
+decode_start (Parallax *p, int w, int h, bool keep)
+{
+  Decode *d = g_new0 (Decode, 1);
+  d->n = p->layers->len;
+  d->keep = keep;
+  d->files = g_new0 (char *, d->n);
+  d->bw = g_new0 (int, d->n);
+  d->bh = g_new0 (int, d->n);
+  d->out = g_new0 (GdkPixbuf *, d->n);
+  d->pieces = g_new0 (GArray *, d->n);
+  d->w = w;
+  d->h = h;
+  for (guint i = 0; i < d->n; i++) {
+    Layer *l = p->layers->pdata[i];
+    d->files[i] = g_strdup (l->file);
+    layer_size (p, l, w, h, &d->bw[i], &d->bh[i]);
+  }
+  p->decoding = g_cancellable_new ();
+  p->decode = d;
+  g_autoptr (GTask) task = g_task_new (NULL, p->decoding, decode_done, p);
+  g_task_set_task_data (task, d, decode_free);
+  g_task_run_in_thread (task, decode_thread);
+}
+
+static gboolean
+keep_start (gpointer data)
+{
+  Parallax *p = data;
+  p->keep_id = 0;
+  int w = p->tex_h, h = p->tex_w;
+  if (!p->turnable || !p->tex_w || p->decoding || w == h || (p->kept_w == w && p->kept_h == h))
+    return G_SOURCE_REMOVE;
+  decode_start (p, w, h, true);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+keep_schedule (Parallax *p)
+{
+  if (p->turnable && !p->keep_id)
+    p->keep_id = g_timeout_add_seconds (KEEP_DELAY_S, keep_start, p);
+}
+
+void
+parallax_keep_turned (Parallax *p)
+{
+  if (!p || p->turnable)
+    return;
+  p->turnable = true;
+  keep_schedule (p);
 }
 
 /* The screen's size changed. The first time, the layers are decoded for it at once. A turned screen (a tablet's) has
@@ -918,9 +993,14 @@ parallax_resize (Parallax *p, int w, int h, double scale)
   p->w = w;
   p->h = h;
   p->scale = scale;
+  if (p->decoding && !first && p->decode->keep && p->decode->w == w && p->decode->h == h) {
+    p->decode->keep = false;  /* turned while the layers for it were being kept: they take over when in */
+    return;
+  }
   if (p->decoding) {
     g_cancellable_cancel (p->decoding);
     g_clear_object (&p->decoding);
+    p->decode = NULL;
   }
   if (first) {
     gint64 t0 = g_get_monotonic_time ();
@@ -944,6 +1024,7 @@ parallax_resize (Parallax *p, int w, int h, double scale)
     p->gen++;
     g_message ("parallax: %u layers for %dx%d in %.0f ms", p->layers->len, w, h,
                (g_get_monotonic_time () - t0) / 1000.0);
+    keep_schedule (p);
     return;
   }
   if (p->tex_w == w && p->tex_h == h)
@@ -965,24 +1046,7 @@ parallax_resize (Parallax *p, int w, int h, double scale)
     p->gen++;
     return;
   }
-  Decode *d = g_new0 (Decode, 1);
-  d->n = p->layers->len;
-  d->files = g_new0 (char *, d->n);
-  d->bw = g_new0 (int, d->n);
-  d->bh = g_new0 (int, d->n);
-  d->out = g_new0 (GdkPixbuf *, d->n);
-  d->pieces = g_new0 (GArray *, d->n);
-  d->w = w;
-  d->h = h;
-  for (guint i = 0; i < d->n; i++) {
-    Layer *l = p->layers->pdata[i];
-    d->files[i] = g_strdup (l->file);
-    layer_size (p, l, w, h, &d->bw[i], &d->bh[i]);
-  }
-  p->decoding = g_cancellable_new ();
-  g_autoptr (GTask) task = g_task_new (NULL, p->decoding, decode_done, p);
-  g_task_set_task_data (task, d, decode_free);
-  g_task_run_in_thread (task, decode_thread);
+  decode_start (p, w, h, false);
 }
 
 void

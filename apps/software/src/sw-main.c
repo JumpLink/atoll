@@ -21,7 +21,8 @@
  *
  * `vibeos-software --check-updates` opens no window: it asks the store for updates once and suggests the new ones in
  * a notification (sw-check.h), for the user timer vibeos-software-updates.timer. The notification's action, the app
- * action "show-updates", opens Software on Mine. */
+ * action "show-updates", opens Software on Mine. The app action "show-system-update" (Settings > System > System
+ * updates) opens it on the System update's page (sw-system.c). */
 #include "sw-account.h"
 #include "sw-check.h"
 #include "sw-device.h"
@@ -160,11 +161,26 @@ on_show_updates (GSimpleAction *action, GVariant *parameter, gpointer data)
   sw_updates_mark_seen (sw_updates_get_default ());
 }
 
+/* Settings' System updates: the window, on Mine, with the System update's page over it */
+static void
+on_show_system_update (GSimpleAction *action, GVariant *parameter, gpointer data)
+{
+  GApplication *app = data;
+  GtkWindow *window;
+
+  on_activate (app, NULL);
+  window = gtk_application_get_active_window (GTK_APPLICATION (app));
+  if (!window)
+    return;
+  sw_window_show_tab (GTK_WIDGET (window), SW_TAB_MINE);
+  sw_window_push (GTK_WIDGET (window), sw_system_page_new ());
+}
+
 int
 main (int argc, char **argv)
 {
   g_autoptr (GtkApplication) app = NULL;
-  g_autoptr (GSimpleAction) show_updates = NULL;
+  g_autoptr (GSimpleAction) show_updates = NULL, show_system = NULL;
   int status;
 
   setlocale (LC_ALL, "");
@@ -181,6 +197,9 @@ main (int argc, char **argv)
   show_updates = g_simple_action_new (SW_CHECK_ACTION, NULL);
   g_signal_connect (show_updates, "activate", G_CALLBACK (on_show_updates), app);
   g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (show_updates));
+  show_system = g_simple_action_new ("show-system-update", NULL);
+  g_signal_connect (show_system, "activate", G_CALLBACK (on_show_system_update), app);
+  g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (show_system));
   status = g_application_run (G_APPLICATION (app), argc, argv);
   g_clear_object (&settings);
   return status;

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-27 11:17+0100\n"
+"POT-Creation-Date: 2026-11-30 20:21+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Spanish\n"
@@ -259,7 +259,7 @@ msgid "zoom contrast screen reader animations font size bold text display size"
 msgstr "zoom contraste lector pantalla animaciones fuente tamaño negrita texto"
 
 # android: Settings wifi_settings (several translations, short)
-#: src/main.c src/ns-net.c src/ns-pages.c
+#: src/main.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
 msgid "Wi-Fi"
 msgstr "Wi-Fi"
 
@@ -511,6 +511,18 @@ msgstr "Botón lateral"
 msgid "side key button app recents camera shortcut"
 msgstr "botón lateral tecla aplicación recientes cámara acceso directo"
 
+# android: Settings power_menu_setting_name
+#: src/main.c src/ns-buttons.c
+msgid "Press & hold power button"
+msgstr "Mantener pulsado el botón de encendido"
+
+#: src/main.c
+msgid ""
+"power key long press hold menu power off restart digital assistant vibe agent"
+msgstr ""
+"botón de encendido pulsación larga mantener pulsado menú apagar reiniciar "
+"asistente digital vibe agente"
+
 #: src/main.c src/ns-pages.c src/ns-system.c
 msgid "Mouse and touchpad"
 msgstr "Ratón y panel táctil"
@@ -738,7 +750,7 @@ msgid "Signing in…"
 msgstr "Iniciando sesión…"
 
 # android: Settings wifi_add_app_single_network_saving_summary
-#: src/ns-accounts.c
+#: src/ns-accounts.c src/ns-net.c
 msgid "Saving…"
 msgstr "Guardando…"
 
@@ -1139,7 +1151,7 @@ msgstr "Permitido"
 
 # android: Settings autofill_logging_level_entries[0] (several translations, short)
 #: src/ns-apps.c src/ns-bt.c src/ns-buttons.c src/ns-displays.c src/ns-net.c
-#: src/ns-pages.c
+#: src/ns-pages.c src/ns-ssh.c
 msgid "Off"
 msgstr "Desactivado"
 
@@ -1524,7 +1536,7 @@ msgid "No Bluetooth adapter"
 msgstr "No hay adaptador Bluetooth"
 
 # android: Settings private_space_hide_on_summary (several translations, short)
-#: src/ns-bt.c src/ns-net.c src/ns-pages.c
+#: src/ns-bt.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
 msgid "On"
 msgstr "Activado"
 
@@ -1578,16 +1590,19 @@ msgid "Shown to Bluetooth devices and on the network."
 msgstr "Se muestra a los dispositivos Bluetooth y en la red."
 
 #: src/ns-bt.c
-msgid "Visible to Bluetooth devices"
-msgstr "Visible para dispositivos Bluetooth"
+msgid ""
+"The phone is visible to nearby devices only while the Bluetooth page is open."
+msgstr ""
+"El teléfono solo es visible para los dispositivos cercanos mientras la "
+"página Bluetooth esté abierta."
 
 #: src/ns-bt.c
-msgid "Others can find the phone and pair with it"
-msgstr "Otros dispositivos pueden encontrar el teléfono y emparejarse con él"
-
-#: src/ns-bt.c
-msgid "Others can find the tablet and pair with it"
-msgstr "Otros dispositivos pueden encontrar la tablet y emparejarse con ella"
+msgid ""
+"The tablet is visible to nearby devices only while the Bluetooth page is "
+"open."
+msgstr ""
+"La tablet solo es visible para los dispositivos cercanos mientras la página "
+"Bluetooth esté abierta."
 
 #: src/ns-buttons.c
 msgid "Use double-press"
@@ -1653,34 +1668,47 @@ msgstr "Activado / Abrir %s"
 msgid "Recent apps"
 msgstr "Aplicaciones recientes"
 
+# android: Settings power_menu_long_press_category_title
 #: src/ns-buttons.c
-msgid "Hold power button for Vibe"
-msgstr "Mantener pulsado el botón de encendido para Vibe"
+msgid "Press & hold power button to access"
+msgstr "Mantener pulsado el botón de encendido para tener acceso a"
+
+# android: Settings power_menu_long_press_for_assistant_title
+#. the assistant is Vibe, named under the row as its launcher entry is
+#: src/ns-buttons.c
+msgid "Digital assistant"
+msgstr "Asistente digital"
+
+# android: Settings power_menu_long_press_for_power_menu_title
+#: src/ns-buttons.c
+msgid "Power menu"
+msgstr "Menú de encendido"
+
+# android: Settings power_menu_power_volume_up_hint
+#: src/ns-buttons.c
+msgid ""
+"Power menu:\n"
+"Press the power button and the volume up button at the same time"
+msgstr ""
+"Menú de encendido:\n"
+"Pulsa a la vez el botón de encendido y el de subir el volumen"
 
 #: src/ns-buttons.c
 msgid ""
-"Hold it to talk to Vibe; it listens until you stop speaking. Power menu: "
-"power and volume up together"
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked phone, Vibe only answers questions until you unlock it."
 msgstr ""
-"Mantenlo pulsado para hablar con Vibe; Vibe escucha hasta que dejes de "
-"hablar. Menú de apagado: botón de encendido y subir volumen a la vez"
-
-#: src/ns-buttons.c
-msgid ""
-"Off: holding the power button opens the power menu. On a locked phone, Vibe "
-"only answers questions until you unlock it."
-msgstr ""
-"Desactivado: al mantener pulsado el botón de encendido se abre el menú de "
-"apagado. Si el teléfono está bloqueado, Vibe solo responde preguntas hasta "
+"Vibe escucha mientras mantienes pulsado el botón y hasta que dejes de "
+"hablar. Si el teléfono está bloqueado, Vibe solo responde preguntas hasta "
 "que lo desbloquees."
 
 #: src/ns-buttons.c
 msgid ""
-"Off: holding the power button opens the power menu. On a locked tablet, Vibe "
-"only answers questions until you unlock it."
+"Vibe listens while you hold the button and until you stop speaking. On a "
+"locked tablet, Vibe only answers questions until you unlock it."
 msgstr ""
-"Desactivado: al mantener pulsado el botón de encendido se abre el menú de "
-"apagado. Si la tablet está bloqueada, Vibe solo responde preguntas hasta que "
+"Vibe escucha mientras mantienes pulsado el botón y hasta que dejes de "
+"hablar. Si la tablet está bloqueada, Vibe solo responde preguntas hasta que "
 "la desbloquees."
 
 #: src/ns-caps.c
@@ -1847,6 +1875,12 @@ msgid "Displays"
 msgstr "Pantallas"
 
 #: src/ns-net.c
+msgid "The network service is not running. Networks show here once it starts."
+msgstr ""
+"El servicio de red no se está ejecutando. Las redes aparecerán aquí en "
+"cuanto se inicie."
+
+#: src/ns-net.c
 msgid "WPA Enterprise"
 msgstr "WPA Enterprise"
 
@@ -1916,6 +1950,19 @@ msgstr "Olvidar"
 msgid "Could not disconnect"
 msgstr "No se ha podido desconectar"
 
+# android: Settings wifi_ip_address
+#: src/ns-net.c
+msgid "IP address"
+msgstr "Dirección IP"
+
+#: src/ns-net.c
+msgid "Router"
+msgstr "Router"
+
+#: src/ns-net.c
+msgid "IPv6 address"
+msgstr "Dirección IPv6"
+
 # android: Settings wifi_signal
 #: src/ns-net.c
 msgid "Signal strength"
@@ -1936,19 +1983,6 @@ msgstr "Frecuencia"
 #: src/ns-net.c
 msgid "Security"
 msgstr "Seguridad"
-
-# android: Settings wifi_ip_address
-#: src/ns-net.c
-msgid "IP address"
-msgstr "Dirección IP"
-
-#: src/ns-net.c
-msgid "Router"
-msgstr "Router"
-
-#: src/ns-net.c
-msgid "IPv6 address"
-msgstr "Dirección IPv6"
 
 # android: Settings ethernet_mac_address_title
 #: src/ns-net.c
@@ -2340,6 +2374,122 @@ msgstr "WireGuard (.conf)"
 #: src/ns-net.c
 msgid "Wired and USB"
 msgstr "Por cable y USB"
+
+#: src/ns-net.c
+msgid "Shared to other devices"
+msgstr "Compartida con otros dispositivos"
+
+#: src/ns-net.c
+msgid "Link-local only"
+msgstr "Solo enlace local"
+
+# android: Settings wifi_ip_settings[0]
+#. TRANSLATORS: how a network gives its IPv4 address: by DHCP (the network's server) or as typed in (Static)
+#: src/ns-net.c
+msgid "DHCP"
+msgstr "DHCP"
+
+# android: Settings wifi_ip_settings[1] (several translations, short)
+#: src/ns-net.c
+msgid "Static"
+msgstr "IP estática"
+
+# android: Settings wifi_ip_settings
+#: src/ns-net.c
+msgid "IP settings"
+msgstr "Ajustes de IP"
+
+# android: Settings ethernet_network_prefix_length
+#: src/ns-net.c
+msgid "Network prefix length"
+msgstr "Longitud del prefijo de red"
+
+# android: Settings ethernet_gateway
+#: src/ns-net.c
+msgid "Gateway"
+msgstr "Pasarela"
+
+# android: Settings wifi_details_dns
+#. TRANSLATORS: the DNS servers of a static address, one or more, typed with commas between them
+#: src/ns-net.c
+msgid "DNS"
+msgstr "DNS"
+
+# android: Settings wifi_ip_settings_invalid_ip_address
+#: src/ns-net.c
+msgid "Type a valid IP address."
+msgstr "Introduce una dirección IP válida."
+
+#: src/ns-net.c
+msgid "Type a network prefix length between 1 and 32."
+msgstr "Introduce una longitud de prefijo de red entre 1 y 32."
+
+#: src/ns-net.c
+msgid "Type a network prefix length between 1 and 128."
+msgstr "Introduce una longitud de prefijo de red entre 1 y 128."
+
+#: src/ns-net.c
+msgid "That is the network's own address or its broadcast address, not a device's."
+msgstr "Es la dirección de la propia red o su dirección de difusión, no la de un dispositivo."
+
+# android: Settings wifi_ip_settings_invalid_gateway
+#: src/ns-net.c
+msgid "Type a valid gateway address."
+msgstr "Introduce una dirección de puerta de enlace válida."
+
+#: src/ns-net.c
+msgid "The gateway must be in the same network as the IP address."
+msgstr "La puerta de enlace debe estar en la misma red que la dirección IP."
+
+#: src/ns-net.c
+msgid "Type a valid DNS address. Put commas between two or more."
+msgstr "Introduce una dirección DNS válida. Separa varias con comas."
+
+#. TRANSLATORS: a wired network's state: its adapter (a USB-C hub's) or USB cable is not there
+#: src/ns-net.c
+msgid "Not plugged in"
+msgstr "No enchufado"
+
+#. TRANSLATORS: a wired network's state: the adapter is there, its network cable is not
+#: src/ns-net.c
+msgid "No cable"
+msgstr "Sin cable"
+
+# android: Settings wifi_status[8] (several translations, short)
+#: src/ns-net.c
+msgid "Disconnected"
+msgstr "Desconectado"
+
+# android: Settings tx_link_speed
+#. TRANSLATORS: a link speed in megabits per second
+#: src/ns-net.c
+#, c-format
+msgid "%d Mbps"
+msgstr "%d Mb/s"
+
+# android: Settings wifi_speed
+#: src/ns-net.c
+msgid "Link speed"
+msgstr "Velocidad de enlace"
+
+# android: Settings internet_source_ethernet
+#: src/ns-net.c
+msgid "Ethernet"
+msgstr "Ethernet"
+
+# android: Settings save
+#: src/ns-net.c src/ns-system.c src/ns-ui.c
+msgid "Save"
+msgstr "Guardar"
+
+#: src/ns-net.c
+msgid "The proxy is the same on every network."
+msgstr "El proxy es el mismo en todas las redes."
+
+# android: Settings accessibility_shortcut_edit_dialog_title_advance (several translations, short)
+#: src/ns-net.c
+msgid "Advanced"
+msgstr "Ajustes avanzados"
 
 #: src/ns-net.c
 msgid "Did not work"
@@ -3028,6 +3178,12 @@ msgstr "Morado"
 msgid "Slate"
 msgstr "Pizarra"
 
+#. TRANSLATORS: a font's preview, shown in each font Settings offers: a capital and a small letter of your
+#. * alphabet (in an alphabet without capitals, two of its letters)
+#: src/ns-pages.c
+msgid "Aa"
+msgstr "Aa"
+
 #: src/ns-pages.c
 msgid "Parallax wallpaper"
 msgstr "Fondo de pantalla con paralaje"
@@ -3055,6 +3211,10 @@ msgstr "Imagen"
 #: src/ns-pages.c
 msgid "Style"
 msgstr "Estilo"
+
+#: src/ns-pages.c
+msgid "Font"
+msgstr "Fuente"
 
 #: src/ns-pages.c
 msgid "Pack / system"
@@ -3348,6 +3508,18 @@ msgstr ""
 "Solo la persona que usa la tablet puede cambiarlo: no se ha cambiado nada."
 
 #: src/ns-pattern.c
+msgid "The screen lock was not changed. Try again."
+msgstr "No se ha cambiado el bloqueo de pantalla. Inténtalo de nuevo."
+
+#: src/ns-pattern.c
+msgid "pkexec is not installed: the screen lock was not changed."
+msgstr "pkexec no está instalado: no se ha cambiado el bloqueo de pantalla."
+
+#: src/ns-pattern.c
+msgid "Setting Swipe…"
+msgstr "Estableciendo Deslizar…"
+
+#: src/ns-pattern.c
 msgid "The password was not changed. Try again."
 msgstr "No se ha cambiado la contraseña. Inténtalo de nuevo."
 
@@ -3384,8 +3556,14 @@ msgstr "Estableciendo el PIN como contraseña…"
 msgid "Setting the pattern as your password…"
 msgstr "Estableciendo el patrón como contraseña…"
 
-# android: Dialer voicemail_action_set_pin (other app, several translations, short)
+# android: Settings unlock_set_unlock_none_title
 #. a page of its own that does not scroll: a scrolling page would take the stroke that draws a pattern
+#. ---- the lock type ----
+#: src/ns-pattern.c src/ns-shell.c
+msgid "Swipe"
+msgstr "Deslizar"
+
+# android: Dialer voicemail_action_set_pin (other app, several translations, short)
 #: src/ns-pattern.c
 msgid "Set PIN"
 msgstr "Configurar PIN"
@@ -3490,6 +3668,16 @@ msgstr "Permisos"
 #: src/ns-perms.c
 msgid "Not sandboxed: full access"
 msgstr "Sin aislamiento: acceso completo"
+
+# android: Settings power_menu_summary_long_press_for_assistant
+#: src/ns-power-hold.c
+msgid "Access digital assistant"
+msgstr "Accede al asistente digital"
+
+# android: Settings power_menu_summary_long_press_for_power_menu
+#: src/ns-power-hold.c
+msgid "Access power menu"
+msgstr "Accede al menú de encendido"
 
 # android: Etar recurrence_end_continously (other app, short)
 #: src/ns-privacy.c
@@ -3714,12 +3902,6 @@ msgstr "Teclas de rebote"
 msgid "A key pressed again at once counts once"
 msgstr "Una tecla pulsada de nuevo enseguida cuenta una sola vez"
 
-# android: Settings unlock_set_unlock_none_title
-#. ---- the lock type ----
-#: src/ns-shell.c
-msgid "Swipe"
-msgstr "Deslizar"
-
 # android: Settings unlock_set_unlock_pattern_title
 #: src/ns-shell.c
 msgid "Pattern"
@@ -3749,13 +3931,17 @@ msgstr "También es tu contraseña"
 
 #: src/ns-shell.c
 msgid ""
-"Swipe unlocks without a password. Pattern and PIN unlock with your password: "
-"a pattern or PIN set here becomes your password (also for sudo, SSH and the "
-"console)."
+"Swipe unlocks without a password, and installing or removing apps and "
+"changing settings ask for none either. Pattern and PIN unlock with your "
+"password: a pattern or PIN set here becomes your password (also for sudo, "
+"SSH and the console), and installing apps or changing settings asks for it "
+"the way the lock screen does."
 msgstr ""
-"Deslizar desbloquea sin contraseña. Patrón y PIN desbloquean con tu "
-"contraseña: el patrón o PIN que configures aquí se convierte en tu "
-"contraseña (también para sudo, SSH y la consola)."
+"Deslizar desbloquea sin contraseña, y tampoco se pide ninguna para instalar "
+"o quitar aplicaciones ni para cambiar ajustes. El patrón y el PIN "
+"desbloquean con tu contraseña: un patrón o PIN establecido aquí se convierte "
+"en tu contraseña (también para sudo, SSH y la consola), y para instalar "
+"aplicaciones o cambiar ajustes se pide igual que en la pantalla de bloqueo."
 
 #: src/ns-shell.c
 msgid "On the lock screen"
@@ -3819,6 +4005,14 @@ msgstr "Sugerir siguiente palabra"
 #: src/ns-shell.c
 msgid "Use previous word in making suggestions"
 msgstr "Usar la palabra anterior para hacer sugerencias"
+
+#: src/ns-shell.c
+msgid "Terminal keys"
+msgstr "Teclas del terminal"
+
+#: src/ns-shell.c
+msgid "Esc, Tab, Ctrl, Alt and the arrows above the keyboard in a terminal"
+msgstr "Esc, Tab, Ctrl, Alt y las flechas sobre el teclado en un terminal"
 
 #: src/ns-shell.c
 msgid "Typing on the touchscreen opens the on-screen keyboard either way."
@@ -3892,6 +4086,11 @@ msgstr "Patrones de sonido"
 msgid "Phone ringtone"
 msgstr "Tono de llamada del teléfono"
 
+# android: Settings notification_ringtone_title
+#: src/ns-sound.c
+msgid "Default notification sound"
+msgstr "Sonido de notificación predeterminado"
+
 # android: Settings alarm_ringtone_title
 #: src/ns-sound.c
 msgid "Default alarm sound"
@@ -3905,6 +4104,11 @@ msgstr "Sonidos del sistema"
 #: src/ns-sound.c
 msgid "Dial pad tones"
 msgstr "Tonos del teclado telefónico"
+
+# android: Settings screen_locking_sounds_title
+#: src/ns-sound.c
+msgid "Screen locking sound"
+msgstr "Sonido de bloqueo de pantalla"
 
 #: src/ns-sound.c
 msgid "Keyboard sounds"
@@ -3921,6 +4125,56 @@ msgstr "Más alto que el 100 %"
 #: src/ns-sound.c
 msgid "Can distort the sound"
 msgstr "Puede distorsionar el sonido"
+
+#: src/ns-ssh.c
+msgid "Turn on SSH"
+msgstr "Activar SSH"
+
+#: src/ns-ssh.c
+msgid "Turning on SSH lets anyone who knows your password log in to this device over the network"
+msgstr "Con SSH activado, cualquiera que conozca tu contraseña puede iniciar sesión en este dispositivo a través de la red"
+
+#: src/ns-ssh.c
+msgid "Turn off SSH"
+msgstr "Desactivar SSH"
+
+#: src/ns-ssh.c
+msgid "Turning off SSH requires authentication"
+msgstr "Para desactivar SSH se necesita autenticación"
+
+# android: Settings usb_pref
+#. TRANSLATORS: where an SSH login comes in: this device's USB port, connected to a computer
+#: src/ns-ssh.c
+msgid "USB"
+msgstr "USB"
+
+#. TRANSLATORS: where an SSH login comes in: an Ethernet adapter (a USB-C hub's)
+#: src/ns-ssh.c
+msgid "LAN"
+msgstr "LAN"
+
+# android: Settings choose_sim_activating
+#: src/ns-ssh.c
+msgid "Turning on…"
+msgstr "Activando…"
+
+#: src/ns-ssh.c
+msgid "Turning off…"
+msgstr "Desactivando…"
+
+#. TRANSLATORS: SSH is on, and the device is on no network a login could come from
+#: src/ns-ssh.c
+msgid "On · Not connected"
+msgstr "Activado · Sin conexión"
+
+#. no pkexec: nothing changed
+#: src/ns-ssh.c
+msgid "Could not turn it on"
+msgstr "No se ha podido activar"
+
+#: src/ns-ssh.c
+msgid "Could not turn it off"
+msgstr "No se ha podido desactivar"
 
 # android: Settings app_locale_preference_title
 #: src/ns-system.c
@@ -3998,11 +4252,6 @@ msgstr "13:00 en lugar de 1:00 p. m."
 #: src/ns-system.c
 msgid "Your name"
 msgstr "Tu nombre"
-
-# android: Settings save
-#: src/ns-system.c src/ns-ui.c
-msgid "Save"
-msgstr "Guardar"
 
 # android: Settings screen_timeout_summary_not_set (several translations, short)
 #: src/ns-system.c src/ns-ui.c

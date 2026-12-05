@@ -25,9 +25,14 @@ phone = static_library('phone', '../dialer/src/phone-number.c', '../dialer/src/c
                        dependencies: [gio, ebook, sqlite],
                        c_args: ['-DNOTIFIER_APP_ID="vibeos.Messaging"', '-DNOTIFIER_APP_NAME="Messaging"'])
 
+# the notification sound (vibeos-sounds, sounds/lib in the source)
+sounds_inc = include_directories('../../sounds/lib')
+sounds = static_library('sounds', '../../sounds/lib/vibeos-sounds.c', include_directories: sounds_inc,
+                        dependencies: gio)
+
 # the service: the messages with the app closed, taking them off the modem, sending, the notifications
-executable('vibeos-messaging-sms', 'src/sms-service.c', 'src/sms-modem.c', link_with: [store, phone],
-           include_directories: dialer, dependencies: [gio, ebook], install: true)
+executable('vibeos-messaging-sms', 'src/sms-service.c', 'src/sms-modem.c', link_with: [store, phone, sounds],
+           include_directories: [dialer, sounds_inc], dependencies: [gio, ebook], install: true)
 
 # the app: the conversation list, a conversation, the contact picker
 gnome = import('gnome')
@@ -40,7 +45,8 @@ executable('vibeos-messaging', 'src/messaging-main.c', 'src/messaging-window.c',
            'src/conversation-list.c', 'src/conversation-view.c', 'src/contact-picker.c', 'src/msg-action-bar.c',
            'src/msg-add-contact.c', 'src/msg-avatar.c', 'src/msg-bubble.c', 'src/msg-dates.c',
            'src/msg-people.c', 'src/msg-swipe.c', 'src/sms-client.c', 'src/sms-segments.c',
-           '../dialer/src/popup-menu.c', '../dialer/src/contacts-app.c', '../dialer/src/app-action.c', resources,
+           '../dialer/src/popup-menu.c', '../dialer/src/contacts-app.c', '../dialer/src/app-action.c',
+           '../dialer/src/gst-start.c', resources,
            link_with: [store, phone],
            include_directories: dialer, install: true,
            c_args: ['-DSOUNDS_DIR="@0@"'.format(datadir / 'vibeos-messaging/sounds')],

@@ -1,14 +1,18 @@
-# The GPU's clock floor raised while a finger is on the screen and for a moment after: Android's input boost
-# (boost/input-boost.c). Not part of the session: the lock screen wants it too.
+# The GPU's and the CPUs' clock floors raised while a finger or a pen is on the screen and for a moment after:
+# Android's input boost (boost/input-boost.c). Not part of the session: the lock screen wants it too. This package
+# does not enable it: a device package does, with the device's floors in a drop-in (input-boost.service.d/).
 [Unit]
-Description=Input boost: GPU clock floor while touching
-# the GPU's devfreq appears once panfrost is loaded
-After=s10e-gpu-load.service systemd-udevd.service
+Description=Input boost: clock floors while touching
+After=systemd-udevd.service
 
 [Service]
 ExecStart=/usr/local/sbin/input-boost
+# after a crash or a kill, the floors back at rest (a clean stop has put them there already)
+ExecStopPost=/usr/local/sbin/input-boost --rest
 Restart=on-failure
 RestartSec=5
+# a touch's floor written before the frames it is for, also while the CPUs are busy (touchboost.py's -10)
+Nice=-10
 
 [Install]
 WantedBy=multi-user.target

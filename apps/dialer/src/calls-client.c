@@ -16,11 +16,13 @@ struct _CallsClient
   GStrv features;
   char *country;
   guint missed;
+  GCancellable *connecting;     /* the proxy being made */
+  gboolean ready;               /* the proxy is made, or cannot be */
 };
 
 G_DEFINE_FINAL_TYPE (CallsClient, calls_client, G_TYPE_OBJECT)
 
-enum { CHANGED, AUDIO_CHANGED, STATUS_CHANGED, MISSED_CHANGED, CALL_LOG_CHANGED, FAILED, N_SIGNALS };
+enum { CHANGED, AUDIO_CHANGED, STATUS_CHANGED, MISSED_CHANGED, CALL_LOG_CHANGED, FAILED, READY, N_SIGNALS };
 static guint signals[N_SIGNALS];
 
 /* which signal each property's change emits */
@@ -175,6 +177,8 @@ calls_client_dispose (GObject *object)
 {
   CallsClient *self = CALLS_CLIENT (object);
 
+  g_cancellable_cancel (self->connecting);
+  g_clear_object (&self->connecting);
   g_clear_object (&self->proxy);
   g_clear_pointer (&self->calls, g_ptr_array_unref);
   for (guint i = 0; i < G_N_ELEMENTS (self->last); i++)
@@ -197,28 +201,57 @@ calls_client_class_init (CallsClientClass *klass)
                                G_TYPE_NONE, 0);
   signals[FAILED] = g_signal_new ("failed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                   G_TYPE_NONE, 3, G_TYPE_STRING, G_TYPE_UINT, G_TYPE_STRING);
+  signals[READY] = g_signal_new ("ready", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                 G_TYPE_NONE, 0);
+}
+
+static void
+on_proxy (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr(GError) error = NULL;
+  GDBusProxy *proxy = g_dbus_proxy_new_for_bus_finish (result, &error);
+  CallsClient *self;
+
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  self = data;
+  g_clear_object (&self->connecting);
+  self->ready = TRUE;
+  if (!proxy)
+    {
+      g_warning ("no session bus for the call service: %s", error->message);
+      g_signal_emit (self, signals[READY], 0);
+      return;
+    }
+  self->proxy = proxy;
+  g_signal_connect (self->proxy, "g-properties-changed", G_CALLBACK (on_properties), self);
+  g_signal_connect (self->proxy, "g-signal", G_CALLBACK (on_signal), self);
+  g_signal_connect (self->proxy, "notify::g-name-owner", G_CALLBACK (on_owner), self);
+  /* the calls read before "ready": the in-call screen goes by them then, and finding none, it does not come up
+   * (0.1.6: neither after the dial button nor from the ongoing call's notification) */
+  refresh (self);
+  g_signal_emit (self, signals[READY], 0);
+  g_signal_emit (self, signals[CALL_LOG_CHANGED], 0);
 }
 
 static void
 calls_client_init (CallsClient *self)
 {
-  g_autoptr(GError) error = NULL;
-
   self->calls = g_ptr_array_new_with_free_func ((GDestroyNotify) call_info_free);
   self->status = g_strdup ("");
   self->features = g_new0 (char *, 1);
-  /* synchronous: the in-call screen has nothing to show before it, and the service answers at once */
-  self->proxy = g_dbus_proxy_new_for_bus_sync (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, NULL, CALLS_BUS_NAME,
-                                               CALLS_PATH, CALLS_INTERFACE, NULL, &error);
-  if (!self->proxy)
-    {
-      g_warning ("no session bus for the call service: %s", error->message);
-      return;
-    }
-  g_signal_connect (self->proxy, "g-properties-changed", G_CALLBACK (on_properties), self);
-  g_signal_connect (self->proxy, "g-signal", G_CALLBACK (on_signal), self);
-  g_signal_connect (self->proxy, "notify::g-name-owner", G_CALLBACK (on_owner), self);
-  refresh (self);
+  /* not waited for: the service is started on the way (with no modem or no system bus it may take its time, or
+   * fail), and the dialer's window is up before it answers; the calls and the status follow when it does. The
+   * in-call screen, which has nothing to show before it, waits for "ready" (incall-window.c) */
+  self->connecting = g_cancellable_new ();
+  g_dbus_proxy_new_for_bus (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, NULL, CALLS_BUS_NAME, CALLS_PATH,
+                            CALLS_INTERFACE, self->connecting, on_proxy, self);
+}
+
+gboolean
+calls_client_is_ready (CallsClient *self)
+{
+  return self->ready;
 }
 
 CallsClient *

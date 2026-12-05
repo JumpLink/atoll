@@ -91,6 +91,11 @@ export function chargingText(level, speed, amps = null) {
 }
 
 // the icon's 5 Wi-Fi levels (0-4) from NetworkManager's 0..100 strength
+// a VPN: a NetworkManager plugin's (its active connection's vpn) or WireGuard (a device of its own)
+function isVpn(connection) {
+    return connection.vpn || connection.get_connection_type() === 'wireguard';
+}
+
 function wifiLevel(strength) {
     if (strength >= 80)
         return 4;
@@ -141,6 +146,12 @@ export const SystemState = GObject.registerClass({
         this.wifi = {available: false, enabled: false, connected: false, level: 0, name: ''};
         this.mobile = {present: false, level: 0, operator: '', tech: '', dataConnected: false, dataEnabled: false,
             dataType: ''};
+        // a USB Ethernet adapter (a hub's): present while NetworkManager manages one; enabled while its connection is
+        // up or coming up, connected once it is up; default: the phone's data goes over it; on: the switch
+        // (setEthernet)
+        this.ethernet = {on: true, present: false, enabled: false, connected: false, default: false, name: ''};
+        // a VPN (NetworkManager's plugins, WireGuard) that is connected
+        this.vpn = {connected: false};
         this.battery = {present: false, level: 0, plugged: false, speed: null, amps: null,
             icon: 'battery-missing-symbolic'};
         this.powerSave = null;          // null: no power-profiles-daemon
@@ -170,6 +181,7 @@ export const SystemState = GObject.registerClass({
         // saving that works without an EDID, a slider with room at the dark end, auto from the lux
         this._brightness = new Brightness();
 
+        this._initEthernetSwitch();
         this._initNetwork();
         this._initBattery();
         this._initBluetooth();
@@ -203,11 +215,12 @@ export const SystemState = GObject.registerClass({
             'notify::wireless-enabled', () => this._syncNetwork(),
             'notify::wwan-enabled', () => this._syncNetwork(),
             'notify::primary-connection', () => this._syncNetwork(),
-            'notify::active-connections', () => this._syncNetwork(),
+            'notify::active-connections', () => this._syncActiveConnections(),
             'device-added', () => this._syncDevices(),
             'device-removed', () => this._syncDevices(),
             this);
         this._syncDevices();
+        this._syncActiveConnections();
     }
 
     _syncDevices() {
@@ -219,6 +232,19 @@ export const SystemState = GObject.registerClass({
             'notify::state', () => this._syncNetwork(),
             this);
         this._syncAccessPoint();
+
+        // USB Ethernet: a managed Ethernet device (not a veth or a bridge's, which are their own types; the gadget's
+        // usb0/usb1 to a PC are unmanaged, vibeos-usb-net.nm.conf). The one up, else the first.
+        for (const d of this._ethDevices ?? [])
+            d.disconnectObject(this);
+        // the adapter can come up unmanaged and be managed a moment later: each is watched, the managed ones count
+        this._ethDevices = this._client.get_devices().filter(d => d.get_device_type() === NM.DeviceType.ETHERNET);
+        for (const d of this._ethDevices) {
+            d.connectObject(
+                'state-changed', () => this._syncNetwork(),
+                'notify::managed', () => this._syncNetwork(),
+                this);
+        }
 
         const modem = this._client.get_devices().find(d => d instanceof NM.DeviceModem) ?? null;
         if (modem !== this._modemDevice) {
@@ -374,7 +400,41 @@ export const SystemState = GObject.registerClass({
             dataEnabled: client.wwan_enabled && modemState === NM.DeviceState.ACTIVATED,
             dataType: overModem ? dataType(mm.get_cached_property('AccessTechnologies')?.unpack() ?? 0) : '',
         };
+
+        const UP = [NM.DeviceState.PREPARE, NM.DeviceState.CONFIG, NM.DeviceState.NEED_AUTH, NM.DeviceState.IP_CONFIG,
+            NM.DeviceState.IP_CHECK, NM.DeviceState.SECONDARIES, NM.DeviceState.ACTIVATED];
+        const eths = (this._ethDevices ?? []).filter(d => d.get_managed());
+        this._holdEthernet(eths);
+        const eth = eths.find(d => d.state === NM.DeviceState.ACTIVATED) ?? eths.find(d => UP.includes(d.state)) ??
+            eths[0] ?? null;
+        this._ethDevice = eth;
+        const primary = client.primary_connection;
+        this.ethernet = {
+            on: this._ethernetOn,
+            present: !!eth,
+            enabled: !!eth && UP.includes(eth.state),
+            connected: eth?.state === NM.DeviceState.ACTIVATED,
+            default: !!primary && (primary.get_connection_type() === '802-3-ethernet' ||
+                primary.get_devices().some(d => eths.includes(d))),
+            name: eth?.active_connection?.get_id() ?? '',
+        };
+        this.vpn = {
+            connected: client.get_active_connections().some(c => isVpn(c) &&
+                c.state === NM.ActiveConnectionState.ACTIVATED),
+        };
         this._changed();
+    }
+
+    // A VPN's active connection is in the list while it is still connecting, and its going on to connected changes
+    // nothing else the shell watches when it carries no default route (WireGuard with routes of its own, a split
+    // tunnel; the S20 FE, 11-30: no shield): each one's state is watched.
+    _syncActiveConnections() {
+        for (const c of this._vpnConnections ?? [])
+            c.disconnectObject(this);
+        this._vpnConnections = this._client.get_active_connections().filter(isVpn);
+        for (const c of this._vpnConnections)
+            c.connectObject('notify::state', () => this._syncNetwork(), this);
+        this._syncNetwork();
     }
 
     setWifiEnabled(enabled) {
@@ -397,6 +457,67 @@ export const SystemState = GObject.registerClass({
         }
         const connection = device.get_available_connections()[0] ?? null;
         this._client.activate_connection_async(connection, device, null, null, null);
+    }
+
+    // USB Ethernet's switch, as Wi-Fi's (the owner's "on/off switching like wifi, bt"): off disconnects every
+    // adapter and keeps each one NetworkManager shows from connecting by itself (its device's Autoconnect), across a
+    // replug and a restart (vibeos.Shell ethernet-enabled; a Shell schema without the key: for this session), until
+    // it is turned on. A connection started by hand while it is off (Settings) is let be.
+    _initEthernetSwitch() {
+        const schema = Gio.SettingsSchemaSource.get_default()?.lookup('vibeos.Shell', true);
+        this._shellSettings = schema?.has_key('ethernet-enabled') ? new Gio.Settings({schema_id: 'vibeos.Shell'})
+            : null;
+        this._ethernetOn = this._shellSettings?.get_boolean('ethernet-enabled') ?? true;
+        this._ethSeen = new WeakSet();
+    }
+
+    // each adapter once, as NetworkManager first shows it managed (at the shell's start too): held down while the
+    // switch is off. One already coming up then was started by NetworkManager, not by hand: it came up before anyone
+    // could see it.
+    _holdEthernet(eths) {
+        for (const d of eths) {
+            if (this._ethSeen.has(d))
+                continue;
+            this._ethSeen.add(d);
+            if (!this._ethernetOn)
+                this._ethernetDown(d);
+        }
+    }
+
+    _ethernetDown(device) {
+        this._setAutoconnect(device, false);
+        if (device.state > NM.DeviceState.DISCONNECTED && device.state < NM.DeviceState.DEACTIVATING)
+            device.disconnect_async(null, null);
+    }
+
+    // The device's Autoconnect on NetworkManager's bus, at its object path: NM.Object's get_path. NM.Device has a
+    // get_path of its own, the port's sysfs path ("platform-…"), and in GJS it hides NM.Object's (the S20 FE, 11-30:
+    // the call was refused, and a replugged adapter connected with the switch off).
+    _setAutoconnect(device, on) {
+        const path = NM.Object.prototype.get_path.call(device);
+        if (!path)
+            return;
+        this._client.dbus_set_property(path, 'org.freedesktop.NetworkManager.Device', 'Autoconnect',
+            new GLib.Variant('b', on), -1, null, null);
+    }
+
+    // On: each adapter may connect by itself again, and the one in now does, with the best of its connections
+    // (NetworkManager's "Wired connection 1" when it has no other)
+    setEthernet(enabled) {
+        this._ethernetOn = enabled;
+        this._shellSettings?.set_boolean('ethernet-enabled', enabled);
+        const eths = (this._ethDevices ?? []).filter(d => d.get_managed());
+        if (!enabled) {
+            for (const d of eths)
+                this._ethernetDown(d);
+            this._syncNetwork();
+            return;
+        }
+        for (const d of eths)
+            this._setAutoconnect(d, true);
+        if (this._ethDevice)
+            this._client.activate_connection_async(null, this._ethDevice, null, null, null);
+        this._syncNetwork();
     }
 
     // --- UPower, power-profiles-daemon
@@ -568,11 +689,14 @@ export const SystemState = GObject.registerClass({
     _syncBluetooth() {
         const devices = this._bt.get_devices();
         let connected = null;
+        let nConnected = 0;
+        let nPaired = 0;
         for (let i = 0; i < devices.get_n_items(); i++) {
             const device = devices.get_item(i);
+            nPaired += device.paired;
             if (device.connected) {
-                connected = device;
-                break;
+                connected ??= device;
+                nConnected++;
             }
         }
         this.bluetooth = {
@@ -581,6 +705,14 @@ export const SystemState = GObject.registerClass({
             connected: !!connected,
             name: connected?.alias ?? '',
         };
+        // a journal line each time what the status bar's icon is drawn from changes (counts only: no names, no
+        // addresses), to set beside bluetoothd's own lines when the icon is missing with a car connected. Paired, not
+        // all devices: the ones found while Settings looks come and go by the dozen
+        const line = `${this.bluetooth.powered ? 'on' : 'off'}, ${nPaired} paired, ${nConnected} connected`;
+        if (line !== this._bluetoothLine) {
+            this._bluetoothLine = line;
+            console.log(`vibeos: Bluetooth: ${line}`);
+        }
         this._changed();
     }
 
@@ -694,7 +826,8 @@ export const SystemState = GObject.registerClass({
         this._brightness.destroy();
         for (const obj of [this._notifications, this._interface, this._location, this._touchscreen, this._power,
             this._color, this._client, this._wifiDevice, this._accessPoint, this._modemDevice, this._modem, this._mmModem,
-            this._upower, this._upowerDaemon, this._ppd, this._bt, this._rfkill])
+            this._upower, this._upowerDaemon, this._ppd, this._bt, this._rfkill, ...this._ethDevices ?? [],
+            ...this._vpnConnections ?? []])
             obj?.disconnectObject(this);
         const devices = this._bt.get_devices();
         for (let i = 0; i < devices.get_n_items(); i++)

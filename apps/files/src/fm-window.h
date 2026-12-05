@@ -32,7 +32,7 @@ struct _FmShell {
   FmState *state;
   GPtrArray *remotes;           /* FmRemote */
   char *remotes_path;
-  GVolumeMonitor *monitor;
+  GVolumeMonitor *monitor;      /* NULL until it is made, on a worker: no media are listed before it */
 
   FmPageKind page;
   GtkWidget *pages;             /* GtkStack */

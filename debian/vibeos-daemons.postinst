@@ -1,0 +1,18 @@
+#!/bin/sh
+# The screen lock's Swipe is root's state, the system group vibeos-swipe (vibeos-set-screen-lock). The first configure
+# that makes the group also keeps Swipe for the users whose lock screen was set to it until now, in their own settings
+# (vibeos-swipe-migrate): once, and never again.
+set -e
+
+case "$1" in
+configure)
+    if ! getent group vibeos-swipe > /dev/null; then
+        addgroup --system --quiet vibeos-swipe
+        /usr/libexec/vibeos-swipe-migrate || echo "could not keep the Swipe screen lock of its users" >&2
+    fi
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

@@ -1,4 +1,4 @@
-vibeos (1:0.1.6+1) UNRELEASED; urgency=medium
+vibeos (1:0.1.7) unstable; urgency=medium
 
   * Vibe is an app of its own: the vibeos-vibe package, with its own
     program (vibeos-vibe) and its own sources (apps/vibe). Dictate stays
@@ -9,8 +9,253 @@ vibeos (1:0.1.6+1) UNRELEASED; urgency=medium
     its settings, its conversation, its Voice Match sample, its debug log
     and the models and voices downloaded for it, where they were. The
     settings schema the two share is in the new vibeos-speech-common.
+  * Ringtones, notification sounds and alarm sounds: LineageOS's own, 222
+    of them, in the new vibeos-sounds package, with its defaults, Orion,
+    Argon and Hassium. Settings › Sound and vibration › Sound patterns
+    picks the phone ringtone, the default notification sound and the
+    default alarm sound, each from a list that plays the sound tapped,
+    with None. Messages notifies with the notification sound, Calendar's
+    reminders pick from the same list, and the shell plays it for the
+    other apps' notifications that ask for a notification's sound, on the
+    lock screen and with the shade open too; a call's, an alarm's and the
+    system's sounds stay the sound theme's, and a call or an alarm sounds
+    once, with the Phone's ring or the Clock's klaxon. A missed call
+    sounds the notification sound once, after the ring. Nothing sounds in
+    Vibrate, Mute or Do Not Disturb, or out loud during a call. A sound
+    that is gone plays the default, and a call never rings silent unless
+    None is picked.
+  * Tablets sound as LineageOS's do as they lock and as they are
+    unlocked: its Lock.ogg when the screen locks (the power key, the
+    screen timeout, the cover, a lock action) and its Unlock.ogg when a
+    PIN, a pattern or a swipe opens the lock screen, 6 dB under the other
+    system sounds, as Android plays them. Nothing sounds for the lock a
+    tablet starts in or when the screen only wakes to the lock screen, nor
+    in Vibrate, Mute or Do Not Disturb, during a call or with the sound
+    muted. Settings › Sound and vibration › System sounds › Screen locking
+    sound turns them off; phones have neither the sounds nor the switch,
+    docked to a screen too. The two files are in vibeos-sounds.
+  * The vibeos metapackage recommends fonts-vibeos-sansflex, so that an
+    upgrade installs the shell's font; 0.1.6 installed it only in the
+    system images.
+  * The vibeos metapackage also recommends the fonts the Font picker
+    offers beside the shell's own: fonts-adwaita-sans, fonts-dejavu-core,
+    fonts-urw-base35 and fonts-quicksand. An upgrade installs any that is
+    missing, so the picker offers the same choice on every phone and
+    tablet; before, it offered what other packages happened to bring.
+  * The keyboard clicks without waiting, on phones and tablets: while the
+    keyboard is up, with its clicks on and the screen on, the shell holds
+    a stream of silence open to the output (pw-cat, at 256 frames), as the
+    Phone's keypad does for its tones, so the output is no longer
+    suspended between keys and has to start again for the first key after
+    a pause, and the sound runs in 5 ms cycles instead of 21 ms ones. It
+    goes as soon as the keyboard hides or the screen goes off.
+  * Backspace with nothing to delete (the cursor at the start of the
+    field, nothing selected) no longer clicks: the app's own sound for
+    "nowhere to go" is the one sound. A field that does not tell the
+    keyboard its text clicks as before.
+  * Phone: the call's screen comes up again after dialling, from the
+    call's notification and for an incoming call. Since 0.1.6 it did
+    not open: a dialled call went out with only the Phone app behind it.
+  * Phone: calls are recorded on every phone that can record them; the
+    announcement plays where the phone can play it, and never stops a
+    recording.
+  * Galaxy S10e: its device package and kernel stay at 0.1.6's in this
+    release. Call recording, the fix for a heavy load switching the
+    phone off, the digital always-on clock and a stuck restart that ends
+    within a minute come with its device update after 0.1.7.
+  * Galaxy S20 FE: its device package and kernel stay at 0.1.6's in
+    this release. Call sound both ways on a phone installed from its
+    zip, call recording, the fix for a heavy load switching the phone
+    off and the always-on display on a charger only come with its
+    device update after 0.1.7.
+  * POCO X3 NFC: the boot shows the VibeOS logo, which the POCO showed
+    only when shutting down or restarting. Plymouth starts there in the
+    initrd on the phone's ESP, which had Debian's theme only: the device
+    package gives that initrd the theme plymouthd.conf chooses, on an
+    upgrade and whenever another theme is chosen, and keeps the old
+    initrd beside it. Nothing else in the initrd changes.
+  * The boot splash and the picture of a user who has not chosen one are
+    VibeOS's by name too: Plymouth's theme is vibeos, the picture
+    /usr/share/pixmaps/faces/vibeos.png. An upgrade of a device package
+    moves the splash to the vibeos theme unless another theme was chosen,
+    which it keeps; a user whose picture was the earlier default gets the
+    new one, and any other picture stays. The power-off cover shows the
+    theme plymouthd.conf chooses. The Galaxy S10e's and S20 FE's splash
+    changes with their device update after 0.1.7.
+  * Lock screen: a lock from anywhere, another program's included, goes
+    to the VibeOS lock screen, and only its PIN, pattern or swipe unlocks
+    the phone.
+  * Admin prompts ask as the lock screen does: installing or removing an
+    app in Software, Settings' own changes and any other program's
+    prompt show the lock screen's PIN pad or pattern grid, never a
+    password field, and a wrong one counts toward the lock screen's
+    lockout. With Swipe nothing is asked to install or uninstall apps;
+    what still needs a secret (a package from a file, disks, firmware)
+    says it needs a screen lock. The login keyring follows the screen
+    lock: no password with Swipe, the PIN or pattern once one is set.
+    pkexec over ssh and sudo ask as before.
+  * The keyboard has Esc, Tab, Ctrl, Alt and the arrows in a terminal,
+    in its own top row, sliding with the keys (Settings › Keyboard ›
+    Terminal keys; on by default on a tablet). Ctrl and Alt hold for one
+    key, or lock with a long press. A terminal's window keeps its size
+    and slides up only as far as its cursor needs, also after a turn of
+    the screen with the keyboard up.
+  * Recents: a window that opens by itself while Recents is up becomes a
+    card there instead of taking the screen, so closing an Android app's
+    card stays in Recents. Android apps are never killed.
+  * The Video Player, left full screen after a turn, fits the screen as
+    it is now, and Android apps can ask for their own orientation (a
+    YouTube video's full-screen button turns the screen until the phone
+    is turned): mutter patches 0006 and 0007, in the window manager of a
+    new install. Phones that update keep their current window manager;
+    the Video Player and YouTube turning fixes come with a new install,
+    or with a later update.
+  * An APK opened in Files goes to Android apps, which installs it with
+    Android's own installer, where Android apps is installed.
+  * Tablet: the Wi-Fi and Bluetooth tiles name the network and the
+    device, as a phone's do.
+  * A turn of the screen waits until the phone or tablet has been held
+    the new way for a moment, so a tilt that goes back turns nothing,
+    and a phone no longer turns upside down. The screen turns under a
+    still picture of itself, which swings to the new way up and fades
+    once the app in front is laid out for it, instead of showing the
+    app at its old size for a moment.
+  * A Display size change no longer breaks the notification shade.
+  * At a smaller Display size the PIN and pattern pad and the lock
+    screen stay centred on a phone's screen.
+  * Tablet: the launcher stays full screen when the shade is pulled down
+    at home; it could stay in part of the screen until the next turn.
+  * Tablet: the first turn after the launcher starts has the parallax
+    wallpaper's layers for the new way at once, as every later turn has;
+    the old ones stood in, larger, for about two seconds, then jumped to
+    the right size.
+  * Software: an app page's screenshots are the full-size pictures where
+    the screen has more pixels than the small ones, so they are sharp.
+  * Every app has an AppStream entry, so the store shows "VibeOS Project"
+    under its name.
+  * A new language from Settings reaches Vibe at once, an open Vibe
+    listening and speaking in it, and the shell's password prompt is in
+    the new language from the next one on.
+  * Navi's spoken directions and Vibe play on a connected car or headset,
+    and Vibe listens through its microphone; music is turned down under
+    them and back up after, as on Android. Navi's search microphone is
+    always there and listens through the car too. A web page in Browser
+    plays at its own volume, not at a level an earlier page left.
+  * VibeOS's WebKitGTK comes from the VibeOS archive as an update: an apt
+    pin keeps it over Debian's in place of the hold images up to 0.1.6
+    put on it. Software's System update from 0.1.6 brings the faster
+    browser engine (2.54.3-1+neo6) in the same update; after a plain
+    apt full-upgrade it comes with a second run. A phone that already
+    took Debian's newer WebKitGTK gets VibeOS's back at its next apt
+    upgrade.
+  * Ethernet over a USB-C hub: in Settings › Network and VPN a tap on a
+    wired network opens its details: its state and addresses, IPv4 by
+    DHCP or static, IPv6, the proxy, and the MAC address under Advanced.
+  * The status bar shows a LAN icon while a wired network is up and a VPN
+    shield while a VPN is connected, and the quick settings have an
+    Ethernet tile after Mobile data: a tap turns it on or off, a long
+    press opens Settings.
+  * SSH in Settings › Network and VPN: it turns on after the screen
+    lock's PIN or pattern, says what to type on each network, and takes a
+    key or the password; turning it off ends the logins that are open, as
+    Android's USB debugging switch ends adb's shells. SSH is off in every
+    new system image.
+  * POCO X3 NFC: the Wi-Fi stays connected while the phone sleeps.
+  * POCO X3 NFC: sound is there from the start of every boot.
+  * POCO X3 NFC: calls can be recorded on a phone installed from the
+    0.1.7 zip; a POCO updated from 0.1.6 keeps its device tree, and gets
+    call recording with the next update.
+  * POCO X3 NFC: a modem that hangs at shutdown no longer delays a
+    restart by minutes.
+  * A session restart comes back to your home screen, not the login
+    screen.
+  * If the phone's interface crashes, it comes back by itself to the lock
+    screen instead of a login screen.
+  * Software: System update. VibeOS itself updates from Software, as
+    Android's System update does, with no Terminal: Mine shows it first,
+    with the new version, its download size and its changelog, Update,
+    then how far it has got, and Restart now once it is installed. The
+    phone can be used while it installs, and the update goes on when
+    Software is closed. Update all starts it first, and an app whose new
+    version needs it waits for it. Settings › System › System updates
+    opens it. Before the update, the phone asks for its PIN or pattern,
+    and it needs 30 % of battery or a charger.
+  * App Installer: the System update is its own job (SystemUpdate), run
+    by a root helper in a system unit of its own, so it outlives the apps
+    whose files it replaces. It reads the VibeOS archive's new system
+    component, takes the archive's new key first, and installs exactly
+    the versions that component lists. A refusal says why in one
+    sentence (battery, space, network, a package it would remove, one
+    kept at its version). A phone that lost power halfway finishes the
+    update at its next start, before the lock screen, from what it had
+    downloaded; what it lacks it fetches by itself once it is online,
+    with no one at the phone. An app's install or update that would pull
+    a package of the System update is refused with "Needs the system
+    update first".
 
- -- pulpoff <pashkovsky@gmail.com>  Mon, 30 Nov 2026 12:00:00 +0100
+ -- pulpoff <pashkovsky@gmail.com>  Fri, 04 Dec 2026 15:45:40 +0100
+
+vibeos (1:0.1.6) unstable; urgency=medium
+
+  * The colour picked in Settings › Wallpaper and style now reaches the
+    whole system at once, with no restart: the notification shade and
+    the notifications, the quick settings tiles, the volume slider, the
+    power menu, the lock screen, recents, the back gesture and a tablet's
+    taskbar take it, and High contrast goes over it. Settings' battery
+    chart and an app's crash page use the theme's colours too.
+  * Wallpaper and style has a Font picker below Color: VibeOS Roboto or
+    Google Sans Flex (the new fonts-vibeos-sansflex). The shell, the home
+    screen and every app switch to the font picked at once.
+  * Every app opens at once, even when a service it uses does not answer,
+    and says what is missing instead of showing nothing: Dictate and Vibe
+    and Software without NetworkManager, Files without GVfs, Video Player
+    without a sound server, Clock, Phone and Messages without their
+    services, Camera before the shell answers, and Navi before GStreamer.
+    Settings' network pages, Calendar and Contacts say when
+    NetworkManager or the address book and calendar service is not
+    there, with Try again, and fill in once it is.
+  * Calendar no longer crashes when Discard is picked in the event editor,
+    and the reminder service no longer crashes when it stops (at a language
+    change or a logout) after events with a time zone.
+  * The power key as on Android 17: a short press after Volume up no
+    longer opens the power menu; holding the key opens the power menu, or
+    Vibe if Settings › Buttons › Press & hold power button says so. The
+    volume keys work again when the VibeOS shell extension is turned off.
+  * Bluetooth asks: the phone asks before every pairing (it no longer
+    answers a car kit's or a headset's PIN by itself), only a device the
+    user said yes to is trusted, and any other asks before it connects.
+    The phone is visible to other devices only while the Bluetooth page is
+    open, as on Android 17. Bluetooth file transfer offers Object Push
+    only, and the phone's network is never shared over Bluetooth.
+  * A call in an app (a SIP or a video call app) goes to a connected car
+    or headset, as a phone call does, and a Bluetooth microphone is never
+    picked as the default one for anything else.
+  * Settings: the Language list has the ten languages VibeOS speaks, not
+    every locale installed, and Formats lists their regions with the one
+    set first. A network's page shows its IPv6 address. The volume and
+    vibration sliders play and vibrate what they are set to.
+  * Vibe starts from one entry at login and closes its window when it is
+    out of sight; its introduction plays once per install.
+  * Power off and Restart blank the screen at once, with the boot splash's
+    picture on it.
+  * One touch boost, input-boost, for every device: the POCO X3 NFC and the
+    Galaxy Tab S5e move to it from their own scripts, and the Galaxy S10e
+    has one again.
+  * Navi: Back while driving asks "End navigation?"; drive mode draws
+    less, on the night's map ("Dark map while driving" in Navi's
+    settings); out of sight without a route it lets the phone sleep, and
+    with one it keeps the phone up; it speaks every language in the voice
+    Vibe uses for it.
+  * Tablets: the app drawer's sheet is only as tall as its apps need.
+  * OnePlus 6T: JumpLink's kernel 7.4; VoLTE provisioned for 1&1; the
+    modem wakes the phone for calls; the SIM's provisioning session opened
+    as Android's RIL does; ModemManager quiets the modem while the phone
+    sleeps, and NetworkManager disconnects only its own bearer.
+  * Installing on the whole device of a phone whose recovery keeps
+    Android's encrypted data mapped now says to restart into recovery and
+    install again, where it used to stop with an empty error.
+
+ -- pulpoff <pashkovsky@gmail.com>  Sat, 28 Nov 2026 09:57:30 +0100
 
 vibeos (1:0.1.5) unstable; urgency=medium
 
@@ -97,7 +342,7 @@ vibeos (1:0.1.5) unstable; urgency=medium
   * On a tablet, the app drawer's sheet is the notification shade's
     frosted glass, the screen behind it blurred under a tint, or the
     shade's solid colour where the graphics cannot keep up with the blur.
-  * The Trapu logo: every device shows it while it boots (the POCO X3 NFC
+  * The new logo: every device shows it while it boots (the POCO X3 NFC
     and the Galaxy Tab S5e still show the old picture first, until
     0.1.6), and it is the picture of a user who has not chosen one, in
     place of the Debian swirl. Settings › Users shows each account's

@@ -3,10 +3,12 @@
  * this. A battery is UPower's display device when it is present and a battery. A side button is a key an input device
  * reports as KEY_APPSELECT, in the key bits the kernel gives each input device in sysfs. */
 #include "ns-caps.h"
+#include "ns-monitors.h"
 
 #include <glib/gi18n.h>
 #include <linux/input-event-codes.h>
 #include <stdlib.h>
+#include <string.h>
 #include <vibeos.h>
 
 #define NS_TYPE_CAPS_WATCH (ns_caps_watch_get_type ())
@@ -205,6 +207,28 @@ ns_is_tablet (void)
     win = wins ? wins->data : NULL;
   }
   return win && vibeos_layout_is_tablet (vibeos_layout_get_for_window (win));
+}
+
+gboolean
+ns_is_tablet_device (void)
+{
+  /* VIBEOS_LAYOUT=phone or tablet (screenshots on a desk) decides here too, as it does for the layout */
+  const char *forced = g_getenv ("VIBEOS_LAYOUT");
+  if (forced && (strstr (forced, "phone") || strstr (forced, "tablet")))
+    return ns_is_tablet ();
+  GdkDisplay *display = gdk_display_get_default ();
+  GListModel *monitors = display ? gdk_display_get_monitors (display) : NULL;
+  guint n = monitors ? g_list_model_get_n_items (monitors) : 0;
+  for (guint i = 0; i < n; i++) {
+    g_autoptr (GdkMonitor) mon = g_list_model_get_item (monitors, i);
+    if (!ns_connector_is_builtin (gdk_monitor_get_connector (mon)))
+      continue;
+    GdkRectangle r;
+    gdk_monitor_get_geometry (mon, &r);
+    if (r.width > 0 && r.height > 0)
+      return vibeos_layout_classify_device (MIN (r.width, r.height)) == VIBEOS_DEVICE_TABLET;
+  }
+  return ns_is_tablet ();
 }
 
 const char *

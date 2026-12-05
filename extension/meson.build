@@ -1,6 +1,6 @@
 # The vibeos GNOME Shell extension, installed system-wide (debian/: gnome-shell-extension-vibeos).
 # Its own project, like libvibeos and the apps. Everything in this directory is the extension except the generators in
-# tools/ (vd2js.py, l3icons.py: they read an Android source tree) and Python's caches.
+# tools/ (vd2js.py, l3icons.py: they read an Android source tree; fa2js.py, Font Awesome's SVGs) and Python's caches.
 project('gnome-shell-extension-vibeos', version: '0.1.0', meson_version: '>= 1.0')
 
 uuid = 'shell@vibeos'
@@ -28,25 +28,62 @@ if gjs.found() and dbus_run_session.found()
     is_parallel: false)
 endif
 
+# every lock that comes through GNOME Shell (logind's Lock, its lock action, its dialog, its idle path,
+# org.gnome.ScreenSaver) goes to the VibeOS keyguard, never to GNOME's own lock screen, and org.gnome.ScreenSaver stays
+# the extension's across a disable and enable (tests/lock-route.sh); needs gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found()
+  test('lock-route', find_program('tests/lock-route.sh'), args: [meson.current_source_dir(), meson.current_build_dir()],
+    timeout: 60)
+endif
+
 # the Bluetooth agent, trust after pairing and reconnection against a BlueZ stand-in (tests/bt-agent.sh); needs gjs and a
 # D-Bus daemon
 if gjs.found() and dbus_run_session.found()
   test('bt-agent', find_program('tests/bt-agent.sh'), args: [meson.current_source_dir()], timeout: 120)
 endif
 
-# the keyboard's click and the volume sound (sounds.js): the motor, the defaults, when they are silent, the throttle and
-# the calls, against stand-ins on a bus of the test's own (tests/sounds.sh); needs gjs and a D-Bus daemon
+# the keyboard's click and the volume sound (sounds.js): the motor, the defaults, when they are silent, the throttle,
+# the calls, a Backspace with nothing to delete and the keyboard's stream, against stand-ins on a bus of the test's
+# own (tests/sounds.sh); needs gjs and a D-Bus daemon
 glib_compile_schemas = find_program('glib-compile-schemas', required: false)
 if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
   test('sounds', find_program('tests/sounds.sh'), args: [meson.current_source_dir()], timeout: 120)
 endif
 
-# the click and the volume sound really played, through a PipeWire of the test's own with two null sinks, each recorded
-# (tests/sounds-pipewire.sh); needs PipeWire, WirePlumber, pipewire-pulse, libcanberra-pulse and GSound, and is skipped
-# without them. Alone: what it records and how long a play takes are what it checks
+# the notifications' sounds (notifysound.js): what plays (the chosen sound, the default, an app's own file, None) and
+# when it is silent, on a stand-in message tray (tests/notify-sound.sh); needs gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
+  test('notify-sound', find_program('tests/notify-sound.sh'), args: [meson.current_source_dir()], timeout: 120)
+endif
+
+# a tablet's lock and unlock sounds (locksound.js) and units.js's deviceIsTablet(): none for the lock the session starts
+# in or for waking to the lock screen, one per lock and per unlock, none on a phone (a docked one too), the switch and
+# the silence rules, on a stand-in keyguard (tests/lock-sound.sh); needs gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
+  test('lock-sound', find_program('tests/lock-sound.sh'), args: [meson.current_source_dir()], timeout: 120)
+endif
+
+# units.js's device class kept across Display size steps made while the shell runs: a phone at 150 % (720 dp) stays a
+# phone, and its shade's layout a phone's, until the next start (tests/scale-class.sh); needs gjs
+if gjs.found()
+  test('scale-class', find_program('tests/scale-class.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
+# the click, the volume sound and a tablet's lock sound (6 dB down) really played, through a PipeWire of the test's own
+# with two null sinks, each recorded (tests/sounds-pipewire.sh); needs PipeWire, WirePlumber, pipewire-pulse,
+# libcanberra-pulse and GSound, and is skipped without them. Alone: what it records and how long a play takes are what
+# it checks
 if gjs.found() and dbus_run_session.found()
   test('sounds-pipewire', find_program('tests/sounds-pipewire.sh'), args: [meson.current_source_dir()], timeout: 180,
     is_parallel: false)
+endif
+
+# how long the keyboard's click takes to be heard, before and after the keyboard's stream of silence (sounds.js
+# ClickStream), through the same private PipeWire (tests/key-click-latency.js): a measurement, printed, not a check
+# (meson test --benchmark); needs GStreamer's pulsesrc too, and is skipped without it
+if gjs.found() and dbus_run_session.found()
+  benchmark('key-click-latency', find_program('tests/sounds-pipewire.sh'),
+    args: [meson.current_source_dir(), 'key-click-latency.js'], timeout: 300)
 endif
 
 # what a Back button is called in an app's language, from catalogs it compiles (tests/back-names.sh); needs gjs and
@@ -62,14 +99,55 @@ if gjs.found()
   test('home-attention', find_program('tests/home-attention.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# a window that maps by itself while recents is up becomes a card and recents stays (a call still takes the screen), and
+# an Android app's close is never a SIGKILL, on recents.js with GNOME Shell's stand-ins (tests/recents-arrivals.sh);
+# needs gjs. About 7 s (KILL_MS is waited out once)
+if gjs.found()
+  test('recents-arrivals', find_program('tests/recents-arrivals.sh'), args: [meson.current_source_dir()], timeout: 120)
+endif
+
+# a window's own orientation, its toplevel tag over its app's desktop file (tests/rotation-tag.sh); needs gjs
+if gjs.found()
+  test('rotation-tag', find_program('tests/rotation-tag.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the charging label's rule on fake power supply trees (tests/charge-power.sh); needs gjs
 if gjs.found()
   test('charge-power', find_program('tests/charge-power.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# the AOD's panel on fake DSI trees (the panel's clock or the shell's time, in low power mode) and vibeos.Shell
+# AodShowing on a bus of the test's own (tests/aod-showing.sh); needs gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found()
+  test('aod-showing', find_program('tests/aod-showing.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
+# the LAN and the VPN: state.js's ethernet and vpn on a stand-in NetworkManager client; the status bar's icons drawn
+# on the S10e's, the S20 FE's and a tablet's bars, nothing past the punch hole or into the notification icons, the rest
+# a dot; the Ethernet tile only with an adapter, after Mobile data (tests/lan-status.sh); needs gjs with PangoCairo,
+# GdkPixbuf and cairo, else skipped
+if gjs.found()
+  test('lan-status', find_program('tests/lan-status.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
 # the shell's components kept to the session mode, the keyring's dialog off under the lock (tests/componentsync.sh)
 if gjs.found()
   test('componentsync', find_program('tests/componentsync.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
+# the owner's secret (Swipe as root has it in /etc/group, how it is asked for, the count of wrong attempts kept), and the
+# admin prompts' flow against stand-ins of polkit's helper, the lock screen and the views (tests/owner-secret.sh,
+# tests/auth-flow.sh); need gjs
+if gjs.found()
+  test('owner-secret', find_program('tests/owner-secret.sh'), args: [meson.current_source_dir()], timeout: 60)
+  test('auth-flow', find_program('tests/auth-flow.sh'), args: [meson.current_source_dir()], timeout: 60)
+endif
+
+# the shell in a new language from Settings: its language variables and locale, its polkit agent registered again with
+# the new LANG, never while a prompt is up or the session is locked (tests/language-follow.sh); needs gjs. About 15 s:
+# the retries are timeout_add_seconds, which GLib may put off by up to a second
+if gjs.found()
+  test('language-follow', find_program('tests/language-follow.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
 # the lock screen's picture of the wallpaper at rest: made by the launcher once and taken from the cache, a launcher
@@ -78,6 +156,24 @@ endif
 # timeouts are stretched four times (VIBEOS_TEST_EMULATED)
 if gjs.found()
   test('rest-picture', find_program('tests/rest-picture.sh'), args: [meson.current_source_dir()], timeout: 180)
+endif
+
+# the shell's colours following the system theme (Settings' Wallpaper and style) at once: the colours in place, the ones
+# baked into actors set again, everything drawn again, vibeos-theme --apply run where the stored palettes are not the
+# seed's, High contrast over them; the shell's text in the font picked (vibeos.Interface font) at once; and no palette
+# colour baked into an actor as it is made (tests/theme-colors.sh).
+# Against libtonal's vibeos-theme when VIBEOS_THEME_TOOL names it (debian/rules: then the colours the shell starts with
+# are checked against the default seed's), otherwise a stand-in; needs gjs and glib-compile-schemas. About 11 s on a
+# PC, 95 s under qemu-user on a busy one (the package build's), so a timeout for that
+if gjs.found() and glib_compile_schemas.found()
+  test('theme-colors', find_program('tests/theme-colors.sh'), args: [meson.current_source_dir()], timeout: 600)
+endif
+
+# the cover a power off or a restart from the power menu puts over the screen (tests/end-cover.sh): the boot splash's
+# pictures on each monitor, the cover up and the input taken before logind is asked, and gone again when it says no;
+# needs gjs (and GdkPixbuf's typelib, else skipped)
+if gjs.found()
+  test('end-cover', find_program('tests/end-cover.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
 # every name a module uses is declared or imported (tests/undefined-names.sh); needs TypeScript's checker

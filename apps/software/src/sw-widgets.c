@@ -464,6 +464,9 @@ sw_app_state (const char *package)
     return SW_APP_BUSY;
   if (!sw_installer_get_installed (installer, package))
     return SW_APP_NOT_INSTALLED;
+  /* an update that needs the System update comes with Update all, after it: no Update of its own */
+  if (sw_updates_needs_system (sw_updates_get_default (), package))
+    return SW_APP_INSTALLED;
   return sw_updates_get (sw_updates_get_default (), package) ? SW_APP_UPDATABLE : SW_APP_INSTALLED;
 }
 

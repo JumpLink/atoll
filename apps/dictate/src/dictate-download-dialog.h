@@ -56,5 +56,7 @@ char *dictate_download_voice_note   (const char *language);
  * app's name in the question ("Navi") */
 void  dictate_download_ensure_voice (GtkWidget *window, const char *language, const char *app,
                                      DictateLanguageReady ready, gpointer data);
+/* a download or an installation is going on, its progress on the screen (closing its window would stop it) */
+gboolean dictate_download_running   (void);
 
 G_END_DECLS

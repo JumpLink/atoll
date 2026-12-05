@@ -28,11 +28,23 @@ install_data('vibeos-session-language', install_dir: libexecdir, install_mode: '
 # logind's record of the logged-in user brought up to date after an automatic login, for polkit (see the file)
 install_data('vibeos-logind-user-refresh', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 test('logind-user-refresh', find_program('tests/logind-user-refresh.sh'), args: [meson.current_source_dir()])
+# GDM starts once the sessions of the GDM before it have ended, so that a restart of GDM logs the user in again
+# instead of showing its login screen (see vibeos-wait-session-end)
+install_data('vibeos-wait-session-end', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
+configure_file(input: 'systemd-system/gdm.service.d/50-vibeos.conf', output: '50-vibeos.conf', command: local_paths,
+               capture: true, install_dir: systemd_system / 'gdm.service.d')
+test('wait-session-end', find_program('tests/wait-session-end.sh'),
+     args: [meson.current_source_dir(), meson.current_build_dir()])
+# and a session that ends while GDM runs comes back through GDM's timed login (see vibeos-gdm-timed-login)
+install_data('vibeos-gdm-timed-login', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
+test('gdm-timed-login', find_program('tests/gdm-timed-login.sh'),
+     args: [meson.current_source_dir(), meson.current_build_dir()])
 # GNOME's apps that a VibeOS app replaces, hidden from the app lists (see the file; run by the package's trigger)
 install_data('vibeos-hide-replaced-apps', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 # /usr/share/vibeos first in XDG_DATA_DIRS, where the copies are (see the file)
 install_data('profile.d/vibeos-data-dirs.sh', install_dir: get_option('sysconfdir') / 'profile.d')
-test('hide-replaced-apps', find_program('tests/hide-replaced-apps.sh'), args: [meson.current_source_dir()])
+test('hide-replaced-apps', find_program('tests/hide-replaced-apps.sh'), args: [meson.current_source_dir()],
+     timeout: 120)  # 13-19 s in an emulated (qemu) arm64 build, more on a loaded host
 # the dock switcher's udev rule is opt-in: on a plug or an unplug vibeos-dock starts a session, which would take over a
 # desktop that did not ask for it. Linked into /etc/udev/rules.d by whoever wants it
 install_data('71-vibeos-dock.rules', install_dir: datadir / 'vibeos-session')
@@ -50,8 +62,27 @@ install_data('logind.conf.d/vibeos-power-key.conf', install_dir: prefix / 'lib' 
 # logind leaves a cover's lid switch to the shell (see the file)
 install_data('logind.conf.d/vibeos-lid.conf', install_dir: prefix / 'lib' / 'systemd' / 'logind.conf.d')
 
-# a car's hands-free kit gets the phone's calls from ModemManager (PipeWire's HFP gateway)
-install_data('wireplumber/60-vibeos-bluetooth.conf', 'wireplumber/60-vibeos-no-v4l2.conf', install_dir: datadir / 'wireplumber' / 'wireplumber.conf.d')
+# bluetoothd without its autopair plugin (every pairing is the user's) and PAN, obexd with Object Push its only server
+# (see the files); check-bluetooth.py, the image's check of them, run on a made-up system with this machine's BlueZ
+install_data('systemd-system/bluetooth.service.d/50-vibeos.conf', install_dir: systemd_system / 'bluetooth.service.d')
+install_data('systemd-user/obex.service.d/50-vibeos.conf', install_dir: systemd_user / 'obex.service.d')
+test('bluetooth-dropins', find_program('tests/bluetooth-dropins.sh'), args: [meson.current_source_dir()],
+     timeout: 120)  # 13-21 s in an emulated (qemu) arm64 build, more on a loaded host
+# a car's hands-free kit gets the phone's calls from ModemManager (PipeWire's HFP gateway), and an app's call
+# (call-routing.lua); a Bluetooth microphone is never the default one; a web page plays at its own volume
+install_data('wireplumber/60-vibeos-bluetooth.conf', 'wireplumber/60-vibeos-no-v4l2.conf',
+             'wireplumber/60-vibeos-web-volume.conf', 'wireplumber/61-vibeos-call-routing.conf',
+             install_dir: datadir / 'wireplumber' / 'wireplumber.conf.d')
+install_data('wireplumber/scripts/vibeos/call-routing.lua', 'wireplumber/scripts/vibeos/ducking.lua',
+             install_dir: datadir / 'wireplumber' / 'scripts' / 'vibeos')
+test('call-routing', find_program('tests/call-routing.sh'), args: [meson.current_source_dir()],
+     timeout: 300)  # 72-81 s in an emulated (qemu) arm64 build, over 120 s on a loaded host
+# the car's sound as on Android, with pipewire-pulse and GStreamer apps (the assistant, the directions, the browser,
+# a call) for a car with both profiles, one with hands-free only, a headset and none. Under qemu-user (the package
+# build on a PC) it would take a quarter of an hour, and is skipped unless CAR_AUDIO_EMULATED=1 (tests/car-audio.sh)
+test('car-audio', find_program('tests/car-audio.sh'),
+     args: [meson.current_source_dir(), meson.current_source_dir() / '..' / 'sandbox'], timeout: 1800,
+     is_parallel: false)
 
 # VibeOS as a session a display manager offers (gdm/): GNOME's own session with the shell in the vibeos
 # mode, whose only difference is the extension, always on
@@ -59,9 +90,9 @@ install_data('gdm/vibeos.json', install_dir: datadir / 'gnome-shell' / 'modes')
 install_data('gdm/vibeos.session', install_dir: datadir / 'gnome-session' / 'sessions')
 install_data('gdm/vibeos.session.conf', install_dir: systemd_user / 'gnome-session@vibeos.target.d')
 install_data('gdm/vibeos.desktop', install_dir: datadir / 'wayland-sessions')
-# the Trapu logo as the user's picture while they have chosen none (see vibeos-default-face): the picture, and the
+# the VibeOS logo as the user's picture while they have chosen none (see vibeos-default-face): the picture, and the
 # oneshot every VibeOS session starts (gdm/vibeos-default-face.conf) before its shell
-install_data('faces/trapu.png', install_dir: datadir / 'pixmaps' / 'faces')
+install_data('faces/vibeos.png', install_dir: datadir / 'pixmaps' / 'faces')
 install_data('vibeos-default-face', install_dir: libexecdir, install_mode: 'rwxr-xr-x')
 configure_file(input: 'vibeos-default-face.service', output: 'vibeos-default-face.service', command: local_paths,
                capture: true, install_dir: systemd_user)

@@ -7,8 +7,11 @@ Comment:
  Etar, ExactCalculator) and the shell follows SystemUI and Launcher3; their
  icons, images and data tables are converted from those Apache-2.0 sources.
  .
- No sound files from Android are shipped: vibeos-clock's and vibeos-messaging's
- own sounds are links into the freedesktop sound theme.
+ vibeos-sounds ships LineageOS's ringtones, notification sounds and alarm
+ sounds, and its lock screen's lock and unlock sounds (sounds/, Apache-2.0:
+ the stanzas below, sounds/README). The Clock's
+ and Messaging's own sounds are not shipped: vibeos-clock's and
+ vibeos-messaging's are links into the freedesktop sound theme.
 
 Files: *
 Copyright: 2026 pulpoff <pashkovsky@gmail.com>
@@ -22,6 +25,62 @@ Comment:
  from sines and noise: not a recording and not taken from any other work. The
  volume sound is the freedesktop sound theme's own audio-volume-change, which
  sound-theme-freedesktop installs.
+
+Files: sounds/ringtones/*
+       sounds/notifications/*
+       sounds/alarms/*
+       sounds/ui/*
+Copyright: The Android Open Source Project
+License: Apache-2.0
+Comment:
+ The Android Open Source Project's ringtones, notification sounds and alarm
+ sounds, as LineageOS 24.0 ships them on a phone, unchanged: from
+ LineageOS/android_frameworks_base (data/sounds, at commit
+ 7d9b4820ef6ac0d72dfd1616094f53b18726e7fe), whose data/sounds/Android.bp puts
+ them under the Apache License 2.0 (default_applicable_licenses
+ Android-Apache-2.0). Which files, and under which names, is LineageOS's
+ (LineageOS/android_vendor_lineage, config/aosp_audio.mk, at commit
+ 8afe6fddc5caa13222b5e992a57a84f321d203c1); sounds/README has the list.
+ sounds/ui/Lock.ogg and Unlock.ogg are data/sounds/effects/ogg/Lock.ogg and
+ Unlock.ogg, which data/sounds/AudioPackage14.mk installs as
+ product/media/audio/ui/Lock.ogg and Unlock.ogg, the lock screen's sounds.
+ .
+ frameworks/base's NOTICE: "Android Code. Copyright 2005-2008 The Android Open
+ Source Project. This product includes software developed as part of The
+ Android Open Source Project (http://source.android.com)."
+
+Files: sounds/ringtones/Boxbeat.ogg
+       sounds/ringtones/CyanTone.ogg
+       sounds/ringtones/Highscore.ogg
+       sounds/ringtones/Lyon.ogg
+       sounds/ringtones/Rockin.ogg
+       sounds/ringtones/Yukaay.ogg
+       sounds/notifications/CyanDoink.ogg
+       sounds/notifications/CyanMail.ogg
+       sounds/notifications/CyanMessage.ogg
+       sounds/notifications/Laser.ogg
+       sounds/notifications/Naughty.ogg
+       sounds/notifications/Pong.ogg
+       sounds/notifications/Rang.ogg
+       sounds/notifications/Stone.ogg
+       sounds/alarms/Argon-old.ogg
+       sounds/alarms/Carbon-old.ogg
+       sounds/alarms/CyanAlarm.ogg
+       sounds/alarms/Krypton-old.ogg
+       sounds/alarms/Neon-old.ogg
+       sounds/alarms/NuclearLaunch.ogg
+       sounds/alarms/Osmium-old.ogg
+       sounds/alarms/Oxygen-old.ogg
+       sounds/alarms/Platinum-old.ogg
+Copyright: 2011-2015 The CyanogenMod Project
+           2017 The LineageOS Project
+License: Apache-2.0
+Comment:
+ LineageOS's own ringtones, notification sounds and alarm sounds, unchanged,
+ from LineageOS/android_vendor_lineage (prebuilt/common/media/audio, at commit
+ 8afe6fddc5caa13222b5e992a57a84f321d203c1), whose LICENSE ("Copyright 2011-15
+ The CyanogenMod Project, 2017 The LineageOS Project") puts them under the
+ Apache License 2.0.
 
 Files: extension/icondata.js
        extension/l3icondata.js
@@ -169,6 +228,16 @@ Comment:
  unchanged; https://fontawesome.com): the store names each category's icon by
  its Font Awesome name. Font Awesome's licence text:
  apps/software/data/fontawesome/LICENSE.txt.
+
+Files: extension/faicondata.js
+Copyright: 2024 Fonticons, Inc. (Font Awesome Free 6.7.2)
+License: CC-BY-4.0
+Comment:
+ Font Awesome Free by Fonticons, Inc., CC BY 4.0. The status bar's LAN and
+ VPN icons and the quick settings' Ethernet tile are Font Awesome Free's solid
+ network-wired and shield (svgs/solid of the npm package
+ @fortawesome/fontawesome-free 6.7.2), their paths unchanged in shape, made
+ absolute by extension/tools/fa2js.py (https://fontawesome.com/license/free).
 
 Files: apps/messaging/data/icons/msg-*
 Copyright: Google LLC (Material Symbols)
@@ -325,6 +394,24 @@ Copyright: 2011 The Roboto Project Authors (https://github.com/googlefonts/robot
 License: OFL-1.1
 Comment:
  Roboto 3.011 (variable), renamed "VibeOS Roboto".
+
+Files: fonts/sansflex/*
+Copyright: 2015 Google LLC
+           2022 The Google Sans Flex Project Authors (https://github.com/googlefonts/googlesans-flex)
+License: OFL-1.1
+Comment:
+ Google Sans Flex 5.000, unmodified, without Reserved Font Names, from the
+ upstream release v5.000 (tag commit cedf1e9cef08ddf33d711dd259601ea3017b7cd4):
+ https://github.com/googlefonts/googlesans-flex/releases/download/v5.000/GoogleSansFlex-v5.000.zip
+ sha256 c20b00878dd801d1bfc06d771732447940c7255bf94cf538ce0102c7fb06fa85,
+ the release's own digest. The zip holds one file,
+ GoogleSansFlex[ROND,opsz,slnt,wdth,wght].ttf (sha256
+ a9ac770798857d5e8ac593ced42b22e40a7c08cec98319f92b0eccc2783a77ba), here
+ GoogleSansFlex.ttf: renamed, not changed, and byte for byte the file Google
+ Fonts ships in ofl/googlesansflex. OFL.txt and TRADEMARKS.txt are the
+ repository's at the tag. "Google", "Google Sans" and "Google Sans Flex" are
+ trademarks of Google LLC (TRADEMARKS.txt, installed with the package's
+ documentation): the package's name leaves them out.
 
 Files: patches/mutter/*.patch
        patches/gnome-shell/*.patch
