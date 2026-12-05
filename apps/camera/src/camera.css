@@ -156,8 +156,9 @@ vibeos-dialog-scrim.cam-location > .vibeos-dialog {
   color: @vibeos_secondary;
 }
 
-/* --- Settings (libvibeos's settings pages, cam-settings.c): under their pages while the pages cross-fade */
+/* --- Settings (libvibeos's settings pages, cam-settings.c): under their pages while one fades out and the next in,
+ * their own colour (the page stack's backdrop) */
 .cam-settings {
-  background-color: @vibeos_surface;
+  background-color: @vibeos_surface_container;
 }
 
