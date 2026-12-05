@@ -903,7 +903,6 @@ msgstr "Poczta wychodząca (SMTP)"
 msgid "Mail from any provider, by IMAP and SMTP"
 msgstr "Poczta od dowolnego dostawcy przez IMAP i SMTP"
 
-#. the picture on the name's row; the generic one until AccountsService answers
 #: src/ns-accounts.c src/ns-system.c
 msgid "Name"
 msgstr "Imię i nazwisko"
@@ -4280,6 +4279,26 @@ msgstr "13:00 zamiast 1:00 PM"
 #: src/ns-system.c
 msgid "Your name"
 msgstr "Twoje imię"
+
+#: src/ns-system.c
+msgid "Change photo"
+msgstr "Zmień zdjęcie"
+
+#: src/ns-system.c
+msgid "Images"
+msgstr "Obrazy"
+
+#: src/ns-system.c
+msgid "Choose photo"
+msgstr "Wybierz zdjęcie"
+
+#: src/ns-system.c
+msgid "Remove photo"
+msgstr "Usuń zdjęcie"
+
+#: src/ns-system.c
+msgid "Could not set the photo"
+msgstr "Nie udało się ustawić zdjęcia"
 
 # android: Settings screen_timeout_summary_not_set
 #: src/ns-system.c src/ns-ui.c

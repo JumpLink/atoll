@@ -898,7 +898,6 @@ msgid "Mail from any provider, by IMAP and SMTP"
 msgstr "E-Mail von jedem Anbieter, über IMAP und SMTP"
 
 # android: Settings security_settings_fingerprint_enroll_dialog_name_label
-#. the picture on the name's row; the generic one until AccountsService answers
 #: src/ns-accounts.c src/ns-system.c
 msgid "Name"
 msgstr "Name"
@@ -4272,6 +4271,26 @@ msgstr "13:00 statt 1:00 PM"
 #: src/ns-system.c
 msgid "Your name"
 msgstr "Dein Name"
+
+#: src/ns-system.c
+msgid "Change photo"
+msgstr "Foto ändern"
+
+#: src/ns-system.c
+msgid "Images"
+msgstr "Bilder"
+
+#: src/ns-system.c
+msgid "Choose photo"
+msgstr "Foto auswählen"
+
+#: src/ns-system.c
+msgid "Remove photo"
+msgstr "Foto entfernen"
+
+#: src/ns-system.c
+msgid "Could not set the photo"
+msgstr "Das Foto konnte nicht festgelegt werden"
 
 # android: Settings screen_timeout_summary_not_set (several translations, short)
 #: src/ns-system.c src/ns-ui.c
