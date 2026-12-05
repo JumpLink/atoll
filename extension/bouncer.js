@@ -19,7 +19,8 @@ import {Canvas, paintIcon} from './icons.js';
 import {N_, ngettext} from './l10n.js';
 import {Animator, animate, bezier, clamp, FAST_OUT_LINEAR_IN, FAST_OUT_SLOW_IN, lerp, LINEAR,
     LINEAR_OUT_SLOW_IN} from './motion.js';
-import {Color, fontFamily, fonted, pickedFont, setSource, SurfaceEffect, themed} from './palette.js';
+import {Color, fontFamily, fonted, pickedFont, rgba, setSource, SurfaceEffect, themed, themedStyle}
+    from './palette.js';
 import {AndroidText} from './text.js';
 import {HEIGHT, landscape, px, SCALE, SCREEN_W, screenPixels, TABLET, WIDTH} from './units.js';
 
@@ -71,6 +72,12 @@ export const Strings = {
         wrong: N_('Wrong pattern. Try again.'),
         tooMany: N_('Too many attempts with incorrect pattern'),
         restart: N_('Pattern is required after device restarts'),
+    },
+    // an admin prompt's only (PasswordView): the lock screen's secret is a PIN or a pattern
+    password: {
+        prompt: N_('Enter password'),
+        wrong: N_('Wrong password. Try again.'),
+        tooMany: N_('Too many attempts with incorrect password'),
     },
 };
 
@@ -180,29 +187,33 @@ export function touchSlot(event) {
     return event.get_event_sequence()?.get_slot() ?? null;
 }
 
-// Touches and clicks on @actor: onDown(), onUp(inside); a touch that leaves the actor still ends on it
+// Touches and clicks on @actor, each finger its own: onDown(first) as each lands, onUp(inside, last) as each lifts
+// (first: no other was down; last: none is left). A second finger on a key still held is a second press, never lost
+// (owner, 12-05: a fast second finger must never be lost on a PIN pad). A touch that leaves the actor still ends on it
 function pressable(actor, onDown, onUp) {
-    let down = null;
+    const downs = new Set();        // the touches' slots down on it, 'pointer' for the mouse
     actor.reactive = true;
     actor.connect('event', (a, event) => {
         const type = event.type();
-        const seq = touchSlot(event);
-        if ((type === Clutter.EventType.TOUCH_BEGIN || type === Clutter.EventType.BUTTON_PRESS) && down === null) {
-            down = type === Clutter.EventType.TOUCH_BEGIN ? seq : 'pointer';
-            onDown();
+        const id = type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.BUTTON_RELEASE ? 'pointer'
+            : touchSlot(event);
+        if (type === Clutter.EventType.TOUCH_BEGIN || type === Clutter.EventType.BUTTON_PRESS) {
+            if (id === null || downs.has(id))
+                return Clutter.EVENT_STOP;
+            const first = downs.size === 0;
+            downs.add(id);
+            onDown(first);
             return Clutter.EVENT_STOP;
         }
-        const mine = type === Clutter.EventType.BUTTON_RELEASE ? down === 'pointer'
-            : seq !== null && down !== 'pointer' && down === seq;
-        if (!mine)
+        if (id === null || !downs.has(id))
             return Clutter.EVENT_PROPAGATE;
         if (type === Clutter.EventType.TOUCH_END || type === Clutter.EventType.BUTTON_RELEASE ||
             type === Clutter.EventType.TOUCH_CANCEL) {
-            down = null;
+            downs.delete(id);
             const [x, y] = event.get_coords();
             const [ok, lx, ly] = actor.transform_stage_point(x, y);
             onUp(type !== Clutter.EventType.TOUCH_CANCEL && ok && lx >= 0 && ly >= 0 &&
-                lx <= actor.width && ly <= actor.height);
+                lx <= actor.width && ly <= actor.height, downs.size === 0);
             return Clutter.EVENT_STOP;
         }
         return Clutter.EVENT_STOP;
@@ -222,6 +233,10 @@ const DOT_Y = 574;
 const FIELD = [108, 972];
 const ROW_SHIFT = [360, 390, 420, 450, 480];            // appear: each row rises from a little further down
 const APPEAR_MS = 650;
+// a bouncer's keys at this paint opacity or more are on the screen (onScreen): its appear is over
+const ON_SCREEN_OPACITY = 250;
+// an appear with no frame for this long has stopped (its clock did), and will not bring the keys by itself
+const APPEAR_STALLED_US = 500000;
 
 // The keys are squircles, the owner's choice over Android's circles (which square off to h/4 corners pressed):
 // superellipses |x/a|^n + |y/b|^n = 1, a little squarer while pressed
@@ -550,32 +565,39 @@ export const PinView = GObject.registerClass({
             px(KEY_ROWS[Math.floor(i / 3)] + o.keys - KEY / 2)));
     }
 
+    // Each finger on a key is a press of its own: two fingers on one key, the second landing before the first lifts,
+    // are two digits. The key looks pressed from the first finger down until the last is up.
     _wireKey(key) {
-        let longPress = 0;
-        pressable(key, () => {
+        let longPress = 0, cleared = false;
+        pressable(key, first => {
             if (key.hidden)
                 return;
-            // a click as the finger lands, the digits', delete's and enter's alike
+            // a click as each finger lands, the digits', delete's and enter's alike
             click();
+            if (!first)
+                return;
             key.animatePress(true);
             if (key.name === 'delete') {
+                cleared = false;
                 longPress = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
                     longPress = 0;
+                    cleared = true;
                     this.reset(true);
                     click();            // held, delete clears the PIN, with a second click
                     return GLib.SOURCE_REMOVE;
                 });
             }
-        }, inside => {
+        }, (inside, last) => {
             if (key.hidden)
                 return;
-            key.animatePress(false);
-            if (longPress) {
+            if (last)
+                key.animatePress(false);
+            if (longPress && last) {
                 GLib.source_remove(longPress);
                 longPress = 0;
-            } else if (key.name === 'delete') {
-                return;                 // the long press cleared it
             }
+            if (key.name === 'delete' && cleared)
+                return;                 // the long press cleared it
             if (inside)
                 this._click(key.name);
         });
@@ -759,6 +781,18 @@ export const PinView = GObject.registerClass({
             }});
     }
 
+    // its appear still under way, its frames coming (one whose clock stopped is not: Animator.stalled)
+    get appearing() {
+        return !!this._appearAnim && !this._appearAnim.stalled(APPEAR_STALLED_US);
+    }
+
+    // on the screen for a finger: mapped, and every digit key drawn at (nearly) full opacity, its appear done (the
+    // keyguard's check that a bouncer it asked for is there, keyguard.js _checkBouncerDrawn)
+    get onScreen() {
+        return this.mapped && this._keys.filter(key => /^[0-9]$/.test(key.name))
+            .every(key => key.mapped && key.get_paint_opacity() >= ON_SCREEN_OPACITY);
+    }
+
     // put away until the next time: the keyguard keeps one bouncer, drawn while the screen goes off, rather than
     // building and drawing one under the finger of every swipe up
     park() {
@@ -827,6 +861,141 @@ function placeBar(bar, x0, y0, x1, y1) {
 function barStyle(colour, alpha) {
     return `background-color: rgba(${colour.join(', ')}, ${alpha}); border-radius: ${px(LINE / 2)}px;`;
 }
+
+// A password in a text field where the PIN's dots are, the on-screen keyboard's Enter (or a keyboard's) sending it: an
+// admin prompt's with Swipe, for the password the phone had before it when root has no record of its form
+// (authprompt.js, secret.js formBeforeSwipe). The lock screen never shows it: its secret is a PIN or a pattern.
+// PinView's interface: 'submit', setMessage, setEnabled, wrong, appear, disappear, park, relayout.
+export const PasswordView = GObject.registerClass({
+    Signals: {'submit': {param_types: [GObject.TYPE_STRING]}},
+}, class PasswordView extends St.Widget {
+    // messageLines: the secondary message's lines
+    constructor({messageLines = 2} = {}) {
+        super();
+        this.kind = 'password';
+        this._offsets = bouncerOffsets();
+        this._enabled = true;
+        this._messages = new Messages(this, messageLines);
+        this._entry = new St.PasswordEntry({name: 'vibeosPasswordField', can_focus: true, reactive: true});
+        themedStyle(this._entry, () => `font-size: ${px(56)}px; color: ${rgba(Color.onSurface)}; ` +
+            `caret-color: ${rgba(Color.primary)}; background-color: transparent; border: none; ` +
+            `border-bottom: ${Math.max(1, px(4))}px solid ${rgba(Color.primary)}; border-radius: 0; ` +
+            `padding: ${px(12)}px ${px(16)}px;`);
+        this._entry.clutter_text.connect('activate', () => this._confirm());
+        // typing again after a wrong one clears its message, as a digit on the PIN pad does
+        this._entry.clutter_text.connect('text-changed', () => {
+            if (this._entry.get_text())
+                this.emit('submit', null);
+        });
+        this.add_child(this._entry);
+        this.relayout();
+    }
+
+    // over the screen as it is turned now: the field across the PIN's dots' row
+    relayout() {
+        const o = this._offsets = bouncerOffsets();
+        this.set_size(px(WIDTH), px(HEIGHT));
+        this._messages.moveBy(o.dx, o.message);
+        const [, h] = this._entry.get_preferred_height(-1);
+        this._entry.set_size(px(FIELD[1] - FIELD[0]), h);
+        this._entry.set_position(px(FIELD[0] + o.dx), Math.round(px(DOT_Y + o.field) - h / 2));
+    }
+
+    _confirm() {
+        const text = this._entry.get_text();
+        if (this._enabled && text)
+            this.emit('submit', text);
+    }
+
+    // no auto-confirm for a password: Enter sends it
+    set autoConfirm(_length) {
+    }
+
+    setMessage(primary, secondary) {
+        this._messages.set(primary, secondary);
+    }
+
+    setEnabled(on) {
+        this._enabled = on;
+        this._entry.clutter_text.editable = on;
+    }
+
+    // a wrong one: the field clears and shakes
+    wrong() {
+        this._entry.set_text('');
+        this._shake?.stop();
+        this._shake = animate(this._entry, {from: 0, to: 1, duration: 400, interpolator: LINEAR,
+            onUpdate: v => (this._entry.translation_x = px(24) * Math.sin(v * Math.PI * 6) * (1 - v)),
+            onDone: () => {
+                this._shake = null;
+                this._entry.translation_x = 0;
+            }});
+    }
+
+    // it comes in as the PIN pad does, and takes the keyboard (the on-screen one opens for it)
+    appear() {
+        this._appearAnim?.stop();
+        this._appearAnim = animate(this, {from: 0, to: 1, duration: APPEAR_MS, interpolator: LINEAR,
+            onUpdate: v => {
+                const p = LINEAR_OUT_SLOW_IN(v);
+                this.opacity = Math.round(255 * p);
+                this.translation_y = px(ROW_SHIFT[0] * (1 - STANDARD_DECELERATE(p)) / 4);
+            }, onDone: () => {
+                this._appearAnim = null;
+            }});
+        global.stage.set_key_focus(this._entry);
+    }
+
+    // on the right one: the whole view fades and rises 150 px in 200 ms, as the PIN pad's
+    disappear(onDone) {
+        this._disappearAnim = animate(this, {from: 0, to: 1, duration: 200, interpolator: FAST_OUT_LINEAR_IN,
+            onUpdate: v => {
+                this.opacity = Math.round(255 * (1 - v));
+                this.translation_y = px(-150 * v);
+            }, onDone: () => {
+                this._disappearAnim = null;
+                onDone?.();
+            }});
+    }
+
+    // put away until the next time, empty
+    park() {
+        this._appearAnim?.stop();
+        this._appearAnim = null;
+        this._disappearAnim?.stop();
+        this._disappearAnim = null;
+        this._shake?.stop();
+        this._shake = null;
+        this._entry.translation_x = 0;
+        this._entry.set_text('');
+        this.opacity = 255;
+        this.translation_y = 0;
+        this.setEnabled(true);
+    }
+
+    get appearing() {
+        return !!this._appearAnim && !this._appearAnim.stalled(APPEAR_STALLED_US);
+    }
+
+    // on the screen for a finger: the field drawn (see PinView.onScreen)
+    get onScreen() {
+        return this.mapped && this._entry.mapped && this._entry.get_paint_opacity() >= ON_SCREEN_OPACITY;
+    }
+
+    ownsPoint(x, y) {
+        const [ex, ey] = this._entry.get_transformed_position();
+        const [w, h] = this._entry.get_transformed_size();
+        return x >= ex && x <= ex + w && y >= ey && y <= ey + h;
+    }
+
+    destroy() {
+        this._appearAnim?.stop();
+        this._disappearAnim?.stop();
+        this._shake?.stop();
+        super.destroy();
+    }
+});
+
 
 export const PatternView = GObject.registerClass({
     Signals: {'submit': {param_types: [GObject.TYPE_STRING]}},
@@ -1145,6 +1314,16 @@ export const PatternView = GObject.registerClass({
             onDone: () => {
                 this._disappearAnim = null;
             }});
+    }
+
+    get appearing() {
+        return !!this._appearAnim && !this._appearAnim.stalled(APPEAR_STALLED_US);
+    }
+
+    // on the screen for a finger: mapped, every dot's cell drawn (see PinView.onScreen)
+    get onScreen() {
+        return this.mapped &&
+            this._cells.every(({cell}) => cell.mapped && cell.get_paint_opacity() >= ON_SCREEN_OPACITY);
     }
 
     // put away until the next time (see PinView.park)

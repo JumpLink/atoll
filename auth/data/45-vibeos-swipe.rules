@@ -15,8 +15,9 @@
 // the user's own systemd (user@.service). For those polkit takes local and active from the user's graphical session
 // (sd_uid_get_display), so they count as that session's; only a seat other than the phone's own is refused. Requiring
 // seat0 refused every one of them, and App Installer's every install. Never for root, and never for pkexec running a
-// program. Actions not
-// listed here are asked about as before: with Swipe the shell answers them with "Needs a screen lock". VibeOS's system
+// program. Actions not listed here are asked about as before, for the password: with Swipe the shell asks for the one
+// the phone had before Swipe, in its form as root keeps it (/var/lib/vibeos/screen-lock, from Settings), else in a
+// password field. VibeOS's system
 // update is the one pkexec action let through, and only for its own helper: it installs nothing but the newer versions
 // of what is installed, from the configured, signed sources, as a package update does. The exceptions
 // below give root to whoever can run them, or wipe the phone's own storage: running a program as root, installing a

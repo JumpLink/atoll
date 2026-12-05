@@ -28,17 +28,18 @@ typedef struct {
   GFileMonitor *groups;         /* root's state for Swipe changes with /etc/group */
 } Lock;
 
-/* the keyguard's own reading: Swipe as root has it (lock-type "swipe" only without the group vibeos-swipe), then
- * "pattern" by name, anything else is the PIN pad */
+/* the keyguard's own reading: Swipe as root has it (lock-type "swipe" only without the group vibeos-swipe), then the
+ * password's form as root keeps it (ns_screen_lock_form ()), then "pattern" by name, anything else is the PIN pad */
 static guint
 lock_index (Lock *l)
 {
   int swipe = ns_screen_lock_swipe ();
   g_autofree char *t = g_settings_get_string (l->vibeos, "lock-type");
+  const char *form = ns_screen_lock_form ();
 
   if (swipe > 0 || (swipe < 0 && !g_strcmp0 (t, "swipe")))
     return 0;
-  return !g_strcmp0 (t, "pattern") ? 1 : 2;
+  return !g_strcmp0 (form ? form : t, "pattern") ? 1 : 2;
 }
 
 static void

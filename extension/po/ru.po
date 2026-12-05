@@ -175,10 +175,37 @@ msgstr "Настройки уведомлений"
 msgid "No notifications"
 msgstr "Нет уведомлений"
 
-#. TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe
-#: pairdialog.js
-msgid "Needs a screen lock"
-msgstr "Нужна блокировка экрана"
+#. TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN"
+#: authprompt.js
+msgid "Use the PIN you had before Swipe."
+msgstr ""
+"Используйте PIN-код, который был до разблокировки проведением по экрану."
+
+#. TRANSLATORS: as above, under "Draw pattern"
+#: authprompt.js
+msgid "Use the pattern you had before Swipe."
+msgstr ""
+"Используйте графический ключ, который был до разблокировки проведением по "
+"экрану."
+
+#. TRANSLATORS: as above, under "Enter password", where the phone does not know which it was
+#: authprompt.js
+msgid "Use the PIN or password you had before Swipe."
+msgstr ""
+"Используйте PIN-код или пароль, который был до разблокировки проведением по "
+"экрану."
+
+#: bouncer.js
+msgid "Enter password"
+msgstr "Введите пароль"
+
+#: bouncer.js
+msgid "Wrong password. Try again."
+msgstr "Неверный пароль."
+
+#: bouncer.js
+msgid "Too many attempts with incorrect password"
+msgstr "Слишком много неудачных попыток ввести пароль"
 
 #. TRANSLATORS: an admin prompt that asks for another account's password
 #: pairdialog.js
@@ -269,25 +296,6 @@ msgstr ""
 #: pairdialog.js
 msgid "Remove"
 msgstr "Удалить"
-
-#: pairdialog.js
-msgid ""
-"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
-"first."
-msgstr ""
-"При разблокировке проведением по экрану планшет не может узнать, что это вы. "
-"Сначала задайте PIN-код или графический ключ."
-
-#: pairdialog.js
-msgid ""
-"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first."
-msgstr ""
-"При разблокировке проведением по экрану телефон не может узнать, что это вы. "
-"Сначала задайте PIN-код или графический ключ."
-
-#: pairdialog.js
-msgid "Set screen lock"
-msgstr "Настроить блокировку"
 
 #: pairdialog.js
 msgid ""

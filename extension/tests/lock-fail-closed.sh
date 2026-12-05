@@ -12,12 +12,15 @@
 #   throw-enable  enable() throws after the screen's geometry, the colours and the frame log
 #   docked        a stand-in systemd says gnome-desktop.service is active (dock.js)
 #   broken        the extension does not load (its module throws): it is never enabled
+#   after-prompt  as it ships, then an admin prompt's PIN wrong twice and cancelled, asleep, awake and swiped up
+#                 (the S20's lockout, 12-05: lock-fail-closed.js)
+#   recovery      as it ships, then the keyguard brought back from each bad state (lock-fail-closed.js)
 # LOCK_DEADLINE_S is 60 for never and 900 for the others (a whole start takes minutes in an emulated shell), and
 # EXIT_AFTER_S 900 (the test ends first). A stand-in gnome-session takes Logout; vibeos-auth is a stand-in that knows
 # the PIN 1234. SHELL as in auth-prompt.sh (/opt/gnome-mobile/bin/gnome-shell with
 # GSETTINGS_SCHEMA_DIR=/opt/gnome-mobile/share/glib-2.0/schemas on a VibeOS phone); pictures go to SHOTS when given.
 # WxH is the phone's 1080x2280 by default, at DENSITY 3 (VIBEOS_DENSITY). VIBEOS_TEST_SLOW=N stretches the test's own
-# waits N times (an emulated shell).
+# waits N times (an emulated shell), and the keyguard's check that a bouncer came on the screen.
 #
 # Not run by meson: it starts a whole shell. Everything it runs is its own (a session bus and a stand-in system bus,
 # the runtime directory, HOME and XDG directories in a temporary directory, settings in memory): it never touches a
@@ -31,7 +34,8 @@ size=${5:-1080x2280}
 density=${6:-3}
 slow_s=${VIBEOS_TEST_SLOW_S:-30}
 here=$(cd "$(dirname "$0")" && pwd)
-case $case in normal | slow | never | throw-build | throw-lock | throw-enable | docked | broken) ;;
+case $case in
+normal | slow | never | throw-build | throw-lock | throw-enable | docked | broken | after-prompt | recovery) ;;
 *) echo "lock-fail-closed: no case $case" >&2; exit 2 ;;
 esac
 t=$(mktemp -d)
@@ -105,6 +109,14 @@ broken)
 esac
 constant "$ext/startcover.js" LOCK_DEADLINE_S $deadline
 constant "$ext/startcover.js" EXIT_AFTER_S 900
+# an emulated shell's frames come VIBEOS_TEST_SLOW times slower: the keyguard's check that a bouncer is on the screen
+# waits as much longer (keyguard.js BOUNCER_DRAWN_MS, bouncer.js APPEAR_STALLED_US)
+slow=${VIBEOS_TEST_SLOW:-1}
+sed -i -E "s/^const BOUNCER_DRAWN_MS = ([0-9]+);/const BOUNCER_DRAWN_MS = \1 * $slow;/" "$ext/keyguard.js"
+sed -i -E "s/^const APPEAR_STALLED_US = ([0-9]+);/const APPEAR_STALLED_US = \1 * $slow;/" "$ext/bouncer.js"
+grep -q "^const BOUNCER_DRAWN_MS = [0-9]* \* $slow;" "$ext/keyguard.js" &&
+	grep -q "^const APPEAR_STALLED_US = [0-9]* \* $slow;" "$ext/bouncer.js" ||
+	{ echo "lock-fail-closed: the bouncer's checks not stretched" >&2; exit 1; }
 sed -i -E "s#^const GP_AUTH = \[.*\];\$#const GP_AUTH = ['$t/vibeos-auth'];#" "$ext/secret.js"
 grep -qF "const GP_AUTH = ['$t/vibeos-auth'];" "$ext/secret.js" || { echo "lock-fail-closed: GP_AUTH not set" >&2; exit 1; }
 

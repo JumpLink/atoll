@@ -3,9 +3,10 @@
 // PackageKit, Settings' own, any other program's) asks as the lock screen does. A PIN on the lock screen's PIN pad, a
 // pattern on its grid, over the screen blurred and shaded as the lock screen's bouncer is, the action's message under
 // the prompt and Cancel below. With Swipe, polkit asks for nothing it allows without a secret (45-vibeos-swipe.rules),
-// and for the rest an alert says it needs a screen lock. What it does is authflow.js's; the secret and the count of
-// wrong attempts are the lock screen's own (secret.js). A terminal's pkexec or sudo is not this agent's (polkit's text
-// agent and sudo's own prompt, as before).
+// and the rest asks for the password the phone had before Swipe, in its form (the PIN pad, the pattern, or a password
+// field where root has no record of it), never sending the owner off to set a screen lock. What it does is
+// authflow.js's; the secret and the count of wrong attempts are the lock screen's own (secret.js). A terminal's pkexec
+// or sudo is not this agent's (polkit's text agent and sudo's own prompt, as before).
 //
 // The agent goes in place of the shell's in the shell's ComponentManager (Main.componentManager._allComponents
 // .polkitAgent), so the session mode turns it on and off as it did the shell's, and anything that looks for the agent
@@ -26,14 +27,13 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {AuthFlow} from './authflow.js';
-import {belowKeys, PatternView, PinView, Strings, tryAgainIn} from './bouncer.js';
-import {_} from './l10n.js';
+import {belowKeys, PasswordView, PatternView, PinView, Strings, tryAgainIn} from './bouncer.js';
+import {_, N_} from './l10n.js';
 import {animate, LINEAR} from './motion.js';
 import {Dialog} from './pairdialog.js';
 import {Color, rgba, SHADE_PANEL} from './palette.js';
 import {wholeFrames} from './redraws.js';
 import {overWindows} from './scanout.js';
-import {openSettings} from './settings.js';
 import {AndroidText} from './text.js';
 import {geometry, HEIGHT, px, TABLET, WIDTH} from './units.js';
 
@@ -46,10 +46,22 @@ const CANCEL_PAD = [48, 24];        // the Cancel button's padding around its wo
 // every one after that
 const REGISTER_RETRY_S = [1, 2, 5, 10, 30];
 
-// One prompt on the screen: the lock screen's bouncer for @kind ('pin', 'pattern'), @message under its prompt
+// with Swipe, under the prompt and before polkit's message: which secret it is, the one the password still is
+const BEFORE_SWIPE = {
+    /* TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN" */
+    pin: N_('Use the PIN you had before Swipe.'),
+    /* TRANSLATORS: as above, under "Draw pattern" */
+    pattern: N_('Use the pattern you had before Swipe.'),
+    /* TRANSLATORS: as above, under "Enter password", where the phone does not know which it was */
+    password: N_('Use the PIN or password you had before Swipe.'),
+};
+
+// One prompt on the screen: the lock screen's bouncer for @kind ('pin', 'pattern'), or a password field ('password',
+// with Swipe only), @message under its prompt
 class PromptView {
     constructor({kind, message, autoConfirm, submit, cancel}) {
         this.strings = Object.fromEntries(Object.entries(Strings[kind]).map(([k, v]) => [k, _(v)]));
+        this.strings.beforeSwipe = _(BEFORE_SWIPE[kind]);
         this._cancel = cancel;
         this._grab = null;
         this._fade = null;
@@ -63,7 +75,8 @@ class PromptView {
         this._scrim = new St.Widget({style: TABLET ? `background-color: rgb(${flat.join(', ')});`
             : `background-color: ${rgba(SHADE_PANEL[0].map(Math.round), SHADE_PANEL[1])};`});
         this.layer.add_child(this._scrim);
-        this._view = kind === 'pattern' ? new PatternView({messageLines: 3}) : new PinView({messageLines: 3});
+        this._view = kind === 'pattern' ? new PatternView({messageLines: 3})
+            : kind === 'password' ? new PasswordView({messageLines: 3}) : new PinView({messageLines: 3});
         this._view.autoConfirm = autoConfirm;
         this._view.connect('submit', (_v, secret) => submit(secret));
         this.layer.add_child(this._view);
@@ -171,14 +184,10 @@ class PromptView {
     }
 }
 
-// An alert in place of a prompt (pairdialog.js's dialog): @kind 'screen-lock' (Swipe) or 'admin' (another account)
+// An alert in place of a prompt (pairdialog.js's dialog): @kind 'admin' (another account's password)
 class AlertView {
     constructor({kind, message, answer}) {
-        this._dialog = new Dialog({kind, message}, value => {
-            if (kind === 'screen-lock' && value)
-                openSettings('lock-screen');
-            answer(value);
-        });
+        this._dialog = new Dialog({kind, message}, value => answer(value));
         this.layer = this._dialog.layer;
     }
 

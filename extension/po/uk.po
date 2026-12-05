@@ -202,10 +202,34 @@ msgstr "Налаштування сповіщень"
 msgid "No notifications"
 msgstr "Сповіщень немає"
 
-#. TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe
-#: pairdialog.js
-msgid "Needs a screen lock"
-msgstr "Потрібне блокування екрана"
+#. TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN"
+#: authprompt.js
+msgid "Use the PIN you had before Swipe."
+msgstr "Використайте PIN-код, який був до розблокування проведенням по екрану."
+
+#. TRANSLATORS: as above, under "Draw pattern"
+#: authprompt.js
+msgid "Use the pattern you had before Swipe."
+msgstr "Використайте ключ, який був до розблокування проведенням по екрану."
+
+#. TRANSLATORS: as above, under "Enter password", where the phone does not know which it was
+#: authprompt.js
+msgid "Use the PIN or password you had before Swipe."
+msgstr ""
+"Використайте PIN-код або пароль, який був до розблокування проведенням по "
+"екрану."
+
+#: bouncer.js
+msgid "Enter password"
+msgstr "Введіть пароль"
+
+#: bouncer.js
+msgid "Wrong password. Try again."
+msgstr "Не той пароль. Спробуйте ще."
+
+#: bouncer.js
+msgid "Too many attempts with incorrect password"
+msgstr "Неправильний пароль введено забагато разів"
 
 #. TRANSLATORS: an admin prompt that asks for another account's password
 #: pairdialog.js
@@ -295,25 +319,6 @@ msgstr ""
 #: pairdialog.js
 msgid "Remove"
 msgstr "Вилучити"
-
-#: pairdialog.js
-msgid ""
-"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
-"first."
-msgstr ""
-"Під час розблокування проведенням по екрану планшет не може знати, що це ви. "
-"Спершу встановіть PIN-код або ключ."
-
-#: pairdialog.js
-msgid ""
-"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first."
-msgstr ""
-"Під час розблокування проведенням по екрану телефон не може знати, що це ви. "
-"Спершу встановіть PIN-код або ключ."
-
-#: pairdialog.js
-msgid "Set screen lock"
-msgstr "Налаштувати блокування"
 
 #: pairdialog.js
 msgid ""

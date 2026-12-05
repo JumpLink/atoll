@@ -50,10 +50,6 @@ const STANDARD = bezier(0.2, 0, 0, 1);
 const STANDARD_ACCELERATE = bezier(0.3, 0, 1, 1);
 
 function title(question) {
-    if (question.kind === 'screen-lock') {
-        /* TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe */
-        return _('Needs a screen lock');
-    }
     if (question.kind === 'admin') {
         /* TRANSLATORS: an admin prompt that asks for another account's password */
         return _('Needs an administrator');
@@ -171,15 +167,6 @@ export class Dialog {
             break;
         case 'microphone':
             this._buttons([[_("Don't allow"), () => 'no'], [_('Allow'), () => 'yes']]);
-            break;
-        case 'screen-lock':
-            // the action, in polkit's words, and why nothing is asked for it
-            add(text(q.message, 14, 400, Color.onSurfaceVariant, w));
-            add(text(TABLET
-                ? _('With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern first.')
-                : _('With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first.'),
-            14, 400, Color.onSurfaceVariant, w));
-            this._buttons([[_('Cancel'), null], [_('Set screen lock'), () => true]]);
             break;
         case 'admin':
             add(text(q.message, 14, 400, Color.onSurfaceVariant, w));

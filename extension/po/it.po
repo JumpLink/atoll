@@ -173,10 +173,32 @@ msgstr "Impostazioni di notifica"
 msgid "No notifications"
 msgstr "Nessuna notifica"
 
-#. TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe
-#: pairdialog.js
-msgid "Needs a screen lock"
-msgstr "Serve un blocco schermo"
+#. TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN"
+#: authprompt.js
+msgid "Use the PIN you had before Swipe."
+msgstr "Usa il PIN che avevi prima dello scorrimento."
+
+#. TRANSLATORS: as above, under "Draw pattern"
+#: authprompt.js
+msgid "Use the pattern you had before Swipe."
+msgstr "Usa la sequenza che avevi prima dello scorrimento."
+
+#. TRANSLATORS: as above, under "Enter password", where the phone does not know which it was
+#: authprompt.js
+msgid "Use the PIN or password you had before Swipe."
+msgstr "Usa il PIN o la password che avevi prima dello scorrimento."
+
+#: bouncer.js
+msgid "Enter password"
+msgstr "Inserisci la password"
+
+#: bouncer.js
+msgid "Wrong password. Try again."
+msgstr "Password errata. Riprova."
+
+#: bouncer.js
+msgid "Too many attempts with incorrect password"
+msgstr "Troppi tentativi con la password errata"
 
 #. TRANSLATORS: an admin prompt that asks for another account's password
 #: pairdialog.js
@@ -269,25 +291,6 @@ msgstr ""
 #: pairdialog.js
 msgid "Remove"
 msgstr "Rimuovi"
-
-#: pairdialog.js
-msgid ""
-"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
-"first."
-msgstr ""
-"Con lo scorrimento, il tablet non può sapere che sei tu. Imposta prima un "
-"PIN o una sequenza."
-
-#: pairdialog.js
-msgid ""
-"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first."
-msgstr ""
-"Con lo scorrimento, il telefono non può sapere che sei tu. Imposta prima un "
-"PIN o una sequenza."
-
-#: pairdialog.js
-msgid "Set screen lock"
-msgstr "Imposta blocco schermo"
 
 #: pairdialog.js
 msgid ""

@@ -8,8 +8,11 @@
 //     polkit-agent-helper-1) with it. A wrong one counts with the lock screen's (secret.js), so the lockout is the same
 //     one, here and there.
 //   - with Swipe: polkit asks only for what 45-vibeos-swipe.rules does not allow without a secret (a package from a
-//     file, a disk, a firmware, ...): an alert, "Needs a screen lock", with the way to Settings' Lock screen. Never a
-//     password, nor the PIN the phone had before Swipe.
+//     file, a disk, a firmware, ...), and that needs the password, which Swipe kept: it is asked for in the form it
+//     has as root keeps it (secret.js formBeforeSwipe), the PIN pad or the pattern, "the one you had before Swipe",
+//     or in a password field where root has no record of its form (a password from before that record). Never an
+//     alert that sends the owner off to set a screen lock (owner, 12-05). The lock screen's count of wrong attempts
+//     counts these too.
 //   - for an identity that is not the phone's user (polkit asks for another account's password): an alert that it
 //     cannot be asked here. Never a password text field.
 // While the phone is locked the request waits, as GNOME's own agent has it, and comes up once it is unlocked; locking
@@ -57,11 +60,14 @@ export class AuthFlow {
             log(`vibeos: polkit gave the agent ${actionId} with ${this._request.actionId} still open`);
             this._finish(true, false);
         }
-        const mode = !userNames.includes(this._user) ? 'admin' : this._secret.secure ? 'prompt' : 'screen-lock';
-        this._request = {actionId, message, cookie, mode, view: null, session: null, ids: [], asked: false,
-            answer: null, responded: false, checking: false, countdownId: 0};
-        console.log(`vibeos: polkit asks for ${actionId}: ${mode === 'prompt' ? `the ${this._secret.kind}`
-            : mode === 'screen-lock' ? 'a screen lock (Swipe), none to ask for' : `another account (${userNames})`}`);
+        const mode = !userNames.includes(this._user) ? 'admin' : 'prompt';
+        // with Swipe the password the phone had before it, in its form as root keeps it
+        const swipe = !this._secret.secure;
+        const kind = swipe ? this._secret.formBeforeSwipe : this._secret.kind;
+        this._request = {actionId, message, cookie, mode, kind, swipe, view: null, session: null, ids: [],
+            asked: false, answer: null, responded: false, checking: false, countdownId: 0};
+        console.log(`vibeos: polkit asks for ${actionId}: ${mode === 'prompt'
+            ? `the ${kind}${swipe ? ' from before Swipe' : ''}` : `another account (${userNames})`}`);
         if (mode === 'prompt')
             this._startSession();
         this._sync();
@@ -108,14 +114,20 @@ export class AuthFlow {
             return this._ui.alert({kind: r.mode, message: r.message,
                 answer: () => this._dismiss()});
         }
-        return this._ui.prompt({kind: this._secret.kind, message: r.message, autoConfirm: this._autoConfirm(),
+        return this._ui.prompt({kind: r.kind, swipe: r.swipe, message: r.message, autoConfirm: this._autoConfirm(r),
             submit: secret => this._submit(secret), cancel: () => this._dismiss()});
     }
 
-    // auto-confirm as on the lock screen: a PIN of 6 digits or more goes as its last digit is typed
-    _autoConfirm() {
+    // auto-confirm as on the lock screen: a PIN of 6 digits or more goes as its last digit is typed. Not for the PIN
+    // from before Swipe: the length kept is the lock screen's last, from before then too, or none
+    _autoConfirm(r) {
         const length = this._secret.pinLength;
-        return this._secret.kind === 'pin' && length >= MIN_AUTO_CONFIRM ? length : 0;
+        return r.kind === 'pin' && !r.swipe && length >= MIN_AUTO_CONFIRM ? length : 0;
+    }
+
+    // under the prompt: polkit's message, and with Swipe first which secret it is ("the PIN you had before Swipe")
+    _below(r) {
+        return r.swipe ? `${r.view.strings.beforeSwipe} ${r.message}` : r.message;
     }
 
     // the prompt as it is now: asking, or counting a lockout down
@@ -127,7 +139,7 @@ export class AuthFlow {
             this._startCountdown();
             return;
         }
-        r.view.setMessage(r.view.strings.prompt, r.message);
+        r.view.setMessage(r.view.strings.prompt, this._below(r));
         r.view.setEnabled(true);
     }
 
@@ -143,7 +155,7 @@ export class AuthFlow {
             }
             if (left <= 0) {
                 r.countdownId = 0;
-                r.view.setMessage(r.view.strings.prompt, r.message);
+                r.view.setMessage(r.view.strings.prompt, this._below(r));
                 r.view.setEnabled(true);
                 return GLib.SOURCE_REMOVE;
             }
@@ -228,7 +240,7 @@ export class AuthFlow {
         r.checking = false;
         if (gained) {
             if (responded)
-                this._secret.succeeded(secret, this._secret.kind);
+                this._secret.succeeded(secret, r.swipe ? null : r.kind);
             console.log(`vibeos: ${r.actionId} authorized`);
             const done = () => this._finish(false);
             if (r.view?.showing)
@@ -243,7 +255,7 @@ export class AuthFlow {
             return;
         }
         const timeout = this._secret.failed();
-        console.log(`vibeos: wrong ${this._secret.kind} for ${r.actionId} (${this._secret.failures} in a row)`);
+        console.log(`vibeos: wrong ${r.kind} for ${r.actionId} (${this._secret.failures} in a row)`);
         this._startSession();
         if (!r.view?.showing)
             return;
@@ -251,7 +263,7 @@ export class AuthFlow {
         if (timeout) {
             this._startCountdown();
         } else {
-            r.view.setMessage(r.view.strings.wrong, r.message);
+            r.view.setMessage(r.view.strings.wrong, this._below(r));
             r.view.setEnabled(true);
         }
     }
@@ -275,14 +287,15 @@ export class AuthFlow {
             return;
         if (secret === null) {
             if (!this._secret.lockedOut && !r.checking)
-                r.view.setMessage(r.view.strings.prompt, r.message);
+                r.view.setMessage(r.view.strings.prompt, this._below(r));
             return;
         }
         if (this._secret.lockedOut || r.checking) {
             r.view.setEnabled(false);
             return;
         }
-        if (secret.length < MIN_ATTEMPT) {
+        // a password may be short; a PIN or pattern of three or fewer is no attempt, as on the lock screen
+        if (secret.length < (r.kind === 'password' ? 1 : MIN_ATTEMPT)) {
             r.view.wrong();
             r.view.setEnabled(true);
             return;
