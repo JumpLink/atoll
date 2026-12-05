@@ -37,5 +37,6 @@ export function vibrateRaw(steps) {
 }
 
 // click()'s own rumble (feedbackd's VibraRumble: magnitude 0x8000, 75 % duty, for 12 ms) at twice its strength, 100 %
-// duty: the owner found the click too subtle for the pattern's dots (2026-11-09)
+// duty: the owner found the click too subtle for the pattern's dots (2026-11-09). Settings' pattern gives the same
+// tick and mirrors these values (apps/settings/src/ns-dots.h): a change here is a change there.
 export const DOT_TICK = [[1, 12]];

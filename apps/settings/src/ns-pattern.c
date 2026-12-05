@@ -33,6 +33,7 @@
 
 #include "ns-pattern.h"
 #include "ns-caps.h"
+#include "ns-dots.h"
 #include "ns-lockstep.h"
 #include "ns-ui.h"
 
@@ -84,6 +85,7 @@ typedef struct {
   guint           len;
   char            first[128];
   double          x, y;
+  double          sx, sy;       /* where the stroke began */
   gboolean        drawing;
   gboolean        error;
   gboolean        done;
@@ -126,17 +128,8 @@ has_dot (PatternDialog *pd, guint dot)
 }
 
 
-static void
-append_dot (PatternDialog *pd, guint dot)
-{
-  if (pd->len >= 9 || has_dot (pd, dot))
-    return;
-  pd->seq[pd->len++] = '1' + dot;
-  pd->seq[pd->len] = '\0';
-}
-
-
-/* as on the lock screen: a dot passed over on the way joins the pattern first */
+/* as on the lock screen: a dot passed over on the way joins the pattern first, and each dot the finger reaches gives
+ * the lock screen's tick (ns-dots.c), whether the pattern drawn is the current one, a new one or its confirmation */
 static void
 hit (PatternDialog *pd, double x, double y)
 {
@@ -149,14 +142,8 @@ hit (PatternDialog *pd, double x, double y)
     dot_center (pd->area, dot, &cx, &cy);
     if (hypot (x - cx, y - cy) > cell * 0.3 || has_dot (pd, dot))
       continue;
-    if (pd->len > 0) {
-      guint last = pd->seq[pd->len - 1] - '1';
-      int dr = (int)(dot / 3) - (int)(last / 3), dc = (int)(dot % 3) - (int)(last % 3);
-
-      if (dr % 2 == 0 && dc % 2 == 0)
-        append_dot (pd, last + (dr / 2) * 3 + dc / 2);
-    }
-    append_dot (pd, dot);
+    g_autoptr (GDBusConnection) session = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+    ns_dots_reach (session, "vibeos.Settings", pd->seq, &pd->len, dot);
     return;
   }
 }
@@ -278,8 +265,8 @@ on_drag_begin (GtkGestureDrag *drag, double x, double y, PatternDialog *pd)
   pd->seq[0] = '\0';
   pd->error = FALSE;
   pd->drawing = TRUE;
-  pd->x = x;
-  pd->y = y;
+  pd->x = pd->sx = x;
+  pd->y = pd->sy = y;
   /* the touch is the pattern's: the dialog's own drag (a bottom sheet swipes down to close) took it after the
    * first dot and the pattern ended there */
   gtk_gesture_set_state (GTK_GESTURE (drag), GTK_EVENT_SEQUENCE_CLAIMED);
@@ -292,11 +279,10 @@ on_drag_begin (GtkGestureDrag *drag, double x, double y, PatternDialog *pd)
 static void
 on_drag_update (GtkGestureDrag *drag, double dx, double dy, PatternDialog *pd)
 {
-  double sx, sy;
-
-  gtk_gesture_drag_get_start_point (drag, &sx, &sy);
-  pd->x = sx + dx;
-  pd->y = sy + dy;
+  /* from where drag-begin said the stroke began (the gesture's own start point is there only while it holds its
+   * touch, and was read uninitialized otherwise) */
+  pd->x = pd->sx + dx;
+  pd->y = pd->sy + dy;
   hit (pd, pd->x, pd->y);
   gtk_widget_queue_draw (pd->area);
 }
