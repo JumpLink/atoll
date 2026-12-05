@@ -1564,7 +1564,7 @@ msgid "No Bluetooth adapter"
 msgstr "Brak adaptera Bluetooth"
 
 # android: Settings private_space_hide_on_summary (several translations, short)
-#: src/ns-bt.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
+#: src/ns-bt.c src/ns-net.c src/ns-pages.c
 msgid "On"
 msgstr "Włączono"
 

@@ -1564,7 +1564,7 @@ msgid "No Bluetooth adapter"
 msgstr "Nessun adattatore Bluetooth"
 
 # android: Settings wifi_hotspot_instant_summary_on (several translations, short)
-#: src/ns-bt.c src/ns-net.c src/ns-pages.c src/ns-ssh.c
+#: src/ns-bt.c src/ns-net.c src/ns-pages.c
 msgid "On"
 msgstr "On"
 
