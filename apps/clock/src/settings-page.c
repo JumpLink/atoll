@@ -8,11 +8,12 @@
  *    has none: nothing starts a screen saver app when the phone docks or charges. "Preview" (screensaver.c) and
  *    the screen saver's own settings are here; the owner chose to keep only those.
  *
- * The same widget is the screen saver's settings page: settings_page_new_screensaver. */
+ * The same widget is the screen saver's settings page: settings_page_new_screensaver. It is Settings' own look
+ * (libvibeos's settings pages): the small bar with ← and the large title that collapses into it, the categories as
+ * cards titled in the accent, a switch at the end of each switch row, and a choice opening a page of its choices
+ * with the check mark at the one set, which the window opens over this one ("show-page"). */
 #include "settings-page.h"
 #include "cities.h"
-#include "clock-bar.h"
-#include "clock-dialogs.h"
 #include "clock-format.h"
 #include "volume-slider.h"
 
@@ -20,7 +21,6 @@
 #include <glib/gi18n.h>
 #include <math.h>
 #include <vibeos.h>
-#include <spongy-gtk.h>
 #include <stdlib.h>
 
 /* the alarm volume's steps, 1 … 7 (the slider's 0 … 6). They are only the slider's stops: "alarm-volume" is their
@@ -34,113 +34,75 @@ typedef struct
   const char *title, *key;
   gboolean is_int;              /* an "i" key; else a string or enum key, read and written as its string */
   GPtrArray *labels, *values;
-  GtkWidget *row, *summary;
+  GtkWidget *row;
 } ListRow;
 
 struct _SettingsPage
 {
   GtkWidget parent;
   GSettings *settings;
-  GtkWidget *box, *bar, *scroller, *list;
+  GtkWidget *page;              /* libvibeos's settings page */
+  GtkWidget *content, *group;   /* its column, and the card the rows go on */
   GPtrArray *lists;             /* ListRow * */
-  GtkWidget *seconds, *home_auto, *home_zone, *timer_vibrate, *timer_sound, *slider;
+  GtkWidget *home_zone, *timer_vibrate, *timer_sound, *slider;
   /* the screen saver's page */
   gboolean saver;
-  GtkWidget *saver_bold, *saver_ampm, *night, *night_dnd, *night_color, *brightness, *brightness_summary;
-  gboolean syncing;             /* the widgets are being set from the settings: their handlers stay quiet */
+  GtkWidget *saver_bold, *saver_ampm, *night_dnd, *night_color, *brightness, *brightness_row, *brightness_summary;
 };
 
 G_DEFINE_FINAL_TYPE (SettingsPage, settings_page, GTK_TYPE_WIDGET)
 
-enum { CLOSED, PICK_TIMER_SOUND, SHOW_SCREENSAVER, SCREENSAVER_SETTINGS, N_SIGNALS };
+enum { CLOSED, PICK_TIMER_SOUND, SHOW_SCREENSAVER, SCREENSAVER_SETTINGS, SHOW_PAGE, N_SIGNALS };
 static guint signals[N_SIGNALS];
 
-/* --- the rows */
+/* --- the rows: libvibeos's settings page, its groups as cards (VibeosCardList) and its rows (VibeosListRow) */
 
-/* a category: a divider over all but the first, then its accented title, 24 down from the top either way (the
- * divider's line counts) */
+/* a category: a card of the rows added after it, with the title over it in the accent (NULL: none) */
 static void
 add_category (SettingsPage *self, const char *title)
 {
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  GtkWidget *label = gtk_label_new (title);
-  gboolean first = gtk_widget_get_first_child (self->list) == NULL;
-
-  if (!first)
-    {
-      GtkWidget *divider = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-
-      gtk_widget_set_size_request (divider, -1, 1);
-      gtk_widget_add_css_class (divider, "settings-divider");
-      gtk_box_append (GTK_BOX (box), divider);
-    }
-  gtk_label_set_xalign (GTK_LABEL (label), 0);
-  /* the font padding first: it sets the margins, and the category's spacing goes on top of it */
-  vibeos_label_set_font_padding_sp (label, 14);
-  gtk_widget_set_margin_top (label, gtk_widget_get_margin_top (label) + (first ? 24 : 23));
-  gtk_widget_set_margin_bottom (label, gtk_widget_get_margin_bottom (label) + 8);
-  gtk_widget_set_margin_start (label, 16);
-  gtk_widget_set_margin_end (label, 16);
-  gtk_widget_add_css_class (label, "settings-category");
-  gtk_box_append (GTK_BOX (box), label);
-  gtk_accessible_update_property (GTK_ACCESSIBLE (label), GTK_ACCESSIBLE_PROPERTY_LABEL, title, -1);
-  gtk_box_append (GTK_BOX (self->list), box);
+  self->group = vibeos_settings_group (self->content, title);
 }
 
-/* a row: the title over a summary (wrapping, hidden when empty), and @end after them; the whole row is the touch
- * target */
+/* a row of the card: the title over a summary (none when NULL); a tap anywhere on it is `clicked` */
 static GtkWidget *
-add_row (SettingsPage *self, const char *title, GtkWidget **summary, GtkWidget *end)
+add_row (SettingsPage *self, const char *title, const char *summary, GCallback clicked)
 {
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *column = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  GtkWidget *label = gtk_label_new (title);
-  GtkWidget *row;
+  GtkWidget *row = vibeos_list_row_new (title, summary && *summary ? summary : NULL);
 
-  gtk_widget_set_margin_start (box, 16);
-  gtk_widget_set_margin_end (box, 16);
-  gtk_widget_set_hexpand (column, TRUE);
-  gtk_widget_set_valign (column, GTK_ALIGN_CENTER);
-  /* one more under the text than over it: the text's box should be about ⅔ px taller than libvibeos's (its bottom
-   * padding rounded up to a whole pixel, which libvibeos's margins cannot do), and without it the rows came out a
-   * little short */
-  gtk_widget_set_margin_top (column, 16);
-  gtk_widget_set_margin_bottom (column, 17);
-  gtk_label_set_xalign (GTK_LABEL (label), 0);
-  gtk_label_set_wrap (GTK_LABEL (label), TRUE);
-  gtk_widget_add_css_class (label, "settings-title");
-  vibeos_label_set_font_padding_sp (label, 16);
-  gtk_box_append (GTK_BOX (column), label);
-  if (summary)
-    {
-      *summary = gtk_label_new (NULL);
-      gtk_label_set_xalign (GTK_LABEL (*summary), 0);
-      gtk_label_set_wrap (GTK_LABEL (*summary), TRUE);
-      gtk_widget_add_css_class (*summary, "settings-summary");
-      vibeos_label_set_font_padding_sp (*summary, 14);
-      gtk_box_append (GTK_BOX (column), *summary);
-    }
-  gtk_box_append (GTK_BOX (box), column);
-  if (end)
-    {
-      /* the switch or value at the end, centred on the row */
-      gtk_widget_set_margin_start (end, 16);
-      gtk_widget_set_valign (end, GTK_ALIGN_CENTER);
-      gtk_box_append (GTK_BOX (box), end);
-    }
-  row = vibeos_pressable_new (box);
-  vibeos_pressable_set_ripple (VIBEOS_PRESSABLE (row), VIBEOS_RIPPLE_BOUNDED, 0);
-  gtk_widget_add_css_class (row, "settings-row");
-  gtk_accessible_update_property (GTK_ACCESSIBLE (row), GTK_ACCESSIBLE_PROPERTY_LABEL, title, -1);
-  gtk_box_append (GTK_BOX (self->list), row);
+  if (clicked)
+    g_signal_connect (row, "clicked", clicked, self);
+  vibeos_card_list_append (VIBEOS_CARD_LIST (self->group), row);
   return row;
 }
 
 static void
-set_summary (GtkWidget *summary, const char *text)
+set_summary (GtkWidget *row, const char *text)
 {
-  gtk_widget_set_visible (summary, text && *text);
-  gtk_label_set_text (GTK_LABEL (summary), text ? text : "");
+  vibeos_list_row_set_summary (VIBEOS_LIST_ROW (row), text && *text ? text : NULL);
+}
+
+/* a row of the card that is not a list row (a slider's): on a card piece of its own, as the list rows draw theirs */
+static GtkWidget *
+add_item (SettingsPage *self, GtkOrientation orientation)
+{
+  GtkWidget *item = gtk_box_new (orientation, 0);
+
+  gtk_widget_add_css_class (item, "clock-settings-item");
+  vibeos_card_list_append (VIBEOS_CARD_LIST (self->group), item);
+  return item;
+}
+
+/* a title or a summary as the list rows show theirs */
+static GtkWidget *
+item_label (const char *text, const char *css_class)
+{
+  GtkWidget *label = gtk_label_new (text);
+
+  gtk_label_set_xalign (GTK_LABEL (label), 0);
+  gtk_label_set_wrap (GTK_LABEL (label), TRUE);
+  gtk_widget_add_css_class (label, css_class);
+  return label;
 }
 
 /* --- list rows */
@@ -192,41 +154,64 @@ show_list (SettingsPage *self, ListRow *list)
 {
   int index = list_index (self, list);
 
-  set_summary (list->summary, index >= 0 ? list->labels->pdata[index] : NULL);
+  set_summary (list->row, index >= 0 ? list->labels->pdata[index] : NULL);
 }
 
+/* what a picker writes: its own, as it may stay open a moment after this page has gone */
 typedef struct
 {
-  SettingsPage *page;
-  ListRow *list;
+  GSettings *settings;
+  const char *key;
+  gboolean is_int;
+  GPtrArray *values;
 } Pick;
 
 static void
-on_chosen (int chosen, gpointer data)
+pick_free (gpointer data)
 {
   Pick *pick = data;
-  ListRow *list = pick->list;
-  const char *value = chosen >= 0 ? list->values->pdata[chosen] : NULL;
 
-  if (value && list->is_int)
-    g_settings_set_int (pick->page->settings, list->key, atoi (value));
-  else if (value)
-    g_settings_set_string (pick->page->settings, list->key, value);
-  g_object_unref (pick->page);
+  g_object_unref (pick->settings);
+  g_ptr_array_unref (pick->values);
   g_free (pick);
 }
 
 static void
-on_list (VibeosPressable *row, ListRow *list)
+on_picked (GtkWidget *picker, guint index, gpointer data)
+{
+  Pick *pick = data;
+  const char *value = pick->values->pdata[index];
+
+  if (pick->is_int)
+    g_settings_set_int (pick->settings, pick->key, atoi (value));
+  else
+    g_settings_set_string (pick->settings, pick->key, value);
+}
+
+/* the row's choices on a page of their own, titled as the row, the check mark at the one set; the window opens it
+ * over this page */
+static void
+on_list (VibeosListRow *row, ListRow *list)
 {
   SettingsPage *self = CLOCK_SETTINGS_PAGE (gtk_widget_get_ancestor (GTK_WIDGET (row), CLOCK_TYPE_SETTINGS_PAGE));
+  g_autoptr (GStrvBuilder) builder = g_strv_builder_new ();
+  g_auto (GStrv) labels = NULL;
   Pick *pick = g_new0 (Pick, 1);
+  int index = list_index (self, list);
+  GtkWidget *picker;
 
-  pick->page = g_object_ref (self);
-  pick->list = list;
-  /* the dialog's title is the row's */
-  clock_list_dialog (GTK_WIDGET (self), list->title, (const char *const *) list->labels->pdata, list->labels->len,
-                     list_index (self, list), on_chosen, pick);
+  for (guint i = 0; i < list->labels->len; i++)
+    g_strv_builder_add (builder, list->labels->pdata[i]);
+  labels = g_strv_builder_end (builder);
+  pick->settings = g_object_ref (self->settings);
+  pick->key = list->key;
+  pick->is_int = list->is_int;
+  pick->values = g_ptr_array_ref (list->values);
+  /* none marked when the value set is none of them */
+  picker = vibeos_settings_picker_new (list->title, (const char *const *) labels,
+                                       index >= 0 ? (guint) index : G_MAXUINT, on_picked, pick);
+  g_object_set_data_full (G_OBJECT (picker), "clock-pick", pick, pick_free);
+  g_signal_emit (self, signals[SHOW_PAGE], 0, picker);
 }
 
 static ListRow *
@@ -239,7 +224,7 @@ add_list (SettingsPage *self, const char *title, const char *key, gboolean is_in
   list->is_int = is_int;
   list->labels = g_ptr_array_new_with_free_func (g_free);
   list->values = g_ptr_array_new_with_free_func (g_free);
-  list->row = add_row (self, title, &list->summary, NULL);
+  list->row = add_row (self, title, NULL, NULL);
   g_signal_connect (list->row, "clicked", G_CALLBACK (on_list), list);
   g_ptr_array_add (self->lists, list);
   return list;
@@ -290,50 +275,12 @@ add_home_zones (ListRow *list)
     }
 }
 
-/* --- switch rows: the row toggles the switch, the switch the setting */
-
-static void
-on_switch_row (VibeosPressable *row, VibeosSwitch *toggle)
-{
-  vibeos_switch_set_active (toggle, !vibeos_switch_get_active (toggle));
-}
-
-static void
-on_switch (VibeosSwitch *toggle, GParamSpec *pspec, SettingsPage *self)
-{
-  if (!self->syncing)
-    g_settings_set_boolean (self->settings, g_object_get_data (G_OBJECT (toggle), "key"),
-                            vibeos_switch_get_active (toggle));
-}
+/* --- switch rows: a tap anywhere on the row flips the switch, which is the key's (bound to it) */
 
 static GtkWidget *
 add_switch (SettingsPage *self, const char *title, const char *summary, const char *key)
 {
-  GtkWidget *toggle = vibeos_switch_new ();
-  GtkWidget *label = NULL;
-  GtkWidget *row = add_row (self, title, summary ? &label : NULL, toggle);
-
-  if (summary)
-    set_summary (label, summary);
-  /* the switch is not clickable itself: the row is */
-  gtk_widget_set_can_target (toggle, FALSE);
-  g_object_set_data (G_OBJECT (toggle), "key", (gpointer) key);
-  g_object_set_data (G_OBJECT (row), "toggle", toggle);
-  g_signal_connect (row, "clicked", G_CALLBACK (on_switch_row), toggle);
-  g_signal_connect (toggle, "notify::active", G_CALLBACK (on_switch), self);
-  return row;
-}
-
-static void
-show_switch (SettingsPage *self, GtkWidget *row)
-{
-  VibeosSwitch *toggle = g_object_get_data (G_OBJECT (row), "toggle");
-
-  vibeos_switch_set_active (toggle, g_settings_get_boolean (self->settings, g_object_get_data (G_OBJECT (toggle),
-                                                                                             "key")));
-  gtk_accessible_update_state (GTK_ACCESSIBLE (row), GTK_ACCESSIBLE_STATE_CHECKED,
-                               vibeos_switch_get_active (toggle) ? GTK_ACCESSIBLE_TRISTATE_TRUE
-                                                              : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+  return vibeos_settings_row_switch (self->group, NULL, title, summary, self->settings, key);
 }
 
 /* --- the alarm volume */
@@ -357,42 +304,32 @@ on_volume_released (VolumeSlider *slider, SettingsPage *self)
                             NULL, NULL, NULL);
 }
 
-/* Alarm volume: the alarm icon, then the title over the slider */
+/* Alarm volume: the alarm icon where a row's is, then the title over the slider */
 static void
 add_volume (SettingsPage *self)
 {
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *item = add_item (self, GTK_ORIENTATION_HORIZONTAL);
   GtkWidget *column = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   GtkWidget *icon = gtk_image_new_from_icon_name ("clock-alarm-small-symbolic");
-  GtkWidget *label = gtk_label_new (_("Alarm volume"));
 
-  gtk_widget_set_margin_start (box, 16);
-  gtk_widget_set_margin_end (box, 16);
-  /* the icon at the start of its frame, not centred in it: the margin after it makes up the rest */
+  gtk_widget_add_css_class (item, "clock-settings-volume");
   gtk_image_set_pixel_size (GTK_IMAGE (icon), 24);
-  gtk_widget_set_size_request (icon, 24, -1);
-  gtk_widget_set_margin_end (icon, 20);
-  gtk_widget_set_halign (icon, GTK_ALIGN_START);
   gtk_widget_set_valign (icon, GTK_ALIGN_CENTER);
-  gtk_widget_add_css_class (icon, "settings-volume-icon");
-  gtk_box_append (GTK_BOX (box), icon);
+  gtk_widget_add_css_class (icon, "vibeos-list-row-icon");
+  gtk_widget_add_css_class (icon, "clock-settings-icon");
+  gtk_box_append (GTK_BOX (item), icon);
   gtk_widget_set_hexpand (column, TRUE);
-  gtk_widget_set_margin_top (column, 8);
-  gtk_widget_set_margin_bottom (column, 8);
-  gtk_label_set_xalign (GTK_LABEL (label), 0);
-  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
-  gtk_widget_set_margin_start (label, 12);
-  gtk_widget_add_css_class (label, "settings-title");
-  vibeos_label_set_font_padding_sp (label, 16);
-  gtk_box_append (GTK_BOX (column), label);
+  gtk_box_append (GTK_BOX (column), item_label (_("Alarm volume"), "vibeos-list-row-title"));
   self->slider = volume_slider_new (VOLUME_STEPS - 1);
   gtk_accessible_update_property (GTK_ACCESSIBLE (self->slider), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Alarm volume"),
                                   -1);
+  /* negative margins take back the slider's own inset, so its track's ends line up with the text */
+  gtk_widget_set_margin_start (self->slider, -14);
+  gtk_widget_set_margin_end (self->slider, -14);
   g_signal_connect (self->slider, "changed", G_CALLBACK (on_volume), self);
   g_signal_connect (self->slider, "released", G_CALLBACK (on_volume_released), self);
   gtk_box_append (GTK_BOX (column), self->slider);
-  gtk_box_append (GTK_BOX (box), column);
-  gtk_box_append (GTK_BOX (self->list), box);
+  gtk_box_append (GTK_BOX (item), column);
 }
 
 /* --- the night mode's brightness, 0 … 100: the title and its "40%" over the slider, which writes the setting as
@@ -404,36 +341,22 @@ on_brightness (VolumeSlider *slider, int value, SettingsPage *self)
   g_settings_set_int (self->settings, "screensaver-night-mode-brightness", value);
 }
 
-static GtkWidget *
+static void
 add_brightness (SettingsPage *self)
 {
-  GtkWidget *column = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  GtkWidget *label = gtk_label_new (_("Brightness"));
+  GtkWidget *item = add_item (self, GTK_ORIENTATION_VERTICAL);
 
-  gtk_widget_set_margin_start (column, 16);
-  gtk_widget_set_margin_end (column, 16);
-  gtk_widget_set_margin_top (column, 16);
-  gtk_widget_set_margin_bottom (column, 8);
-  gtk_label_set_xalign (GTK_LABEL (label), 0);
-  gtk_widget_add_css_class (label, "settings-title");
-  vibeos_label_set_font_padding_sp (label, 16);
-  gtk_box_append (GTK_BOX (column), label);
-  self->brightness_summary = gtk_label_new (NULL);
-  gtk_label_set_xalign (GTK_LABEL (self->brightness_summary), 0);
-  gtk_widget_add_css_class (self->brightness_summary, "settings-summary");
-  vibeos_label_set_font_padding_sp (self->brightness_summary, 14);
-  gtk_box_append (GTK_BOX (column), self->brightness_summary);
-  /* negative margins take back the slider's own inset, so its track's ends line up with the text */
+  gtk_box_append (GTK_BOX (item), item_label (_("Brightness"), "vibeos-list-row-title"));
+  self->brightness_summary = item_label (NULL, "vibeos-list-row-summary");
+  gtk_box_append (GTK_BOX (item), self->brightness_summary);
   self->brightness = volume_slider_new (100);
   gtk_widget_set_margin_start (self->brightness, -14);
   gtk_widget_set_margin_end (self->brightness, -14);
   gtk_accessible_update_property (GTK_ACCESSIBLE (self->brightness), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Brightness"),
                                   -1);
   g_signal_connect (self->brightness, "changed", G_CALLBACK (on_brightness), self);
-  gtk_box_append (GTK_BOX (column), self->brightness);
-  gtk_widget_add_css_class (column, "settings-row");
-  gtk_box_append (GTK_BOX (self->list), column);
-  return column;
+  gtk_box_append (GTK_BOX (item), self->brightness);
+  self->brightness_row = item;
 }
 
 /* --- plain rows */
@@ -474,7 +397,7 @@ settings_platform_data (GtkWidget *from)
 
 /* "Change date & time" (ACTION_DATE_SETTINGS): the phone's Settings app on its Date & Time page */
 static void
-on_date_time (VibeosPressable *row, SettingsPage *self)
+on_date_time (VibeosListRow *row, SettingsPage *self)
 {
   GDBusConnection *bus = g_application_get_dbus_connection (g_application_get_default ());
 
@@ -488,33 +411,21 @@ on_date_time (VibeosPressable *row, SettingsPage *self)
 }
 
 static void
-on_timer_sound (VibeosPressable *row, SettingsPage *self)
+on_timer_sound (VibeosListRow *row, SettingsPage *self)
 {
   g_signal_emit (self, signals[PICK_TIMER_SOUND], 0);
 }
 
 static void
-on_preview (VibeosPressable *row, SettingsPage *self)
+on_preview (VibeosListRow *row, SettingsPage *self)
 {
   g_signal_emit (self, signals[SHOW_SCREENSAVER], 0);
 }
 
 static void
-on_screensaver_settings (VibeosPressable *row, SettingsPage *self)
+on_screensaver_settings (VibeosListRow *row, SettingsPage *self)
 {
   g_signal_emit (self, signals[SCREENSAVER_SETTINGS], 0);
-}
-
-/* a plain row with a summary that does not change */
-static GtkWidget *
-add_plain (SettingsPage *self, const char *title, const char *text, GCallback clicked)
-{
-  GtkWidget *summary;
-  GtkWidget *row = add_row (self, title, &summary, NULL);
-
-  set_summary (summary, text);
-  g_signal_connect (row, "clicked", clicked, self);
-  return row;
 }
 
 /* --- everything from the settings (refresh) */
@@ -529,17 +440,12 @@ refresh_screensaver (SettingsPage *self)
   int brightness = g_settings_get_int (self->settings, "screensaver-night-mode-brightness");
   g_autofree char *percent = g_strdup_printf (_("%d%%"), brightness);
 
-  show_switch (self, self->saver_bold);
-  show_switch (self, self->saver_ampm);
-  show_switch (self, self->night);
-  show_switch (self, self->night_dnd);
   gtk_widget_set_visible (self->saver_bold, digital);
   gtk_widget_set_visible (self->saver_ampm, digital);
   gtk_widget_set_sensitive (self->saver_ampm, !vibeos_clock_uses_24h ());
   gtk_widget_set_sensitive (self->night_dnd, night);
   gtk_widget_set_sensitive (self->night_color, night);
-  gtk_widget_set_sensitive (self->brightness, night);
-  gtk_widget_set_sensitive (gtk_widget_get_parent (self->brightness), night);
+  gtk_widget_set_sensitive (self->brightness_row, night);
   gtk_label_set_text (GTK_LABEL (self->brightness_summary), percent);
   volume_slider_set_value (CLOCK_VOLUME_SLIDER (self->brightness), brightness);
 }
@@ -550,27 +456,22 @@ refresh (SettingsPage *self)
   g_autofree char *timer_sound = NULL;
   double volume;
 
-  self->syncing = TRUE;
+  /* (the switches are bound to their keys; a slider set from here does not write its key back) */
   for (guint i = 0; i < self->lists->len; i++)
     show_list (self, self->lists->pdata[i]);
   if (self->saver)
     {
       refresh_screensaver (self);
-      self->syncing = FALSE;
       return;
     }
   timer_sound = clock_timer_sound_title (self->settings);
   volume = g_settings_get_double (self->settings, "alarm-volume");
-  show_switch (self, self->seconds);
-  show_switch (self, self->home_auto);
-  show_switch (self, self->timer_vibrate);
   /* the home time zone only counts with the automatic home clock */
   gtk_widget_set_sensitive (self->home_zone, g_settings_get_boolean (self->settings, "automatic-home-clock"));
-  set_summary (g_object_get_data (G_OBJECT (self->timer_sound), "summary"), timer_sound);
+  set_summary (self->timer_sound, timer_sound);
   /* the alarm stream's 1 … 7 from the 0 … 1 volume, less its minimum */
   volume_slider_set_value (CLOCK_VOLUME_SLIDER (self->slider), CLAMP ((int) round (volume * VOLUME_STEPS), 1,
                                                                       VOLUME_STEPS) - 1);
-  self->syncing = FALSE;
 }
 
 static void
@@ -579,18 +480,9 @@ on_settings (GSettings *settings, const char *key, SettingsPage *self)
   refresh (self);
 }
 
-/* the bar lifts (a shade lighter) once the list leaves its top */
+/* the bar's ←: the window closes this page */
 static void
-on_scrolled (GtkAdjustment *adjustment, SettingsPage *self)
-{
-  if (gtk_adjustment_get_value (adjustment) > 0)
-    gtk_widget_add_css_class (self->bar, "lifted");
-  else
-    gtk_widget_remove_css_class (self->bar, "lifted");
-}
-
-static void
-on_up (VibeosPressable *button, SettingsPage *self)
+on_back (VibeosTopBar *bar, SettingsPage *self)
 {
   g_signal_emit (self, signals[CLOSED], 0);
 }
@@ -611,7 +503,7 @@ settings_page_dispose (GObject *object)
 
   if (self->settings)
     g_signal_handlers_disconnect_by_data (self->settings, self);
-  g_clear_pointer (&self->box, gtk_widget_unparent);
+  g_clear_pointer (&self->page, gtk_widget_unparent);
   g_clear_pointer (&self->lists, g_ptr_array_unref);
   g_clear_object (&self->settings);
   G_OBJECT_CLASS (settings_page_parent_class)->dispose (object);
@@ -634,27 +526,14 @@ settings_page_class_init (SettingsPageClass *klass)
                                             NULL, NULL, NULL, G_TYPE_NONE, 0);
   signals[SCREENSAVER_SETTINGS] = g_signal_new ("show-screensaver-settings", G_TYPE_FROM_CLASS (klass),
                                                 G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
+  signals[SHOW_PAGE] = g_signal_new ("show-page", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                     G_TYPE_NONE, 1, GTK_TYPE_WIDGET);
 }
 
 static void
 settings_page_init (SettingsPage *self)
 {
   self->lists = g_ptr_array_new_with_free_func (list_row_free);
-  self->box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  gtk_widget_set_parent (self->box, GTK_WIDGET (self));
-
-  /* the list, in from the sides */
-  self->list = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  gtk_widget_set_margin_start (self->list, 12);
-  gtk_widget_set_margin_end (self->list, 12);
-  self->scroller = spongy_scroll_view_new ();
-  gtk_widget_set_vexpand (self->scroller, TRUE);
-  /* on a tablet the rows are a column in the middle */
-  spongy_scroll_view_set_child (SPONGY_SCROLL_VIEW (self->scroller),
-                                vibeos_clamp_new (self->list, VIBEOS_CLAMP_SETTINGS));
-  g_signal_connect (spongy_scroll_view_get_vadjustment (SPONGY_SCROLL_VIEW (self->scroller)), "value-changed",
-                    G_CALLBACK (on_scrolled), self);
-  gtk_box_append (GTK_BOX (self->box), self->scroller);
 }
 
 /* the rows, top to bottom */
@@ -663,24 +542,23 @@ build (SettingsPage *self)
 {
   static const char *const minutes_values[] = { "1", "5", "10", "15", "20", "25" };
   ListRow *list;
-  GtkWidget *summary;
 
   add_category (self, _("Clock"));
   list = add_list (self, _("Style"), "clock-style", FALSE);
   add_choice (list, g_strdup (_("Analog")), g_strdup ("analog"));
   add_choice (list, g_strdup (_("Digital")), g_strdup ("digital"));
-  self->seconds = add_switch (self, _("Display time with seconds"), NULL, "display-clock-seconds");
-  self->home_auto = add_switch (self, _("Automatic home clock"),
-                                _("While traveling in an area where the time is different, add a clock for home"),
-                                "automatic-home-clock");
+  add_switch (self, _("Display time with seconds"), NULL, "display-clock-seconds");
+  add_switch (self, _("Automatic home clock"),
+              _("While traveling in an area where the time is different, add a clock for home"),
+              "automatic-home-clock");
   list = add_list (self, _("Home time zone"), "home-time-zone", FALSE);
   add_home_zones (list);
   self->home_zone = list->row;
-  g_signal_connect (add_row (self, _("Change date & time"), NULL, NULL), "clicked", G_CALLBACK (on_date_time), self);
+  add_row (self, _("Change date & time"), NULL, G_CALLBACK (on_date_time));
 
   add_category (self, _("Screen saver"));
-  add_plain (self, _("Preview"), _("Starts the screen saver immediately"), G_CALLBACK (on_preview));
-  add_plain (self, _("Settings"), _("Opens Clock's screen saver settings"), G_CALLBACK (on_screensaver_settings));
+  add_row (self, _("Preview"), _("Starts the screen saver immediately"), G_CALLBACK (on_preview));
+  add_row (self, _("Settings"), _("Opens Clock's screen saver settings"), G_CALLBACK (on_screensaver_settings));
   /* (no "Select/enable screen saver": see the top) */
 
   add_category (self, _("Alarms"));
@@ -711,9 +589,7 @@ build (SettingsPage *self)
   add_choice (list, g_strdup (_("Monday")), g_strdup ("monday"));
 
   add_category (self, _("Timers"));
-  self->timer_sound = add_row (self, _("Timer sound"), &summary, NULL);
-  g_object_set_data (G_OBJECT (self->timer_sound), "summary", summary);
-  g_signal_connect (self->timer_sound, "clicked", G_CALLBACK (on_timer_sound), self);
+  self->timer_sound = add_row (self, _("Timer sound"), NULL, G_CALLBACK (on_timer_sound));
   list = add_list (self, _("Gradually increase volume"), "timer-crescendo-duration", TRUE);
   for (int s = 0; s <= 60; s += 5)
     add_choice (list, s ? g_strdup_printf (ngettext ("%d second", "%d seconds", s), s) : g_strdup (_("Off")),
@@ -732,6 +608,7 @@ build_screensaver (SettingsPage *self)
   };
   ListRow *list;
 
+  add_category (self, NULL);
   list = add_list (self, _("Style"), "screensaver-clock-style", FALSE);
   add_choice (list, g_strdup (_("Analog")), g_strdup ("analog"));
   add_choice (list, g_strdup (_("Digital")), g_strdup ("digital"));
@@ -742,7 +619,7 @@ build_screensaver (SettingsPage *self)
   self->saver_ampm = add_switch (self, _("Show AM/PM indicator"), NULL, "screensaver-show-ampm");
 
   add_category (self, _("Night mode"));
-  self->night = add_switch (self, _("Enabled"), _("Very dim display (for dark rooms)"), "screensaver-night-mode");
+  add_switch (self, _("Enabled"), _("Very dim display (for dark rooms)"), "screensaver-night-mode");
   self->night_dnd = add_switch (self, _("Follow DND state"), _("Night mode follows Do Not Disturb state"),
                                 "screensaver-night-mode-dnd");
   list = add_list (self, _("Color"), "screensaver-night-mode-color", FALSE);
@@ -760,10 +637,10 @@ make (GSettings *settings, gboolean saver)
   self->settings = g_object_ref (settings);
   self->saver = saver;
   /* the screen saver's page has a title of its own */
-  self->bar = clock_bar_new (saver ? _("Screen saver settings") : _("Settings"));
-  gtk_widget_add_css_class (self->bar, "settings");
-  g_signal_connect (clock_bar_get_up (self->bar), "clicked", G_CALLBACK (on_up), self);
-  gtk_box_prepend (GTK_BOX (self->box), self->bar);
+  self->page = vibeos_settings_page_new (saver ? _("Screen saver settings") : _("Settings"), &self->content);
+  gtk_widget_add_css_class (self->page, "clock-settings");
+  g_signal_connect (vibeos_settings_page_get_bar (self->page), "back", G_CALLBACK (on_back), self);
+  gtk_widget_set_parent (self->page, GTK_WIDGET (self));
   if (saver)
     build_screensaver (self);
   else

@@ -1,13 +1,16 @@
 /* SettingsPage: the Clock's settings, opened from the gear in the app bar or the cities picker's menu.
  *
- * The rows are DeskClock's, each writing its vibeos.Clock key at once: lists open a radio dialog, switches toggle
- * from anywhere on the row, the alarm volume is a slider that plays the alarm sound for two seconds when let go.
- * Some of its rows are not here, because nothing on this phone could do what they say (see settings-page.c).
+ * The rows are DeskClock's, each writing its vibeos.Clock key at once, in Settings' own look (libvibeos's settings
+ * pages): a choice opens a page of its choices, switches toggle from anywhere on the row, the alarm volume is a
+ * slider that plays the alarm sound for two seconds when let go. Some of DeskClock's rows are not here, because
+ * nothing on this phone could do what they say (see settings-page.c).
  *
  * settings_page_new_screensaver is the screen saver's own settings page (Settings ▸ Screen saver ▸ Settings).
  *
- * Signals: "closed" (): Up was pressed; "pick-timer-sound" (): "Timer sound", for the window to open the ringtone
- * picker; "show-screensaver" (): "Preview"; "show-screensaver-settings" (): Screen saver ▸ "Settings". */
+ * Signals: "closed" (): the bar's ← was pressed; "pick-timer-sound" (): "Timer sound", for the window to open the
+ * ringtone picker; "show-screensaver" (): "Preview"; "show-screensaver-settings" (): Screen saver ▸ "Settings";
+ * "show-page" (GtkWidget *page): a choice's page (libvibeos's picker), for the window to open over this one and
+ * close on its bar's "back". */
 #pragma once
 
 #include <gtk/gtk.h>

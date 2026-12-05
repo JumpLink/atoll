@@ -354,41 +354,52 @@ timer-setup {
   color: @vibeos_on_surface_variant;
 }
 
-/* --- Settings */
-
-/* the line over each category after the first */
-.settings-divider {
-  background-color: @vibeos_surface_container_highest;
-  min-height: 1dp;
+/* --- Settings (libvibeos's settings pages, settings-page.c). A slider's row is a card piece of its own, as the list
+ * rows draw theirs: their colour, their corners (round where the card starts and ends) */
+.clock-settings-item {
+  background-color: @vibeos_surface_bright;
+  border-radius: 4dp;
+  padding: 16dp;
 }
 
-/* a category's title */
-.settings-category {
-  font-size: 14sp;
-  font-weight: 500;
-  color: @vibeos_secondary;
+.clock-settings-item.vibeos-card-first {
+  border-top-left-radius: 20dp;
+  border-top-right-radius: 20dp;
 }
 
-/* a row's title and summary */
-.settings-title {
-  font-size: 16sp;
-  font-weight: 400;
-  color: @vibeos_on_surface;
+.clock-settings-item.vibeos-card-last {
+  border-bottom-left-radius: 20dp;
+  border-bottom-right-radius: 20dp;
 }
 
-.settings-summary {
-  font-size: 14sp;
-  font-weight: 400;
-  color: @vibeos_on_surface_variant;
+/* Alarm volume: the icon where a list row's is (20 in), its text where theirs is after one (68 in) */
+.clock-settings-item.clock-settings-volume {
+  padding-left: 20dp;
 }
 
-/* a row that can't be used now (Home time zone with Automatic home clock off) */
-.settings-row:disabled {
+.clock-settings-icon {
+  margin-right: 24dp;
+}
+
+/* a row that cannot be used now (Home time zone with Automatic home clock off, the night mode's rows with it off):
+ * its text, switch and slider greyed, as Android greys a setting that is off */
+.clock-settings vibeos-list-row:disabled .vibeos-list-row-title,
+.clock-settings vibeos-list-row:disabled .vibeos-list-row-summary,
+.clock-settings-item:disabled .vibeos-list-row-title,
+.clock-settings-item:disabled .vibeos-list-row-summary {
+  color: alpha(@vibeos_on_surface, 0.38);
+}
+
+.clock-settings vibeos-list-row:disabled vibeos-switch,
+.clock-settings-item:disabled volume-slider {
   opacity: 0.38;
 }
 
-.settings-volume-icon {
-  color: @vibeos_on_surface;
+/* High contrast: outlined, as libvibeos outlines its cards */
+@media (prefers-contrast: more) {
+  .clock-settings-item {
+    box-shadow: inset 0 0 0 1dp @vibeos_outline;
+  }
 }
 
 /* --- the list dialogs (clock-dialogs.c): single-choice items, edge to edge of the card. The scroller takes back
