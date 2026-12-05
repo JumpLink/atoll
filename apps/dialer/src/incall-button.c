@@ -196,6 +196,17 @@ incall_button_dispose (GObject *object)
   G_OBJECT_CLASS (incall_button_parent_class)->dispose (object);
 }
 
+/* on or off, drawn so at once. GTK draws a widget again on a change of its state only when its CSS changes with it,
+ * and this button draws itself: a button turned on while the screen was up (Hold and Add call once the service knows
+ * the modem holds calls, 0.1.7's Keypad once it knew the modem sends tones) kept its grey picture, and looked off. */
+static void
+incall_button_state_flags_changed (GtkWidget *widget, GtkStateFlags previous)
+{
+  GTK_WIDGET_CLASS (incall_button_parent_class)->state_flags_changed (widget, previous);
+  if ((previous ^ gtk_widget_get_state_flags (widget)) & GTK_STATE_FLAG_INSENSITIVE)
+    gtk_widget_queue_draw (widget);
+}
+
 static void
 incall_button_class_init (InCallButtonClass *klass)
 {
@@ -205,6 +216,7 @@ incall_button_class_init (InCallButtonClass *klass)
   widget_class->measure = incall_button_measure;
   widget_class->size_allocate = incall_button_size_allocate;
   widget_class->snapshot = incall_button_snapshot;
+  widget_class->state_flags_changed = incall_button_state_flags_changed;
   gtk_widget_class_set_css_name (widget_class, "incall-button");
   gtk_widget_class_set_accessible_role (widget_class, GTK_ACCESSIBLE_ROLE_TOGGLE_BUTTON);
   signals[CLICKED] = g_signal_new ("clicked", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,

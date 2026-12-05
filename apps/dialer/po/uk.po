@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dialer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-04 23:29+0100\n"
+"POT-Creation-Date: 2026-12-05 01:38+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -361,6 +361,10 @@ msgstr "Домівка"
 #: src/calls.c
 msgid "Failed to start call recording"
 msgstr "Не вдалося почати запис виклику"
+
+#: src/calls.c
+msgid "This phone can't send keypad tones"
+msgstr "Цей телефон не може надсилати тональні сигнали"
 
 #: src/calls.c
 #, c-format
@@ -955,10 +959,6 @@ msgstr ""
 "Примітка. Ви несете відповідальність за дотримання всіх законів, норм і "
 "правил, що стосуються використання функції запису викликів, а також "
 "використання чи поширення таких записів."
-
-#: src/incall-view.c
-msgid "This phone can't send keypad tones"
-msgstr "Цей телефон не може надсилати тональні сигнали"
 
 # android: Framework bg_user_sound_notification_button_mute (several translations, short)
 #. the grid's buttons, then the keypad over them, then the end-call button over that

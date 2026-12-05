@@ -4,7 +4,9 @@
 # shell or notifications.
 #
 # usage: test-calls.py BUILD_DIR SOURCE_DIR
+import array
 import json
+import math
 import os
 import shutil
 import sqlite3
@@ -28,6 +30,10 @@ R_TERMINATED = 4                        # MMCallStateReason
 
 failures = []
 
+# the in-band keypad tones (call-tones.h): S16 mono at this rate, into the file VIBEOS_DIALER_TONES_SINK names
+TONES_RATE = 48000
+TONE_ROWS, TONE_COLS, TONE_KEYS = (697, 770, 852, 941), (1209, 1336, 1477, 1633), '123A456B789C*0#D'
+
 
 def check(what, ok, detail=''):
     print('%s %s%s' % ('ok  ' if ok else 'FAIL', what, (': %s' % detail) if detail and not ok else ''), flush=True)
@@ -44,6 +50,39 @@ def start_bus(tmp, name):
     return bus, bus.stdout.readline().strip()
 
 
+def goertzel(samples, freq):
+    coeff, s1, s2 = 2 * math.cos(2 * math.pi * freq / TONES_RATE), 0.0, 0.0
+    for x in samples:
+        s1, s2 = x / 32768.0 + coeff * s1 - s2, s1
+    return s1 * s1 + s2 * s2 - coeff * s1 * s2
+
+
+def tones_in(path):
+    # the keys in the file, as a receiver hears them: each burst of sound (5 ms frames over the noise floor), its
+    # strongest row and column ('?' when neither stands out)
+    try:
+        with open(path, 'rb') as f:
+            samples = array.array('h', f.read())
+    except FileNotFoundError:
+        return ''
+    if sys.byteorder != 'little':
+        samples.byteswap()
+    frame, keys, burst = TONES_RATE // 200, '', []
+    for at in range(0, len(samples) - frame + 1, frame):
+        chunk = samples[at:at + frame]
+        if max(abs(x) for x in chunk) > 300:
+            burst.extend(chunk)
+            continue
+        if len(burst) >= TONES_RATE // 20:
+            row = [goertzel(burst, f) for f in TONE_ROWS]
+            col = [goertzel(burst, f) for f in TONE_COLS]
+            r, c = row.index(max(row)), col.index(max(col))
+            clear = max(row) > 20 * sorted(row)[-2] and max(col) > 20 * sorted(col)[-2]
+            keys += TONE_KEYS[r * 4 + c] if clear else '?'
+        burst = []
+    return keys
+
+
 def block(data_home, number):
     # what the Phone's or the Messaging's Block does: a row in the shared list (blocked-numbers.c), which the
     # service hears of through its file monitor
@@ -58,13 +97,17 @@ def block(data_home, number):
 
 
 class Test:
-    def __init__(self, session_address, data_home, home, config_home):
+    def __init__(self, session_address, data_home, home, config_home, tones=None):
         self.data_home = data_home
         self.home = home
         self.config_home = config_home
+        self.tones = tones
         self.bus = Gio.DBusConnection.new_for_address_sync(
             session_address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
             Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+        self.tones_failed = []
+        self.bus.signal_subscribe(NAME, IFACE, 'TonesFailed', PATH, None, Gio.DBusSignalFlags.NONE,
+                                  lambda *a: self.tones_failed.append(a[5].unpack()))
 
     def wait(self, what, predicate, timeout=5.0):
         ctx = GLib.MainContext.default()
@@ -231,8 +274,21 @@ def run(t):
     t.wait('the speaker goes on', lambda: ['EnableSpeaker', True] in t.logged('EnableSpeaker') and t.prop('Speaker'))
     t.wait('the notification\'s action turns it off now',
            lambda: 'speaker-off' in t.notification(body='Ongoing call')[1]['actions'])
+    # a modem that does not send tones: the tone goes in-band into the call, and so do the rest of the call's, the
+    # modem not asked again; the keypad stays
     t.service('SendDtmf', (call_id, '1'), '(us)')
-    t.wait('a modem that cannot send tones loses the keypad', lambda: t.prop('Features') == [])
+    t.wait('the modem is asked for the tone', lambda: ['SendDtmf', path, '1'] in t.logged('SendDtmf'))
+    t.wait('it refused: the tone goes in-band', lambda: tones_in(t.tones) == '1', timeout=30)
+    t.service('SendDtmf', (call_id, '5#'), '(us)')
+    t.wait('the next ones go in-band too, in order', lambda: tones_in(t.tones) == '15#', timeout=30)
+    check('the modem was not asked again in this call', len(t.logged('SendDtmf')) == 1, t.logged('SendDtmf'))
+    check('the keypad stays: "dtmf" is still there', t.prop('Features') == ['dtmf'], t.prop('Features'))
+    check('and nothing was told to the user', not t.tones_failed, t.tones_failed)
+    try:
+        t.service('SendDtmf', (call_id, '1,2'), '(us)')
+        check('what is not a keypad key is refused', False)
+    except GLib.Error:
+        check('what is not a keypad key is refused', True)
     t.service('Hangup', (call_id,), '(u)')
     t.wait('hung up: Hangup on the call', lambda: t.logged('Hangup'))
     t.wait('ended here: "Call ended", LOCAL', lambda: t.call(call_id)['end'] == END_LOCAL)
@@ -327,9 +383,13 @@ def run(t):
     t.wait('after the pause, the 5', lambda: ['SendDtmf', path, '5'] in t.logged('SendDtmf'))
     t.wait('then it waits, with the rest to ask about', lambda: t.call(call_id)['post-dial-wait'] == '67')
     t.service('ContinuePostDial', (call_id, True), '(ub)')
-    t.wait('Yes: the rest goes out', lambda: ['SendDtmf', path, '67'] in t.logged('SendDtmf'))
+    # ModemManager sends only the first key of what it is given: one key at a time
+    t.wait('Yes: the rest goes out, a key at a time',
+           lambda: [e[2] for e in t.logged('SendDtmf')] == ['5', '6', '7'])
     check('and it no longer waits', t.call(call_id)['post-dial-wait'] == '')
     t.service('Hangup', (call_id,), '(u)')
+    check('a new call asks the modem again, which sends them now: nothing more in-band', tones_in(t.tones) == '15#',
+          tones_in(t.tones))
     t.wait('logged as it was dialled', lambda: t.call_log()[0]['number'] == '0301234,5;67')
 
     # --- a wait answered No: nothing more is sent
@@ -339,12 +399,26 @@ def run(t):
     path = t.wait('the call is there', lambda: next((p for p, c in t.report()['calls'].items()
                                                      if c[2] == '0301234'), None))
     t.wait('dialling', lambda: t.call(call_id)['state'] == DIALING)
+    # early media: an operator's or a bank's menu answers while the call still rings out. The keypad's tones go to the
+    # modem at once; ModemManager 1.24 sends them only for an active call, and refused they go in-band
+    t.service('SendDtmf', (call_id, '7'), '(us)')
+    t.wait('ringing out, a key goes to the modem at once', lambda: ['SendDtmf', path, '7'] in t.logged('SendDtmf'))
+    t.wait('refused while it rings out: in-band', lambda: tones_in(t.tones) == '15#7', timeout=30)
+    t.phone('SetEarlyDtmf', (True,), '(b)')
+    t.service('SendDtmf', (call_id, '8'), '(us)')
+    t.wait('a modem that takes them while it rings out sends them',
+           lambda: ['SendDtmf', path, '8'] in t.logged('SendDtmf'))
+    t.phone('SetEarlyDtmf', (False,), '(b)')
     t.phone('RemoteAnswer', (path,), '(o)')
     t.wait('it waits at once', lambda: t.call(call_id)['post-dial-wait'] == '89')
+    t.service('SendDtmf', (call_id, '4'), '(us)')
+    t.wait('up, the keypad\'s tones go to the modem again, and out meanwhile',
+           lambda: ['SendDtmf', path, '4'] in t.logged('SendDtmf'))
     t.service('ContinuePostDial', (call_id, False), '(ub)')
     t.wait('No: it no longer waits', lambda: t.call(call_id)['post-dial-wait'] == '')
     t.settle(0.5)
-    check('and nothing was sent', not t.logged('SendDtmf'), t.logged('SendDtmf'))
+    check('and nothing more was sent', [e[2] for e in t.logged('SendDtmf')] == ['7', '8', '4'], t.logged('SendDtmf'))
+    check('in-band only what was refused', tones_in(t.tones) == '15#7', tones_in(t.tones))
     t.service('Hangup', (call_id,), '(u)')
 
     # --- the call log's own changes, once the last call is in it (a call is logged before it goes from Calls)
@@ -437,6 +511,29 @@ def run(t):
           [describe_recording(os.path.join(folder, f)) for f in third])
 
 
+def run_no_play_voice(t):
+    # a phone whose call configuration has no Play Voice (tests/ucm2's NoAnnouncePhone), with a modem that does not
+    # send tones: the call says once that its tones cannot be sent
+    t.wait('the service is ready', lambda: t.prop('Status') == 'ready', timeout=120)
+    t.phone('SetDtmf', (False,), '(b)')
+    t.phone('Clear')
+    path = t.phone('Incoming', ('+447700900125',), '(s)')[0]
+    call_id = t.wait('a call', lambda: next((c['id'] for c in t.calls() if c['state'] == INCOMING), 0), timeout=30)
+    t.service('Answer', (call_id,), '(u)')
+    t.wait('ACTIVE', lambda: t.call(call_id)['state'] == ACTIVE)
+    t.service('SendDtmf', (call_id, '1'), '(us)')
+    t.wait('the user is told: TonesFailed', lambda: t.tones_failed)
+    check('for that call, in words', t.tones_failed[0] == (call_id, "This phone can't send keypad tones"),
+          t.tones_failed)
+    t.service('SendDtmf', (call_id, '2'), '(us)')
+    t.settle(1.0)
+    check('the next tone is not asked of the modem again', len(t.logged('SendDtmf')) == 1, t.logged('SendDtmf'))
+    check('and the user is told once in a call', len(t.tones_failed) == 1, t.tones_failed)
+    check('the keypad stays', t.prop('Features') == ['dtmf'], t.prop('Features'))
+    t.phone('RemoteHangup', (path, R_TERMINATED), '(oi)')
+    t.wait('the last call has gone', lambda: not t.calls())
+
+
 def main():
     build, source = sys.argv[1], sys.argv[2]
     tmp = tempfile.mkdtemp(prefix='test-calls-')
@@ -460,7 +557,9 @@ def main():
                                                                                   '/usr/local/share:/usr/share'),
                    ALSA_CONFIG_UCM2=os.path.join(source, 'tests', 'ucm2'), VIBEOS_DIALER_UCM_CARD='RecordingPhone',
                    VIBEOS_DIALER_RECORD_SOURCE='audiotestsrc is-live=true wave=sine freq=440',
-                   VIBEOS_DIALER_RECORD_SINK='fakesink sync=true', **gst_env(tmp))
+                   VIBEOS_DIALER_RECORD_SINK='fakesink sync=true',
+                   VIBEOS_DIALER_TONES_SINK='filesink append=true location=' + os.path.join(tmp, 'tones.raw'),
+                   **gst_env(tmp))
         gst_warm(env)
         mock = subprocess.Popen([sys.executable, os.path.join(source, 'tests', 'mock-phone.py'), system_address],
                                 env=env, stdout=subprocess.PIPE, text=True)
@@ -468,8 +567,18 @@ def main():
         if mock.stdout.readline().strip() != 'ready':
             print('FAIL the mock phone did not start')
             return 1
+        service = subprocess.Popen([os.path.join(build, 'vibeos-dialer-calls')], env=env)
+        procs.append(service)
+        t = Test(session_address, env['XDG_DATA_HOME'], env['HOME'], env['XDG_CONFIG_HOME'],
+                 os.path.join(tmp, 'tones.raw'))
+        run(t)
+        # the service again, on a phone with no Play Voice
+        service.terminate()
+        service.wait(10)
+        procs.remove(service)
+        env['VIBEOS_DIALER_UCM_CARD'] = 'NoAnnouncePhone'
         procs.append(subprocess.Popen([os.path.join(build, 'vibeos-dialer-calls')], env=env))
-        run(Test(session_address, env['XDG_DATA_HOME'], env['HOME'], env['XDG_CONFIG_HOME']))
+        run_no_play_voice(t)
     finally:
         for p in reversed(procs):
             p.terminate()

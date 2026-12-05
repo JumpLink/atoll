@@ -6,9 +6,11 @@
 #include "avatar.h"
 #include "dialpad.h"
 #include "incall-button.h"
+#include "incall-buttons.h"
 
 #include <glib/gi18n.h>
 #include <math.h>
+#include <string.h>
 #include <vibeos.h>
 
 /* the contact grid: the status line, the photo and name, the label or timer under them */
@@ -54,26 +56,6 @@
 #define BANNER_COLOR    VIBEOS_PALETTE_NEUTRAL1, 800    /* at BANNER_ALPHA */
 #define BANNER_ALPHA    0.4
 
-/* the buttons this phone has; the GSM chooser's others (Merge, Manage, Video call, Change SIM) need what the modem or
- * this phone does not have, so they are never allowed. Record is LineageOS's: on a phone that can record calls
- * (CanRecord, the service's), it records this call or stops recording it, whether Settings' "Record every call" is
- * on or off; checked it reads "Recording call – 00:10". Its first use asks "Enable call recording?" with Lineage's
- * notice, once */
-typedef enum
-{
-  BUTTON_MUTE,
-  BUTTON_KEYPAD,
-  BUTTON_SPEAKER,
-  BUTTON_RECORD,
-  BUTTON_SWAP,                  /* to the held call */
-  BUTTON_ADD_CALL,
-  BUTTON_HOLD,
-  N_BUTTONS,
-  NO_BUTTON = -1,
-} ButtonId;
-
-#define GRID_POSITIONS 6        /* 2 rows × 3 */
-
 struct _InCallView
 {
   GtkWidget parent;
@@ -108,7 +90,7 @@ struct _InCallView
 
 G_DEFINE_FINAL_TYPE (InCallView, incall_view, GTK_TYPE_WIDGET)
 
-enum { ADD_CALL, NOTICE, N_SIGNALS };
+enum { ADD_CALL, N_SIGNALS };
 static guint signals[N_SIGNALS];
 
 static GdkRGBA
@@ -296,41 +278,6 @@ bottom_label (InCallView *self, const Caller *caller)
 
 /* ---- the buttons ---------------------------------------------------------------------------------------------- */
 
-/* the button slots for a GSM call, each with its buttons in order of preference; the buttons never allowed here are
- * left out */
-static const ButtonId slots[][2] = {
-  { BUTTON_MUTE, NO_BUTTON },
-  { BUTTON_KEYPAD, NO_BUTTON },
-  { BUTTON_SPEAKER, NO_BUTTON },
-  { BUTTON_RECORD, NO_BUTTON },
-  { BUTTON_SWAP, BUTTON_ADD_CALL },
-  { BUTTON_HOLD, NO_BUTTON },
-};
-
-/* each slot takes its first allowed button, in order and without gaps; the
- * buttons it passed over then fill what is left, if they are allowed and enabled */
-static void
-choose_buttons (InCallView *self, const gboolean allowed[N_BUTTONS], const gboolean enabled[N_BUTTONS])
-{
-  ButtonId conflicts[N_BUTTONS];
-  guint n = 0, n_conflicts = 0;
-
-  for (guint i = 0; i < G_N_ELEMENTS (slots) && n < GRID_POSITIONS; i++)
-    for (guint j = 0; j < G_N_ELEMENTS (slots[i]) && slots[i][j] != NO_BUTTON; j++)
-      if (allowed[slots[i][j]])
-        {
-          self->placed[n++] = slots[i][j];
-          for (j++; j < G_N_ELEMENTS (slots[i]) && slots[i][j] != NO_BUTTON; j++)
-            conflicts[n_conflicts++] = slots[i][j];
-          break;
-        }
-  for (guint i = 0; i < n_conflicts && n < GRID_POSITIONS; i++)
-    if (allowed[conflicts[i]] && enabled[conflicts[i]])
-      self->placed[n++] = conflicts[i];
-  for (; n < GRID_POSITIONS; n++)
-    self->placed[n] = NO_BUTTON;
-}
-
 static gboolean on_record_timer (gpointer data);
 
 /* Record's label: "Record call", or how long the recording has run, counting on each second */
@@ -366,33 +313,23 @@ on_record_timer (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
-/* which buttons are allowed and on, for a GSM call through ModemManager */
+/* which buttons show and are on (incall-buttons.h) */
 static void
 update_buttons (InCallView *self)
 {
   CallsClient *client = calls_client_get ();
-  gboolean live = self->call && is_live (self->state);
-  gboolean can_hold = calls_client_has_feature (client, "hold");
-  gboolean allowed[N_BUTTONS], enabled[N_BUTTONS];
+  InCallButtonsFor call = {
+    .has_call = self->call != 0,
+    .state = self->state,
+    .secondary = self->secondary,
+    .locked = self->locked,
+    .can_hold = calls_client_has_feature (client, "hold"),
+    .can_record = calls_client_get_can_record (client),
+  };
+  InCallButtons buttons;
 
-  /* Mute, Keypad and Speaker are always there; the keypad needs a modem that sends tones */
-  allowed[BUTTON_MUTE] = allowed[BUTTON_KEYPAD] = allowed[BUTTON_SPEAKER] = TRUE;
-  enabled[BUTTON_MUTE] = enabled[BUTTON_SPEAKER] = live;
-  enabled[BUTTON_KEYPAD] = live && calls_client_has_feature (client, "dtmf");
-  /* Record on a phone that can record calls, while the call is up (as Lineage has it) */
-  allowed[BUTTON_RECORD] = calls_client_get_can_record (client);
-  enabled[BUTTON_RECORD] = live && self->state == CALL_STATE_ACTIVE;
-  /* Swap with a second call, while this one is up; Hold only on a modem that holds */
-  allowed[BUTTON_SWAP] = self->secondary && can_hold;
-  enabled[BUTTON_SWAP] = live && self->state == CALL_STATE_ACTIVE;
-  allowed[BUTTON_HOLD] = can_hold;
-  enabled[BUTTON_HOLD] = live;
-  /* Add call is always shown, and on only when a second call can be made: the first one has to go on hold, there
-   * is not one already, and the Phone app it opens can show (not over the lock screen) */
-  allowed[BUTTON_ADD_CALL] = TRUE;
-  enabled[BUTTON_ADD_CALL] = live && can_hold && !self->secondary && !self->locked;
-
-  choose_buttons (self, allowed, enabled);
+  incall_buttons_choose (&call, &buttons);
+  memcpy (self->placed, buttons.placed, sizeof self->placed);
   for (int i = 0; i < N_BUTTONS; i++)
     {
       gboolean shown = FALSE;
@@ -400,7 +337,7 @@ update_buttons (InCallView *self)
       for (int p = 0; p < GRID_POSITIONS; p++)
         shown |= self->placed[p] == i;
       gtk_widget_set_visible (self->buttons[i], shown);
-      gtk_widget_set_sensitive (self->buttons[i], enabled[i]);
+      gtk_widget_set_sensitive (self->buttons[i], buttons.enabled[i]);
     }
   incall_button_set_checked (INCALL_BUTTON (self->buttons[BUTTON_MUTE]), calls_client_get_muted (client));
   incall_button_set_checked (INCALL_BUTTON (self->buttons[BUTTON_SPEAKER]), calls_client_get_speaker (client));
@@ -547,8 +484,8 @@ incall_view_show_dialpad (InCallView *self, gboolean shown)
   incall_button_set_checked (INCALL_BUTTON (self->buttons[BUTTON_KEYPAD]), shown);
 }
 
-/* a key: it shows in the field and its tone goes to the call. The modem plays each tone
- * for its own fixed time, so a key held down does not make a longer one */
+/* a key: it shows in the field and its tone goes to the call (through the modem, else in-band: the service's). Each
+ * tone plays for its own fixed time, so a key held down does not make a longer one */
 static void
 on_dialpad_key (DialerDialpad *dialpad, int c, InCallView *self)
 {
@@ -574,18 +511,9 @@ on_audio_changed (CallsClient *client, InCallView *self)
   update_buttons (self);
 }
 
-/* the modem may show it cannot send tones only when it is first asked to: the keypad then closes, and says why */
 static void
 on_status_changed (CallsClient *client, InCallView *self)
 {
-  gboolean closing = self->dialpad_shown && !calls_client_has_feature (client, "dtmf");
-
-  if (closing)
-    {
-      /* closed before the button goes insensitive (show_dialpad would refuse to, after) */
-      incall_view_show_dialpad (self, FALSE);
-      g_signal_emit (self, signals[NOTICE], 0, _("This phone can't send keypad tones"));
-    }
   update_buttons (self);
 }
 
@@ -822,8 +750,6 @@ incall_view_class_init (InCallViewClass *klass)
   gtk_widget_class_set_accessible_role (widget_class, GTK_ACCESSIBLE_ROLE_GROUP);
   signals[ADD_CALL] = g_signal_new ("add-call", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                     G_TYPE_NONE, 0);
-  signals[NOTICE] = g_signal_new ("notice", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
-                                  G_TYPE_NONE, 1, G_TYPE_STRING);
 }
 
 /* the end-call button's red, from the theme's error palette as it is now */

@@ -26,6 +26,8 @@ typedef struct {
   void (*log_changed) (gpointer data);
   /* call @id's recording did not start after all; @message is what the user is told */
   void (*recording_failed) (guint id, const char *message, gpointer data);
+  /* call @id's keypad tones cannot be sent, neither by the modem nor in-band; told once in a call */
+  void (*tones_failed) (guint id, const char *message, gpointer data);
 } CallsCallbacks;
 
 Calls      *calls_new (GDBusConnection *session, GDBusConnection *system, GSettings *settings, CallLog *log,
@@ -42,7 +44,8 @@ gboolean    calls_get_muted (Calls *self);
 gboolean    calls_get_speaker (Calls *self);
 /* "ready"; "no-modem"; "emergency-only" (no SIM, or not registered); "gateway" (a SIP gateway has the modem) */
 const char *calls_get_status (Calls *self);
-/* what the modem can do besides calling and answering: "hold" (and so swap and answer-and-hold), "dtmf" */
+/* what the modem can do besides calling and answering: "hold" (and so swap and answer-and-hold); and "dtmf", always
+ * (keypad tones go in-band when the modem does not send them) */
 GStrv       calls_get_features (Calls *self);
 /* the network's country, "DE"; "" while unknown */
 const char *calls_get_country (Calls *self);
@@ -61,6 +64,7 @@ gboolean    calls_answer_and_release (Calls *self, guint id, GError **error);
 gboolean    calls_decline (Calls *self, guint id, GError **error);
 gboolean    calls_hangup (Calls *self, guint id, GError **error);
 gboolean    calls_set_held (Calls *self, guint id, gboolean held, GError **error);
+/* the in-call keypad's tones (0-9, *, #, A-D), sent once the call is up, after those on their way */
 gboolean    calls_send_dtmf (Calls *self, guint id, const char *tones, GError **error);
 /* the answer to "Send the following tones?": the rest of the number's tones go out, or not */
 gboolean    calls_continue_post_dial (Calls *self, guint id, gboolean proceed, GError **error);

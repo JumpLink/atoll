@@ -259,12 +259,6 @@ on_add_call (InCallView *view, gpointer data)
     phone_open_app (bus, DIALER_APP_ID, "add-call", NULL);
 }
 
-static void
-on_notice (InCallView *view, const char *text, gpointer data)
-{
-  vibeos_snackbar_show (VIBEOS_SNACKBAR (incall.snackbar), text, NULL, NULL, NULL, VIBEOS_SNACKBAR_LONG);
-}
-
 /* Back closes the keypad first; a ringing call ignores it; otherwise the screen goes, the call stays */
 static gboolean
 on_close_request (GtkWindow *window, gpointer data)
@@ -348,7 +342,6 @@ incall_window_present (GtkApplication *app)
       gtk_overlay_add_overlay (overlay, incall.snackbar);
       incall_view_set_locked (INCALL_VIEW (incall.incall), incall.locked);
       g_signal_connect (incall.incall, "add-call", G_CALLBACK (on_add_call), NULL);
-      g_signal_connect (incall.incall, "notice", G_CALLBACK (on_notice), NULL);
       g_signal_connect (incall.window, "close-request", G_CALLBACK (on_close_request), NULL);
       g_signal_connect (incall.window, "notify::is-active", G_CALLBACK (on_active), NULL);
       g_signal_connect (incall.window, "destroy", G_CALLBACK (on_destroy), NULL);
