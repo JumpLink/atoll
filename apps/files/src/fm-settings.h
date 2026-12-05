@@ -1,4 +1,5 @@
-/* The Settings page: check rows bound to GSettings, under the toolbar's ← (the shell's). */
+/* The Settings page: switch rows bound to GSettings on Settings' cards, under a bar of its own whose ← is the shell's
+ * Back. */
 #pragma once
 
 #include <gtk/gtk.h>

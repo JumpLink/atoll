@@ -1403,9 +1403,10 @@ fm_shell_update_bars (FmShell *shell)
   FmPlace *place = fm_browser_get_place (shell->browser);
   gboolean network = browsing && place && place->kind == FM_PLACE_NETWORK;
   guint selected = selecting ? fm_list_count_selected (list) : 0;
-  const char *mode = selecting ? "select" : searching ? "search" : shell->page == FM_PAGE_SETTINGS ? "settings"
-                                                                                                   : "normal";
+  const char *mode = selecting ? "select" : searching ? "search" : "normal";
 
+  /* Settings has a bar of its own, as Settings' pages do (fm-settings.c) */
+  gtk_widget_set_visible (shell->toolbar, shell->page != FM_PAGE_SETTINGS);
   gtk_stack_set_visible_child_name (GTK_STACK (shell->toolbar), mode);
   gtk_widget_remove_css_class (shell->toolbar, "fm-cab");
   if (selecting)
@@ -1645,7 +1646,6 @@ toolbar_new (Shell *s)
   FmShell *shell = &s->pub;
   GtkWidget *stack = gtk_stack_new ();
   GtkWidget *normal = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *settings = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   GtkWidget *search = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   GtkWidget *select = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   GtkWidget *button;
@@ -1685,13 +1685,6 @@ toolbar_new (Shell *s)
   gtk_box_append (GTK_BOX (shell->actions), s->overflow);
   gtk_box_append (GTK_BOX (normal), shell->actions);
   gtk_stack_add_named (GTK_STACK (stack), normal, "normal");
-
-  /* Settings: ← and the title */
-  button = fm_icon_button ("go-previous-symbolic", _("Back"), 56, 56);
-  g_signal_connect (button, "clicked", G_CALLBACK (on_back_button), shell);
-  gtk_box_append (GTK_BOX (settings), button);
-  gtk_box_append (GTK_BOX (settings), title_label (_("Settings")));
-  gtk_stack_add_named (GTK_STACK (stack), settings, "settings");
 
   /* search: ←, the field with its hint, the spinner while the folders are searched */
   button = fm_icon_button ("go-previous-symbolic", _("Back"), 56, 56);

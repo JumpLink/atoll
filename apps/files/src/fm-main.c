@@ -3,7 +3,9 @@
  * and saved remotes over SMB, SFTP, FTP/FTPS and WebDAV.
  *
  * vibeos.Files is D-Bus activatable. A folder's URI opened with it (`vibeos-files URI`, or Open over D-Bus from
- * another app) browses that folder; a file's URI browses the folder it is in. */
+ * another app) browses that folder; a file's URI browses the folder it is in.
+ *
+ * VIBEOS_FILES_PAGE=settings opens the window on Settings, for pictures of it (VIBEOS_SHOT) and the tests. */
 #include "fm-share.h"
 #include "fm-window.h"
 
@@ -43,7 +45,13 @@ files_window (GApplication *app)
 static void
 on_activate (GApplication *app, gpointer data)
 {
-  gtk_window_present (GTK_WINDOW (files_window (app)));
+  gboolean first = gtk_application_get_active_window (GTK_APPLICATION (app)) == NULL;
+  GtkWidget *window = files_window (app);
+  FmShell *shell = g_object_get_data (G_OBJECT (window), "fm-shell");
+
+  if (first && shell && !g_strcmp0 (g_getenv ("VIBEOS_FILES_PAGE"), "settings"))
+    fm_shell_show_page (shell, FM_PAGE_SETTINGS);
+  gtk_window_present (GTK_WINDOW (window));
 }
 
 static void
