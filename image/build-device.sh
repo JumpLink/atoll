@@ -53,9 +53,18 @@ mask() { for u; do mkdir -p "$P/etc/systemd/system"; ln -sfn /dev/null "$P/etc/s
 # between, as after a restart of s10e-sleepd with the screen off, keeps what the first turned off)
 sleepd() {
 	[ -s "$W/sleepd/sleepd.txt" ] || "$T/sleepd/build.sh" "$W/sleepd" > "$L/sleepd.txt" 2>&1 || { cat "$L/sleepd.txt" >&2; exit 1; }
+	# one copy of each, from sleepd/: what the stage has at the same paths is replaced (said in the log), and a copy
+	# anywhere else in the package fails the build
+	m=${1%-sleepd}-minimal
+	for f in usr/local/sbin/$1 etc/$1.conf usr/local/sbin/$m; do
+		[ "$f" != "usr/local/sbin/$m" ] || [ -f "$T/sleepd/$m" ] || continue
+		[ ! -f "$P/$f" ] || log "sleep: the stage's /$f ($(sha256sum < "$P/$f" | cut -c1-16)) replaced"
+	done
+	o=$(cd "$P" && find . \( -name "$1" -o -name "$1.conf" -o -name "$m" \) ! -path "./usr/local/sbin/$1" \
+		! -path "./etc/$1.conf" ! -path "./usr/local/sbin/$m" ! -path "./etc/systemd/*")
+	[ -z "$o" ] || { echo "sleepd: other copies in the package: $o" >&2; exit 1; }
 	install -D -m 755 "$W/sleepd/$1" "$P/usr/local/sbin/$1"
 	install -D -m 644 "$T/sleepd/$1.conf" "$P/etc/$1.conf"
-	m=${1%-sleepd}-minimal
 	if [ -f "$T/sleepd/$m" ]; then
 		install -D -m 755 "$T/sleepd/$m" "$P/usr/local/sbin/$m"
 		log "sleep: /usr/local/sbin/$m <- sleepd/ ($(sha256sum < "$P/usr/local/sbin/$m" | cut -c1-16))"
@@ -383,7 +392,7 @@ s10e)
 	[ -z "${S10E_CALLAUDIO_FW:-}" ] || cmp -s "$YF/AP_AUDIO_SLSI.bin" "$S10E_CALLAUDIO_FW/AP_AUDIO_SLSI.bin" || log "NOTE: AP_AUDIO_SLSI.bin differs from kit/callaudio/fw"
 	install -D -m 644 "$K/clean/60-s10e-gpu.conf" "$P/etc/environment.d/60-s10e-gpu.conf"
 	# Wi-Fi back when its chip drops off PCIe (a brown-out at low battery froze the phone, 11-23): reloads the RC and
-	# brcmfmac as s10e-minimal does, under its lock (s10e-minimal comes from the stage)
+	# brcmfmac as s10e-minimal does, under its lock (s10e-minimal comes from sleepd/, see sleepd below)
 	install -D -m 755 "$T/s10e/s10e-wifi-revive" "$P/usr/local/sbin/s10e-wifi-revive"
 	install -D -m 644 "$T/s10e/s10e-wifi-revive.service" "$P/etc/systemd/system/s10e-wifi-revive.service"
 	# the shutdown's two bounds (U48, as the POCO's U46): reboot.target's job gives up after 60 s, not 30 min, and
