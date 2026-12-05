@@ -20,8 +20,8 @@
 #   selfplan  the App Installer version step 0 would install first (below), or nothing; no root, nothing changed.
 #   snapshot  dpkg's packages as the restart rule compares them (below); restart-check FILE: that rule for what
 #             changed since the snapshot FILE, "yes NAMES" or "no"; no root, nothing changed.
-#   retire-check FILE  what the end of a run would do with GNOME Software (below), into FILE: "remove NAMES" or
-#             "keep WHY [NAMES]"; no root, nothing changed.
+#   retire-check FILE [mpv]  what the end of a run would do with GNOME Software (or, with mpv, Debian's mpv; below),
+#             into FILE: "remove NAMES" or "keep WHY [NAMES]"; no root, nothing changed.
 #   status    prints the state below.
 #
 # The system set: every installed package whose version in the VibeOS archive's system component (Origin VibeOS,
@@ -72,6 +72,10 @@
 #      installed, /var/lib/vibeos-system-update/retired-gnome-software keeps an owner's reinstall. No package
 #      relation does this, so that Software stays installable beside GNOME Software on any Mobian phone, and no
 #      helper's plan ever meets the removal.
+#      Debian's mpv the same way, on a phone only (a vibeos-device-* package installed): the images up to 0.1.7
+#      installed it beside the Video Player, which plays videos and sound files with libmpv2 (the owner's rule: our
+#      player, not mpv). It goes once, only when apt removes exactly mpv (libmpv2 and the Video Player stay), stamped
+#      in /var/lib/vibeos-system-update/retired-mpv; on a desktop or an amd64 machine it is the owner's and stays.
 #
 # The restart: an update that is over asks for one only when what it changed needs it (restart_names below: the kernel
 # and device packages, firmware, the shell, the session, glibc/GLib/systemd/udev/D-Bus, WebKit while it is loaded).
@@ -532,24 +536,36 @@ restart_decide() {
 }
 restart_note() { [ "$S_RESTART" != yes ] || echo "; restart to finish"; }
 
-# ---- GNOME Software retired (step 4) -------------------------------------------------------------------------------
+# ---- GNOME Software and Debian's mpv retired (step 4) ----------------------------------------------------------------
 RETIRE="gnome-software gnome-software-common gnome-software-plugin-deb gnome-software-plugin-flatpak
 	gnome-software-plugin-fwupd gnome-software-plugin-snap"
+RETIRE_MPV="mpv"
 RETIRE_OPTS="-o APT::Get::AutomaticRemove=false -o APT::Get::Purge=false"
 RETIRE_NOTE=
-# the installed part of RETIRE, sorted, on one line
+# retire_set WHAT: the names WHAT (gnome-software or mpv) retires; retire_stamp WHAT: its stamp
+retire_set() { case $1 in mpv) echo "$RETIRE_MPV" ;; *) echo "$RETIRE" ;; esac; }
+retire_stamp() { case $1 in mpv) echo "$LIB/retired-mpv" ;; *) echo "$LIB/retired-gnome-software" ;; esac; }
+# the installed part of WHAT's names, sorted, on one line
 retire_installed() {
-	# shellcheck disable=SC2086
-	dpkg-query --admindir="$ADMINDIR" -W -f '${db:Status-Abbrev}|${Package}\n' $RETIRE 2> /dev/null |
+	# shellcheck disable=SC2046
+	dpkg-query --admindir="$ADMINDIR" -W -f '${db:Status-Abbrev}|${Package}\n' $(retire_set "$1") 2> /dev/null |
 		awk -F'|' 'substr($1, 2, 1) == "i" { print $2 }' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//'
 }
-# retire_check OUT: "remove NAMES"; "keep stamped" (done before), "keep none" (nothing installed), "keep held NAMES"
-# (held by someone), "keep needed NAMES" (apt would also remove or install these), "keep apt MESSAGE" (apt cannot).
-# No root, nothing changed.
+# a phone: a VibeOS device package (vibeos-device-*) installed. Debian's mpv goes from phones only, where the image put
+# it beside the Video Player; on a desktop or an amd64 machine it is the owner's own player and stays
+is_phone() {
+	dpkg-query --admindir="$ADMINDIR" -W -f '${db:Status-Abbrev}|${Package}\n' 'vibeos-device-*' 2> /dev/null |
+		awk -F'|' 'substr($1, 2, 1) == "i" { f = 1 } END { exit !f }'
+}
+# retire_check OUT [WHAT]: for WHAT (gnome-software, the default, or mpv): "remove NAMES"; "keep stamped" (done
+# before), "keep none" (nothing installed), "keep held NAMES" (held by someone), "keep needed NAMES" (apt would also
+# remove or install these), "keep apt MESSAGE" (apt cannot); for mpv also "keep desktop" (no device package: not a
+# phone; nothing stamped). No root, nothing changed.
 retire_check() {
-	out=$1
-	if [ -e "$LIB/retired-gnome-software" ]; then echo "keep stamped" > "$out"; return 0; fi
-	names=$(retire_installed)
+	out=$1; what=${2:-gnome-software}
+	if [ -e "$(retire_stamp "$what")" ]; then echo "keep stamped" > "$out"; return 0; fi
+	if [ "$what" = mpv ] && ! is_phone; then echo "keep desktop" > "$out"; return 0; fi
+	names=$(retire_installed "$what")
 	if [ -z "$names" ]; then echo "keep none" > "$out"; return 0; fi
 	# shellcheck disable=SC2086
 	held=$(dpkg-query --admindir="$ADMINDIR" -W -f '${db:Status-Abbrev}|${Package}\n' $names 2> /dev/null |
@@ -571,27 +587,33 @@ retire_check() {
 	fi
 	rm -f "${out:?}.sim"
 }
-# step 4, under the run's lock and inhibitor; never stops the run: the update's own result stays done
-retire() {
-	retire_check "$TMPD/retire"
-	read -r what why < "$TMPD/retire" || return 0
-	case "$what $why" in
-	"keep stamped") ;;
-	"keep none") : > "$LIB/retired-gnome-software" ;;
-	"keep needed "*) say "GNOME Software stays: removing it would also change ${why#needed }" ;;
-	"keep held "*) say "GNOME Software stays: held (${why#held })" ;;
-	"keep "*) say "GNOME Software stays: ${why#apt }" ;;
+# one of step 4's removals: WHAT, its name in the log
+retire_one() {
+	what=$1 label=$2
+	retire_check "$TMPD/retire" "$what"
+	read -r verdict why < "$TMPD/retire" || return 0
+	case "$verdict $why" in
+	"keep stamped"|"keep desktop") ;;
+	"keep none") : > "$(retire_stamp "$what")" ;;
+	"keep needed "*) say "$label stays: removing it would also change ${why#needed }" ;;
+	"keep held "*) say "$label stays: held (${why#held })" ;;
+	"keep "*) say "$label stays: ${why#apt }" ;;
 	remove*)
-		say "removing the old GNOME Software: $why"
+		say "removing $label: $why"
 		state installing 99 retire
 		# shellcheck disable=SC2086
 		if apt_run 99 100 retire $RETIRE_OPTS remove -y $why; then
-			: > "$LIB/retired-gnome-software"
-			RETIRE_NOTE="; removed the old GNOME Software"
+			: > "$(retire_stamp "$what")"
+			RETIRE_NOTE="$RETIRE_NOTE; removed $label"
 		else
-			say "GNOME Software stays: its removal failed (the update itself is done)"
+			say "$label stays: its removal failed (the update itself is done)"
 		fi ;;
 	esac
+}
+# step 4, under the run's lock and inhibitor; never stops the run: the update's own result stays done
+retire() {
+	retire_one gnome-software "the old GNOME Software"
+	retire_one mpv "Debian's mpv"
 }
 
 # steps 2 and 3, installed (EXTRA: recover's --no-download); the mark goes when dpkg has nothing left unfinished
@@ -988,10 +1010,10 @@ selfplan)
 	self_version ;;
 snapshot) snapshot ;;
 restart-check) [ -n "${2:-}" ] || { echo "restart-check FILE" >&2; exit 2; }; restart_check "$2" ;;
-retire-check) [ -n "${2:-}" ] || { echo "retire-check FILE" >&2; exit 2; }; retire_check "$2" ;;
+retire-check) [ -n "${2:-}" ] || { echo "retire-check FILE [mpv]" >&2; exit 2; }; retire_check "$2" "${3:-gnome-software}" ;;
 alive) systemctl is-active --quiet "$UNIT.service" ;;
 status) cat "$RUN/status" 2> /dev/null || echo "state=" ;;
 *) echo "usage: vibeos-system-update start|run [--dry-run]|recover|complete|plan FILE [STEP]|fixplan FILE|\
-index|selfplan|snapshot|restart-check FILE|retire-check FILE|alive|status" >&2
+index|selfplan|snapshot|restart-check FILE|retire-check FILE [mpv]|alive|status" >&2
 	exit 2 ;;
 esac

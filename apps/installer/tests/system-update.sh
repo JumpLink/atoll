@@ -23,6 +23,8 @@
 #     shell extension's removal, a restart; WebKit only while a process has the replaced library loaded;
 #   - GNOME Software retired (retire-check): the installed part of the list removed when apt removes exactly that;
 #     kept when gnome-core needs it, when it is held, once stamped; stamped when not installed;
+#   - Debian's mpv retired (retire-check FILE mpv): on a phone, mpv alone removed (libmpv2 and the Video Player stay);
+#     kept when another app needs it, when it is held, once stamped, and on a desktop (no device package, unstamped);
 #   - run() itself, as root of a user namespace, installing for real into a root of its own (skipped where there is no
 #     user namespace): App Installer alone newer is installed first and its helper ends the update, no restart, and
 #     GNOME Software goes (a plain remove: its conffile stays; what it pulled in stays); App Installer and the device
@@ -382,6 +384,39 @@ gsphone; : > "$g/lib/retired-gnome-software"
 rm -f "$g/lib/retired-gnome-software"; cp "$t/dpkg/status" "$g/dpkg/status"
 [ "$(rcheck_gs)" = "keep none" ] && ok "retire: not installed, nothing to do" || no "retire, none installed: $(rcheck_gs)"
 
+# 10c. Debian's mpv retired (retire-check FILE mpv), on a phone (the status has vibeos-device-x): the images up to 0.1.7
+#      installed mpv beside the Video Player, which needs libmpv2 alone
+mphone() {	# EXTRA-STANZAS...
+	cp "$t/dpkg/status" "$g/dpkg/status"
+	{ st libmpv2 0.42.0-3; st mpv 0.42.0-3 install "libmpv2 (>= 0.42.0)"; st vibeos-video 1:0.1.8 install libmpv2
+	  for x in "$@"; do printf '%s\n\n' "$x"; done; } >> "$g/dpkg/status"
+}
+rcheck_mpv() { APT_CONFIG=$g/apt.conf VIBEOS_SU_ADMINDIR=$g/dpkg VIBEOS_SU_LIB=$g/lib sh "$HELPER" retire-check "$g/out" mpv; cat "$g/out"; }
+mphone
+[ "$(rcheck_mpv)" = "remove mpv" ] && ok "retire mpv: a phone, mpv alone removed (libmpv2 and the Video Player stay)" ||
+	no "retire mpv, a phone: $(rcheck_mpv)"
+[ "$(rcheck_gs)" = "keep none" ] && ok "retire mpv: GNOME Software's check unchanged by it" || no "retire, gs beside mpv: $(rcheck_gs)"
+mphone "Package: celluloid
+Status: install ok installed
+Priority: optional
+Architecture: all
+Version: 0.29-1
+Depends: mpv
+Maintainer: t <t@example.org>
+Description: c"
+[ "$(rcheck_mpv)" = "keep needed celluloid" ] && ok "retire mpv: another app needs it, kept (named)" ||
+	no "retire mpv with celluloid: $(rcheck_mpv)"
+mphone; sed -i '/^Package: mpv$/,/^$/ s/^Status: install ok installed$/Status: hold ok installed/' "$g/dpkg/status"
+[ "$(rcheck_mpv)" = "keep held mpv" ] && ok "retire mpv: held by the owner, kept" || no "retire mpv, held: $(rcheck_mpv)"
+mphone; : > "$g/lib/retired-mpv"
+[ "$(rcheck_mpv)" = "keep stamped" ] && ok "retire mpv: stamped (done once), kept" || no "retire mpv, stamped: $(rcheck_mpv)"
+rm -f "$g/lib/retired-mpv"
+mphone; sed -i '/^Package: vibeos-device-x$/,/^$/d' "$g/dpkg/status"
+[ "$(rcheck_mpv)" = "keep desktop" ] && [ ! -e "$g/lib/retired-mpv" ] && ok "retire mpv: no device package (a desktop), kept, not stamped" ||
+	no "retire mpv, a desktop: $(rcheck_mpv)"
+cp "$t/dpkg/status" "$g/dpkg/status"
+[ "$(rcheck_mpv)" = "keep none" ] && ok "retire mpv: not installed, nothing to do" || no "retire mpv, none installed: $(rcheck_mpv)"
+
 # 11. run() itself, end to end: root of a user namespace of its own (or root already), apt and dpkg installing into a
 #     root of the test's own (--root), a phone of 0.1.7 (main and system named). The helper is App Installer's own file
 #     in that root, each version's copy saying whose it is.
@@ -422,6 +457,7 @@ else
 	gdeb gnome-software-plugin-deb "gnome-software, apt-config-icons"
 	gdeb gnome-software-plugin-flatpak gnome-software "" 1
 	gdeb gnome-core gnome-software
+	gdeb libmpv2 ""; gdeb mpv libmpv2; gdeb vibeos-video libmpv2
 	deb libv 1:0.1.7 "$W/pool/system"; deb vibeos-device-x 1:0.1.7 "$W/pool/system"; hdeb 1:0.1.7; reindex
 	printf 'Types: deb\nURIs: file:%s\nSuites: forky\nComponents: main system\nTrusted: yes\n' "$W" > "$E/etc/sources.list.d/vibeos.sources"
 	cat > "$E/apt.conf" <<CONF
@@ -450,7 +486,7 @@ CONF
 	}
 	if asroot apt-get -q update > "$E/setup.log" 2>&1 &&
 		asroot apt-get -q install -y libv=1:0.1.7 vibeos-installer=1:0.1.7 vibeos-device-x=1:0.1.7 gnome-software \
-			gnome-software-plugin-deb >> "$E/setup.log" 2>&1 && [ "$(abbrev apt-config-icons)" = "ii " ] &&
+			gnome-software-plugin-deb mpv vibeos-video >> "$E/setup.log" 2>&1 && [ "$(abbrev apt-config-icons)" = "ii " ] &&
 		[ "$(ver vibeos-installer)" = 1:0.1.7 ] && [ -x "$R/usr/libexec/vibeos-system-update" ]; then
 		# a. App Installer alone newer
 		hdeb 1:0.1.7+1; reindex
@@ -467,6 +503,12 @@ CONF
 			ok "run: App Installer alone newer, installed first, its helper ends the update: done, restart=no; GNOME Software removed (its conffile kept, what it pulled in kept), stamped"
 		else
 			no "run: App Installer alone newer"; cat "$E/a.log" "$E/run/status"
+		fi
+		if [ "$(abbrev mpv)" != "ii " ] && [ "$(abbrev libmpv2)" = "ii " ] && [ "$(abbrev vibeos-video)" = "ii " ] &&
+			[ -e "$E/lib/retired-mpv" ] && ordered "$E/a.log" "removing Debian's mpv: mpv" "removed Debian's mpv"; then
+			ok "run: a phone's Debian mpv removed once (libmpv2 and the Video Player stay), stamped"
+		else
+			no "run: Debian's mpv on a phone"; grep -i mpv "$E/a.log" || true
 		fi
 		# b. App Installer and the device package, GNOME Software reinstalled by hand before
 		asroot apt-get -q install -y gnome-software >> "$E/setup.log" 2>&1 || true
