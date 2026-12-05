@@ -15,6 +15,8 @@
 #     (--fix-broken alone, the half-installed package unpacked first) removes nothing; the plan after it moves the rest;
 #     a repair only a removal makes is refused;
 #   - index (App Installer's guard): nothing under 0.1.6's sources, the system component's packages once it is named;
+#   - ModemManager (2d): the S10e's held +surya builds unheld by the real pin file's stanza and moved together, Debian's
+#     unheld moved too, Debian's held kept;
 #   - the battery rule;
 #   - the progress: an install step follows dpkg alone, never the "downloaded" lines of debs it already has;
 #   - App Installer first (selfplan): main's hotfix of it is taken, a newer one that needs the next release's libraries
@@ -80,6 +82,10 @@ printf 'Types: deb\nURIs: file:%s\nSuites: forky\nComponents: main system\nTrust
 	> "$k/etc/apt/sources.list.d/vibeos.sources"
 : > "$k/usr/share/keyrings/vibeos-archive-keyring.gpg"
 printf 'Package: webkit\nPin: version /\\+neo[0-9]+$/\nPin-Priority: 990\n' > "$k/etc/apt/preferences.d/vibeos-builds.pref"
+# ... and the real file's ModemManager stanza (archive/vibeos-builds.pref, beside UNHOLD), for 2d
+{ echo; awk 'BEGIN { RS = ""; ORS = "\n" } /\nPackage: modemmanager / || /^Package: modemmanager /' \
+	"$(dirname "$UNHOLD")/vibeos-builds.pref"; } >> "$k/etc/apt/preferences.d/vibeos-builds.pref"
+grep -q '^Package: modemmanager ' "$k/etc/apt/preferences.d/vibeos-builds.pref" || { echo "no ModemManager stanza in $(dirname "$UNHOLD")/vibeos-builds.pref" >&2; exit 1; }
 cp "$UNHOLD" "$k/usr/libexec/vibeos-archive-keyring/vibeos-unhold-builds"
 mkdir -p "$k/DEBIAN"
 printf 'Package: vibeos-archive-keyring\nVersion: 1:0.1.7\nArchitecture: all\nMaintainer: t <t@example.org>\nDescription: k\n' \
@@ -195,6 +201,45 @@ has 'set vibeos-archive-keyring 1:0.1.6 1:0.1.7' "$t/p2c" && has 'set vibeos 1:0
 	ok "another entry for the archive: the whole update, Debian read, the phone's entry unchanged" ||
 	{ no "another entry for the archive"; cat "$t/p2c"; }
 rm -f "${M:?}"
+
+# 2d. ModemManager (0.1.8): VibeOS's +suryaN builds, held by the images, here the S10e's of 12-05 (modemmanager's trial
+#     +surya11~t1 beside libmm-glib0 and the typelib at +surya3, all held). The new keyring's pin (the real file's
+#     stanza) lifts the holds, and the three move to the system component's +surya11 in the plan's set, together;
+#     Debian's own version, not held, moves to it too (one ModemManager everywhere); a hold on Debian's version stays
+MM="modemmanager libmm-glib0 gir1.2-modemmanager-1.0"
+for p in $MM; do deb "$p" 1.24.2-2 "$D/pool/main"; deb "$p" 1.24.2-2+surya11 "$V/pool/system"; done
+index "$D" sid main Debian; release "$D" sid Debian main
+index "$V" forky system VibeOS; release "$V" forky VibeOS "main system"
+cp "$t/dpkg/status" "$t/status-before-mm"
+{ st modemmanager 1.24.2-2+surya11~t1 hold; st libmm-glib0 1.24.2-2+surya3 hold
+  st gir1.2-modemmanager-1.0 1.24.2-2+surya3 hold; } >> "$t/dpkg/status"
+apt-get -q update > "$t/update-mm.log" 2>&1 || { cat "$t/update-mm.log"; exit 1; }
+sh "$HELPER" preplan "$t/p2d" 1:0.1.7 > "$t/p2d.log" 2>&1 || { no "preplan with ModemManager held failed"; cat "$t/p2d.log"; }
+has 'set modemmanager 1.24.2-2+surya11~t1 1.24.2-2+surya11' "$t/p2d" && has 'set libmm-glib0 1.24.2-2+surya3 1.24.2-2+surya11' "$t/p2d" &&
+	has 'set gir1.2-modemmanager-1.0 1.24.2-2+surya3 1.24.2-2+surya11' "$t/p2d" && has 'set webkit 2.0+neo1 2.0+neo6' "$t/p2d" &&
+	has 'rc 0' "$t/p2d" && lacks '^refuse' "$t/p2d" &&
+	ok "ModemManager held at the S10e's builds: unheld by the pin, all three to +surya11 in the set" ||
+	{ no "ModemManager held at +surya builds"; cat "$t/p2d"; }
+grep -q '^Status: hold ok installed' "$t/dpkg/status" && [ "$(grep -c '^Status: hold ok installed' "$t/dpkg/status")" = 5 ] &&
+	ok "ModemManager's preplan changed nothing: still held" || no "preplan changed ModemManager's holds"
+cp "$t/status-before-mm" "$t/dpkg/status"
+{ for p in $MM; do st "$p" 1.24.2-2; done; } >> "$t/dpkg/status"
+sh "$HELPER" preplan "$t/p2d2" 1:0.1.7 > "$t/p2d2.log" 2>&1 || { no "preplan with Debian's ModemManager failed"; cat "$t/p2d2.log"; }
+has 'set modemmanager 1.24.2-2 1.24.2-2+surya11' "$t/p2d2" && has 'set libmm-glib0 1.24.2-2 1.24.2-2+surya11' "$t/p2d2" &&
+	has 'set gir1.2-modemmanager-1.0 1.24.2-2 1.24.2-2+surya11' "$t/p2d2" && has 'rc 0' "$t/p2d2" && lacks '^refuse' "$t/p2d2" &&
+	ok "Debian's ModemManager, not held: all three to +surya11" || { no "Debian's ModemManager"; cat "$t/p2d2"; }
+cp "$t/status-before-mm" "$t/dpkg/status"
+{ for p in $MM; do st "$p" 1.24.2-2 hold; done; } >> "$t/dpkg/status"
+sh "$HELPER" preplan "$t/p2d3" 1:0.1.7 > "$t/p2d3.log" 2>&1 || { no "preplan with Debian's ModemManager held failed"; cat "$t/p2d3.log"; }
+lacks '^set modemmanager ' "$t/p2d3" && lacks '^set libmm-glib0 ' "$t/p2d3" && lacks '^set gir1.2-modemmanager' "$t/p2d3" &&
+	has 'set vibeos 1:0.1.6 1:0.1.7' "$t/p2d3" && has 'rc 0' "$t/p2d3" && lacks '^refuse' "$t/p2d3" &&
+	ok "a hold on Debian's ModemManager: kept, the rest of the update goes on" || { no "Debian's ModemManager held"; cat "$t/p2d3"; }
+# the world as it was: no ModemManager
+cp "$t/status-before-mm" "$t/dpkg/status"
+for p in $MM; do rm -f "$D/pool/main/${p}_1.24.2-2_all.deb" "$V/pool/system/${p}_1.24.2-2+surya11_all.deb"; done
+index "$D" sid main Debian; release "$D" sid Debian main
+index "$V" forky system VibeOS; release "$V" forky VibeOS "main system"
+apt-get -q update > "$t/update-mm.log" 2>&1 || { cat "$t/update-mm.log"; exit 1; }
 
 # 3. no 0.1.7 Navi: refused, nothing removed
 mksystem no "" ""
