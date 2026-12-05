@@ -111,6 +111,15 @@ if gjs.found()
   test('rotation-tag', find_program('tests/rotation-tag.sh'), args: [meson.current_source_dir()], timeout: 60)
 endif
 
+# Android's rotation suggestion with the orientation lock on: when the accelerometer is claimed for it, when the button
+# shows, its corner for each way the phone is held, its timeout, a tap turning the panel with the lock kept, the lock
+# screen, the phone lying flat, a tablet, against a stand-in iio-sensor-proxy and DisplayConfig on a bus of the test's
+# own (tests/rotation-suggest.sh); needs gjs and a D-Bus daemon. Its pictures: tests/rotate-button.sh (a whole shell)
+if gjs.found() and dbus_run_session.found()
+  test('rotation-suggest', find_program('tests/rotation-suggest.sh'), args: [meson.current_source_dir()],
+    timeout: 180)
+endif
+
 # the charging label's rule on fake power supply trees (tests/charge-power.sh); needs gjs
 if gjs.found()
   test('charge-power', find_program('tests/charge-power.sh'), args: [meson.current_source_dir()], timeout: 60)

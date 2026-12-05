@@ -555,6 +555,12 @@ msgctxt "recent apps"
 msgid "Clear"
 msgstr "Очистити"
 
+#. the rotation suggestion's button (Android's), with auto-rotate off: a tap turns the screen the way the
+#. phone is held
+#: rotatebutton.js
+msgid "Rotate screen"
+msgstr "Поворот екрана"
+
 # android: Keyguard keyguard_plugged_in_charging_slowly
 #. TRANSLATORS: the lock screen's charging line; %s is the battery's level ("75%")
 #: state.js

@@ -501,6 +501,13 @@ msgctxt "recent apps"
 msgid "Clear"
 msgstr "Effacer"
 
+# android: SystemUI accessibility_rotate_button
+#. the rotation suggestion's button (Android's), with auto-rotate off: a tap turns the screen the way the
+#. phone is held
+#: rotatebutton.js
+msgid "Rotate screen"
+msgstr "Faire pivoter l'écran"
+
 #. TRANSLATORS: the lock screen's charging line; %s is the battery's level ("75%")
 #: state.js
 #, javascript-format
