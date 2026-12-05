@@ -81,9 +81,13 @@ const IFACE = `<node>
          backlight the shell drives. For Agent, which sets it when asked ("brightness to 50 percent") -->
     <property name="Brightness" type="d" access="readwrite"/>
     <!-- the always-on display shows: the screen is off with vibeos.Shell aod on (power.js). For the sleep daemon
-         (s10e-sleepd), which wakes a sleeping phone every aod_interval minutes (15) for the AOD's time. A panel with a low power mode
-         (the S10e's) is lit for black as well, so the panel cannot tell the AOD from black. Changes are announced -->
+         (s10e-sleepd, r8s-sleepd), which wakes a sleeping phone every AodInterval minutes for the AOD's time. A panel
+         with a low power mode (the S10e's) is lit for black as well, so the panel cannot tell the AOD from black.
+         Changes are announced -->
     <property name="AodShowing" type="b" access="read"/>
+    <!-- vibeos.Shell aod-interval: every how many minutes the sleep daemon wakes a sleeping phone to bring the AOD
+         up to date (s10e-sleepd, r8s-sleepd read it before each sleep); 0 when the key is not there -->
+    <property name="AodInterval" type="u" access="read"/>
     <!-- the apps open now, the ones recents shows a card for, the most recently used first: each app's id (its
          desktop file's, without ".desktop") and its name. For Agent, which answers "which apps are open?" -->
     <method name="RunningApps">
@@ -126,12 +130,18 @@ export class Service {
         this._power = null;
         this._powerId = 0;
         this._aodShowing = false;       // as last announced
+        const schema = Gio.SettingsSchemaSource.get_default()?.lookup('vibeos.Shell', true);
+        this._vibeos = schema?.has_key('aod-interval') ? new Gio.Settings({settings_schema: schema}) : null;
         this._sizedKeyboard = null;     // the keyboard whose height is watched
         this._sizedWindow = null;       // and the window in front, whose size and place are
         Main.keyboard.connectObject('visibility-changed', () => this._updateOverlap(), this);
         global.display.connectObject('notify::focus-window', () => this._updateOverlap(), this);
         this._impl = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
         this._impl.export(Gio.DBus.session, '/vibeos/Shell');
+        // (a plain connect: the settings object is the service's own, and the AOD test has no shell to give it
+        // connectObject)
+        this._intervalId = this._vibeos?.connect('changed::aod-interval', () =>
+            this._impl.emit_property_changed('AodInterval', GLib.Variant.new_uint32(this.AodInterval))) ?? 0;
         this._nameId = Gio.bus_own_name(Gio.BusType.SESSION, 'vibeos.Shell',
             Gio.BusNameOwnerFlags.REPLACE, null, null, null);
     }
@@ -317,6 +327,10 @@ export class Service {
         return this._power?.aodShowing ?? false;
     }
 
+    get AodInterval() {
+        return this._vibeos?.get_uint('aod-interval') ?? 0;
+    }
+
     _syncAod() {
         const showing = this.AodShowing;
         if (showing === this._aodShowing)
@@ -432,6 +446,9 @@ export class Service {
     destroy() {
         Main.keyboard.disconnectObject(this);
         global.display.disconnectObject(this);
+        if (this._intervalId)
+            this._vibeos.disconnect(this._intervalId);
+        this._intervalId = 0;
         this._sizedKeyboard?.disconnectObject(this);
         this._sizedWindow?.disconnectObject(this);
         setExpectWindow(null);

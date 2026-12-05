@@ -2876,6 +2876,26 @@ msgid "Always On Display"
 msgstr "Always On Display"
 
 #: src/ns-pages.c
+msgid "Update interval"
+msgstr "Интервал обновления"
+
+#: src/ns-pages.c
+msgid "Every 5 minutes"
+msgstr "Каждые 5 минут"
+
+#: src/ns-pages.c
+msgid "Every 15 minutes"
+msgstr "Каждые 15 минут"
+
+#: src/ns-pages.c
+msgid "Time and battery every 5 minutes"
+msgstr "Время и батарея каждые 5 минут"
+
+#: src/ns-pages.c
+msgid "Time and battery every 15 minutes"
+msgstr "Время и батарея каждые 15 минут"
+
+#: src/ns-pages.c
 msgid "The time, battery and notifications on a black screen while it is off"
 msgstr ""
 "Время, заряд батареи и уведомления на черном фоне, когда экран выключен"

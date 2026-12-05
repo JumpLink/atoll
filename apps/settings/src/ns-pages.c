@@ -737,6 +737,12 @@ static const char *const timeout_summaries[] = {
   N_("After 15 seconds of inactivity"), N_("After 30 seconds of inactivity"), N_("After 1 minute of inactivity"),
   N_("After 2 minutes of inactivity"), N_("After 5 minutes of inactivity"), N_("After 10 minutes of inactivity"),
   N_("After 30 minutes of inactivity"), N_("Never"), NULL };
+/* how often a phone that sleeps with its screen off wakes to bring the AOD's time and battery up to date
+ * (vibeos.Shell aod-interval, minutes; the sleep daemon asks the shell before each sleep) */
+static const guint aod_intervals[] = { 5, 15 };
+static const char *const aod_interval_labels[] = { N_("Every 5 minutes"), N_("Every 15 minutes"), NULL };
+static const char *const aod_interval_summaries[] = { N_("Time and battery every 5 minutes"),
+                                                      N_("Time and battery every 15 minutes"), NULL };
 
 /* the lock screen row's summary: what the lock screen shows of notifications, as Android's says */
 static void
@@ -751,6 +757,12 @@ static void
 timeout_picked (GtkWidget *row, guint i, gpointer session)
 {
   g_settings_set_uint (session, "idle-delay", timeouts[i]);
+}
+
+static void
+aod_interval_picked (GtkWidget *row, guint i, gpointer vibeos)
+{
+  g_settings_set_uint (vibeos, "aod-interval", aod_intervals[i]);
 }
 
 /* Tap to wake: a touchscreen that sends KEY_WAKEUP for a double tap on a dark screen, which the shell wakes on
@@ -806,10 +818,20 @@ ns_page_display (GtkWidget *row, gpointer data)
       lock_say (notifications, NULL, lock);
     }
   }
-  if (vibeos && ns_has_key (vibeos, "aod") && ns_panel_is_oled ())
+  if (vibeos && ns_has_key (vibeos, "aod") && ns_panel_is_oled ()) {
     ns_row_switch (g, _("Always On Display"),
                    _("The time, battery and notifications on a black screen while it is off"),
                    vibeos, "aod");
+    /* a phone that sleeps with the screen off keeps the AOD's last picture while asleep, and wakes this often to draw
+     * it again; an awake one's AOD keeps the time itself */
+    if (ns_has_key (vibeos, "aod-interval") && ns_screen_off_sleeper ()) {
+      GtkWidget *every = ns_row_pick (g, _("Update interval"), aod_interval_labels,
+                                      g_settings_get_uint (vibeos, "aod-interval") < 10 ? 0 : 1, aod_interval_picked,
+                                      vibeos);
+      ns_row_pick_set_summaries (every, aod_interval_summaries);
+      g_settings_bind (vibeos, "aod", every, "sensitive", G_SETTINGS_BIND_GET);
+    }
+  }
   GSettings *session = ns_page_settings (page, "org.gnome.desktop.session");
   guint idle = g_settings_get_uint (session, "idle-delay"), sel = 2;
   for (guint i = 0; i < G_N_ELEMENTS (timeouts); i++)

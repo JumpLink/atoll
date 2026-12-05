@@ -50,11 +50,13 @@
  *    SystemState "stopping" is asked again right before each sleep.
  *
  * The panel keeps its last frame while asleep, so with the AOD showing an
- * RTC alarm wakes the phone every aod_interval minutes (15 by default, on
- * the quarter hour) for aod_hold seconds, for the shell to draw the new time
- * and battery.  Any other wake (the charger going in or out, a call, a key)
- * redraws it too: the shell's clock is a wall-clock timer and its battery
- * line follows UPower, so both catch up as soon as it thaws.  A wake every
+ * RTC alarm wakes the phone every so many minutes (Settings' choice, which
+ * the shell's vibeos.Shell AodInterval gives, 5 or 15; without a shell that
+ * says, aod_interval, 15 by default), on the interval's boundaries, for
+ * aod_hold seconds, for the shell to draw the new time and battery.  Any
+ * other wake (the charger going in or out, a call, a key) redraws it too:
+ * the shell's clock is a wall-clock timer and its battery line follows
+ * UPower, so both catch up as soon as it thaws.  A wake every
  * minute cost 60 resumes an hour, which is why the alarm was off for a while
  * and the AOD stood still all night.  Unless the panel ticks a clock of its
  * own (the S6E3FA7's self_clock): then it wakes once an hour, for the date
@@ -113,7 +115,9 @@ static struct {
 	/* settings, in seconds */
 	gboolean enabled, aod;
 	guint delay, wake_hold, wifi_hold, aod_hold, boot_grace, poll;
-	guint aod_step;		/* the AOD's clock alarm, every this many seconds */
+	guint aod_step;		/* the AOD's clock alarm, every this many seconds: aod_interval's, or the shell's */
+	gboolean aod_test;	/* --aod-every: aod_step is the test's, whatever the shell says */
+	guint aod_said;		/* the step the log last named */
 	char *before_sleep;	/* a command line, or NULL */
 	char *after_sleep;	/* run when the screen comes on after before_sleep ran, or NULL */
 	gboolean deep;		/* state=deep: the SoC's sleep, not s2idle */
@@ -575,6 +579,26 @@ panel_clock (void)
 	return on;
 }
 
+/* the AOD's step in seconds: the shell's AodInterval (vibeos.Shell aod-interval, Settings' choice), asked before each
+ * sleep with the AOD up, or aod_interval's when no shell says (none, an older one: 0) */
+static guint
+aod_step (void)
+{
+	guint step = d.aod_step;
+	if (!d.aod_test && d.sess) {
+		g_autoptr (GVariant) v = get_prop (d.sess, "vibeos.Shell", "/vibeos/Shell", "vibeos.Shell", "AodInterval");
+		if (v && g_variant_is_of_type (v, G_VARIANT_TYPE_UINT32) && g_variant_get_uint32 (v) >= 1 &&
+		    g_variant_get_uint32 (v) <= 60)
+			step = g_variant_get_uint32 (v) * 60;
+	}
+	if (step != d.aod_said) {
+		if (d.aod_said)
+			g_message ("AOD clock alarm every %u %s now", step % 60 ? step : step / 60, step % 60 ? "s" : "min");
+		d.aod_said = step;
+	}
+	return step;
+}
+
 /* at the next aod_step for the AOD, counted from the hour (the next hour
  * with the panel's clock), at a test run's end, or off */
 static void
@@ -583,7 +607,7 @@ aod_arm (gboolean on, gboolean hourly)
 	struct itimerspec it = { 0 };
 	if (on) {
 		struct timespec now;
-		time_t step = hourly ? 3600 : d.aod_step;
+		time_t step = hourly ? 3600 : aod_step ();
 		clock_gettime (CLOCK_REALTIME, &now);
 		it.it_value.tv_sec = (now.tv_sec / step + 1) * step;
 	}
@@ -1068,7 +1092,7 @@ main (int argc, char **argv)
 	if (state)
 		d.deep = !strcmp (state, "deep");
 	if (aod_s > 0)
-		d.aod_step = MAX (aod_s, 10);
+		d.aod_step = MAX (aod_s, 10), d.aod_test = TRUE;
 	if (test_s > 0) {
 		d.until = time (NULL) + test_s;
 		d.enabled = TRUE;
@@ -1095,9 +1119,11 @@ main (int argc, char **argv)
 					    on_prepare_for_shutdown, NULL, NULL);
 	if (system_stopping ())
 		shutdown_begun ();
+	d.aod_said = d.aod_step;
 	g_autofree char *aod = !d.aod ? g_strdup ("")
-		: d.aod_step % 60 ? g_strdup_printf (", AOD clock alarm every %u s (hour with the panel's clock)", d.aod_step)
-		: g_strdup_printf (", AOD clock alarm every %u min (hour with the panel's clock)", d.aod_step / 60);
+		: d.aod_test ? g_strdup_printf (", AOD clock alarm every %u s, a test's (hour with the panel's clock)", d.aod_step)
+		: g_strdup_printf (", AOD clock alarm every %u min, or as Settings has it (hour with the panel's clock)",
+				   d.aod_step / 60);
 	g_message ("%s: %s %u s after the screen goes off, %u s awake after a wake (%u s after Wi-Fi)%s%s%s%s",
 		   d.enabled ? "on" : "OFF", d.deep ? "deep sleep" : "sleep", d.delay, d.wake_hold, d.wifi_hold, aod,
 		   d.before_sleep ? ", first running " : "", d.before_sleep ? d.before_sleep : "",

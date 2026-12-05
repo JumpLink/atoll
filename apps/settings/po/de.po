@@ -2883,6 +2883,26 @@ msgid "Always On Display"
 msgstr "Always-on-Display"
 
 #: src/ns-pages.c
+msgid "Update interval"
+msgstr "Aktualisierungsintervall"
+
+#: src/ns-pages.c
+msgid "Every 5 minutes"
+msgstr "Alle 5 Minuten"
+
+#: src/ns-pages.c
+msgid "Every 15 minutes"
+msgstr "Alle 15 Minuten"
+
+#: src/ns-pages.c
+msgid "Time and battery every 5 minutes"
+msgstr "Uhrzeit und Akku alle 5 Minuten"
+
+#: src/ns-pages.c
+msgid "Time and battery every 15 minutes"
+msgstr "Uhrzeit und Akku alle 15 Minuten"
+
+#: src/ns-pages.c
 msgid "The time, battery and notifications on a black screen while it is off"
 msgstr ""
 "Uhrzeit, Akku und Benachrichtigungen auf schwarzem Bildschirm, während er "

@@ -141,6 +141,12 @@
       <summary>Always On Display</summary>
       <description>When the screen goes off, the panel stays on, black, with the time, the date, the battery and the apps with notifications in dim grey.</description>
     </key>
+    <key name="aod-interval" type="u">
+      <range min="1" max="60"/>
+      <default>15</default>
+      <summary>Always On Display updates every (minutes)</summary>
+      <description>On a phone that sleeps while its screen is off (the Galaxy S10e, the Galaxy S20 FE), the panel keeps its last picture while the phone sleeps, so the time and the battery on the Always On Display are brought up to date by a wake every so many minutes, on the interval's boundaries (every 15: at :00, :15, :30 and :45), a second or two each; any other wake (the charger, a call, a notification) updates it too. The sleep daemon reads it through vibeos.Shell's AodInterval before each sleep. Settings offers 5 and 15.</description>
+    </key>
     <key name="keyboard" type="s">
       <choices>
         <choice value="gnome"/>
