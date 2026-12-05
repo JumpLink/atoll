@@ -1190,14 +1190,6 @@ msgstr "La tua valutazione"
 msgid "Your review (if you want to say more)"
 msgstr "La tua recensione (se vuoi dire di più)"
 
-#: src/sw-reviews.c
-msgid ""
-"Your review shows with your account's name. Be kind, and say what you think "
-"of the app."
-msgstr ""
-"La tua recensione viene mostrata con il nome del tuo account. Sii gentile e "
-"di' cosa pensi dell'app."
-
 # android: Settings save (short)
 #: src/sw-reviews.c
 msgid "Save"
@@ -1469,3 +1461,15 @@ msgstr "o"
 msgctxt "licence"
 msgid "with"
 msgstr "con"
+
+#: src/sw-reviews.c
+msgid "Your picture and name are shown with your review"
+msgstr "La tua foto e il tuo nome vengono mostrati con la tua recensione"
+
+#: src/sw-reviews.c
+msgid "Your name is shown with your review"
+msgstr "Il tuo nome viene mostrato con la tua recensione"
+
+#: src/sw-reviews.c
+msgid "Be kind, and say what you think of the app."
+msgstr "Sii gentile e di' cosa pensi dell'app."

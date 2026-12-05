@@ -1189,14 +1189,6 @@ msgstr "Je beoordeling"
 msgid "Your review (if you want to say more)"
 msgstr "Je review (als je meer wilt zeggen)"
 
-#: src/sw-reviews.c
-msgid ""
-"Your review shows with your account's name. Be kind, and say what you think "
-"of the app."
-msgstr ""
-"Je review wordt getoond met de naam van je account. Wees vriendelijk en zeg "
-"wat je van de app vindt."
-
 # android: Settings save (short)
 #: src/sw-reviews.c
 msgid "Save"
@@ -1470,3 +1462,15 @@ msgstr "of"
 msgctxt "licence"
 msgid "with"
 msgstr "met"
+
+#: src/sw-reviews.c
+msgid "Your picture and name are shown with your review"
+msgstr "Je foto en naam worden getoond bij je review"
+
+#: src/sw-reviews.c
+msgid "Your name is shown with your review"
+msgstr "Je naam wordt getoond bij je review"
+
+#: src/sw-reviews.c
+msgid "Be kind, and say what you think of the app."
+msgstr "Wees vriendelijk en zeg wat je van de app vindt."

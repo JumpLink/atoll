@@ -100,6 +100,12 @@ void        sw_api_send          (SwApi *self, const char *method, const char *p
                                   SwApiFlags flags, GCancellable *cancellable, SwApiCallback callback,
                                   gpointer data);
 
+/* a POST of one file as a form (multipart/form-data): `file`'s bytes in the form's field `field`, with its file name
+ * and type. Never cached. */
+void        sw_api_upload        (SwApi *self, const char *path, const char *field, const char *filename,
+                                  const char *type, GBytes *file, GCancellable *cancellable, SwApiCallback callback,
+                                  gpointer data);
+
 /* "/apps?type=app&sort=popular" with the next page's cursor added */
 char       *sw_api_path_with_cursor (const char *path, const char *cursor);
 /* a path segment with what is not unreserved percent-encoded (an app id, a query) */
