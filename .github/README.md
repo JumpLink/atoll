@@ -16,10 +16,19 @@ and our fixes to it go back to VibeOS as pull requests. What Atoll changes is on
 
 ## Status
 
-Just started (December 2026). This repository is VibeOS's `main` with nothing of Atoll's own yet
-except this file. VibeOS's [README](../README.md) describes the system as it is today. The first
-device is the OnePlus 6T, with the kernel from
-[linux-fajita](https://github.com/JumpLink/linux-fajita).
+Just started (December 2026). This repository is VibeOS's `main` plus Atoll's own parts below.
+VibeOS's [README](../README.md) describes the system as it is today. The first device is the
+OnePlus 6T, with the kernel from [linux-fajita](https://github.com/JumpLink/linux-fajita).
+
+## Atoll's own parts
+
+| | |
+| --- | --- |
+| `atoll/` | the Debian source package `atoll`, kept apart from VibeOS's `debian/` |
+| `atoll-flatpak-defaults` | Flathub and FlatPark as Flatpak remotes of the system installation, added once (a remote you delete stays deleted); `atoll/tests/flatpak-remotes.sh` checks it with the real flatpak |
+| `shell-atoll/` | the shell extension: GNOME Mobile's UI plus the phone functions of VibeOS's extension (a prototype, not packaged yet) |
+
+Build the packages on Debian sid: `cd atoll && dpkg-buildpackage -us -uc -b`.
 
 ## Branches and merging
 

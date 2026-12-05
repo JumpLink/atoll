@@ -1,0 +1,22 @@
+Source: atoll
+Section: admin
+Priority: optional
+Maintainer: Pascal Garber <pascal@artandcode.studio>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/JumpLink/atoll
+Vcs-Git: https://github.com/JumpLink/atoll.git
+Vcs-Browser: https://github.com/JumpLink/atoll
+
+Package: atoll-flatpak-defaults
+Architecture: all
+Multi-Arch: foreign
+Depends: flatpak, gnome-software-plugin-flatpak, ${misc:Depends}
+Description: Flathub and FlatPark as Flatpak remotes
+ Atoll's default Flatpak remotes: Flathub and FlatPark, each with its
+ signing key, so that GNOME Software and the flatpak command find their
+ apps from the first start.
+ .
+ Flatpak adds each remote to the system installation once. A remote the
+ user deletes stays deleted, also after an upgrade of this package.

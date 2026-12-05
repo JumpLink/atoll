@@ -1,0 +1,14 @@
+#!/bin/sh
+# flatpak adds the remotes in /usr/share/flatpak/remotes.d the next time the system installation is opened as root.
+# A user's flatpak or GNOME Software asks the system helper instead, which polkit lets do it only for an admin in an
+# active local session: over SSH the remotes did not appear (6T, 2026-12-05). Opened here as root, they are added at
+# once. A remote the user deleted stays deleted: flatpak records the ones it added and never adds them again.
+set -e
+
+if [ "$1" = configure ] && command -v flatpak >/dev/null; then
+	flatpak remotes --system >/dev/null || echo "atoll-flatpak-defaults: flatpak could not add the remotes now" >&2
+fi
+
+#DEBHELPER#
+
+exit 0
