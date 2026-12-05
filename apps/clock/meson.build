@@ -51,7 +51,7 @@ executable('vibeos-clock', 'src/clock-main.c', 'src/clock-window.c', 'src/alarm-
            'src/clock-tab.c', 'src/clock-draw.c', 'src/timers-client.c', 'src/stopwatch-client.c',
            'src/timer-page.c', 'src/timer-card.c', 'src/timer-setup.c', 'src/stopwatch-page.c',
            'src/expired-window.c', 'src/clock-navigator.c', 'src/clock-bar.c', 'src/clock-popup-menu.c',
-           'src/clock-dialogs.c', 'src/analog-clock.c', 'src/city-picker.c', 'src/settings-page.c',
+           'src/analog-clock.c', 'src/city-picker.c', 'src/settings-page.c',
            'src/volume-slider.c', 'src/ringtone-picker.c', 'src/screensaver.c', resources,
            link_with: [models, cities, sounds], include_directories: sounds_inc, install: true,
            c_args: gettext_args,

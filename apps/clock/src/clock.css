@@ -402,30 +402,6 @@ timer-setup {
   }
 }
 
-/* --- the list dialogs (clock-dialogs.c): single-choice items, edge to edge of the card. The scroller takes back
- * the card's padding, not the list inside it, which the scroller would clip */
-.clock-dialog-scroll {
-  margin: 0 -24dp;
-}
-
-.clock-dialog-item {
-  min-height: 48dp;
-  padding: 0 24dp 0 20dp;
-  font-size: 16sp;
-  font-weight: 400;
-  color: @vibeos_on_surface;
-}
-
-/* the radio, accented when on */
-.clock-radio {
-  color: @vibeos_on_surface_variant;
-  margin-right: 20dp;
-}
-
-.clock-radio.checked {
-  color: @vibeos_secondary;
-}
-
 /* --- the sound picker */
 
 /* a section's header, accented */
