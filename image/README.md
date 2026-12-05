@@ -20,7 +20,7 @@ same session, with `adb sideload`.
 | `s20/` | the Galaxy S20 FE's initramfs, built into its kernel (`init`, `build-initramfs.sh`, `reboot2.c`), and its boot image: `make-boot.sh` makes it, `check-boot.py` checks what it starts |
 | `src/` | `s10e-part` (the zips' GPT tool, `vibeos-part` in the zip) and `s10e-logo` (the S10e's and S20's power-on logo): `make -C image/src` |
 | `get-update-binary.sh` | LineageOS's updater out of a LineageOS build zip (not in this repository: it is LineageOS's) |
-| `test/` | `usbnet-test.sh`: `vibeos-usb-net` against a fake configfs on the host; `zip-test.sh`: the zips run by LineageOS's real updater on fake disks; `setup-test.sh`: the first boot's device setup in a chroot; `compare-rootfs.sh`: two system images' packages, /etc and /opt side by side; `mutter-patches-marker-test.sh`: the list of mutter patches the mutter builds install (`mutter-patches-marker.sh`), on fake build records; `qemu-boot.sh`: a system image booted in qemu (virt) up to the session; `device-audit.sh`: what a device folder would publish of the build machine, kernels decompressed first; `splash-upgrade-test.sh`: a device package's boot splash over an upgrade, by the real dpkg in a made-up root; `esp-splash-test.sh`: the POCO's ESP initrd given the chosen theme on a loop disk laid out as its "linux" partition (root, `sudo`); `esp-dtb-test.sh`: `poco/vibeos-esp-dtb`, the release's device trees put on an upgraded POCO's ESP, held back and checked on the next start, on the same kind of disk (root, `sudo`) |
+| `test/` | `usbnet-test.sh`: `vibeos-usb-net` against a fake configfs on the host; `zip-test.sh`: the zips run by LineageOS's real updater on fake disks; `setup-test.sh`: the first boot's device setup in a chroot; `compare-rootfs.sh`: two system images' packages, /etc and /opt side by side; `mutter-patches-marker-test.sh`: the list of mutter patches the mutter builds install (`mutter-patches-marker.sh`), on fake build records; `qemu-boot.sh`: a system image booted in qemu (virt) up to the session; `device-audit.sh`: what a device folder would publish of the build machine, kernels decompressed first; `splash-upgrade-test.sh`: a device package's boot splash over an upgrade, by the real dpkg in a made-up root; `esp-splash-test.sh`: the POCO's ESP initrd given the chosen theme on a loop disk laid out as its "linux" partition (root, `sudo`); `esp-dtb-test.sh`: `poco/vibeos-esp-dtb`, the release's device trees put on an upgraded POCO's ESP, held back and checked on the next start, on the same kind of disk (root, `sudo`); `hexagonrpcd-limit-test.sh`: the POCO's ADSP FastRPC servers with `poco/hexagonrpcd-start-limit.conf` (`systemd-analyze verify` in a root of its own) and `poco/surya-sleep-resume` against stand-ins (see "Known issues") |
 | `local.conf.example` | the settings every script reads from `image/local.conf` (git ignores it) |
 
 ## How an installation works
@@ -275,6 +275,52 @@ mount in a mount namespace of their own. A service that starts in the meantime (
 refresh, say) copies the host's mounts into its own namespace, and an image mounted there stays mounted, with its
 loop device busy, until that service exits. `zip-test.sh` and `setup-test.sh` mount on the host: a run that fails
 on a busy device ("cannot mount Android's data") may have met such a service, and passes when run again.
+
+## Known issues
+
+### POCO X3 NFC: after many sleeps in one boot, the sensors stay off until a reboot
+
+**What happened.** On 2026-12-05 a POCO slept 1000 times in one boot (RTC wakes about 13 s apart, the screen off,
+both ADSP FastRPC servers stopped by `surya-sleep-prep` before the first sleep). When the screen came on, the first
+start of both servers failed: `hexagonrpcd` could not attach to `/dev/fastrpc-adsp` ("Could not attach to FastRPC
+node: No space left on device", ENOSPC, exit status 4), and the kernel logged nothing. Every later start failed the
+same way, every 3 s, until a reboot: no rotation, light or proximity. The same POCO after 124 sleeps in one boot
+attached at once, and after 2.5 h with the servers running, stopped and started without a sleep, too. A normal
+night is far below 124 sleeps. It is not new: `surya-sleepd`, its settings and hooks, both units and
+`hexagonrpcd` are byte for byte the same in the 0.1.6 stage and `vibeos-device-poco` 0.1.7 and 0.1.7+1, and so is
+`fastrpc.ko` in 0.1.7 and 0.1.7+1.
+
+**Why the servers stop for a sleep at all**, and keep doing so: frozen through a sleep, either of them makes the
+ADSP crash at resume ("fatal error received: EX:kernel"), and after its restart the VA macro and a SoundWire
+controller stay in a runtime-PM error: no sound card until a reboot. Measured on 2026-11-09, and again on
+2026-12-05 with one 30 s sleep and both servers running. Restarting the ADSP is therefore no way out of the ENOSPC
+either: a reboot is.
+
+**What the device package does about it** (from 0.1.8): `poco/hexagonrpcd-start-limit.conf`, a drop-in for both
+units, starts a failed server again after 10 s and gives up after five starts in five minutes, instead of a start
+every 3 s for good. `poco/surya-sleep-resume` clears that count before its own start (the limit counts every start,
+so a sixth screen-on in five minutes would otherwise find the servers refused), looks 3 s later for the servers'
+attach error and logs one line of its own, `journalctl -t surya-sleep-resume`:
+
+    sensors unavailable until reboot: fastrpc attach failed (ENOSPC)
+
+(another error: `sensors unavailable: fastrpc attach failed (<the error>)`). `test/hexagonrpcd-limit-test.sh` checks
+both.
+
+**What is not known: what fills the channel.** ENOSPC from the attach fits the driver's context table for the ADSP
+channel being full (`idr_alloc_cyclic` on the channel's `ctx_idr`, `FASTRPC_CTX_MAX` = 256 entries). It is not the
+servers' retries: the very first attach after the 1000 sleeps failed. If the table is what fills, something takes a
+context per sleep or per wake with no server running and never gives it back; step 1 shows whether it is the table
+at all. Not scheduled; when it is:
+
+1. A kernel with a few log lines in `drivers/misc/fastrpc.c` (no debugfs): at each suspend and resume (a PM
+   notifier), the number of contexts allocated on the ADSP channel; on an allocation that fails, that number and,
+   for every allocated context, its owner (tgid, comm) and its remote handle and method (`sc`).
+2. One night on a POCO with that kernel: the 2026-12-05 run again (1000 RTC-timed sleeps, the screen off, the
+   servers stopped), then the screen on. The counts show whether the table grows per sleep, per wake or only at
+   the first start; the owners on the failed allocation show who.
+3. The fix goes where it grows, then the same night once more: the count flat, and the start after 1000 sleeps
+   attaches.
 
 ## Before a release's images
 
