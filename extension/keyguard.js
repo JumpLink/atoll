@@ -1436,6 +1436,9 @@ export class Keyguard extends Signals.EventEmitter {
         if (this._unlockingNow || !this.showing)
             return;
         this._unlockingNow = true;
+        // the unlock is decided: its sound starts now, with the animation (locksound.js), not once it is over. The
+        // animation always ends in _finishUnlock (only destroy() stops it).
+        this.emit('unlocking');
         this._settle?.stop();
         this._settle = null;
         if (this._countdownId)
