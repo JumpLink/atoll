@@ -40,6 +40,27 @@ export const Sensor = GObject.registerClass({
 for (const method of ['connectObject', 'disconnectObject', 'heard'])
     Sensor.prototype[method] = Emitter.prototype[method];
 
+// GNOME's touchscreen settings: the orientation lock, the user's (Android's auto-rotate, inverted); the sets recorded
+export class Touchscreen extends Emitter {
+    constructor(lock = false) {
+        super();
+        this.lock = lock;
+        this.sets = [];
+    }
+
+    get_boolean(key) {
+        return key === 'orientation-lock' ? this.lock : false;
+    }
+
+    set_boolean(key, value) {
+        this.sets.push([key, value]);
+        if (key === 'orientation-lock' && value !== this.lock) {
+            this.lock = value;
+            this.emit('changed::orientation-lock');
+        }
+    }
+}
+
 // a window, with a toplevel tag that a client sets (xdg_toplevel_tag_manager_v1.set_toplevel_tag)
 export class Win extends Emitter {
     constructor(name, app) {

@@ -25,7 +25,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 
-import {Emitter, Sensor, Win, app} from './rotation-tag-stand-ins.js';
+import {Emitter, Sensor, Touchscreen, Win, app} from './rotation-tag-stand-ins.js';
 
 let failures = 0;
 function check(name, ok, detail = '') {
@@ -67,7 +67,7 @@ function rotation(Rotation, {real = false} = {}) {
         _sensor: new Sensor(), _tracker: null, _keyguard: null, _home: null, _held: false, _syncId: 0,
         _settleId: 0, _starting: null, _startingId: 0, _destroyedAt: 0, _forced: false, _resyncId: 0,
         _waits: new Map(), _spent: new WeakMap(), _turns: null, _followTo: null, _power: null, holds: [],
-        watches: [],
+        watches: [], _touchscreen: new Touchscreen(),
     });
     // the phone's turns, as the test makes them: turn(transform) on the watch running
     r._watchTurn = real ? r._watchTurn : onTurn => {

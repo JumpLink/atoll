@@ -58,6 +58,8 @@ printf "import {Main} from './rotation-tag-stand-ins.js';\nexport const {layoutM
 printf "export const TABLET = false;\n" > "$t/units.js"
 # every window is the phone's (screens.js: one screen; its rule is its own)
 printf "export const onPhone = () => true;\n" > "$t/screens.js"
+# the rotation suggestion's button (rotatebutton.js, St's) never shows here: the user's orientation lock is off
+printf "export class RotateButton {}\n" > "$t/rotatebutton.js"
 # a turn's picture (turn.js) is the stage's, and the test turns no panel: the turn itself, nothing over it
 printf "export const coveredTurn = apply => apply();\nexport function dropCover() {}\n" > "$t/turn.js"
 # the tracking inhibit is looked up as the rule is made, which the test does not do (a desk may lack the typelib)
