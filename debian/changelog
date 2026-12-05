@@ -196,8 +196,35 @@ vibeos (1:0.1.8) unstable; urgency=medium
   * Quick settings: the pencil opens an edit mode where tiles are added,
     removed and put in any order by dragging, upright or sideways; Reset
     brings back the default order.
+  * Tablets: the lock sound starts as the screen starts going dark and the
+    unlock sound as the lock screen starts going away, as on LineageOS.
+    Both came about a second late, after the screen was black or the home
+    screen already up, and the shell stood still for a moment as each one
+    played. They now play from streams held ready while the screen is on;
+    nothing is kept running for them.
+  * Phone: a ringtone that hangs (not loaded after 2 s, or not playing
+    10 s after it began) is skipped and the next one rings (the default
+    ringtone, the sound theme's ring, then a plain tone), so a sound that
+    hangs no longer leaves an incoming call ringing silent. A speaker
+    waking from sleep has time to start the ringtone you chose.
+  * Clock: Settings and the screen saver's settings look like the Settings
+    app's pages, and a choice such as Style or Home time zone opens a page
+    of its choices instead of a dialog.
+  * Settings: with the screen lock on Swipe, turning on SSH asks for
+    nothing, as installing an app does; with a PIN or a pattern it asks on
+    the lock screen's PIN pad or pattern grid. It asked for a password the
+    phone no longer used.
+  * Browser: Settings look like the Settings app's pages, and Search
+    engine and Suggestions provider each open a page of choices instead of
+    a dialog.
+  * POCO: the sensor servers stop retrying after five failed starts, and
+    the journal says when they cannot attach.
+  * Games from Software can use game controllers without asking: a
+    controller plugged in before or while a game runs works in it, and no
+    other input device (keyboard, touch screen, buttons) is ever visible
+    to it.
 
- -- pulpoff <pashkovsky@gmail.com>  Sat, 05 Dec 2026 07:52:14 +0100
+ -- pulpoff <pashkovsky@gmail.com>  Sat, 05 Dec 2026 14:20:51 +0100
 
 vibeos (1:0.1.7+1) unstable; urgency=medium
 
