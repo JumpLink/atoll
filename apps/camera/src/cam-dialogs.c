@@ -4,9 +4,6 @@
 
 #include <glib/gi18n.h>
 #include <vibeos.h>
-#include <spongy-gtk.h>
-
-#define RESPONSE_ITEM 100
 
 typedef struct {
   GCallback done;
@@ -17,76 +14,6 @@ static void
 answer_free (gpointer data, GClosure *closure)
 {
   g_free (data);
-}
-
-/* ---- the list -------------------------------------------------------------------------------------------------- */
-
-static void
-on_list_response (VibeosDialog *dialog, int response, Answer *answer)
-{
-  ((CamChoiceDone) answer->done) (response >= RESPONSE_ITEM ? response - RESPONSE_ITEM : -1, answer->data);
-}
-
-static void
-on_item (VibeosPressable *row, VibeosDialog *dialog)
-{
-  vibeos_dialog_respond (dialog, RESPONSE_ITEM + GPOINTER_TO_INT (g_object_get_data (G_OBJECT (row), "cam-index")));
-}
-
-/* one row a choice: the radio, then the text */
-static GtkWidget *
-item_row (const char *label, int index, gboolean checked)
-{
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *mark = gtk_image_new_from_icon_name (checked ? "cam-radio-on-symbolic" : "cam-radio-off-symbolic");
-  GtkWidget *text = gtk_label_new (label);
-  GtkWidget *row;
-
-  /* the radio; its margins (camera.css) pad it out to the original icon's box */
-  gtk_image_set_pixel_size (GTK_IMAGE (mark), 24);
-  gtk_widget_add_css_class (mark, "cam-radio");
-  if (checked)
-    gtk_widget_add_css_class (mark, "checked");
-  gtk_box_append (GTK_BOX (box), mark);
-  gtk_label_set_xalign (GTK_LABEL (text), 0);
-  gtk_label_set_wrap (GTK_LABEL (text), TRUE);
-  gtk_widget_set_hexpand (text, TRUE);
-  gtk_box_append (GTK_BOX (box), text);
-  row = vibeos_pressable_new (box);
-  gtk_widget_add_css_class (row, "cam-dialog-item");
-  vibeos_pressable_set_ripple (VIBEOS_PRESSABLE (row), VIBEOS_RIPPLE_BOUNDED, 0);
-  gtk_accessible_update_state (GTK_ACCESSIBLE (row), GTK_ACCESSIBLE_STATE_CHECKED,
-                               checked ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
-  g_object_set_data (G_OBJECT (row), "cam-index", GINT_TO_POINTER (index));
-  return row;
-}
-
-void
-cam_list_dialog (GtkWidget *parent, const char *title, const char *const *labels, int n_labels, int selected,
-                 CamChoiceDone done, gpointer data)
-{
-  VibeosDialog *dialog = vibeos_dialog_new (title);
-  GtkWidget *list = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  GtkWidget *scroll = spongy_scroll_view_new ();
-  Answer *answer = g_new0 (Answer, 1);
-
-  answer->done = G_CALLBACK (done);
-  answer->data = data;
-  for (int i = 0; i < n_labels; i++)
-    {
-      GtkWidget *row = item_row (labels[i], i, i == selected);
-
-      g_signal_connect (row, "clicked", G_CALLBACK (on_item), dialog);
-      gtk_box_append (GTK_BOX (list), row);
-    }
-  gtk_widget_add_css_class (GTK_WIDGET (dialog), "cam-settings-dialog");
-  gtk_widget_add_css_class (list, "cam-dialog-list");
-  spongy_scroll_view_set_child (SPONGY_SCROLL_VIEW (scroll), list);
-  gtk_widget_add_css_class (scroll, "cam-dialog-scroll");
-  vibeos_dialog_set_content (dialog, scroll);
-  vibeos_dialog_add_button (dialog, _("Cancel"), VIBEOS_RESPONSE_CANCEL);
-  g_signal_connect_data (dialog, "response", G_CALLBACK (on_list_response), answer, answer_free, 0);
-  vibeos_dialog_present (dialog, parent);
 }
 
 /* ---- the location prompt --------------------------------------------------------------------------------------- */
