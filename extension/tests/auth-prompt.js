@@ -10,7 +10,10 @@
 //   B  Cancel tapped: dismissed, the prompt gone; Escape: the same
 //   C  the pattern: the grid, "Draw pattern", its middle dot where the PIN pad's middle key is across the screen; a
 //      pattern drawn goes to the helper as its dots
-//   D  Swipe: "Needs a screen lock", polkit's message, Cancel and "Set screen lock"
+//   D  Swipe (a package from a file, which polkit still asks for): the password from before Swipe, never "Needs a
+//      screen lock": without root's record of its form a password field, "Enter password", "Use the PIN or password
+//      you had before Swipe." over polkit's message; a password typed and Enter go to the helper; with root's record a
+//      PIN, the PIN pad and "Use the PIN you had before Swipe."
 //   E  another account: "Needs an administrator"
 //   F  locked with a prompt up: gone while locked, back after
 import Clutter from 'gi://Clutter';
@@ -77,12 +80,22 @@ async function draw(points) {
     touchscreen().notify_touch_up(now(), 0);
     await sleep(200);
 }
-async function escape() {
-    const keyboard = global.stage.context.get_backend().get_default_seat()
+let keyboard = null;
+async function key(keyval) {
+    keyboard ??= global.stage.context.get_backend().get_default_seat()
         .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
-    keyboard.notify_keyval(now(), Clutter.KEY_Escape, Clutter.KeyState.PRESSED);
-    keyboard.notify_keyval(now(), Clutter.KEY_Escape, Clutter.KeyState.RELEASED);
-    await sleep(200);
+    keyboard.notify_keyval(now(), keyval, Clutter.KeyState.PRESSED);
+    keyboard.notify_keyval(now(), keyval, Clutter.KeyState.RELEASED);
+    await sleep(60);
+}
+async function escape() {
+    await key(Clutter.KEY_Escape);
+    await sleep(140);
+}
+// @text (lowercase letters and digits: their keysyms are their codes) typed on a hardware keyboard
+async function type(text) {
+    for (const c of text)
+        await key(c.charCodeAt(0));
 }
 
 async function shot(name) {
@@ -179,8 +192,10 @@ export async function run() {
     const settings = {type: 'pin', get_string() {
         return this.type;
     }, connect: () => 1, disconnect() {}};
+    // root's record of the password's form (/var/lib/vibeos/screen-lock), none at first
+    GLib.mkdir_with_parents(`${DIR}/forms`, 0o755);
     const secret = new OwnerSecret({groupFile: group, stateFile: `${DIR}/keyguard.json`, helpers: [], user: 'user',
-        settings});
+        settings, formDir: `${DIR}/forms`});
     const keyguard = new Keyguard();
     const completed = [];
     const flow = new AuthFlow({secret, keyguard, ui, session: (u, c) => new Session(u, c),
@@ -300,18 +315,37 @@ export async function run() {
     secret.refresh();
     const before = sessions.length;
     ask();
-    await until(() => dialogLayer(), 3000);
+    await until(() => promptLayer() || dialogLayer(), 3000);
     await settle();
-    layer = dialogLayer();
+    layer = promptLayer();
     said = texts(layer ?? new St.Widget());
-    check('D Swipe: "Needs a screen lock", no session', said.includes('Needs a screen lock') &&
-        sessions.length === before, said.join(' | '));
-    check('D polkit\'s message, Cancel and "Set screen lock"', said.includes(MESSAGE) && !!button(layer, 'Cancel') &&
-        !!button(layer, 'Set screen lock'));
-    await shot('screen-lock');
+    check('D Swipe, no record of the form: a prompt and a session, no "Needs a screen lock"', !!layer &&
+        !dialogLayer() && sessions.length === before + 1 && !said.includes('Needs a screen lock'), said.join(' | '));
+    check('D "Enter password", "before Swipe" over polkit\'s message', said.includes('Enter password') &&
+        said.join(' ').includes('Use the PIN or password you had before Swipe.'), said.join(' | '));
+    await shot('swipe-password');
+    await type('hunter2');
+    await key(Clutter.KEY_Return);
+    await until(() => sessions.at(-1).responses.length > 0, 2000);
+    check('D typed and Enter: the password to the helper', sessions.at(-1).responses.join() === 'hunter2',
+        `${sessions.at(-1).responses.length} response(s)`);
+    sessions.at(-1).emit('completed', true);
+    await until(() => !promptLayer(), 3000);
+    check('D authorized: the prompt goes, not dismissed', completed.at(-1) === false && !promptLayer());
+
+    GLib.file_set_contents(`${DIR}/forms/user`, 'pin\n');
+    ask();
+    await until(() => promptLayer(), 3000);
+    await settle();
+    layer = promptLayer();
+    said = texts(layer ?? new St.Widget());
+    check('D Swipe, root says PIN: the PIN pad, "Use the PIN you had before Swipe."', said.includes('Enter PIN') &&
+        !!named(layer, '5') && said.join(' ').includes('Use the PIN you had before Swipe.'), said.join(' | '));
+    await shot('swipe-pin');
     await tap(button(layer, 'Cancel'));
     await until(() => !flow.current, 2000);
     check('D Cancel: dismissed', completed.at(-1) === true && !flow.current);
+    GLib.unlink(`${DIR}/forms/user`);
     GLib.file_set_contents(group, 'sudo:x:27:user\nvibeos-swipe:x:990:\n');
     secret.refresh();
     await sleep(400);

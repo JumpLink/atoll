@@ -5,7 +5,8 @@
 // Locked, the shell is in the 'unlock-dialog' session mode, as GNOME's own screen shield puts it: windows hidden,
 // gestures, heads-ups and keybindings off, and this view holds a modal grab. It locks when the screen goes off
 // (power.js) and when the session starts. Whether it asks for a secret is root's state, Swipe or not (secret.js: the
-// group vibeos-swipe); vibeos.Shell lock-type picks how: the PIN pad or the pattern. The secret is the user's
+// group vibeos-swipe); how, the PIN pad or the pattern, is the password's form as root keeps it, else vibeos.Shell
+// lock-type (secret.js kind). The secret is the user's
 // password, checked by vibeos-auth through PAM; wrong attempts are throttled as the AOSP gatekeeper does, one count
 // with the shell's admin prompts (authprompt.js), kept across restarts (secret.js). The length of the last PIN that
 // unlocked is kept too, for Android 14's auto-confirm: a PIN of 6 or more digits unlocks as its last digit is typed.

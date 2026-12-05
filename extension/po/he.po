@@ -199,10 +199,32 @@ msgstr "הגדרות של התראות"
 msgid "No notifications"
 msgstr "אין התראות"
 
-#. TRANSLATORS: an admin prompt (installing a package from a file, a disk, ...) with the screen lock on Swipe
-#: pairdialog.js
-msgid "Needs a screen lock"
-msgstr "נדרשת נעילת מסך"
+#. TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN"
+#: authprompt.js
+msgid "Use the PIN you had before Swipe."
+msgstr "יש להשתמש בקוד האימות שהיה לפני ההחלקה."
+
+#. TRANSLATORS: as above, under "Draw pattern"
+#: authprompt.js
+msgid "Use the pattern you had before Swipe."
+msgstr "יש להשתמש בקו פתיחת הנעילה שהיה לפני ההחלקה."
+
+#. TRANSLATORS: as above, under "Enter password", where the phone does not know which it was
+#: authprompt.js
+msgid "Use the PIN or password you had before Swipe."
+msgstr "יש להשתמש בקוד האימות או בסיסמה שהיו לפני ההחלקה."
+
+#: bouncer.js
+msgid "Enter password"
+msgstr "יש להזין סיסמה"
+
+#: bouncer.js
+msgid "Wrong password. Try again."
+msgstr "סיסמה שגויה. יש לנסות שוב."
+
+#: bouncer.js
+msgid "Too many attempts with incorrect password"
+msgstr "הקלדת סיסמה שגויה יותר מדי פעמים"
 
 #. TRANSLATORS: an admin prompt that asks for another account's password
 #: pairdialog.js
@@ -286,25 +308,6 @@ msgstr "בוצעה התאמה בלי לשאול אותך. אפשר לאשר לו
 #: pairdialog.js
 msgid "Remove"
 msgstr "הסרה"
-
-#: pairdialog.js
-msgid ""
-"With Swipe, the tablet cannot tell that it is you. Set a PIN or pattern "
-"first."
-msgstr ""
-"עם החלקה, הטאבלט לא יכול לדעת שזה את/ה. יש להגדיר קודם קוד אימות או קו פתיחת "
-"נעילה."
-
-#: pairdialog.js
-msgid ""
-"With Swipe, the phone cannot tell that it is you. Set a PIN or pattern first."
-msgstr ""
-"עם החלקה, הטלפון לא יכול לדעת שזה את/ה. יש להגדיר קודם קוד אימות או קו פתיחת "
-"נעילה."
-
-#: pairdialog.js
-msgid "Set screen lock"
-msgstr "הגדרת נעילת מסך"
 
 #: pairdialog.js
 msgid ""

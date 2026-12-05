@@ -50,6 +50,7 @@
 #include <security/pam_appl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string.h>
 #include <unistd.h>
 
 #define MIN_DOTS 4
@@ -406,6 +407,19 @@ ns_screen_lock_swipe (void)
 }
 
 
+const char *
+ns_screen_lock_form (void)
+{
+  g_autofree char *path = g_build_filename (NS_SCREEN_LOCK_FORMS, g_get_user_name (), NULL);
+  g_autofree char *text = NULL;
+
+  if (!g_file_get_contents (path, &text, NULL, NULL))
+    return NULL;
+  g_strstrip (text);
+  return !strcmp (text, "pin") ? "pin" : !strcmp (text, "pattern") ? "pattern" : NULL;
+}
+
+
 /* the keyring's step started: the root side said yes. A new PIN or pattern is the password from now on, and lock-type
  * says so at once: written here, not once the keyring's step is done too, so that nothing in between (the page
  * closed, the app stopped) leaves the lock screen asking for the password in the form it had ("Change pattern" over
@@ -550,7 +564,8 @@ on_password_set (int status, int keyring_status, gpointer data)
 static void
 set_password (PatternDialog *pd)
 {
-  const char *lock[] = { "pkexec", NS_SET_PASSWORD, NULL };
+  /* the new password's form goes with it: root keeps it, and the lock screen and the admin prompts ask by it */
+  const char *lock[] = { "pkexec", NS_SET_PASSWORD, pd->pin ? "pin" : "pattern", NULL };
   /* after Swipe the keyring may have no password: none is tried first, then the current one */
   const char *keyring[] = { NS_REKEY, ns_screen_lock_swipe () > 0 ? "--current-empty" : NULL, NULL };
   g_autoptr (GBytes) lock_input = NULL, keyring_input = NULL;
@@ -982,7 +997,9 @@ present (GtkWidget *parent, gboolean pin, gboolean swipe, NsPatternDone callback
   pd->swipe = swipe;
   pd->pressed = -1;
   {
-    /* what unlocks the phone now: the dot grid for a pattern, a text field for a PIN or a password */
+    /* what unlocks the phone now: the dot grid for a pattern, a text field for a PIN or a password. Root's record of
+     * the password's form first: lock-type, the user's own, can be wrong (on the S20, 12-05, it said PIN over a
+     * pattern) */
     GSettingsSchema *schema = g_settings_schema_source_lookup (g_settings_schema_source_get_default (),
                                                                "vibeos.Shell", TRUE);
     if (schema && g_settings_schema_has_key (schema, "lock-type")) {
@@ -994,6 +1011,8 @@ present (GtkWidget *parent, gboolean pin, gboolean swipe, NsPatternDone callback
       pd->current_is_pattern = g_strcmp0 (type, "pattern") == 0;
     }
     g_clear_pointer (&schema, g_settings_schema_unref);
+    if (ns_screen_lock_form ())
+      pd->current_is_pattern = !strcmp (ns_screen_lock_form (), "pattern");
   }
   box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 18);
   gtk_widget_add_css_class (box, "ns-pattern");

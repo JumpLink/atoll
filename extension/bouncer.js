@@ -19,7 +19,8 @@ import {Canvas, paintIcon} from './icons.js';
 import {N_, ngettext} from './l10n.js';
 import {Animator, animate, bezier, clamp, FAST_OUT_LINEAR_IN, FAST_OUT_SLOW_IN, lerp, LINEAR,
     LINEAR_OUT_SLOW_IN} from './motion.js';
-import {Color, fontFamily, fonted, pickedFont, setSource, SurfaceEffect, themed} from './palette.js';
+import {Color, fontFamily, fonted, pickedFont, rgba, setSource, SurfaceEffect, themed, themedStyle}
+    from './palette.js';
 import {AndroidText} from './text.js';
 import {HEIGHT, landscape, px, SCALE, SCREEN_W, screenPixels, TABLET, WIDTH} from './units.js';
 
@@ -71,6 +72,12 @@ export const Strings = {
         wrong: N_('Wrong pattern. Try again.'),
         tooMany: N_('Too many attempts with incorrect pattern'),
         restart: N_('Pattern is required after device restarts'),
+    },
+    // an admin prompt's only (PasswordView): the lock screen's secret is a PIN or a pattern
+    password: {
+        prompt: N_('Enter password'),
+        wrong: N_('Wrong password. Try again.'),
+        tooMany: N_('Too many attempts with incorrect password'),
     },
 };
 
@@ -827,6 +834,132 @@ function placeBar(bar, x0, y0, x1, y1) {
 function barStyle(colour, alpha) {
     return `background-color: rgba(${colour.join(', ')}, ${alpha}); border-radius: ${px(LINE / 2)}px;`;
 }
+
+// A password in a text field where the PIN's dots are, the on-screen keyboard's Enter (or a keyboard's) sending it: an
+// admin prompt's with Swipe, for the password the phone had before it when root has no record of its form
+// (authprompt.js, secret.js formBeforeSwipe). The lock screen never shows it: its secret is a PIN or a pattern.
+// PinView's interface: 'submit', setMessage, setEnabled, wrong, appear, disappear, park, relayout.
+export const PasswordView = GObject.registerClass({
+    Signals: {'submit': {param_types: [GObject.TYPE_STRING]}},
+}, class PasswordView extends St.Widget {
+    // messageLines: the secondary message's lines
+    constructor({messageLines = 2} = {}) {
+        super();
+        this.kind = 'password';
+        this._offsets = bouncerOffsets();
+        this._enabled = true;
+        this._messages = new Messages(this, messageLines);
+        this._entry = new St.PasswordEntry({name: 'vibeosPasswordField', can_focus: true, reactive: true});
+        themedStyle(this._entry, () => `font-size: ${px(56)}px; color: ${rgba(Color.onSurface)}; ` +
+            `caret-color: ${rgba(Color.primary)}; background-color: transparent; border: none; ` +
+            `border-bottom: ${Math.max(1, px(4))}px solid ${rgba(Color.primary)}; border-radius: 0; ` +
+            `padding: ${px(12)}px ${px(16)}px;`);
+        this._entry.clutter_text.connect('activate', () => this._confirm());
+        // typing again after a wrong one clears its message, as a digit on the PIN pad does
+        this._entry.clutter_text.connect('text-changed', () => {
+            if (this._entry.get_text())
+                this.emit('submit', null);
+        });
+        this.add_child(this._entry);
+        this.relayout();
+    }
+
+    // over the screen as it is turned now: the field across the PIN's dots' row
+    relayout() {
+        const o = this._offsets = bouncerOffsets();
+        this.set_size(px(WIDTH), px(HEIGHT));
+        this._messages.moveBy(o.dx, o.message);
+        const [, h] = this._entry.get_preferred_height(-1);
+        this._entry.set_size(px(FIELD[1] - FIELD[0]), h);
+        this._entry.set_position(px(FIELD[0] + o.dx), Math.round(px(DOT_Y + o.field) - h / 2));
+    }
+
+    _confirm() {
+        const text = this._entry.get_text();
+        if (this._enabled && text)
+            this.emit('submit', text);
+    }
+
+    // no auto-confirm for a password: Enter sends it
+    set autoConfirm(_length) {
+    }
+
+    setMessage(primary, secondary) {
+        this._messages.set(primary, secondary);
+    }
+
+    setEnabled(on) {
+        this._enabled = on;
+        this._entry.clutter_text.editable = on;
+    }
+
+    // a wrong one: the field clears and shakes
+    wrong() {
+        this._entry.set_text('');
+        this._shake?.stop();
+        this._shake = animate(this._entry, {from: 0, to: 1, duration: 400, interpolator: LINEAR,
+            onUpdate: v => (this._entry.translation_x = px(24) * Math.sin(v * Math.PI * 6) * (1 - v)),
+            onDone: () => {
+                this._shake = null;
+                this._entry.translation_x = 0;
+            }});
+    }
+
+    // it comes in as the PIN pad does, and takes the keyboard (the on-screen one opens for it)
+    appear() {
+        this._appearAnim?.stop();
+        this._appearAnim = animate(this, {from: 0, to: 1, duration: APPEAR_MS, interpolator: LINEAR,
+            onUpdate: v => {
+                const p = LINEAR_OUT_SLOW_IN(v);
+                this.opacity = Math.round(255 * p);
+                this.translation_y = px(ROW_SHIFT[0] * (1 - STANDARD_DECELERATE(p)) / 4);
+            }, onDone: () => {
+                this._appearAnim = null;
+            }});
+        global.stage.set_key_focus(this._entry);
+    }
+
+    // on the right one: the whole view fades and rises 150 px in 200 ms, as the PIN pad's
+    disappear(onDone) {
+        this._disappearAnim = animate(this, {from: 0, to: 1, duration: 200, interpolator: FAST_OUT_LINEAR_IN,
+            onUpdate: v => {
+                this.opacity = Math.round(255 * (1 - v));
+                this.translation_y = px(-150 * v);
+            }, onDone: () => {
+                this._disappearAnim = null;
+                onDone?.();
+            }});
+    }
+
+    // put away until the next time, empty
+    park() {
+        this._appearAnim?.stop();
+        this._appearAnim = null;
+        this._disappearAnim?.stop();
+        this._disappearAnim = null;
+        this._shake?.stop();
+        this._shake = null;
+        this._entry.translation_x = 0;
+        this._entry.set_text('');
+        this.opacity = 255;
+        this.translation_y = 0;
+        this.setEnabled(true);
+    }
+
+    ownsPoint(x, y) {
+        const [ex, ey] = this._entry.get_transformed_position();
+        const [w, h] = this._entry.get_transformed_size();
+        return x >= ex && x <= ex + w && y >= ey && y <= ey + h;
+    }
+
+    destroy() {
+        this._appearAnim?.stop();
+        this._disappearAnim?.stop();
+        this._shake?.stop();
+        super.destroy();
+    }
+});
+
 
 export const PatternView = GObject.registerClass({
     Signals: {'submit': {param_types: [GObject.TYPE_STRING]}},

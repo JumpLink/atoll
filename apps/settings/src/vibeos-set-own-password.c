@@ -20,6 +20,12 @@
  *
  * So whoever can run it can do nothing that passwd does not let them do already, given the current secret.
  *
+ * The new password's form, the one argument ("pin" or "pattern", from Settings), is kept as root keeps the rest, in
+ * FORM_DIR/USER (root's, 0644): how the lock screen and the admin prompts ask for the password (extension/secret.js),
+ * which the user's own vibeos.Shell lock-type said alone until now, and could say wrongly. It is written once the
+ * password is the new one, and removed when that one comes without a form (an older caller): an unknown form is
+ * asked for in a password field. Swipe (vibeos-set-screen-lock) keeps the password, and so the file.
+ *
  * Input, on stdin: the current secret, a NUL, the new one, a NUL; nothing else, each 1 to 127 bytes.
  * Exit status: 0 changed; 1 the current secret is wrong (nothing changed); 2 PAM did not change it; 3 a wrong call
  * (not run by pkexec, root, no such user, the input malformed); 4 the screen lock could not leave Swipe (nothing
@@ -36,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <syslog.h>
 #include <unistd.h>
@@ -44,6 +51,7 @@
 #define MAX_SECRET 128
 #define SWIPE_GROUP "vibeos-swipe"
 #define GPASSWD "/usr/bin/gpasswd"
+#define FORM_DIR "/var/lib/vibeos/screen-lock"
 
 enum { CHANGED = 0, WRONG_CURRENT = 1, NOT_CHANGED = 2, WRONG_CALL = 3, STILL_SWIPE = 4 };
 
@@ -164,6 +172,32 @@ read_secrets (size_t *second)
   return 0;
 }
 
+/* @form ("pin", "pattern", or NULL: unknown) kept for @user in FORM_DIR, written to a new file and renamed over the
+ * old one; NULL removes it. Its directories are made root's, 0755. -1 when it could not be kept */
+static int
+keep_form (const char *user, const char *form)
+{
+  char path[sizeof FORM_DIR + 256 + 8], tmp[sizeof path + 8];
+  int fd, ok;
+
+  snprintf (path, sizeof path, "%s/%s", FORM_DIR, user);
+  if (!form)
+    return unlink (path) == 0 || errno == ENOENT ? 0 : -1;
+  if ((mkdir ("/var/lib/vibeos", 0755) < 0 && errno != EEXIST) || (mkdir (FORM_DIR, 0755) < 0 && errno != EEXIST))
+    return -1;
+  snprintf (tmp, sizeof tmp, "%s.new", path);
+  fd = open (tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+  if (fd < 0)
+    return -1;
+  ok = dprintf (fd, "%s\n", form) > 0 && fchmod (fd, 0644) == 0 && fsync (fd) == 0;
+  ok = close (fd) == 0 && ok;
+  if (!ok || rename (tmp, path) < 0) {
+    unlink (tmp);
+    return -1;
+  }
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -175,10 +209,12 @@ main (int argc, char **argv)
   size_t second;
   struct pam_conv conv = { converse, NULL };
   pam_handle_t *pam = NULL;
+  const char *form = argc == 2 ? argv[1] : NULL;
   int rc, status;
 
-  if (argc != 1 || getuid () != 0 || !caller || !*caller) {
-    fprintf (stderr, "%s: run by VibeOS Settings through pkexec, with the secrets on stdin\n", argv[0]);
+  if (argc > 2 || (form && strcmp (form, "pin") && strcmp (form, "pattern")) || getuid () != 0 || !caller || !*caller) {
+    fprintf (stderr, "%s: run by VibeOS Settings through pkexec, with the secrets on stdin and pin or pattern\n",
+             argv[0]);
     return WRONG_CALL;
   }
   errno = 0;
@@ -234,5 +270,13 @@ main (int argc, char **argv)
   answer = NULL;
   pam_end (pam, rc);
   wipe ();
+  /* the password is the new one: its form with it. Not kept is no failure of the change: the prompts ask in a
+   * password field then, and the lock screen as lock-type says */
+  if (status == CHANGED) {
+    if (keep_form (user, form) < 0)
+      fprintf (stderr, "%s: %s/%s: %s\n", argv[0], FORM_DIR, user, strerror (errno));
+    else
+      syslog (LOG_NOTICE, "the password of %s is now a %s", user, form ? form : "secret of unknown form");
+  }
   return status;
 }
