@@ -48,11 +48,18 @@ mask() { for u; do mkdir -p "$P/etc/systemd/system"; ln -sfn /dev/null "$P/etc/s
 # sleepd NAME (the S10e: s10e-sleepd, the S20: r8s-sleepd): the phones' sleep daemon from this repository, built for
 # arm64 in the build chroot (sleepd/build.sh, BUILD_CHROOT) once per build, as /usr/local/sbin/NAME, with its settings
 # sleepd/NAME.conf as /etc/NAME.conf (in place of the stage's: from 0.1.8 the AOD's clock alarm, every aod_interval
-# minutes, is in the source and on in both files). gnss below checks that file's hooks
+# minutes, is in the source and on in both files). gnss below checks that file's hooks. The S10e's before_sleep and
+# after_sleep, s10e-minimal, comes from sleepd/ too, in place of the stage's (from 0.1.8 a second "off" with no "on"
+# between, as after a restart of s10e-sleepd with the screen off, keeps what the first turned off)
 sleepd() {
 	[ -s "$W/sleepd/sleepd.txt" ] || "$T/sleepd/build.sh" "$W/sleepd" > "$L/sleepd.txt" 2>&1 || { cat "$L/sleepd.txt" >&2; exit 1; }
 	install -D -m 755 "$W/sleepd/$1" "$P/usr/local/sbin/$1"
 	install -D -m 644 "$T/sleepd/$1.conf" "$P/etc/$1.conf"
+	m=${1%-sleepd}-minimal
+	if [ -f "$T/sleepd/$m" ]; then
+		install -D -m 755 "$T/sleepd/$m" "$P/usr/local/sbin/$m"
+		log "sleep: /usr/local/sbin/$m <- sleepd/ ($(sha256sum < "$P/usr/local/sbin/$m" | cut -c1-16))"
+	fi
 	log "sleep: /usr/local/sbin/$1 ($(sha256sum < "$P/usr/local/sbin/$1" | cut -c1-16), sleepd/sleepd.c $(sha256sum < "$T/sleepd/sleepd.c" | cut -c1-16)) and /etc/$1.conf <- sleepd/ ($(sha256sum < "$P/etc/$1.conf" | cut -c1-16))"
 }
 # gnss BOX SLEEPCONF (the S10e and the S20, 0.1.6): GNSS_DEBS, the folder of the tested GNSS set (DEBS.SHA256SUMS,

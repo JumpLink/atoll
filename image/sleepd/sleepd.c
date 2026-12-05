@@ -65,7 +65,10 @@
  * after_sleep when the screen comes on again: on the S10e the GNSS stop and
  * s10e-minimal (Wi-Fi, mobile data and the sensor hub off, so that apps'
  * server traffic does not wake the phone about once a minute), on the S20 FE
- * the GNSS stop.
+ * the GNSS stop.  Both must take a second run of either: a restart with the
+ * screen off (a package upgrade at night) runs before_sleep again with no
+ * after_sleep between, and a new daemon runs after_sleep when it first finds
+ * the screen on, for whatever a daemon before it left off.
  *
  * Settings: /etc/s10e-sleepd.conf (/etc/r8s-sleepd.conf), group [sleep];
  * s10e.nosleep (r8s.nosleep) on the kernel command line, or enabled=false,
@@ -132,6 +135,7 @@ static struct {
 	int aod_fd;		/* CLOCK_REALTIME_ALARM timerfd */
 	gboolean before_due;	/* the screen went off: run before_sleep before sleeping */
 	gboolean before_ran;	/* before_sleep ran since the screen went off: after_sleep is due when it comes on */
+	gboolean screen_known;	/* the screen's state has been heard of since the start */
 	GSubprocess *before;	/* before_sleep, while it runs */
 	gint64 before_until;	/* monotonic µs: sleep anyway after this */
 	time_t until;		/* a test run's end (realtime), or 0 */
@@ -177,8 +181,14 @@ after_start (void)
 static void
 set_screen_off (gboolean off)
 {
-	if (off == d.screen_off)
+	/* the first word on the screen after the start: the screen on, after_sleep for what a daemon before this one
+	 * may have left off (stopped with the screen off, after its before_sleep: before_ran starts TRUE) */
+	gboolean first = !d.screen_known;
+	d.screen_known = TRUE;
+	if (off == d.screen_off && !(first && !off))
 		return;
+	if (first && !off && d.before_ran && d.after_sleep)
+		g_message ("the screen is on at the start: after_sleep, for what a daemon before this one may have left off");
 	d.screen_off = off;
 	g_debug ("screen %s", off ? "off" : "on");
 	if (off) {
@@ -1075,6 +1085,7 @@ main (int argc, char **argv)
 		g_printerr ("CLOCK_REALTIME_ALARM: %s\n", g_strerror (errno));
 		return 1;
 	}
+	d.before_ran = TRUE;	/* by a daemon before this one, maybe: set_screen_off */
 	d.loop = g_main_loop_new (NULL, FALSE);
 	g_unix_signal_add (SIGTERM, on_quit, NULL);
 	g_unix_signal_add (SIGINT, on_quit, NULL);
