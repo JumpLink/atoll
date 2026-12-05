@@ -112,6 +112,10 @@ const SWIPE_RISE = 540;
 
 // frames the bouncer is painted at opacity 1/255 when it is built, so its canvases are drawn and uploaded then
 const PRERENDER_FRAMES = 3;
+// a bouncer asked for and not on the screen this long after (its keys not drawn, or it gone): made again, once;
+// one still appearing with its frames coming is given this many more
+const BOUNCER_DRAWN_MS = 1000;
+const BOUNCER_DRAWN_WAITS = 4;
 
 const showBouncerProgress = f => f >= 0.9 ? 1 : f < 0.6 ? 0 : (f - 0.6) / 0.3;
 // lock screen -> bouncer: progress over f 1 -> 0.88, the lock screen gone by half of it
@@ -261,6 +265,9 @@ export class Keyguard extends Signals.EventEmitter {
         this._bouncerActive = false;
         this._f = 1;
         this._bouncer = null;
+        this._bouncerStale = false;     // the lock type changed while locked: the bouncer is made again at the wake
+        this._drawnCheckId = 0;
+        this._remade = false;
         this._modeLocked = false;
         this._grab = null;
         this._afterRestart = true;
@@ -293,12 +300,16 @@ export class Keyguard extends Signals.EventEmitter {
         this._background.connectObject('changed', () => this._syncWallpaper(true), this);
         this._notificationSettings.connectObject('changed::show-in-lock-screen', () => this._syncPill(), this);
         state.connectObject('changed', () => this._syncState(), this);
-        // another lock type, or Swipe on or off: the next lock builds its bouncer, and the lock icon shows it now
+        // another lock type, or Swipe on or off: the lock icon shows it now. Unlocked, the next lock builds the new
+        // bouncer; locked (or going off), the one there stays until the next wake or swipe up, which make it again with
+        // the screen on: never under the screen going off, whose frames may stop before it is drawn
         this._secretId = this._secret.connect('changed', () => {
             if (this.showing && !this._unlockingNow)
                 this._lockIcon.unlocked = !this._secure;
-            if (this._bouncerActive)
+            if (this.showing || this._bouncerActive) {
+                this._bouncerStale = true;
                 return;
+            }
             this._endPrerender();
             this._bouncer?.destroy();
             this._bouncer = null;
@@ -647,7 +658,9 @@ export class Keyguard extends Signals.EventEmitter {
             this._modeLocked = true;
         }
         this._grab ??= Main.pushModal(this.actor, {actionMode: Shell.ActionMode.LOCK_SCREEN});
-        this._prepareBouncer();
+        // made now if there is none; a stale one (the lock type changed) waits for the wake
+        if (!this._bouncer)
+            this._prepareBouncer();
         this.emit('changed');
     }
 
@@ -723,13 +736,34 @@ export class Keyguard extends Signals.EventEmitter {
         this._occlusionHidden.clear();
     }
 
-    // the screen came on: the lock screen as it was, the clock up to date
+    // The screen came on: the lock screen, whatever a swipe or a bouncer left behind, made from scratch (the S20,
+    // 12-05: a bouncer state with no bouncer in it, kept through every sleep, took every touch), its bouncer made again
+    // now if it is stale or gone; the clock up to date
     wokeUp() {
         if (!this.showing)
             return;
+        if (!this._unlockingNow) {
+            // built under a screen already dark, its frames never came: built again now
+            if (this._prerenderId)
+                this._bouncerStale = true;
+            this._backToLockScreen();
+            if (this._secure && (this._bouncerStale || !this._bouncer))
+                this._prepareBouncer();
+        }
         this._layout();
         this._syncClock();
         this._syncState();
+    }
+
+    // the lock screen itself, the state a swipe up starts from: no finger tracked, no settle, no bouncer
+    _backToLockScreen() {
+        this._settle?.stop();
+        this._settle = null;
+        this._down = null;
+        this._tracking = false;
+        this._dropBouncer();
+        this._setF(1);
+        this._setBackdrop(0);
     }
 
     // --- the swipe up and the bouncer
@@ -786,9 +820,12 @@ export class Keyguard extends Signals.EventEmitter {
         if (!this._tracking) {
             if (d < SLOP)
                 return;
+            // no bouncer to swipe to: the lock screen stays as it is, and the next swipe tries again
+            if (this._secure && !this._ensureBouncer()) {
+                this._down = null;
+                return;
+            }
             this._tracking = true;
-            if (this._secure)
-                this._ensureBouncer();
         }
         this._setF(Math.min(1, 1 - (d + F_OFFSET) / F_RANGE));
         if (!this._secure && 1 - this._f >= SWIPE_FINISH)
@@ -879,15 +916,32 @@ export class Keyguard extends Signals.EventEmitter {
     // The bouncer is built once and kept (a new one only when the lock type changes), and built when the phone locks,
     // not when a swipe starts: building it and drawing its canvases for the first time cost the swipe's first 100 ms.
     // Painted for a few frames at opacity 1/255 as it is built, so every canvas in it is drawn then, under the screen
-    // going off, and then hidden: hidden widgets keep their drawings.
+    // going off, and then hidden: hidden widgets keep their drawings. One the lock type changed under while locked, or
+    // one whose frames never came (built with the screen already dark), is built again at the wake (wokeUp).
+    // Returns whether there is a bouncer for the lock type now: false only when one could not be made.
     _prepareBouncer() {
         const kind = this._lockType === 'pattern' ? 'pattern' : 'pin';
-        if (this._bouncer?.kind === kind || !this._secure)
-            return;
-        if (this._bouncerActive)
-            return;
+        if (!this._secure || this._bouncerActive)
+            return !!this._bouncer;
+        if (this._bouncer?.kind === kind && !this._bouncerStale)
+            return true;
+        this._endPrerender();
         this._bouncer?.destroy();
-        this._bouncer = kind === 'pattern' ? new PatternView() : new PinView();
+        this._bouncer = null;
+        this._bouncerStale = false;
+        let bouncer;
+        try {
+            bouncer = kind === 'pattern' ? new PatternView() : new PinView();
+        } catch (e) {
+            logError(e, `vibeos: the lock screen's ${kind} could not be made`);
+            return false;
+        }
+        this._bouncer = bouncer;
+        // one destroyed under the keyguard is gone: never a bouncer that is not there
+        bouncer.connect('destroy', () => {
+            if (this._bouncer === bouncer)
+                this._bouncer = null;
+        });
         this._strings = Object.fromEntries(Object.entries(Strings[this._bouncer.kind]).map(([k, v]) => [k, _(v)]));
         this._bouncer.connect('submit', (view, secret) => this._submit(secret, view.autoConfirmed));
         this._bouncerBox.add_child(this._bouncer);
@@ -902,6 +956,7 @@ export class Keyguard extends Signals.EventEmitter {
                 return;
             this._endPrerender();
         });
+        return true;
     }
 
     _endPrerender() {
@@ -916,11 +971,16 @@ export class Keyguard extends Signals.EventEmitter {
         }
     }
 
+    // the bouncer up (not yet shown: the swipe or a settle shows it); false when there is none to put up
     _ensureBouncer() {
-        if (this._bouncerActive)
-            return;
+        if (this._bouncerActive && this._bouncer)
+            return true;
+        this._bouncerActive = false;
         this._endPrerender();
-        this._prepareBouncer();
+        if (!this._prepareBouncer() || !this._bouncer) {
+            log('vibeos: no bouncer to put up: the lock screen stays');
+            return false;
+        }
         this._bouncerActive = true;
         this._autoSuspended = false;
         this._syncAutoConfirm();
@@ -930,9 +990,14 @@ export class Keyguard extends Signals.EventEmitter {
         this._appeared = false;
         this._showPrompt();
         this._syncLockout();
+        return true;
     }
 
     _dropBouncer() {
+        if (this._drawnCheckId)
+            GLib.source_remove(this._drawnCheckId);
+        this._drawnCheckId = 0;
+        this._remade = false;
         const cancelled = this._afterCancel;
         this._afterUnlock = null;
         this._afterCancel = null;
@@ -957,11 +1022,62 @@ export class Keyguard extends Signals.EventEmitter {
             this._bouncer.autoConfirm = length;
     }
 
+    // The bouncer shown, at the end of a swipe or a settle: only ever a bouncer that is up (one gone meanwhile is made
+    // now, else the lock screen comes back), and checked on the screen a moment later
     _bouncerShown() {
-        if (this.bouncerShowing)
+        if (!this._bouncerActive || !this._bouncer) {
+            if (!this._ensureBouncer()) {
+                this._backToLockScreen();
+                return;
+            }
+            this._setF(0);
+        }
+        if (!this.bouncerShowing) {
+            this.bouncerShowing = true;
+            this.emit('changed');
+        }
+        this._watchDrawn();
+    }
+
+    _watchDrawn(waits = 0) {
+        if (this._drawnCheckId)
+            GLib.source_remove(this._drawnCheckId);
+        this._drawnCheckId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, BOUNCER_DRAWN_MS, () => {
+            this._drawnCheckId = 0;
+            this._checkBouncerDrawn(waits);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // A bouncer shown is on the screen BOUNCER_DRAWN_MS later, its keys drawn: else it is made again, and if that
+    // one is not either, the lock screen comes back (a swipe up tries again). One still appearing, its frames coming
+    // (a slow phone), is waited for a few times more
+    _checkBouncerDrawn(waits = 0) {
+        if (!this.showing || !this.bouncerShowing || this._unlockingNow || this.occludedBy)
             return;
-        this.bouncerShowing = true;
-        this.emit('changed');
+        if (this._bouncer?.onScreen)
+            return;
+        if (this._bouncer?.mapped && this._bouncer.appearing && waits < BOUNCER_DRAWN_WAITS) {
+            this._watchDrawn(waits + 1);
+            return;
+        }
+        const why = !this._bouncer ? 'gone' : !this._bouncer.mapped ? 'not mapped' : 'its keys not drawn';
+        if (this._remade) {
+            console.warn(`vibeos: the bouncer made again is not on the screen either (${why}): the lock screen`);
+            this._backToLockScreen();
+            return;
+        }
+        console.warn(`vibeos: the bouncer is not on the screen ${BOUNCER_DRAWN_MS} ms after it was shown (${why}): ` +
+            'made again');
+        this._bouncerActive = false;
+        this._bouncerStale = true;
+        if (!this._ensureBouncer()) {
+            this._backToLockScreen();
+            return;
+        }
+        this._remade = true;
+        this._setF(0);
+        this._watchDrawn();
     }
 
     // the lock icon: the bouncer, or with no secret the unlock
@@ -972,8 +1088,8 @@ export class Keyguard extends Signals.EventEmitter {
             this._goingAway();
             return;
         }
-        this._ensureBouncer();
-        this._settleTo(0, SETTLE_MS * 2, () => this._bouncerShown());
+        if (this._ensureBouncer())
+            this._settleTo(0, SETTLE_MS * 2, () => this._bouncerShown());
     }
 
     // Android's KeyguardManager.requestDismissKeyguard, for an app a key opens (keylaunch.js): the bouncer comes up
@@ -1003,7 +1119,13 @@ export class Keyguard extends Signals.EventEmitter {
         this._settle?.stop();
         this._settle = null;
         this._tracking = false;
-        this._ensureBouncer();
+        if (!this._ensureBouncer()) {
+            const cancelled = this._afterCancel;
+            this._afterUnlock = null;
+            this._afterCancel = null;
+            cancelled?.();
+            return;
+        }
         this._settleTo(0, SETTLE_MS * 2, () => this._bouncerShown());
     }
 
@@ -1018,6 +1140,8 @@ export class Keyguard extends Signals.EventEmitter {
         this._settle?.stop();
         this._settle = null;
         if (!this._bouncerActive) {
+            // nothing up: the lock screen, and no bouncer said to be showing
+            this._dropBouncer();
             this._setF(1);
             return;
         }
@@ -1252,6 +1376,9 @@ export class Keyguard extends Signals.EventEmitter {
         this._secretId = 0;
         if (this._countdownId)
             GLib.source_remove(this._countdownId);
+        if (this._drawnCheckId)
+            GLib.source_remove(this._drawnCheckId);
+        this._drawnCheckId = 0;
         this._wallClock.disconnectObject(this);
         this._interface.disconnectObject(this);
         this._background.disconnectObject(this);

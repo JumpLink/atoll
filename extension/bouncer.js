@@ -233,6 +233,10 @@ const DOT_Y = 574;
 const FIELD = [108, 972];
 const ROW_SHIFT = [360, 390, 420, 450, 480];            // appear: each row rises from a little further down
 const APPEAR_MS = 650;
+// a bouncer's keys at this paint opacity or more are on the screen (onScreen): its appear is over
+const ON_SCREEN_OPACITY = 250;
+// an appear with no frame for this long has stopped (its clock did), and will not bring the keys by itself
+const APPEAR_STALLED_US = 500000;
 
 // The keys are squircles, the owner's choice over Android's circles (which square off to h/4 corners pressed):
 // superellipses |x/a|^n + |y/b|^n = 1, a little squarer while pressed
@@ -777,6 +781,18 @@ export const PinView = GObject.registerClass({
             }});
     }
 
+    // its appear still under way, its frames coming (one whose clock stopped is not: Animator.stalled)
+    get appearing() {
+        return !!this._appearAnim && !this._appearAnim.stalled(APPEAR_STALLED_US);
+    }
+
+    // on the screen for a finger: mapped, and every digit key drawn at (nearly) full opacity, its appear done (the
+    // keyguard's check that a bouncer it asked for is there, keyguard.js _checkBouncerDrawn)
+    get onScreen() {
+        return this.mapped && this._keys.filter(key => /^[0-9]$/.test(key.name))
+            .every(key => key.mapped && key.get_paint_opacity() >= ON_SCREEN_OPACITY);
+    }
+
     // put away until the next time: the keyguard keeps one bouncer, drawn while the screen goes off, rather than
     // building and drawing one under the finger of every swipe up
     park() {
@@ -955,6 +971,15 @@ export const PasswordView = GObject.registerClass({
         this.opacity = 255;
         this.translation_y = 0;
         this.setEnabled(true);
+    }
+
+    get appearing() {
+        return !!this._appearAnim && !this._appearAnim.stalled(APPEAR_STALLED_US);
+    }
+
+    // on the screen for a finger: the field drawn (see PinView.onScreen)
+    get onScreen() {
+        return this.mapped && this._entry.mapped && this._entry.get_paint_opacity() >= ON_SCREEN_OPACITY;
     }
 
     ownsPoint(x, y) {
@@ -1289,6 +1314,16 @@ export const PatternView = GObject.registerClass({
             onDone: () => {
                 this._disappearAnim = null;
             }});
+    }
+
+    get appearing() {
+        return !!this._appearAnim && !this._appearAnim.stalled(APPEAR_STALLED_US);
+    }
+
+    // on the screen for a finger: mapped, every dot's cell drawn (see PinView.onScreen)
+    get onScreen() {
+        return this.mapped &&
+            this._cells.every(({cell}) => cell.mapped && cell.get_paint_opacity() >= ON_SCREEN_OPACITY);
     }
 
     // put away until the next time (see PinView.park)

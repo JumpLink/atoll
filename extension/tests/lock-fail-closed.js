@@ -11,6 +11,15 @@
 //                 a throw in _build(), in the keyguard's lock(), in enable(): the same, at once; enable()'s leaves the
 //                 extension in ERROR
 //   docked        the docked desktop: no cover, no lock screen, GNOME's own desktop
+//   after-prompt  as normal, then the S20's lockout (12-05): unlocked, the lock type changed (pattern, then PIN), an
+//                 admin prompt's PIN wrong twice and the prompt cancelled, the phone asleep by its timeout and woken by
+//                 the power key, and swiped up: the PIN pad on the screen (every key shown), and 1234 unlocks; then
+//                 asleep and awake again with the PIN pad up, swiped up again, and the same
+//   recovery      as normal, then the keyguard's way back from each bad state (keyguard.js): its bouncer destroyed
+//                 under it, a swipe up makes it again; the S20's state (the bouncer said to be showing, none up, the
+//                 lock screen faded, a finger left down) gone at the wake; a bouncer whose keys never come on the
+//                 screen made again a second after; the lock type changed while locked, and while asleep: the bouncer
+//                 there kept until the wake, the new one made then, and the pattern unlocks
 //   broken        the extension does not load, so it puts up no cover: with the vibeos session mode's lockedStartup
 //                 (patches/gnome-shell/0006), the shell never shows its stage, nothing is painted, and the session is
 //                 asked to end; the startup never completes, so these checks run from init()
@@ -20,8 +29,10 @@
 // The frames are recorded by lock-fail-closed-frames.js, which the extension's copy loads first. Pictures go to shots/
 // (LOCK_SHOTS in lock-fail-closed.sh keeps them).
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ExtensionState} from 'resource:///org/gnome/shell/misc/extensionUtils.js';
@@ -138,6 +149,12 @@ async function swipeUp() {
     touchscreen().notify_touch_up(now(), 0);
 }
 
+// the PIN pad on the screen: every key mapped and drawn (its paint opacity), the bouncer's state saying so
+function padShown(k) {
+    const keys = [...'0123456789'].map(d => named(k.actor, d));
+    return k.bouncerShowing && keys.every(key => key && key.get_paint_opacity() > 200);
+}
+
 async function unlockWithPin() {
     const k = keyguard();
     // a busy (emulated) shell can miss a swipe's motion: up to three
@@ -155,6 +172,8 @@ async function unlockWithPin() {
     }
     await sleep(500);
     await shot('pin-pad');
+    if (CASE === 'after-prompt')
+        check('the PIN pad on the screen, every key drawn', await until(() => padShown(k), 5000));
     for (const digit of ['1', '2', '3', '4'])
         await tap(named(k.actor, digit));
     // every frame until the PIN is entered
@@ -197,6 +216,229 @@ async function brokenChecks() {
     Meta.exit(failures ? Meta.ExitCode.ERROR : Meta.ExitCode.SUCCESS);
 }
 
+// PolkitAgent.Session, a stand-in: the helper asks at once, the answers are kept
+class Session {
+    constructor() {
+        this.responses = [];
+        this._handlers = [];
+    }
+
+    connect(signal, handler) {
+        this._handlers.push([signal, handler]);
+        return this._handlers.length;
+    }
+
+    disconnect(id) {
+        this._handlers[id - 1] = [null, null];
+    }
+
+    emit(signal, ...args) {
+        for (const [s, h] of [...this._handlers]) {
+            if (s === signal)
+                h(this, ...args);
+        }
+    }
+
+    initiate() {
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this.emit('request', 'Password: ', false);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    response(text) {
+        this.responses.push(text);
+    }
+
+    cancel() {}
+}
+
+// The S20 at 03:20-03:27 (12-05), in order, then the lock screen as the owner found it
+async function afterPrompt() {
+    const k = keyguard(), power = ext()._power;
+    const dir = GLib.path_get_dirname(GLib.filename_from_uri(import.meta.url)[0]);
+    const extdir = `${dir}/share/gnome-shell/extensions/shell@vibeos`;
+    const {AuthFlow} = await import(`file://${extdir}/authflow.js`);
+    const {ui} = await import(`file://${extdir}/authprompt.js`);
+    // the lock type changed while unlocked: the bouncer made at the last lock goes, the next lock makes a PIN pad
+    const shell = new Gio.Settings({schema_id: 'vibeos.Shell'});
+    shell.set_string('lock-type', 'pattern');
+    await sleep(300);
+    shell.set_string('lock-type', 'pin');
+    await sleep(300);
+    // an admin prompt (Software's uninstall), a wrong PIN twice, cancelled
+    const sessions = [];
+    let done = null;
+    const flow = new AuthFlow({secret: ext()._secret, keyguard: k, ui, user: 'user',
+        session: () => {
+            const session = new Session();
+            sessions.push(session);
+            return session;
+        },
+        complete: dismissed => (done = dismissed)});
+    flow.initiate('org.freedesktop.packagekit.package-remove', 'Authentication is required to remove software',
+        'package-x-generic', 'cookie', ['user']);
+    const prompt = () => Main.layoutManager.modalDialogGroup.get_children()
+        .find(a => a.name === 'vibeosAuthPrompt' && a.visible) ?? null;
+    check('after-prompt: the admin prompt up', await until(() => !!prompt(), 5000));
+    await sleep(1000);
+    for (let i = 0; i < 2; i++) {
+        await until(() => sessions.at(-1)?.responses.length === 0, 2000);
+        for (const digit of ['5', '5', '5', '5'])
+            await tap(named(prompt(), digit));
+        await tap(named(prompt(), 'enter'));
+        await until(() => sessions.at(-1).responses.length > 0, 3000);
+        sessions.at(-1).emit('completed', false);
+        await sleep(800);
+    }
+    check('after-prompt: two wrong, counted', ext()._secret.failures === 2, `${ext()._secret.failures}`);
+    const cancel = [...actors(prompt())].find(a => a instanceof St.Button && a.accessible_name === 'Cancel');
+    await tap(cancel);
+    check('after-prompt: cancelled, the prompt gone', await until(() => done === true && !prompt(), 3000));
+    flow.destroy();
+    await sleep(2000);
+    for (const round of ['first', 'second']) {
+        power.goToSleep('timeout');
+        await sleep(3000);
+        power.wakeUp('power');
+        await sleep(1500);
+        await shot(`after-prompt-${round}-woken`);
+        check(`after-prompt (${round}): woken to the lock screen`, k.showing && !k.bouncerShowing &&
+            Main.modalCount === 1, `bouncer ${k.bouncerShowing}, modal ${Main.modalCount}`);
+        let up = false, swipes = 0;
+        while (!up && swipes < 3) {
+            swipes++;
+            await swipeUp();
+            up = await until(() => padShown(k), 6000);
+        }
+        await shot(`after-prompt-${round}-swiped`);
+        check(`after-prompt (${round}): swiped up, the PIN pad on the screen`, up,
+            `${swipes} swipe(s); bouncer ${k.bouncerShowing}, modal ${Main.modalCount}`);
+        if (!up)
+            return;
+        if (round === 'first') {
+            // asleep with the PIN pad up, and awake again: the lock screen, then the same swipe
+            continue;
+        }
+        for (const digit of ['1', '2', '3', '4'])
+            await tap(named(k.actor, digit));
+        await tap(named(k.actor, 'enter'));
+        check('after-prompt: 1234 unlocks', await until(() => !k.showing, 30000));
+    }
+}
+
+// the pattern grid on the screen: every cell drawn, the bouncer's state saying so
+const gridShown = k => k.bouncerShowing && k._bouncer?.kind === 'pattern' && k._bouncer.onScreen;
+
+// asleep by the timeout and awake by the power key, as the phone does
+async function sleepWake(power, between = null) {
+    power.goToSleep('timeout');
+    await sleep(2500);
+    await between?.();
+    power.wakeUp('power');
+    await sleep(1500);
+}
+
+async function swipeTo(k, shown) {
+    let up = false, swipes = 0;
+    while (!up && swipes < 3) {
+        swipes++;
+        await swipeUp();
+        up = await until(() => shown(k), 6000);
+    }
+    return up;
+}
+
+// a finger over the pattern's cells (1-9 as on a keypad), in order
+async function drawPattern(k, dots) {
+    const centre = i => {
+        const cell = k._bouncer._cells[i - 1].cell;
+        const [x, y] = cell.get_transformed_position();
+        const [w, h] = cell.get_transformed_size();
+        return [x + w / 2, y + h / 2];
+    };
+    const points = [...dots].map(d => centre(Number(d)));
+    touchscreen().notify_touch_down(now(), 0, ...points[0]);
+    for (let i = 1; i < points.length; i++) {
+        for (let j = 1; j <= 6; j++) {
+            await sleep(16);
+            const [ax, ay] = points[i - 1], [bx, by] = points[i];
+            touchscreen().notify_touch_motion(now(), 0, ax + (bx - ax) * j / 6, ay + (by - ay) * j / 6);
+        }
+    }
+    await sleep(30);
+    touchscreen().notify_touch_up(now(), 0);
+}
+
+async function recovery() {
+    const k = keyguard(), power = ext()._power;
+    const shell = new Gio.Settings({schema_id: 'vibeos.Shell'});
+
+    // 1: the bouncer destroyed under the keyguard: the swipe up makes it again, never a bouncer that is not there
+    await sleepWake(power);
+    k._bouncer?.destroy();
+    check('recovery 1: a bouncer destroyed under it is gone', k._bouncer === null);
+    check('recovery 1: swiped up, the PIN pad made again and on the screen', await swipeTo(k, padShown),
+        `bouncer ${k.bouncerShowing}`);
+    await shot('recovery-1');
+
+    // 2: the S20's state, made by hand: said to be showing, none up, the lock screen faded, a finger left down. The
+    // wake makes the lock screen from scratch, and the swipe up works
+    power.goToSleep('timeout');
+    await sleep(2500);
+    k._dropBouncer();
+    k._bouncerActive = false;
+    k.bouncerShowing = true;
+    k._f = 0;
+    k._content.opacity = 0;
+    k._down = {seq: 7, x: 540, y: 2000, t: 0, f: 0};
+    k._tracking = true;
+    power.wakeUp('power');
+    await sleep(1500);
+    check('recovery 2: woken, the lock screen made from scratch', !k.bouncerShowing && k._f === 1 && !k._down &&
+        !k._tracking && k._content.opacity === 255, `bouncer ${k.bouncerShowing} f ${k._f} down ${!!k._down}`);
+    check('recovery 2: swiped up, the PIN pad on the screen', await swipeTo(k, padShown));
+
+    // 3: a bouncer whose keys never come on the screen (its appear stuck at nothing): made again a second after
+    await sleepWake(power);
+    const stuck = k._bouncer;
+    stuck.appear = function () {
+        this._rows.forEach(row => row.forEach(actor => (actor.opacity = 0)));
+    };
+    await swipeUp();
+    const remade = await until(() => k._bouncer && k._bouncer !== stuck && padShown(k), 6000);
+    check('recovery 3: keys never drawn: the bouncer made again, on the screen', remade,
+        `same ${k._bouncer === stuck}, bouncer ${k.bouncerShowing}`);
+    await shot('recovery-3');
+
+    // 4: the lock type changed while locked, then while asleep: the bouncer there kept until the wake, made then
+    await sleepWake(power);
+    const before = k._bouncer;
+    shell.set_string('lock-type', 'pattern');
+    await sleep(500);
+    check('recovery 4: changed while locked: the PIN pad kept for now', k._bouncer === before && before.kind === 'pin');
+    await sleepWake(power, async () => {
+        check('recovery 4: asleep: still the PIN pad, nothing made under the dark screen', k._bouncer === before);
+    });
+    check('recovery 4: woken: the pattern made', k._bouncer !== before && k._bouncer?.kind === 'pattern');
+    check('recovery 4: swiped up, the pattern on the screen', await swipeTo(k, gridShown));
+    await shot('recovery-4-pattern');
+    power.goToSleep('timeout');
+    await sleep(2500);
+    shell.set_string('lock-type', 'pin');
+    const asleep = k._bouncer;
+    await sleep(500);
+    check('recovery 4: changed while asleep: nothing made under the dark screen', k._bouncer === asleep);
+    shell.set_string('lock-type', 'pattern');
+    power.wakeUp('power');
+    await sleep(1500);
+    check('recovery 4: changed back while asleep, woken: a pattern again', k._bouncer?.kind === 'pattern');
+    check('recovery 4: swiped up, the pattern on the screen again', await swipeTo(k, gridShown));
+    await drawPattern(k, '1234');
+    check('recovery 4: the pattern 1-2-3-4 unlocks', await until(() => !k.showing, 30000));
+    shell.set_string('lock-type', 'pin');
+}
+
 export async function run() {
     started = true;
     say('INFO', `case ${CASE}; startup complete at ${at()}`);
@@ -217,7 +459,7 @@ export async function run() {
         check('docked: the extension active', state() === ExtensionState.ACTIVE, `state ${state()}`);
         check('docked: nobody asked to log out', logouts().length === 0);
         await shot('desktop');
-    } else if (CASE === 'normal' || CASE === 'slow') {
+    } else if (['normal', 'slow', 'after-prompt', 'recovery'].includes(CASE)) {
         const locked = await until(() => lockShowing() && !cover() && !!frames.lockFirst, 300000);
         check('the lock screen up and on the screen, the cover gone', locked, `from ${frames.lockFirst}`);
         if (CASE === 'slow' && Main.layoutManager._lockedStartup) {
@@ -233,6 +475,10 @@ export async function run() {
             await unlockWithPin();
         else
             checkFrames('all along');
+        if (locked && CASE === 'after-prompt')
+            await afterPrompt();
+        if (locked && CASE === 'recovery')
+            await recovery();
         check('no restart asked for', logouts().length === 0, logouts().join(','));
         check('no failed start counted', ['none', ''].includes(failureCount()) || failureCount().endsWith(' 0'),
             failureCount());
