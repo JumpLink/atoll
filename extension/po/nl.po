@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:33+0100\n"
+"POT-Creation-Date: 2026-12-05 04:14+0100\n"
 "PO-Revision-Date: 2026-11-24 19:46+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Dutch\n"
@@ -114,6 +114,32 @@ msgstr "%s kan niet worden geopend"
 msgid "It's turned off on this phone"
 msgstr "De app is uitgezet op deze telefoon"
 
+#: media.js
+msgid "Media output"
+msgstr "Media-uitvoer"
+
+#: media.js
+msgid "Previous track"
+msgstr "Vorig nummer"
+
+#: media.js
+msgctxt "media"
+msgid "Play"
+msgstr "Afspelen"
+
+#: media.js
+msgid "Next track"
+msgstr "Volgend nummer"
+
+#: media.js
+msgid "Nothing playing"
+msgstr "Er wordt niets afgespeeld"
+
+#: media.js
+msgctxt "media"
+msgid "Pause"
+msgstr "Pauzeren"
+
 #. TRANSLATORS: how long ago a notification came, shortest: under a minute
 #: notifications.js
 msgid "now"
@@ -143,11 +169,11 @@ msgstr "%d d"
 msgid "%dy"
 msgstr "%d j"
 
-#: notifications.js
+#: notifications.js qs.js
 msgid "Expand"
 msgstr "Uitvouwen"
 
-#: notifications.js
+#: notifications.js qs.js
 msgid "Collapse"
 msgstr "Samenvouwen"
 
@@ -160,12 +186,12 @@ msgstr "Stil"
 msgid "Notification history"
 msgstr "Meldingsgeschiedenis"
 
-#: notifications.js
+#: notifications.js notifpage.js
 msgctxt "notifications"
 msgid "Clear all"
 msgstr "Alles wissen"
 
-#: notifications.js
+#: notifications.js notifpage.js
 msgid "Notification settings"
 msgstr "Instellingen voor meldingen"
 
@@ -367,7 +393,7 @@ msgstr "Zaklamp"
 msgid "Do Not Disturb"
 msgstr "Niet storen"
 
-#. a phone's is Android's Modes tile, Do Not Disturb its one mode
+#. a phone's is Android's Modes tile, Do Not Disturb its one mode; turned sideways it is Do Not Disturb again
 #: qs.js
 msgid "Modes"
 msgstr "Modi"
@@ -380,7 +406,21 @@ msgstr "Vliegtuigmodus"
 msgid "Mobile data"
 msgstr "Mobiele data"
 
+#: qs.js
+msgctxt "mobile data"
+msgid "On"
+msgstr "Aan"
+
+#: qs.js
+msgctxt "mobile data"
+msgid "Off"
+msgstr "Uit"
+
 # android: SystemUI ethernet_label
+#. a USB Ethernet adapter (a hub's), while one is in. Its icon is the status bar's LAN (Font Awesome Free's
+#. network-wired). On and off as Wi-Fi's, off kept across a replug and a restart (state.js setEthernet); on
+#. while it is up, a connection started by hand too. Its details: Settings' Network and VPN, at the adapter's
+#. own page.
 #: qs.js
 msgid "Ethernet"
 msgstr "Ethernet"
@@ -394,16 +434,6 @@ msgstr "Verbonden"
 #: qs.js
 msgid "Connecting…"
 msgstr "Verbinding maken…"
-
-#: qs.js
-msgctxt "mobile data"
-msgid "On"
-msgstr "Aan"
-
-#: qs.js
-msgctxt "mobile data"
-msgid "Off"
-msgstr "Uit"
 
 #: qs.js
 msgid "Auto-rotate"
@@ -450,6 +480,11 @@ msgstr "Instellingen"
 #: qs.js
 msgid "Power menu"
 msgstr "Aan/uit-menu"
+
+#. the title's row stays where it is
+#: qs.js tileedit.js
+msgid "Edit tiles"
+msgstr "Tegels bewerken"
 
 #. TRANSLATORS: an amount of memory; %s is the number of gigabytes ("1.5")
 #: recents.js
@@ -552,6 +587,38 @@ msgstr "%s • Opladen"
 #, javascript-format
 msgid "%s A"
 msgstr "%s A"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that adds a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Add %s"
+msgstr "%s toevoegen"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that removes a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Remove %s"
+msgstr "%s verwijderen"
+
+#: tileedit.js
+msgid "Hold and drag to rearrange tiles"
+msgstr "Houd vast en sleep om tegels te herschikken"
+
+#: tileedit.js
+msgid "Hold and drag to add tiles"
+msgstr "Houd vast en sleep om tegels toe te voegen"
+
+#. TRANSLATORS: the quick settings' edit mode: the default tiles again
+#: tileedit.js
+msgctxt "tiles"
+msgid "Reset"
+msgstr "Resetten"
+
+#. TRANSLATORS: the quick settings' edit mode: leave it
+#: tileedit.js
+msgctxt "tiles"
+msgid "Done"
+msgstr "Klaar"
 
 #: volume.js
 msgctxt "ringer mode"

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:33+0100\n"
+"POT-Creation-Date: 2026-12-05 04:14+0100\n"
 "PO-Revision-Date: 2026-11-24 19:46+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Italian\n"
@@ -114,6 +114,32 @@ msgstr "Impossibile aprire %s"
 msgid "It's turned off on this phone"
 msgstr "L'app è disattivata su questo telefono"
 
+#: media.js
+msgid "Media output"
+msgstr "Uscita multimediale"
+
+#: media.js
+msgid "Previous track"
+msgstr "Traccia precedente"
+
+#: media.js
+msgctxt "media"
+msgid "Play"
+msgstr "Riproduci"
+
+#: media.js
+msgid "Next track"
+msgstr "Traccia successiva"
+
+#: media.js
+msgid "Nothing playing"
+msgstr "Nessuna riproduzione"
+
+#: media.js
+msgctxt "media"
+msgid "Pause"
+msgstr "Metti in pausa"
+
 #. TRANSLATORS: how long ago a notification came, shortest: under a minute
 #: notifications.js
 msgid "now"
@@ -143,11 +169,11 @@ msgstr "%d g"
 msgid "%dy"
 msgstr "%d a"
 
-#: notifications.js
+#: notifications.js qs.js
 msgid "Expand"
 msgstr "Espandi"
 
-#: notifications.js
+#: notifications.js qs.js
 msgid "Collapse"
 msgstr "Comprimi"
 
@@ -160,12 +186,12 @@ msgstr "Notifiche silenziose"
 msgid "Notification history"
 msgstr "Cronologia delle notifiche"
 
-#: notifications.js
+#: notifications.js notifpage.js
 msgctxt "notifications"
 msgid "Clear all"
 msgstr "Cancella tutto"
 
-#: notifications.js
+#: notifications.js notifpage.js
 msgid "Notification settings"
 msgstr "Impostazioni di notifica"
 
@@ -367,7 +393,7 @@ msgstr "Torcia"
 msgid "Do Not Disturb"
 msgstr "Non disturbare"
 
-#. a phone's is Android's Modes tile, Do Not Disturb its one mode
+#. a phone's is Android's Modes tile, Do Not Disturb its one mode; turned sideways it is Do Not Disturb again
 #: qs.js
 msgid "Modes"
 msgstr "Modalità"
@@ -380,7 +406,21 @@ msgstr "Modalità aereo"
 msgid "Mobile data"
 msgstr "Dati mobili"
 
+#: qs.js
+msgctxt "mobile data"
+msgid "On"
+msgstr "On"
+
+#: qs.js
+msgctxt "mobile data"
+msgid "Off"
+msgstr "Off"
+
 # android: SystemUI ethernet_label
+#. a USB Ethernet adapter (a hub's), while one is in. Its icon is the status bar's LAN (Font Awesome Free's
+#. network-wired). On and off as Wi-Fi's, off kept across a replug and a restart (state.js setEthernet); on
+#. while it is up, a connection started by hand too. Its details: Settings' Network and VPN, at the adapter's
+#. own page.
 #: qs.js
 msgid "Ethernet"
 msgstr "Ethernet"
@@ -394,16 +434,6 @@ msgstr "Connesso"
 #: qs.js
 msgid "Connecting…"
 msgstr "Connessione in corso…"
-
-#: qs.js
-msgctxt "mobile data"
-msgid "On"
-msgstr "On"
-
-#: qs.js
-msgctxt "mobile data"
-msgid "Off"
-msgstr "Off"
 
 #: qs.js
 msgid "Auto-rotate"
@@ -450,6 +480,11 @@ msgstr "Impostazioni"
 #: qs.js
 msgid "Power menu"
 msgstr "Menu del tasto di accensione"
+
+#. the title's row stays where it is
+#: qs.js tileedit.js
+msgid "Edit tiles"
+msgstr "Modifica riquadri"
 
 #. TRANSLATORS: an amount of memory; %s is the number of gigabytes ("1.5")
 #: recents.js
@@ -552,6 +587,38 @@ msgstr "%s • In carica"
 #, javascript-format
 msgid "%s A"
 msgstr "%s A"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that adds a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Add %s"
+msgstr "Aggiungi %s"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that removes a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Remove %s"
+msgstr "Rimuovi %s"
+
+#: tileedit.js
+msgid "Hold and drag to rearrange tiles"
+msgstr "Tieni premuto e trascina per riordinare i riquadri"
+
+#: tileedit.js
+msgid "Hold and drag to add tiles"
+msgstr "Tieni premuto e trascina per aggiungere riquadri"
+
+#. TRANSLATORS: the quick settings' edit mode: the default tiles again
+#: tileedit.js
+msgctxt "tiles"
+msgid "Reset"
+msgstr "Reimposta"
+
+#. TRANSLATORS: the quick settings' edit mode: leave it
+#: tileedit.js
+msgctxt "tiles"
+msgid "Done"
+msgstr "Fine"
 
 #: volume.js
 msgctxt "ringer mode"

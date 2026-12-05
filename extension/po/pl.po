@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:33+0100\n"
+"POT-Creation-Date: 2026-12-05 04:14+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Polish\n"
@@ -132,6 +132,32 @@ msgstr "Nie można otworzyć aplikacji %s"
 msgid "It's turned off on this phone"
 msgstr "Aplikacja jest wyłączona na tym telefonie"
 
+#: media.js
+msgid "Media output"
+msgstr "Wyjście multimediów"
+
+#: media.js
+msgid "Previous track"
+msgstr "Poprzedni utwór"
+
+#: media.js
+msgctxt "media"
+msgid "Play"
+msgstr "Odtwórz"
+
+#: media.js
+msgid "Next track"
+msgstr "Następny utwór"
+
+#: media.js
+msgid "Nothing playing"
+msgstr "Nic nie jest odtwarzane"
+
+#: media.js
+msgctxt "media"
+msgid "Pause"
+msgstr "Wstrzymaj"
+
 # android: Framework now_string_shortest (short)
 #. TRANSLATORS: how long ago a notification came, shortest: under a minute
 #: notifications.js
@@ -167,12 +193,12 @@ msgid "%dy"
 msgstr "%d r."
 
 # android: Framework expand_button_content_description_collapsed (short)
-#: notifications.js
+#: notifications.js qs.js
 msgid "Expand"
 msgstr "Rozwiń"
 
 # android: SystemUI privacy_dialog_collapse_action
-#: notifications.js
+#: notifications.js qs.js
 msgid "Collapse"
 msgstr "Zwiń"
 
@@ -188,13 +214,13 @@ msgid "Notification history"
 msgstr "Historia powiadomień"
 
 # android: SystemUI clear_all_notifications_text (several translations, short)
-#: notifications.js
+#: notifications.js notifpage.js
 msgctxt "notifications"
 msgid "Clear all"
 msgstr "Wyczyść wszystkie"
 
 # android: SystemUI notification_settings_button_description
-#: notifications.js
+#: notifications.js notifpage.js
 msgid "Notification settings"
 msgstr "Ustawienia powiadomień"
 
@@ -403,7 +429,7 @@ msgid "Do Not Disturb"
 msgstr "Nie przeszkadzać"
 
 # android: SystemUI quick_settings_modes_label
-#. a phone's is Android's Modes tile, Do Not Disturb its one mode
+#. a phone's is Android's Modes tile, Do Not Disturb its one mode; turned sideways it is Do Not Disturb again
 #: qs.js
 msgid "Modes"
 msgstr "Tryby"
@@ -418,7 +444,23 @@ msgstr "Tryb samolotowy"
 msgid "Mobile data"
 msgstr "Dane mobilne"
 
+# android: SystemUI switch_bar_on (several translations, short)
+#: qs.js
+msgctxt "mobile data"
+msgid "On"
+msgstr "Włączono"
+
+# android: SystemUI switch_bar_off (several translations, short)
+#: qs.js
+msgctxt "mobile data"
+msgid "Off"
+msgstr "Wyłączono"
+
 # android: SystemUI ethernet_label, its wording (the pinned tree has no such language)
+#. a USB Ethernet adapter (a hub's), while one is in. Its icon is the status bar's LAN (Font Awesome Free's
+#. network-wired). On and off as Wi-Fi's, off kept across a replug and a restart (state.js setEthernet); on
+#. while it is up, a connection started by hand too. Its details: Settings' Network and VPN, at the adapter's
+#. own page.
 #: qs.js
 msgid "Ethernet"
 msgstr "Ethernet"
@@ -432,18 +474,6 @@ msgstr "Połączono"
 #: qs.js
 msgid "Connecting…"
 msgstr "Łączę…"
-
-# android: SystemUI switch_bar_on (several translations, short)
-#: qs.js
-msgctxt "mobile data"
-msgid "On"
-msgstr "Włączono"
-
-# android: SystemUI switch_bar_off (several translations, short)
-#: qs.js
-msgctxt "mobile data"
-msgid "Off"
-msgstr "Wyłączono"
 
 # android: SystemUI quick_settings_rotation_unlocked_label
 #: qs.js
@@ -500,6 +530,11 @@ msgstr "Ustawienia"
 #: qs.js
 msgid "Power menu"
 msgstr "Menu zasilania"
+
+#. the title's row stays where it is
+#: qs.js tileedit.js
+msgid "Edit tiles"
+msgstr "Edytuj kafelki"
 
 #. TRANSLATORS: an amount of memory; %s is the number of gigabytes ("1.5")
 #: recents.js
@@ -610,6 +645,38 @@ msgstr "%s • Ładowanie"
 #, javascript-format
 msgid "%s A"
 msgstr "%s A"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that adds a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Add %s"
+msgstr "Dodaj: %s"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that removes a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Remove %s"
+msgstr "Usuń: %s"
+
+#: tileedit.js
+msgid "Hold and drag to rearrange tiles"
+msgstr "Przytrzymaj i przeciągnij, aby zmienić kolejność kafelków"
+
+#: tileedit.js
+msgid "Hold and drag to add tiles"
+msgstr "Przytrzymaj i przeciągnij, aby dodać kafelki"
+
+#. TRANSLATORS: the quick settings' edit mode: the default tiles again
+#: tileedit.js
+msgctxt "tiles"
+msgid "Reset"
+msgstr "Resetuj"
+
+#. TRANSLATORS: the quick settings' edit mode: leave it
+#: tileedit.js
+msgctxt "tiles"
+msgid "Done"
+msgstr "Gotowe"
 
 # android: SystemUI stream_ring
 #: volume.js

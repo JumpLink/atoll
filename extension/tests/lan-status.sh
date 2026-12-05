@@ -4,8 +4,8 @@
 # Ethernet switch, off kept across a replug and a restart in vibeos.Shell's ethernet-enabled); statusbar.js's system icons drawn with cairo into PNGs (SHOTS_DIR, else the test's own) on the
 # S10e's, the S20 FE's and a tablet's bars: the order, Wi-Fi left out beside a LAN that is the default network, and
 # nothing past the S20's punch hole or into the clock and notification icons, the rest a dot; qs.js's Ethernet tile
-# (shown only with an adapter, after Mobile data, Modes to the third row). GNOME Shell's modules are stand-ins; GLib,
-# Gio, GObject, Pango, PangoCairo and cairo are real. No device, no NetworkManager, no shell.
+# (shown only with an adapter, after Mobile data, Modes then the first small tile). GNOME Shell's modules are
+# stand-ins; GLib, Gio, GObject, Pango, PangoCairo and cairo are real. No device, no NetworkManager, no shell.
 set -eu
 src=$1
 here=$(cd "$(dirname "$0")" && pwd)
@@ -41,7 +41,10 @@ done
 grep -q "'./gi-St.js'" "$t/m/statusbar.js" && grep -q "'./gi-NM.js'" "$t/m/state.js" ||
 	{ echo "lan-status.sh: the imports were not moved" >&2; exit 1; }
 # qs.js's tile specs for the test
-printf "\nexport {TILES as _TILES, PHONE_LARGE as _PHONE_LARGE, PHONE_SMALL as _PHONE_SMALL};\n" >> "$t/m/qs.js"
+printf "\nexport {TILES as _TILES};\n" >> "$t/m/qs.js"
+# the tiles' order as it is (its default and sizes), the edit mode a stand-in
+cp "$src/tileorder.js" "$t/m/"
+printf "export class TileEditPage {}\n" > "$t/m/tileedit.js"
 # icons.js: its painters as they are, its actor classes (St.DrawingArea's virtual functions) stand-ins
 sed -E -e "s#'gi://St'#'./gi-St.js'#" -e '/^\/\/ St.DrawingArea draws its picture again/,$d' "$src/icons.js" \
 	> "$t/m/icons.js"
@@ -132,6 +135,13 @@ printf "export class PrivacySwitches {}\n" > "$t/m/privacy.js"
 printf "export const setUserOrientationLock = () => {};\nexport const userOrientationLock = () => false;\n" \
 	> "$t/m/rotation.js"
 printf "export const addEndMark = () => {};\n" > "$t/m/endmark.js"
+printf "export class MediaCard {}\n" > "$t/m/media.js"
+printf "export class SpongyList {}\n" > "$t/m/spongy.js"
+cat > "$t/m/volume.js" <<'EOF'
+export const RINGER_MODES = [{profile: 'full', icon: 'ic_volume_ringer'},
+    {profile: 'silent', icon: 'ic_volume_ringer_mute'}, {profile: 'quiet', icon: 'ic_volume_ringer_vibrate'}];
+export const FEEDBACKD_SCHEMA = 'org.sigxcpu.feedbackd';
+EOF
 cat > "$t/m/l10n.js" <<'EOF'
 export const _ = s => s;
 export const N_ = s => s;
@@ -148,6 +158,7 @@ export const animateSpring = () => ({stop() {}});
 export const clamp = (v, a = 0, b = 1) => Math.min(Math.max(v, a), b);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export class Spring {}
+export class Animator {}
 EOF
 cat > "$t/m/settings.js" <<'EOF'
 export const opened = [];

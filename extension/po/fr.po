@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 10:33+0100\n"
+"POT-Creation-Date: 2026-12-05 04:14+0100\n"
 "PO-Revision-Date: 2026-11-24 19:46+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: French\n"
@@ -114,6 +114,32 @@ msgstr "Impossible d'ouvrir %s"
 msgid "It's turned off on this phone"
 msgstr "L'appli est désactivée sur ce téléphone"
 
+#: media.js
+msgid "Media output"
+msgstr "Sortie multimédia"
+
+#: media.js
+msgid "Previous track"
+msgstr "Titre précédent"
+
+#: media.js
+msgctxt "media"
+msgid "Play"
+msgstr "Lire"
+
+#: media.js
+msgid "Next track"
+msgstr "Titre suivant"
+
+#: media.js
+msgid "Nothing playing"
+msgstr "Aucune lecture en cours"
+
+#: media.js
+msgctxt "media"
+msgid "Pause"
+msgstr "Mettre en pause"
+
 #. TRANSLATORS: how long ago a notification came, shortest: under a minute
 #: notifications.js
 msgid "now"
@@ -143,11 +169,11 @@ msgstr "%d j"
 msgid "%dy"
 msgstr "%d an"
 
-#: notifications.js
+#: notifications.js qs.js
 msgid "Expand"
 msgstr "Développer"
 
-#: notifications.js
+#: notifications.js qs.js
 msgid "Collapse"
 msgstr "Réduire"
 
@@ -160,12 +186,12 @@ msgstr "Silencieux"
 msgid "Notification history"
 msgstr "Historique des notifications"
 
-#: notifications.js
+#: notifications.js notifpage.js
 msgctxt "notifications"
 msgid "Clear all"
 msgstr "Tout effacer"
 
-#: notifications.js
+#: notifications.js notifpage.js
 msgid "Notification settings"
 msgstr "Paramètres de notification"
 
@@ -368,7 +394,7 @@ msgstr "Lampe de poche"
 msgid "Do Not Disturb"
 msgstr "Ne pas déranger"
 
-#. a phone's is Android's Modes tile, Do Not Disturb its one mode
+#. a phone's is Android's Modes tile, Do Not Disturb its one mode; turned sideways it is Do Not Disturb again
 #: qs.js
 msgid "Modes"
 msgstr "Modes"
@@ -381,7 +407,21 @@ msgstr "Mode Avion"
 msgid "Mobile data"
 msgstr "Données mobiles"
 
+#: qs.js
+msgctxt "mobile data"
+msgid "On"
+msgstr "Activées"
+
+#: qs.js
+msgctxt "mobile data"
+msgid "Off"
+msgstr "Désactivées"
+
 # android: SystemUI ethernet_label
+#. a USB Ethernet adapter (a hub's), while one is in. Its icon is the status bar's LAN (Font Awesome Free's
+#. network-wired). On and off as Wi-Fi's, off kept across a replug and a restart (state.js setEthernet); on
+#. while it is up, a connection started by hand too. Its details: Settings' Network and VPN, at the adapter's
+#. own page.
 #: qs.js
 msgid "Ethernet"
 msgstr "Ethernet"
@@ -395,16 +435,6 @@ msgstr "Connecté"
 #: qs.js
 msgid "Connecting…"
 msgstr "Connexion en cours…"
-
-#: qs.js
-msgctxt "mobile data"
-msgid "On"
-msgstr "Activées"
-
-#: qs.js
-msgctxt "mobile data"
-msgid "Off"
-msgstr "Désactivées"
 
 #: qs.js
 msgid "Auto-rotate"
@@ -451,6 +481,11 @@ msgstr "Paramètres"
 #: qs.js
 msgid "Power menu"
 msgstr "Menu Marche/Arrêt"
+
+#. the title's row stays where it is
+#: qs.js tileedit.js
+msgid "Edit tiles"
+msgstr "Modifier les tuiles"
 
 #. TRANSLATORS: an amount of memory; %s is the number of gigabytes ("1.5")
 #: recents.js
@@ -553,6 +588,38 @@ msgstr "%s • En charge"
 #, javascript-format
 msgid "%s A"
 msgstr "%s A"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that adds a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Add %s"
+msgstr "Ajouter %s"
+
+#. TRANSLATORS: the quick settings' edit mode: the button that removes a tile; %s is its name
+#: tileedit.js
+#, javascript-format
+msgid "Remove %s"
+msgstr "Retirer %s"
+
+#: tileedit.js
+msgid "Hold and drag to rearrange tiles"
+msgstr "Maintenez et faites glisser pour réorganiser les tuiles"
+
+#: tileedit.js
+msgid "Hold and drag to add tiles"
+msgstr "Maintenez et faites glisser pour ajouter des tuiles"
+
+#. TRANSLATORS: the quick settings' edit mode: the default tiles again
+#: tileedit.js
+msgctxt "tiles"
+msgid "Reset"
+msgstr "Réinitialiser"
+
+#. TRANSLATORS: the quick settings' edit mode: leave it
+#: tileedit.js
+msgctxt "tiles"
+msgid "Done"
+msgstr "Terminé"
 
 #: volume.js
 msgctxt "ringer mode"

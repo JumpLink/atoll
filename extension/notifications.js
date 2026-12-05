@@ -1056,7 +1056,8 @@ class NotificationStack extends St.Widget {
     }
 
     // the notification panel (shadelayout.js: rows) for the screen as it is turned now; the rows wrap their text again.
-    // A tablet's cards are opaque, a phone's translucent over the blurred screen.
+    // A tablet's cards are opaque, a phone's translucent over the blurred screen. A phone's turned sideways has its
+    // footer's buttons pinned at the bottom of the page (frame.pinnedFooter: notifpage.js), not under the last card.
     setFrame(frame) {
         this._frame = frame;
         this._rowColors = frame.translucent ? {card: SurfaceEffect[1], glyph: GLYPH_COLOR}
@@ -1317,7 +1318,7 @@ class NotificationStack extends St.Widget {
         const items = [...alerting];
         if (silent.length > 0)
             items.push(this._header, ...silent);
-        if (rows.length > 0)
+        if (rows.length > 0 && !this._frame?.pinnedFooter)
             items.push(this._footer);
         this._items = items;
 
