@@ -1,7 +1,8 @@
 /* Running an app in its sandbox, and finding the ones running.
  *
  * vibeos-sandbox stays outside as the sandbox's supervisor: it starts the session bus filter (xdg-dbus-proxy, in a
- * bubblewrap of its own), then the app's bubblewrap, waits for it, and takes everything away again. Each sandbox is
+ * bubblewrap of its own), then the app's bubblewrap, puts in and takes out the game controllers plugged in and out
+ * while the app runs (vs-input.h), waits for it, and takes everything away again. Each sandbox is
  * an instance the way Flatpak's are, in $XDG_RUNTIME_DIR/.flatpak/<instance>: "info" (the app's /.flatpak-info),
  * "pid" (the supervisor's) and "bwrapinfo.json" (the sandbox's first process), which is how the portals find the
  * apps running in the background, and how `vibeos-sandbox set` stops an app whose permission was taken away. */
