@@ -1,4 +1,4 @@
-// The shell's brightness, three changes (2026-11-09).
+// The shell's brightness, four changes (2026-11-09, 12-05).
 //
 // Saving: the shell keeps each monitor's brightness under its EDID vendor, product and serial, and a DSI panel has no
 // EDID. The three are null, a GVariant string cannot be, and every save threw ("Argument string may not be null" from
@@ -15,6 +15,15 @@
 // the slider at its start did not darken it. Now auto moves the slider itself, as on Android: to a level per decade of
 // lux, plus however far the owner last dragged it from there. gsd-power's targets only say when auto is on (the
 // setting, the screen on, its sensor claimed), and the shell stays in its manual mode.
+//
+// A monitor change (another scale, a turn, a display plugged in or out): mutter makes every monitor's backlight
+// again, and the shell its scales, from the levels saved. Those it saved only when its own slider moved: a level set
+// any other way (Settings' slider, through mutter) was followed and never saved, and at the next change the saved
+// one came back, however old. On the Tab S5e (owner, 12-05: "if I change screen scale, brightness drops to zero")
+// a scale change put the backlight at 5 of 255, the level adaptive brightness had saved at 0 lux in November. Now a
+// monitor there before a change keeps the level it had, every level is saved whatever set it, and the backlight read
+// at its bottom is never kept: not saved, not put back at a change, and undone when it comes just after one (a panel
+// coming back up). The backlight is never set to 0: the darkest step is 1, as in Settings.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -28,20 +37,39 @@ const EASE_TICK_MS = 50;
 const EASE_UP_S = 1;            // time constants: brighter quickly, darker slowly, as on Android
 const EASE_DOWN_S = 3;
 const EASE_DONE = 0.002;
+const BOTTOM = 0.001;           // a level at the bottom of the slider: the backlight at its minimum
+const SETTLE_US = 2000000;      // after a monitor change: a backlight read at its bottom is the panel coming up
 
 const SENSOR_BUS = 'net.hadess.SensorProxy';
 const SENSOR_PATH = '/net/hadess/SensorProxy';
 const ID_KEYS = ['_vendor', '_product', '_serial', '_colorMode', '_connector'];
 
+// a logical monitor's panel, as the levels kept through a monitor change know it: its connector and EDID (if any)
+function monitorKey(logicalMonitor) {
+    const m = logicalMonitor.get_monitors()[0];
+    return [m.get_connector(), m.get_vendor(), m.get_product(), m.get_serial()].map(s => s ?? '').join('|');
+}
+
+// the same of a saved level's MonitorId
+const idKey = id => [id._connector, id._vendor, id._product, id._serial].map(s => s ?? '').join('|');
+
 export class Brightness {
     constructor() {
         this._manager = Main.brightnessManager;
         this._cancellable = new Gio.Cancellable();
+        this._levels = new Map();       // monitorKey -> the level it has (kept through a monitor change)
+        this._changedAt = 0;            // the last monitor change, monotonic us
+        this._restoreIds = new Set();
         this._fixSaving();
+        this._keepLevels();
         this._patchScales();
+        this._trackScales();
         this._initAuto();
+        // the shell made its scales again (a monitor change)
         this._manager.connectObject('changed', () => {
+            this._changedAt = GLib.get_monotonic_time();
             this._patchScales();
+            this._trackScales();
             this._connectScale();
         }, this);
     }
@@ -60,10 +88,76 @@ export class Brightness {
             }
             return states;
         };
+        // a backlight read at its bottom is never saved: the level kept for that panel instead (_levelChanged)
+        const levels = this._levels;
         this._manager._setState = function (values) {
             global.set_persistent_state('brightnesses', new GLib.Variant('a(sssssd)',
-                [...values].map(({id, brightness}) => [...id.toTuple().map(s => s ?? ''), brightness])));
+                [...values].map(({id, brightness}) => {
+                    const kept = levels.get(idKey(id));
+                    return [...id.toTuple().map(s => s ?? ''), brightness <= BOTTOM && kept > BOTTOM ? kept
+                        : brightness];
+                })));
         };
+    }
+
+    // --- the level kept through a monitor change
+
+    // The shell makes each monitor's scale again from the saved levels (BrightnessManager._monitorsChanged): a
+    // monitor there before takes the level it had instead
+    _keepLevels() {
+        const manager = this._manager;
+        const lookup = manager._getSavedBrightnesses;
+        manager._getSavedBrightnesses = monitors => {
+            const levels = lookup.call(manager, monitors);
+            for (const monitor of monitors) {
+                const level = this._levels.get(monitorKey(monitor));
+                if (level !== undefined)
+                    levels.set(monitor, level);
+            }
+            return levels;
+        };
+    }
+
+    // each scale's level from now on, whatever sets it
+    _trackScales() {
+        for (const scale of this._manager._monitorScales.values()) {
+            if (scale._vibeosTracked)
+                continue;
+            scale._vibeosTracked = true;
+            const key = monitorKey(scale.monitor);
+            if (scale.value > BOTTOM || !this._levels.has(key))
+                this._levels.set(key, scale.value);
+            scale.connectObject('notify::value', () => this._levelChanged(scale, key), this);
+        }
+    }
+
+    _levelChanged(scale, key) {
+        const value = scale.value;
+        const before = this._levels.get(key);
+        // the backlight read at its bottom (the scale follows it, syncWithBacklight): never kept, and just after a
+        // monitor change the level before put back, as that is the panel coming back up
+        if (scale._vibeosReading && value <= BOTTOM) {
+            if (before > BOTTOM && GLib.get_monotonic_time() - this._changedAt < SETTLE_US) {
+                console.log(`vibeos: brightness: ${key.split('|')[0]} read at its bottom just after a monitor ` +
+                    `change: ${before.toFixed(3)} put back`);
+                this._putBack(scale, before);
+            }
+            return;
+        }
+        this._levels.set(key, value);
+        // saved, whatever set it: the shell saves its own slider's moves only
+        this._manager._saveBrightnesses();
+    }
+
+    // outside the shell's sync, which ignores a scale moved while it runs
+    _putBack(scale, level) {
+        const id = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._restoreIds.delete(id);
+            if (this._manager._monitorScales.get(scale.monitor) === scale && scale.value <= BOTTOM)
+                scale.value = level;
+            return GLib.SOURCE_REMOVE;
+        });
+        this._restoreIds.add(id);
     }
 
     // --- the slider's curve
@@ -77,10 +171,23 @@ export class Brightness {
         this._scaleMethods = {
             _setRelativeBrightness: proto._setRelativeBrightness,
             _getRelativeBrightness: proto._getRelativeBrightness,
+            syncWithBacklight: proto.syncWithBacklight,
         };
+        // never 0: a backlight whose range starts at 0 (mutter's for one of fewer than 100 steps) would go dark
         proto._setRelativeBrightness = function (backlight, brightness) {
             const {brightnessMin: min, brightnessMax: max} = backlight;
-            backlight.brightness = Math.round(min + (max - min) * Math.clamp(brightness, 0, 1) ** GAMMA);
+            backlight.brightness = Math.max(Math.round(min + (max - min) * Math.clamp(brightness, 0, 1) ** GAMMA),
+                min, Math.min(1, max));
+        };
+        // the scale following its backlight (a level read, not set): _levelChanged tells the two apart
+        const syncWithBacklight = proto.syncWithBacklight;
+        proto.syncWithBacklight = function () {
+            this._vibeosReading = true;
+            try {
+                return syncWithBacklight.call(this);
+            } finally {
+                this._vibeosReading = false;
+            }
         };
         proto._getRelativeBrightness = function (backlight) {
             const {brightness, brightnessMin: min, brightnessMax: max} = backlight;
@@ -279,6 +386,14 @@ export class Brightness {
     destroy() {
         this._cancellable.cancel();
         this._stopEase();
+        for (const id of this._restoreIds)
+            GLib.source_remove(id);
+        this._restoreIds.clear();
+        for (const scale of this._manager._monitorScales.values()) {
+            scale.disconnectObject(this);
+            delete scale._vibeosTracked;
+        }
+        delete this._manager._getSavedBrightnesses;
         this._manager.disconnectObject(this);
         this._scale?.disconnectObject(this);
         this._sensor?.disconnectObject(this);
