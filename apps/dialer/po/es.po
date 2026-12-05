@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dialer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-04 23:29+0100\n"
+"POT-Creation-Date: 2026-12-05 01:38+0100\n"
 "PO-Revision-Date: 2026-11-24 20:16+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Spanish\n"
@@ -357,6 +357,10 @@ msgstr "Inicio"
 #: src/calls.c
 msgid "Failed to start call recording"
 msgstr "No se ha podido iniciar la grabación de la llamada"
+
+#: src/calls.c
+msgid "This phone can't send keypad tones"
+msgstr "Este teléfono no puede enviar tonos del teclado"
 
 #: src/calls.c
 #, c-format
@@ -960,10 +964,6 @@ msgstr ""
 "Aviso: eres responsable de cumplir todas las leyes, normativas y reglas "
 "aplicables al uso de la función de grabación de llamadas y al uso o "
 "distribución de dichas grabaciones."
-
-#: src/incall-view.c
-msgid "This phone can't send keypad tones"
-msgstr "Este teléfono no puede enviar tonos del teclado"
 
 # android: Dialer incall_label_mute
 #. the grid's buttons, then the keypad over them, then the end-call button over that

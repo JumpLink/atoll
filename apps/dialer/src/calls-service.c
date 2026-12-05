@@ -28,7 +28,7 @@ static const char introspection[] =
   "    <property name='Speaker' type='b' access='read'/>"
   /* ready, no-modem, emergency-only, gateway */
   "    <property name='Status' type='s' access='read'/>"
-  /* what the modem can do besides calling: hold, dtmf */
+  /* what the modem can do besides calling: hold; and dtmf, always (tones it does not send go in-band) */
   "    <property name='Features' type='as' access='read'/>"
   /* the network's country (ISO 3166), for formatting numbers */
   "    <property name='Country' type='s' access='read'/>"
@@ -78,6 +78,7 @@ static const char introspection[] =
   /* a call's recording did not start after all (no audio from the call, the file not written, the announcement
    * not played): what to show the user */
   "    <signal name='RecordingFailed'><arg name='id' type='u'/><arg name='message' type='s'/></signal>"
+  "    <signal name='TonesFailed'><arg name='id' type='u'/><arg name='message' type='s'/></signal>"
   "  </interface>"
   "</node>";
 
@@ -156,6 +157,16 @@ on_recording_failed (guint id, const char *message, gpointer data)
 
   if (self->registration)
     g_dbus_connection_emit_signal (self->session, NULL, CALLS_PATH, CALLS_INTERFACE, "RecordingFailed",
+                                   g_variant_new ("(us)", id, message), NULL);
+}
+
+static void
+on_tones_failed (guint id, const char *message, gpointer data)
+{
+  Service *self = data;
+
+  if (self->registration)
+    g_dbus_connection_emit_signal (self->session, NULL, CALLS_PATH, CALLS_INTERFACE, "TonesFailed",
                                    g_variant_new ("(us)", id, message), NULL);
 }
 
@@ -430,7 +441,8 @@ int
 main (int argc, char **argv)
 {
   static const CallsCallbacks callbacks = { .changed = on_calls_changed, .log_changed = on_log_changed,
-                                            .recording_failed = on_recording_failed };
+                                            .recording_failed = on_recording_failed,
+                                            .tones_failed = on_tones_failed };
   Service service = { 0 };
   g_autoptr(GError) error = NULL;
   g_autoptr(GDBusNodeInfo) node = NULL;

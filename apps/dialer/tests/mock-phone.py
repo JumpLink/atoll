@@ -20,6 +20,7 @@ MM = 'org.freedesktop.ModemManager1'
 MM_PATH = '/org/freedesktop/ModemManager1'
 MODEM_PATH = MM_PATH + '/Modem/0'
 NOT_SUPPORTED = MM + '.Error.MobileEquipment.NotSupported'
+CORE_FAILED = MM + '.Error.Core.Failed'
 
 # MMCallState, MMCallStateReason, MMCallDirection
 UNKNOWN, DIALING, RINGING_OUT, RINGING_IN, ACTIVE, HELD, WAITING, TERMINATED = range(8)
@@ -82,6 +83,9 @@ SESSION_XML = '''<node>
 <method name="SetInUse"><arg name="in_use" type="b" direction="in"/></method>
 <method name="SetHold"><arg name="supported" type="b" direction="in"/></method>
 <method name="SetDtmf"><arg name="supported" type="b" direction="in"/></method>
+<method name="SetEarlyDtmf"><arg name="supported" type="b" direction="in"/></method>
+<method name="SetProbeHeld"><arg name="held" type="b" direction="in"/></method>
+<method name="ReleaseProbe"/>
 <method name="SetModem"><arg name="present" type="b" direction="in"/></method>
 <method name="InvokeAction"><arg type="u" direction="in"/><arg type="s" direction="in"/></method>
 <method name="Dismiss"><arg type="u" direction="in"/></method>
@@ -116,7 +120,10 @@ class Phone:
         self.live = False               # the service's Calls property has a call up (the shell's CallWatch's rule)
         self.in_use = False             # the shell declines the full screen (the phone is in use, unlocked)
         self.hold = False
-        self.dtmf = False               # SendDtmf refused, as a modem that cannot (the service then learns it)
+        self.dtmf = False               # SendDtmf refused, as a modem that cannot (the service then plays them in-band)
+        self.early_dtmf = False         # SendDtmf refused unless the call is active, as ModemManager 1.24 does
+        self.probe_held = False         # the next hold probe (HoldAndAccept with no call) is answered on ReleaseProbe
+        self.held_probe = None          # its answer, until then
         self.chld = False               # a +CHLD is moving the calls
         self.present = True             # the modem is there at all (ModemManager found it)
         self.modem_ids = []             # its interfaces' registrations
@@ -202,6 +209,11 @@ class Phone:
                                         GLib.Variant('(o)', (call.path,)))
                 self.voice_changed()
             return inv.return_value(None)
+        if method == 'HoldAndAccept' and not self.calls and self.probe_held:
+            # the service's hold probe, answered late (on ReleaseProbe): a modem slow to answer while it starts
+            self.probe_held = False
+            self.held_probe = inv
+            return
         if method in ('HoldAndAccept', 'HangupAndAccept') and not self.hold:
             return inv.return_dbus_error(NOT_SUPPORTED, 'Operation not supported')
         inv.return_value(None)
@@ -226,6 +238,8 @@ class Phone:
     def call_call(self, conn, sender, path, iface, method, params, inv):
         call = self.calls.get(path)
         self.log.append([method, path] + list(params.unpack()))
+        if method == 'SendDtmf' and call.state != ACTIVE and not self.early_dtmf:
+            return inv.return_dbus_error(CORE_FAILED, 'This call was not active, cannot send dtmf')
         if method == 'SendDtmf' and not self.dtmf:
             return inv.return_dbus_error(NOT_SUPPORTED, 'Operation not supported')
         inv.return_value(None)
@@ -317,6 +331,16 @@ class Phone:
             self.hold = args[0]
         elif method == 'SetDtmf':
             self.dtmf = args[0]
+        elif method == 'SetEarlyDtmf':
+            self.early_dtmf = args[0]
+        elif method == 'SetProbeHeld':
+            self.probe_held = args[0]
+        elif method == 'ReleaseProbe' and self.held_probe:
+            if self.hold:
+                self.held_probe.return_value(None)
+            else:
+                self.held_probe.return_dbus_error(NOT_SUPPORTED, 'Operation not supported')
+            self.held_probe = None
         elif method == 'InvokeAction':
             self.session.emit_signal(None, '/org/freedesktop/Notifications', 'org.freedesktop.Notifications',
                                      'ActionInvoked', GLib.Variant('(us)', tuple(args)))

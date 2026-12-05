@@ -50,7 +50,7 @@ gboolean    calls_client_get_muted (CallsClient *self);
 gboolean    calls_client_get_speaker (CallsClient *self);
 /* "ready", "no-modem", "emergency-only", "gateway"; "" while the service is not there */
 const char *calls_client_get_status (CallsClient *self);
-/* "hold", "dtmf": what the modem has shown it can do */
+/* "hold": what the modem has shown it can do; "dtmf" is always there (calls.h) */
 gboolean    calls_client_has_feature (CallsClient *self, const char *feature);
 /* the network's country ("DE"), or NULL while it is not known */
 const char *calls_client_get_country (CallsClient *self);
@@ -101,6 +101,7 @@ void       calls_client_mark_calls_read (CallsClient *self, const gint64 *ids, g
 
 /* Signals: "changed" (the calls), "audio-changed" (mute, speaker), "status-changed" (status, features, country,
  * can record), "missed-changed", "call-log-changed", and "failed" (s method, u call id or 0, s message): the service
- * refused an ask (the modem cannot hold, the call ended meanwhile) */
+ * refused an ask (the modem cannot hold, the call ended meanwhile), or could not do it after all (a recording that did
+ * not start, keypad tones that could not be sent) */
 
 G_END_DECLS

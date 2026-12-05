@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dialer\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-04 23:29+0100\n"
+"POT-Creation-Date: 2026-12-05 01:38+0100\n"
 "PO-Revision-Date: 2026-11-24 20:16+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Dutch\n"
@@ -351,6 +351,10 @@ msgstr "Start"
 #: src/calls.c
 msgid "Failed to start call recording"
 msgstr "Het opnemen van het gesprek kon niet worden gestart"
+
+#: src/calls.c
+msgid "This phone can't send keypad tones"
+msgstr "Deze telefoon kan geen toetstonen verzenden"
 
 #: src/calls.c
 #, c-format
@@ -954,10 +958,6 @@ msgstr ""
 "Let op: je bent zelf verantwoordelijk voor het naleven van alle wetten, "
 "regelgeving en regels die van toepassing zijn op het gebruik van de functie "
 "voor gespreksopname en op het gebruik of de verspreiding van die opnames."
-
-#: src/incall-view.c
-msgid "This phone can't send keypad tones"
-msgstr "Deze telefoon kan geen toetstonen verzenden"
 
 # android: Framework bg_user_sound_notification_button_mute (several translations, short)
 #. the grid's buttons, then the keypad over them, then the end-call button over that

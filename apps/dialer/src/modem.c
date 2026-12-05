@@ -8,7 +8,6 @@
 
 #define MM_NAME "org.freedesktop.ModemManager1"
 #define MM_PATH "/org/freedesktop/ModemManager1"
-#define MODEM_INTERFACE "org.freedesktop.ModemManager1.Modem"
 #define VOICE_INTERFACE "org.freedesktop.ModemManager1.Modem.Voice"
 #define GPP_INTERFACE "org.freedesktop.ModemManager1.Modem.Modem3gpp"
 #define NOT_SUPPORTED_ERROR "org.freedesktop.ModemManager1.Error.MobileEquipment.NotSupported"
@@ -256,22 +255,6 @@ modem_get_emergency_only (Modem *self)
   g_autoptr(GVariant) only = self->voice ? g_dbus_proxy_get_cached_property (self->voice, "EmergencyOnly") : NULL;
 
   return only && g_variant_get_boolean (only);
-}
-
-char *
-modem_get_model (Modem *self)
-{
-  g_autoptr(GDBusInterface) modem = self->object ? g_dbus_object_get_interface (self->object, MODEM_INTERFACE) : NULL;
-  g_autoptr(GVariant) manufacturer = NULL, model = NULL, revision = NULL;
-
-  if (!modem)
-    return NULL;
-  manufacturer = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (modem), "Manufacturer");
-  model = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (modem), "Model");
-  revision = g_dbus_proxy_get_cached_property (G_DBUS_PROXY (modem), "Revision");
-  return g_strdup_printf ("%s %s %s", manufacturer ? g_variant_get_string (manufacturer, NULL) : "",
-                          model ? g_variant_get_string (model, NULL) : "",
-                          revision ? g_variant_get_string (revision, NULL) : "");
 }
 
 static void

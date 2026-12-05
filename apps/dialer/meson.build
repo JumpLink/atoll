@@ -31,7 +31,8 @@ sounds = static_library('sounds', '../../sounds/lib/vibeos-sounds.c', include_di
 # the service: the calls with the app closed, ringing, the call log, the notifications
 executable('vibeos-dialer-calls', 'src/calls-service.c', 'src/calls.c', 'src/modem.c', 'src/ringer.c',
            'src/call-notifications.c', 'src/notifier.c', 'src/phone.c', 'src/call-recorder.c', 'src/gst-start.c',
-           link_with: [common, call_audio_ucm, call_speaker, sounds], include_directories: sounds_inc, install: true,
+           'src/call-tones.c', link_with: [common, call_audio_ucm, call_speaker, sounds],
+           include_directories: sounds_inc, install: true,
            dependencies: [gio, ebook, m, dependency('gstreamer-1.0'), dependency('gstreamer-app-1.0'), pulse])
 
 # the app: its tabs and dialpad, and the in-call screen (vibeos-dialer --incall)
@@ -42,6 +43,7 @@ executable('vibeos-dialer', 'src/dialer-main.c', 'src/dialer-window.c', 'src/dia
            'src/contacts-page.c', 'src/contacts-app.c', 'src/app-action.c', 'src/call-history.c',
            'src/call-details.c', 'src/call-stats.c', 'src/dialer-settings.c', 'src/popup-menu.c', 'src/empty-view.c',
            'src/call-dates.c', 'src/text.c', 'src/incall-window.c', 'src/incall-view.c', 'src/incall-button.c',
+           'src/incall-buttons.c',
            'src/answer-view.c', 'src/avatar.c', 'src/caller.c', 'src/calls-client.c', 'src/phone.c',
            'src/recording-player.c', resources,
            link_with: [common, call_audio_ucm, sounds], include_directories: sounds_inc, install: true,
@@ -112,6 +114,14 @@ test('call-recorder', executable('test-call-recorder', 'tests/test-call-recorder
                                  dependencies: [gio, dependency('gstreamer-1.0'), pulse]),
      timeout: 240, env: test_env + ['G_TEST_SRCDIR=' + meson.current_source_dir(),
                                    'GST_REGISTRY_1_0=' + meson.current_build_dir() / 'test-call-recorder-registry.bin'])
+
+test('incall-buttons', executable('test-incall-buttons', 'tests/test-incall-buttons.c', 'src/incall-buttons.c',
+                                   dependencies: gio),
+     env: test_env)
+test('call-tones', executable('test-call-tones', 'tests/test-call-tones.c', 'src/call-tones.c', 'src/gst-start.c',
+                              dependencies: [gio, m, dependency('gstreamer-1.0'), dependency('gstreamer-app-1.0'),
+                                             pulse]),
+     timeout: 120, env: test_env + ['GST_REGISTRY_1_0=' + meson.current_build_dir() / 'test-call-tones-registry.bin'])
 
 # the call flows end to end, against a mock modem, shell and notification server on buses of their own; GStreamer's
 # registry made first takes up to a minute under arm64 emulation
