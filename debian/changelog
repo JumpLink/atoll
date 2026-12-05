@@ -138,8 +138,66 @@ vibeos (1:0.1.8) unstable; urgency=medium
   * With Swipe as the screen lock, App Installer installs, updates and
     removes apps from the store without asking for a screen lock again.
     Packages from a file still ask.
+  * After a tap on the rotate button, apps keep opening in that
+    orientation while Auto-rotate stays off, as on Android; home stays
+    upright on a phone. A tap back upright, or Auto-rotate, ends it.
+  * System update brings ModemManager's three packages (modemmanager,
+    libmm-glib0, gir1.2-modemmanager-1.0) to VibeOS's build together,
+    also where they were held, so they never run at different versions.
+  * Brightness: changing the screen scale, turning the screen or plugging
+    in a TV keeps the brightness you set, also when it was set in
+    Settings (it could fall back to an old, nearly black level), and the
+    backlight is never set to 0.
+  * Files: its Settings looks like the Settings app's pages, with the
+    large title, cards and a switch on each row instead of check boxes.
+  * Always On Display: the time and battery stay current while the
+    Galaxy S10e and S20 FE sleep; Settings › Display › Update interval
+    chooses every 5 or 15 minutes.
+  * Galaxy S10e: Wi-Fi, mobile data and the sensors no longer stay off
+    with the screen on after the sleep service restarts at night (an
+    update or a test).
+  * Lock screen and admin prompts: the PIN pad or the pattern asked for
+    always matches the one the password really is (the S20 asked for a PIN
+    over a pattern, so the right PIN was always "wrong"); with the lock set
+    to Swipe, an admin prompt (such as installing a package from a file)
+    asks for the PIN or pattern the phone had before Swipe instead of
+    ending in "Needs a screen lock".
+  * PIN pads in Settings, on the lock screen and in admin prompts: a fast
+    second finger, down before the first one is up, is never lost.
+  * Lock screen: after a wrong PIN in an admin prompt, waking the phone no
+    longer shows only the wallpaper with no way to unlock until a restart
+    (seen on the S20); every wake starts the lock screen afresh.
+  * Screen timeout: an app that keeps the screen on, such as a game, does
+    so only while it is in front; behind another app or at home the screen
+    turns off as usual. The Phone and Navi on a route still keep it on.
+  * Clock: going to Settings no longer shows a ghost of the clock behind it
+    while the page slides in.
+  * Messaging: its settings look like the Settings app's pages.
+  * TV: a TV or monitor plugged into a locked phone stays off until the
+    phone is unlocked, also when docked, and then comes back at the mode
+    and scale it had. Locking the phone with the TV on turns off only the
+    phone's screen: the TV keeps showing what it showed, and its mouse and
+    keyboard keep working.
+  * TV: the launcher on the TV pages at the first turn of the mouse wheel.
+  * TV: the home screen on a TV or monitor appears straight on the TV,
+    instead of flashing on the phone's screen for a moment first.
+  * Camera: its settings look like the Settings app's pages, each choice
+    opens a page of its options instead of a dialog, and a settings page
+    opens over the previous one without it showing through.
+  * Software: an app's licence shows as names (GPLv3+, MIT or Apache 2.0,
+    Proprietary) instead of SPDX codes.
+  * Software: reviews show each author's picture, the one set in
+    Settings › Users, sent to the store without any photo metadata.
+  * Software, App Installer: an update the package lists do not have yet
+    is fetched first, or reported as not available yet, never as updated.
+  * Shade: on a phone turned sideways, pulling down the shade shows the
+    quick settings first, with the media controls beside them; a swipe
+    sideways goes to the notifications, under a big clock.
+  * Quick settings: the pencil opens an edit mode where tiles are added,
+    removed and put in any order by dragging, upright or sideways; Reset
+    brings back the default order.
 
- -- pulpoff <pashkovsky@gmail.com>  Sat, 05 Dec 2026 04:09:16 +0100
+ -- pulpoff <pashkovsky@gmail.com>  Sat, 05 Dec 2026 07:52:14 +0100
 
 vibeos (1:0.1.7+1) unstable; urgency=medium
 
