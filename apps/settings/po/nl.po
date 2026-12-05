@@ -3454,6 +3454,26 @@ msgstr "Voer je huidige wachtwoord in."
 msgid "Enter your current PIN."
 msgstr "Voer je huidige pincode in."
 
+#: src/ns-pattern.c
+msgid "Current pattern"
+msgstr "Huidig patroon"
+
+#: src/ns-pattern.c
+msgid "Current password"
+msgstr "Huidig wachtwoord"
+
+#: src/ns-pattern.c
+msgid "Current PIN"
+msgstr "Huidige pincode"
+
+#: src/ns-pattern.c
+msgid "The PINs did not match. Enter a new PIN."
+msgstr "De pincodes kwamen niet overeen. Voer een nieuwe pincode in."
+
+#: src/ns-pattern.c
+msgid "The patterns did not match. Draw a new pattern."
+msgstr "De patronen kwamen niet overeen. Teken een nieuw patroon."
+
 # android: Settings security_settings_remoteauth_enroll_introduction_agree
 #: src/ns-pattern.c
 msgid "Continue"
@@ -3488,18 +3508,10 @@ msgstr "Bevestigen"
 msgid "Connect at least 4 dots. Try again."
 msgstr "Verbind minstens 4 punten. Probeer het opnieuw."
 
-#: src/ns-pattern.c
-msgid "That was a different pattern. Try again."
-msgstr "Dat was een ander patroon. Probeer het opnieuw."
-
 # android: Settings lockpattern_pattern_entered_header (adapted)
 #: src/ns-pattern.c
 msgid "Pattern recorded."
 msgstr "Patroon opgeslagen."
-
-#: src/ns-pattern.c
-msgid "Pattern confirmed."
-msgstr "Patroon bevestigd."
 
 #: src/ns-pattern.c
 msgid "Moving the keyring to the new password…"
@@ -3558,10 +3570,6 @@ msgstr "Dat is niet je huidige pincode."
 #: src/ns-pattern.c
 msgid "Checking…"
 msgstr "Controleren…"
-
-#: src/ns-pattern.c
-msgid "That was a different PIN. Try again."
-msgstr "Dat was een andere pincode. Probeer het opnieuw."
 
 #: src/ns-pattern.c
 msgid "Setting the PIN as your password…"

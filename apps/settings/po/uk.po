@@ -3450,6 +3450,26 @@ msgstr "Введіть поточний пароль."
 msgid "Enter your current PIN."
 msgstr "Введіть поточний PIN-код."
 
+#: src/ns-pattern.c
+msgid "Current pattern"
+msgstr "Поточний ключ"
+
+#: src/ns-pattern.c
+msgid "Current password"
+msgstr "Поточний пароль"
+
+#: src/ns-pattern.c
+msgid "Current PIN"
+msgstr "Поточний PIN-код"
+
+#: src/ns-pattern.c
+msgid "The PINs did not match. Enter a new PIN."
+msgstr "PIN-коди не збіглися. Введіть новий PIN-код."
+
+#: src/ns-pattern.c
+msgid "The patterns did not match. Draw a new pattern."
+msgstr "Ключі не збіглися. Намалюйте новий ключ."
+
 # android: Settings security_settings_remoteauth_enroll_introduction_agree
 #: src/ns-pattern.c
 msgid "Continue"
@@ -3483,18 +3503,10 @@ msgstr "Підтвердити"
 msgid "Connect at least 4 dots. Try again."
 msgstr "З’єднайте щонайменше 4 точки. Повторіть спробу."
 
-#: src/ns-pattern.c
-msgid "That was a different pattern. Try again."
-msgstr "Ключі не збігаються. Повторіть спробу."
-
 # android: Settings lockpattern_pattern_entered_header (adapted)
 #: src/ns-pattern.c
 msgid "Pattern recorded."
 msgstr "Ключ записано."
-
-#: src/ns-pattern.c
-msgid "Pattern confirmed."
-msgstr "Ключ підтверджено."
 
 #: src/ns-pattern.c
 msgid "Moving the keyring to the new password…"
@@ -3548,10 +3560,6 @@ msgstr "Це не ваш поточний PIN-код."
 #: src/ns-pattern.c
 msgid "Checking…"
 msgstr "Перевірка…"
-
-#: src/ns-pattern.c
-msgid "That was a different PIN. Try again."
-msgstr "PIN-коди не збігаються. Повторіть спробу."
 
 #: src/ns-pattern.c
 msgid "Setting the PIN as your password…"

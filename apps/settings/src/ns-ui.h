@@ -32,6 +32,8 @@ NsPage    *ns_top_page (void);
 /* the page `widget` is on, or NULL */
 NsPage    *ns_page_of (GtkWidget *widget);
 const char *ns_page_get_title (NsPage *page);
+/* the title in the page's bar, changed while the page is open */
+void       ns_page_set_title (NsPage *page, const char *title);
 /* a page that must not close now (a password being set): Back leaves it open, and the menu opens nothing else */
 void       ns_page_set_busy (NsPage *page, gboolean busy);
 gboolean   ns_busy (void);

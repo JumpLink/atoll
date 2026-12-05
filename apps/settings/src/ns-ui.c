@@ -145,6 +145,16 @@ ns_page_get_title (NsPage *page)
 }
 
 void
+ns_page_set_title (NsPage *page, const char *title)
+{
+  GtkWidget *bar = g_object_get_data (G_OBJECT (page), "ns-bar");
+
+  if (bar)
+    vibeos_top_bar_set_title (VIBEOS_TOP_BAR (bar), title);
+  g_object_set_data_full (G_OBJECT (page), "ns-page-title", g_strdup (title), g_free);
+}
+
+void
 ns_page_set_busy (NsPage *page, gboolean busy)
 {
   g_object_set_data (G_OBJECT (page), "ns-busy", GINT_TO_POINTER (busy));
