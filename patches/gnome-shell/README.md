@@ -1,6 +1,6 @@
 # GNOME Shell mobile 51.1.mobile.22
 
-Seven patches to the mobile shell project's [gnome-shell-mobile](https://gitlab.gnome.org/World/MobileShell/gnome-shell-mobile)
+Eight patches to the mobile shell project's [gnome-shell-mobile](https://gitlab.gnome.org/World/MobileShell/gnome-shell-mobile)
 at tag 51.1.mobile.22 (commit c602286053f9e06b3493decb4a9dabe8ba20ad9c), the GNOME Shell the phones run from
 `/opt/gnome-mobile`.
 
@@ -13,6 +13,7 @@ at tag 51.1.mobile.22 (commit c602286053f9e06b3493decb4a9dabe8ba20ad9c), the GNO
 | `0005-screenShield-connect-the-power-save-handler-only-where-mutter-exports-the-mode.patch` | screenShield: the power-save handler is connected only where mutter exports the mode |
 | `0006-layout-never-show-the-stage-of-a-locked-startup-on-a-timeout.patch` | layout: a session mode with `lockedStartup` (vibeos) never shows a held stage on a timeout; with no lock screen it shows nothing and ends the session |
 | `0007-brightnessManager-save-the-brightness-of-a-monitor-without-EDID.patch` | brightnessManager: a monitor without EDID has its brightness saved (no "Argument string may not be null" at startup) |
+| `0008-workspacesView-connect-monitors-changed-before-building-the-views.patch` | workspacesView: the overview's own `monitors-changed` handler runs before its views' backgrounds, so a monitor just gone gets no background made again (no `meta_display_get_monitor_geometry` criticals at the first monitor change) |
 
 `series` lists them in order. [`image/build-mobile.sh`](../../image/build-mobile.sh) applies them (`0*.patch`, in
 name order) with [`patches/mutter`](../mutter/) to mutter-mobile:
@@ -22,8 +23,8 @@ name order) with [`patches/mutter`](../mutter/) to mutter-mobile:
 ## Shipped in
 
 `/opt/gnome-mobile` in the VibeOS system image (0.1.4.3 and later): `lib/gnome-shell/libshell-51.so` (the shell's
-JavaScript is a GResource inside it) is the tag with 0001-0005; 0006 and 0007 are in no image yet. The shell's other
-files there (`libst-51.so`, `bin/gnome-shell`, ...) are built from the tag: none of the seven changes their sources.
+JavaScript is a GResource inside it) is the tag with 0001-0005; 0006, 0007 and 0008 are in no image yet. The shell's other
+files there (`libst-51.so`, `bin/gnome-shell`, ...) are built from the tag: none of the eight changes their sources.
 The mutter-mobile shipped in the same `/opt/gnome-mobile` was built with [`patches/mutter`](../mutter/) 0001-0003 and
 0005; 0004 came later.
 
@@ -47,3 +48,6 @@ shipped library's but for `ui/layout.js`, `ui/sessionMode.js` and `misc/brightne
 and 0003's comment in `ui/keyboard.js`.
 [`extension/tests/lock-fail-closed.sh`](../../extension/tests/lock-fail-closed.sh) passed all its cases with it in
 place of the shipped library, in an emulated (qemu-user) shell.
+
+0008 applies after them with no fuzz (on the tag's `js/` with 0001-0007). It has not been built yet: the next
+libshell build carries it; `lock-fail-closed.sh tv` allows its four criticals until then.
