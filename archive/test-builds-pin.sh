@@ -9,8 +9,12 @@
 # with no pin yet, keeps its held build; vibeos-archive-keyring 1:0.1.7 then brings the pin and its postinst lifts the
 # hold; the second brings +neo6. vibeos-unhold-builds lifts a hold only on a +neo version and only on the
 # packages the file names, waits for dpkg's lock, and does nothing without the file. apt-mark is a stand-in here (the
-# real one writes the machine's own dpkg selections); dpkg-query is the real one, on the made-up status. Needs
-# apt-get, apt-ftparchive and dpkg-query; no root, no network.
+# real one writes the machine's own dpkg selections); dpkg-query is the real one, on the made-up status. Then
+# ModemManager's pin, the same way: "Debian" with 1.24.2-2 and a newer 1.24.2-3, the archive with 1.24.2-2+surya11; the
+# S10e's three held at different builds (modemmanager's trial +surya11~t1, libmm-glib0 and the typelib at +surya3) and an
+# image's held at +surya3 move together once unheld; Debian's version, not held, and Debian's newer one move to the
+# archive's build (one ModemManager everywhere); a hold on Debian's own version stays. Needs apt-get, apt-ftparchive
+# and dpkg-query; no root, no network.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 PREF=$here/vibeos-builds.pref
@@ -162,6 +166,48 @@ root other hold 2.54.2-2+neo4 pin
 sed -i 's/^Package: libjavascriptcoregtk-6.0-1$/Package: libjavascriptcoregtk-4.1-0/' "$t/root-other/admin/status"
 unhold other
 want "a package the file does not name: apt-mark" "$(marks other)" "unhold libwebkitgtk-6.0-4;"
+
+# ---- ModemManager (+suryaN): the same, with three packages at their own versions ----------------------------------
+LIBS="modemmanager libmm-glib0 gir1.2-modemmanager-1.0"
+SURYA=1.24.2-2+surya11
+repo mm-debian 1.24.2-2 1.24.2-3
+repo mm-vibeos "$SURYA"
+printf 'deb [trusted=yes] file:%s ./\ndeb [trusted=yes] file:%s ./\n' "$t/repo-mm-debian" "$t/repo-mm-vibeos" > "$t/sources.list"
+root mm-lists install "$SURYA" pin
+APT_CONFIG=$t/root-mm-lists/apt.conf apt-get -q update > "$t/update-mm.log" 2>&1 || { cat "$t/update-mm.log"; exit 1; }
+APT_CONFIG=$t/root-mm-lists/apt.conf apt-cache policy modemmanager > "$t/policy-mm" 2> "$t/policy-mm.err"
+[ ! -s "$t/policy-mm.err" ] && ok "apt reads ModemManager's stanza without a warning" || { bad "apt warns:"; cat "$t/policy-mm.err"; }
+grep -F " $SURYA 1001" "$t/policy-mm" > /dev/null && ok "ModemManager $SURYA at 1001" || { bad "$SURYA not at 1001:"; cat "$t/policy-mm"; }
+grep -F " 1.24.2-3 500" "$t/policy-mm" > /dev/null && ok "Debian's 1.24.2-3 at 500" || { bad "Debian's 1.24.2-3 not at 500"; cat "$t/policy-mm"; }
+# setv NAME PACKAGE VERSION: one package of root NAME at its own version
+setv() {
+	awk -v p="$2" -v v="$3" '/^Package: /{c = ($2 == p)} c && /^Version: /{$0 = "Version: " v} {print}' \
+		"$t/root-$1/admin/status" > "$t/root-$1/admin/status.new" && mv "$t/root-$1/admin/status.new" "$t/root-$1/admin/status"
+}
+MMSET="gir1.2-modemmanager-1.0 $SURYA;libmm-glib0 $SURYA;modemmanager $SURYA;"
+MMMARK="unhold modemmanager libmm-glib0 gir1.2-modemmanager-1.0;"
+# the S10e (12-05): modemmanager's trial build beside libmm-glib0 and the typelib of its image, all held
+root s10e hold 1.24.2-2+surya3 pin; setv s10e modemmanager 1.24.2-2+surya11~t1
+want "S10e, held at +surya11~t1/+surya3, with the pin: the hold keeps them" "$(upgrade s10e)" ""
+unhold s10e
+want "S10e: the holds lifted, all three (a trial ~t1 among them)" "$(marks s10e)" "$MMMARK"
+want "S10e, unheld: all three to $SURYA together" "$(upgrade s10e)" "$MMSET"
+root image-surya3 hold 1.24.2-2+surya3 pin
+unhold image-surya3
+want "an image's +surya3, held: unheld, then $SURYA" "$(marks image-surya3);$(upgrade image-surya3)" "$MMMARK;$MMSET"
+root mm-debian install 1.24.2-2 pin
+want "Debian's 1.24.2-2, not held (a tablet): $SURYA" "$(upgrade mm-debian)" "$MMSET"
+root mm-debian-newer install 1.24.2-3 pin
+want "Debian's newer 1.24.2-3 installed: back to $SURYA" "$(upgrade mm-debian-newer)" "$MMSET"
+root mm-surya11 install "$SURYA" pin
+want "$SURYA installed: nothing" "$(upgrade mm-surya11)" ""
+root mm-held-debian hold 1.24.2-2 pin
+unhold mm-held-debian
+want "a hold on Debian's 1.24.2-2: apt-mark not called" "$(marks mm-held-debian)" ""
+want "a hold on Debian's 1.24.2-2: kept" "$(upgrade mm-held-debian)" ""
+root mm-nopin install 1.24.2-2+surya3
+want "+surya3 not held, without the pin: Debian's newer 1.24.2-3 (why the pin)" "$(upgrade mm-nopin)" \
+	"gir1.2-modemmanager-1.0 1.24.2-3;libmm-glib0 1.24.2-3;modemmanager 1.24.2-3;"
 
 echo "test-builds-pin: $fail failed"
 [ $fail = 0 ]
