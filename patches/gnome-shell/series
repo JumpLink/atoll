@@ -6,3 +6,4 @@
 0006-layout-never-show-the-stage-of-a-locked-startup-on-a-timeout.patch
 0007-brightnessManager-save-the-brightness-of-a-monitor-without-EDID.patch
 0008-workspacesView-connect-monitors-changed-before-building-the-views.patch
+0009-screenshot-clear-the-offscreen-before-painting-the-stage.patch
