@@ -162,3 +162,14 @@ vibeos-dialog-scrim.cam-location > .vibeos-dialog {
   background-color: @vibeos_surface_container;
 }
 
+/* a row that does nothing now ("Invert volume buttons" unless the volume buttons zoom): its text and switch greyed,
+ * as Android greys a setting that is off */
+.cam-settings vibeos-list-row:disabled .vibeos-list-row-title,
+.cam-settings vibeos-list-row:disabled .vibeos-list-row-summary {
+  color: alpha(@vibeos_on_surface, 0.38);
+}
+
+.cam-settings vibeos-list-row:disabled vibeos-switch {
+  opacity: 0.38;
+}
+
