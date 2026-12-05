@@ -8,7 +8,9 @@
  * refreshes Mine. The count shows on the Mine tab. Without the window, `vibeos-software --check-updates` (sw-check.h)
  * asks from a timer and suggests the new ones in a notification.
  *
- * Software does not install updates by itself: Update and Update all on Mine do, through App Installer.
+ * Software does not install updates by itself: Update and Update all on Mine do, through App Installer. After each
+ * answer with app updates App Installer is asked to catch the package lists up with them (sw_check_refresh_sources):
+ * the store can know a version before the lists do.
  *
  * The System update (VibeOS itself, docs/api.md §12.2) is kept apart from the apps' entries: sw_updates_get_system.
  * The packages it moves are not app updates; an app entry whose new version needs it carries "needs_system_update".

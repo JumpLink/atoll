@@ -61,6 +61,9 @@ test('system-update', find_program('sh'),
             meson.current_source_dir() / '../../archive/vibeos-unhold-builds'], timeout: 300)
 test('inst', executable('test-inst', 'tests/test-inst.c', include_directories: src, link_with: core,
                         dependencies: [gio, appstream]), timeout: 120)
+# lists behind the store: an update to the version Software offers refreshes them, or says it is not there yet
+test('catch-up', executable('test-catch-up', 'tests/test-catch-up.c', include_directories: src, link_with: core,
+                            dependencies: [gio, appstream]), timeout: 120)
 # the System update's job against a stand-in helper, its words, and the guard's match
 test('system', executable('test-system', 'tests/test-system.c', include_directories: src, link_with: core,
                           dependencies: [gio, appstream]), timeout: 120)

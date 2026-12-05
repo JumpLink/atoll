@@ -79,6 +79,13 @@ typedef struct {
 #define INST_TYPE_JOB (inst_job_get_type ())
 G_DECLARE_FINAL_TYPE (InstJob, inst_job, INST, JOB, GObject)
 
+/* The package lists' age: since apt last updated them, or App Installer refreshed them, whichever is later (with the
+ * demo on, App Installer's refreshes alone); and App Installer refreshed them just now. */
+GTimeSpan   inst_lists_age       (void);
+void        inst_lists_touch     (void);
+/* lists behind what the caller offers are refreshed again only when at least this old (RefreshSources) */
+#define INST_LISTS_RECENT (10 * G_TIME_SPAN_MINUTE)
+
 InstJob    *inst_job_new_file    (GFile *file);
 InstJob    *inst_job_new_package (const char *package);
 InstJob    *inst_job_new_remove  (const char *package);
@@ -89,6 +96,13 @@ void        inst_job_prepare     (InstJob *job);
  * every package installed with it that has an app are handed to vibeos-sandbox before the job ends (a new install
  * only: an update keeps whatever the package had). Not set for `vibeos-installer --install`. */
 void        inst_job_set_sandbox (InstJob *job, gboolean sandbox);
+/* The version the caller means to install (Software: the store's, which can be newer than the package lists a while:
+ * the store sees a version published before apt next looks). When the software sources have only an older one, the
+ * lists are refreshed first, once, whatever their age (unless they were refreshed a moment ago); when they still
+ * have nothing newer than what is installed, the job FAILS with "This update is not available yet. Try again in a
+ * few minutes." instead of reinstalling the same version as a no-op. Once installed, the installed version is
+ * checked against it the same way. */
+void        inst_job_set_wanted  (InstJob *job, const char *version);
 /* the yes: RUNNING, up to DONE, FAILED or CANCELLED */
 void        inst_job_start       (InstJob *job);
 /* no, or stop: before RUNNING always; while RUNNING only while inst_job_can_cancel (PackageKit cannot stop dpkg) */

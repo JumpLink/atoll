@@ -1196,14 +1196,6 @@ msgstr "Ваша оценка"
 msgid "Your review (if you want to say more)"
 msgstr "Ваш отзыв (если хотите что-то добавить)"
 
-#: src/sw-reviews.c
-msgid ""
-"Your review shows with your account's name. Be kind, and say what you think "
-"of the app."
-msgstr ""
-"Отзыв будет показан с именем вашего аккаунта. Будьте вежливы и расскажите, "
-"что вы думаете о приложении."
-
 # android: Settings save (short)
 #: src/sw-reviews.c
 msgid "Save"
@@ -1448,3 +1440,41 @@ msgstr "Главное"
 #: src/sw-window.c
 msgid "Games"
 msgstr "Игры"
+
+#: src/sw-license.c
+msgid "Free licence"
+msgstr "Свободная лицензия"
+
+#: src/sw-license.c
+msgid "Proprietary"
+msgstr "Проприетарная"
+
+#. TRANSLATORS: between two licences an app comes under both of
+#: src/sw-license.c
+msgctxt "licence"
+msgid "and"
+msgstr "и"
+
+#. TRANSLATORS: between two licences an app comes under either of, as its user chooses
+#: src/sw-license.c
+msgctxt "licence"
+msgid "or"
+msgstr "или"
+
+#. TRANSLATORS: between a licence and an exception to it ("GPLv2+ with Classpath exception")
+#: src/sw-license.c
+msgctxt "licence"
+msgid "with"
+msgstr "с"
+
+#: src/sw-reviews.c
+msgid "Your picture and name are shown with your review"
+msgstr "Ваше фото и имя будут показаны с отзывом"
+
+#: src/sw-reviews.c
+msgid "Your name is shown with your review"
+msgstr "Ваше имя будет показано с отзывом"
+
+#: src/sw-reviews.c
+msgid "Be kind, and say what you think of the app."
+msgstr "Будьте вежливы и расскажите, что вы думаете о приложении."

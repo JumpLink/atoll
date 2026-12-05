@@ -766,3 +766,11 @@ msgid ""
 "Software uses it too, to install and uninstall apps from the software "
 "sources."
 msgstr "גם \"תוכנות\" משתמשת בו כדי להתקין ולהסיר אפליקציות ממקורות התוכנה."
+
+#: src/inst-job.c
+msgid "Not available yet"
+msgstr "עדיין לא זמין"
+
+#: src/inst-job.c
+msgid "This update is not available yet. Try again in a few minutes."
+msgstr "העדכון הזה עדיין לא זמין. יש לנסות שוב בעוד כמה דקות."

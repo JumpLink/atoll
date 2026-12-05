@@ -178,6 +178,53 @@ sw_check_ask (SwApi *api, GHashTable *installed, const char *arch, GCancellable 
   sw_api_send (api, "POST", "/updates/check", body, SW_API_NO_TOKEN, cancellable, on_answer, ask);
 }
 
+/* ---- the package lists catching up ---------------------------------------------------------------------------- */
+
+GVariant *
+sw_check_sources_wanted (GPtrArray *entries)
+{
+  GVariantBuilder b;
+  guint n = 0;
+
+  g_variant_builder_init (&b, G_VARIANT_TYPE ("a{ss}"));
+  for (guint i = 0; entries && i < entries->len; i++)
+    {
+      JsonObject *entry = g_ptr_array_index (entries, i);
+      const char *package = entry_package (entry), *version = sw_json_string (entry, "version");
+
+      if (sw_check_is_system (entry) || sw_json_bool (entry, "needs_system_update", FALSE) || !package || !version
+          || !*version)
+        continue;
+      g_variant_builder_add (&b, "{ss}", package, version);
+      n++;
+    }
+  if (!n)
+    {
+      g_variant_builder_clear (&b);
+      return NULL;
+    }
+  return g_variant_builder_end (&b);
+}
+
+gboolean
+sw_check_refresh_sources (GDBusConnection *bus, GPtrArray *entries, GCancellable *cancellable,
+                          GAsyncReadyCallback callback, gpointer data)
+{
+  GVariant *wanted = sw_check_sources_wanted (entries);
+
+  if (!bus || !wanted)
+    {
+      if (wanted)
+        g_variant_unref (g_variant_ref_sink (wanted));
+      return FALSE;
+    }
+  /* a Resolve, behind whatever PackageKit runs now: minutes at worst */
+  g_dbus_connection_call (bus, "vibeos.Installer", "/vibeos/Installer", "vibeos.Installer1", "RefreshSources",
+                          g_variant_new_tuple (&wanted, 1), G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NONE,
+                          5 * 60 * 1000, cancellable, callback, data);
+  return TRUE;
+}
+
 /* ---- what was suggested ---------------------------------------------------------------------------------------- */
 
 char *
@@ -374,9 +421,10 @@ sw_check_notification_text (GPtrArray *entries, GPtrArray *fresh, char **title, 
 /* ---- vibeos-software --check-updates --------------------------------------------------------------------------- */
 
 typedef struct {
-  GApplication *app;
-  GMainLoop    *loop;
-  char         *path;
+  GApplication    *app;
+  GDBusConnection *bus;
+  GMainLoop       *loop;
+  char            *path;
 } Run;
 
 static gboolean
@@ -405,6 +453,25 @@ dpkg_arch (void)
                     NULL, &status, NULL) && g_spawn_check_wait_status (status, NULL) && out && *g_strstrip (out))
     return g_steal_pointer (&out);
   return g_strdup (sw_device_built_arch ());
+}
+
+static void
+on_sources (GObject *source, GAsyncResult *result, gpointer data)
+{
+  Run *run = data;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
+  gboolean refreshing = FALSE;
+
+  if (reply)
+    {
+      g_variant_get (reply, "(b)", &refreshing);
+      g_message ("the package lists %s", refreshing ? "are behind the store: App Installer refreshes them"
+                                                    : "have the store's versions (or were refreshed a moment ago)");
+    }
+  else
+    g_message ("App Installer could not compare the package lists: %s", error->message);
+  g_main_loop_quit (run->loop);
 }
 
 static void
@@ -448,7 +515,9 @@ on_checked (GPtrArray *entries, const SwApiError *error, gpointer data)
     g_message ("%u update%s, all suggested before", entries->len, entries->len == 1 ? "" : "s");
   if (sw_suggested_replace (suggested, entries) && !sw_suggested_save (suggested, run->path, &save_error))
     g_warning ("could not keep the updates suggested: %s", save_error->message);
-  g_main_loop_quit (run->loop);
+  /* the lists behind the store: refreshed now, so that Update (Mine, the notification) finds them */
+  if (!sw_check_refresh_sources (run->bus, entries, NULL, on_sources, run))
+    g_main_loop_quit (run->loop);
 }
 
 int
@@ -506,6 +575,7 @@ sw_check_run (void)
 
   loop = g_main_loop_new (NULL, FALSE);
   run.app = app;
+  run.bus = bus;
   run.loop = loop;
   run.path = sw_suggested_path ();
   sw_check_ask (sw_api_get_default (), installed, arch, NULL, on_checked, &run);

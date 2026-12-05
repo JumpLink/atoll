@@ -318,6 +318,102 @@ get_state (GDBusMethodInvocation *invocation, const char *name)
   inst_pk_tx_resolve (q->tx, INST_PK_FILTER_ARCH | INST_PK_FILTER_NEWEST, names);
 }
 
+/* ---- RefreshSources: the package lists caught up with what the caller has seen offered ------------------------ */
+
+typedef struct {
+  GDBusMethodInvocation *invocation;
+  GHashTable            *wanted;     /* name -> version */
+  InstPkTx              *tx;
+} SourcesQuery;
+
+/* the refresh that runs (one at a time), or NULL */
+static SourcesQuery *sources_refresh;
+
+static gboolean
+free_sources (gpointer data)
+{
+  SourcesQuery *q = data;
+
+  g_clear_pointer (&q->tx, inst_pk_tx_free);
+  g_hash_table_unref (q->wanted);
+  g_free (q);
+  g_application_release (G_APPLICATION (app));
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_sources_refreshed (InstPkTx *tx, gpointer data)
+{
+  SourcesQuery *q = data;
+
+  if (inst_pk_tx_get_exit (tx) == INST_PK_EXIT_SUCCESS)
+    inst_lists_touch ();
+  else
+    g_message ("RefreshSources: the refresh failed: %s", inst_pk_tx_get_error_details (tx));
+  sources_refresh = NULL;
+  /* not from inside the transaction's own callback */
+  g_idle_add (free_sources, q);
+}
+
+static gboolean
+start_sources_refresh (gpointer data)
+{
+  SourcesQuery *q = data;
+
+  inst_pk_tx_free (q->tx);
+  q->tx = inst_pk_tx_new (NULL, on_sources_refreshed, q);
+  inst_pk_tx_refresh_cache (q->tx, FALSE);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_sources_resolved (InstPkTx *tx, gpointer data)
+{
+  SourcesQuery *q = data;
+  gboolean behind = inst_pk_tx_get_exit (tx) == INST_PK_EXIT_SUCCESS
+                    && inst_pk_sources_behind (inst_pk_tx_get_packages (tx), q->wanted);
+  gboolean start = behind && !sources_refresh && inst_lists_age () > INST_LISTS_RECENT;
+
+  g_dbus_method_invocation_return_value (q->invocation,
+                                         g_variant_new ("(b)", start || (behind && sources_refresh)));
+  q->invocation = NULL;
+  if (start)
+    {
+      sources_refresh = q;
+      g_idle_add (start_sources_refresh, q);
+    }
+  else
+    g_idle_add (free_sources, q);
+}
+
+static void
+refresh_sources (GDBusMethodInvocation *invocation, GVariant *packages)
+{
+  SourcesQuery *q = g_new0 (SourcesQuery, 1);
+  g_autofree gpointer *names = NULL;
+  GVariantIter iter;
+  const char *name, *version;
+  guint n = 0;
+
+  q->wanted = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  g_variant_iter_init (&iter, packages);
+  while (g_variant_iter_next (&iter, "{&s&s}", &name, &version))
+    if (valid_package (name) && *version)
+      g_hash_table_replace (q->wanted, g_strdup (name), g_strdup (version));
+  /* a D-Bus activated App Installer would otherwise quit before PackageKit answers */
+  g_application_hold (G_APPLICATION (app));
+  names = g_hash_table_get_keys_as_array (q->wanted, &n);
+  if (!n)
+    {
+      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(b)", FALSE));
+      free_sources (q);
+      return;
+    }
+  q->invocation = invocation;
+  q->tx = inst_pk_tx_new (NULL, on_sources_resolved, q);
+  inst_pk_tx_resolve (q->tx, INST_PK_FILTER_ARCH | INST_PK_FILTER_NEWEST, (const char *const *) names);
+}
+
 /* ---- the method calls ----------------------------------------------------------------------------------------- */
 
 static void
@@ -340,6 +436,13 @@ on_method_call (GDBusConnection *connection, const char *sender, const char *pat
       job = !strcmp (method, "InstallPackage") ? inst_job_new_package (name) : inst_job_new_remove (name);
       /* what Software installs runs sandboxed */
       inst_job_set_sandbox (job, TRUE);
+      if (!strcmp (method, "InstallPackage"))
+        {
+          const char *version = NULL;
+
+          if (g_variant_lookup (options, "version", "&s", &version))
+            inst_job_set_wanted (job, version);
+        }
       g_dbus_method_invocation_return_value (invocation, g_variant_new ("(u)", add_job (job, sender, options)));
     }
   else if (!strcmp (method, "InstallFile"))
@@ -387,6 +490,13 @@ on_method_call (GDBusConnection *connection, const char *sender, const char *pat
             inst_job_cancel (api->job);
           g_dbus_method_invocation_return_value (invocation, NULL);
         }
+    }
+  else if (!strcmp (method, "RefreshSources"))
+    {
+      g_autoptr (GVariant) packages = NULL;
+
+      g_variant_get (params, "(@a{ss})", &packages);
+      refresh_sources (invocation, packages);
     }
   else if (!strcmp (method, "GetState"))
     {

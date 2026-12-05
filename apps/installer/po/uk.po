@@ -796,3 +796,11 @@ msgid ""
 msgstr ""
 "Центр додатків теж використовує його, щоб установлювати й видаляти додатки з "
 "джерел програмного забезпечення."
+
+#: src/inst-job.c
+msgid "Not available yet"
+msgstr "Ще недоступно"
+
+#: src/inst-job.c
+msgid "This update is not available yet. Try again in a few minutes."
+msgstr "Це оновлення ще недоступне. Повторіть спробу за кілька хвилин."

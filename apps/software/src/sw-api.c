@@ -43,6 +43,7 @@ typedef struct {
   char          *path;
   char          *url;
   GBytes        *body;
+  char          *body_type;    /* its Content-Type: NULL for JSON */
   SwApiFlags     flags;
   GCancellable  *cancellable;
   SwApiCallback  callback;
@@ -86,6 +87,7 @@ request_free (Request *req)
   g_free (req->path);
   g_free (req->url);
   g_clear_pointer (&req->body, g_bytes_unref);
+  g_free (req->body_type);
   g_clear_object (&req->cancellable);
   g_free (req->key);
   g_free (req->token);
@@ -527,7 +529,8 @@ send_now (gpointer data)
   if (req->entry && req->entry->etag)
     soup_message_headers_replace (headers, "If-None-Match", req->entry->etag);
   if (req->body)
-    soup_message_set_request_body_from_bytes (req->message, "application/json", req->body);
+    soup_message_set_request_body_from_bytes (req->message, req->body_type ? req->body_type : "application/json",
+                                              req->body);
   soup_session_send_and_read_async (self->session, req->message, G_PRIORITY_DEFAULT, req->cancellable, on_sent,
                                     req);
 }
@@ -677,6 +680,22 @@ sw_api_send (SwApi *self, const char *method, const char *path, JsonNode *body, 
 
       req->body = g_bytes_new_take (text, length);
     }
+  send_request (req);
+}
+
+void
+sw_api_upload (SwApi *self, const char *path, const char *field, const char *filename, const char *type, GBytes *file,
+               GCancellable *cancellable, SwApiCallback callback, gpointer data)
+{
+  Request *req = request_new (self, "POST", path, SW_API_NONE, cancellable, callback, data);
+  g_autoptr (SoupMultipart) form = soup_multipart_new (SOUP_FORM_MIME_TYPE_MULTIPART);
+  SoupMessageHeaders *headers = soup_message_headers_new (SOUP_MESSAGE_HEADERS_REQUEST);
+
+  soup_multipart_append_form_file (form, field, filename, type, file);
+  soup_multipart_to_message (form, headers, &req->body);
+  /* "multipart/form-data; boundary=…" */
+  req->body_type = g_strdup (soup_message_headers_get_one (headers, "Content-Type"));
+  soup_message_headers_unref (headers);
   send_request (req);
 }
 

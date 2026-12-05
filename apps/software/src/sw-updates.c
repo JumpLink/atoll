@@ -70,6 +70,26 @@ on_network_known (gpointer data)
 }
 
 static void
+on_sources (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
+
+  if (!reply && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    g_debug ("RefreshSources: %s", error->message);
+}
+
+/* the package lists catch up with the store's updates (sw-check.h): an Update tapped later then finds them */
+static void
+refresh_sources (SwUpdates *self)
+{
+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+  g_autoptr (GPtrArray) entries = g_hash_table_get_values_as_ptr_array (self->entries);
+
+  sw_check_refresh_sources (bus, entries, self->cancellable, on_sources, NULL);
+}
+
+static void
 on_checked (SwApiResult *result, const SwApiError *error, gpointer data)
 {
   SwUpdates *self = data;
@@ -107,6 +127,7 @@ on_checked (SwApiResult *result, const SwApiError *error, gpointer data)
         }
       self->checked = TRUE;
       self->answered_at = g_get_real_time ();
+      refresh_sources (self);
     }
   g_signal_emit (self, changed_signal, 0);
   if (self->again)

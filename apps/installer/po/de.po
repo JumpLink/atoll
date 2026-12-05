@@ -804,3 +804,13 @@ msgid ""
 msgstr ""
 "Auch die App „Software“ nutzt ihn, um Apps aus den Softwarequellen zu "
 "installieren und zu deinstallieren."
+
+#: src/inst-job.c
+msgid "Not available yet"
+msgstr "Noch nicht verfügbar"
+
+#: src/inst-job.c
+msgid "This update is not available yet. Try again in a few minutes."
+msgstr ""
+"Dieses Update ist noch nicht verfügbar. Versuche es in ein paar Minuten noch "
+"einmal."
