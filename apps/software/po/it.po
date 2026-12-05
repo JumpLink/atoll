@@ -1443,3 +1443,29 @@ msgstr "In evidenza"
 #: src/sw-window.c
 msgid "Games"
 msgstr "Giochi"
+
+#: src/sw-license.c
+msgid "Free licence"
+msgstr "Licenza libera"
+
+#: src/sw-license.c
+msgid "Proprietary"
+msgstr "Proprietaria"
+
+#. TRANSLATORS: between two licences an app comes under both of
+#: src/sw-license.c
+msgctxt "licence"
+msgid "and"
+msgstr "e"
+
+#. TRANSLATORS: between two licences an app comes under either of, as its user chooses
+#: src/sw-license.c
+msgctxt "licence"
+msgid "or"
+msgstr "o"
+
+#. TRANSLATORS: between a licence and an exception to it ("GPLv2+ with Classpath exception")
+#: src/sw-license.c
+msgctxt "licence"
+msgid "with"
+msgstr "con"

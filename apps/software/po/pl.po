@@ -1455,3 +1455,29 @@ msgstr "Wyróżnione"
 #: src/sw-window.c
 msgid "Games"
 msgstr "Gry"
+
+#: src/sw-license.c
+msgid "Free licence"
+msgstr "Wolna licencja"
+
+#: src/sw-license.c
+msgid "Proprietary"
+msgstr "Własnościowa"
+
+#. TRANSLATORS: between two licences an app comes under both of
+#: src/sw-license.c
+msgctxt "licence"
+msgid "and"
+msgstr "i"
+
+#. TRANSLATORS: between two licences an app comes under either of, as its user chooses
+#: src/sw-license.c
+msgctxt "licence"
+msgid "or"
+msgstr "lub"
+
+#. TRANSLATORS: between a licence and an exception to it ("GPLv2+ with Classpath exception")
+#: src/sw-license.c
+msgctxt "licence"
+msgid "with"
+msgstr "z"

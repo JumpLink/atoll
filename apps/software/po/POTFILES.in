@@ -8,6 +8,7 @@ src/sw-check.c
 src/sw-featured.c
 src/sw-installer.c
 src/sw-json.c
+src/sw-license.c
 src/sw-list.c
 src/sw-mine.c
 src/sw-reviews.c

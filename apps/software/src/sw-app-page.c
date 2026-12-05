@@ -23,6 +23,7 @@
 #include "sw-image.h"
 #include "sw-installer.h"
 #include "sw-json.h"
+#include "sw-license.h"
 #include "sw-menu.h"
 #include "sw-updates.h"
 #include "sw-viewer.h"
@@ -916,7 +917,8 @@ information (Page *p)
   info_row (cards, _("Download size"), download);
   info_row (cards, _("Size when installed"), size);
   info_row (cards, _("Category"), names->str);
-  info_row (cards, _("Licence"), sw_json_string (p->app, "license"));
+  g_autofree char *license = sw_license_name (sw_json_string (p->app, "license"));
+  info_row (cards, _("Licence"), license);
   info_row (cards, _("Comes from"), !g_strcmp0 (source, "vibeos") ? _("The VibeOS software sources")
                                  : !g_strcmp0 (source, "debian") ? _("Debian's software sources") : NULL);
   info_row (cards, _("Fits a phone"), sw_json_bool (p->app, "phone_friendly", FALSE) ? _("Yes")

@@ -15,7 +15,7 @@ src = include_directories('src')
 
 # the store's API, its JSON, dpkg's list and the device: no widgets, so the tests link them alone
 core = static_library('software-core', 'src/sw-api.c', 'src/sw-json.c', 'src/sw-dpkg.c', 'src/sw-device.c',
-                      'src/sw-check.c', dependencies: [gio, soup, json, vibeos])
+                      'src/sw-check.c', 'src/sw-license.c', dependencies: [gio, soup, json, vibeos])
 
 gtk = dependency('gtk4', version: '>= 4.14')
 gtk_wayland = dependency('gtk4-wayland', required: false)
@@ -52,6 +52,9 @@ schemas = custom_target('schemas', input: 'data/vibeos.Software.gschema.xml', ou
 # the translations, and their checks
 subdir('po')
 
+# the licence on an app's page
+test('license', executable('test-license', 'tests/test-license.c', include_directories: src, link_with: core,
+                           dependencies: [gio]), timeout: 30)
 test('api', executable('test-api', 'tests/test-api.c', include_directories: src, link_with: core,
                        dependencies: [gio, soup, json, vibeos]), timeout: 60)
 # the check without the window: its settings from the schema compiled here, in memory; a private session bus with a
