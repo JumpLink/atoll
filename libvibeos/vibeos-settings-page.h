@@ -27,6 +27,8 @@ const char   *vibeos_settings_page_get_title (GtkWidget *page);
 /* how wide the content of a page that scrolls may be, in px: VIBEOS_CLAMP_SETTINGS by default (a column in the
  * middle of a tablet's screen), -1 for the whole width (Settings' own pages, beside its menu on a tablet) */
 void          vibeos_settings_page_set_width (GtkWidget *page, int maximum);
+/* a page that scrolls back at its top, its title large again (the app shows its settings anew) */
+void          vibeos_settings_page_scroll_to_top (GtkWidget *page);
 
 /* `child` scrolled as the pages scroll (libspongy: a fling, and a stretch at the ends) */
 GtkWidget    *vibeos_settings_scroller_new   (GtkWidget *child);

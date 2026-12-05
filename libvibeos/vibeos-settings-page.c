@@ -15,6 +15,7 @@
 #define SWITCH_KEY "vibeos-settings-switch"
 #define MARK_KEY   "vibeos-settings-mark"
 #define CLAMP_KEY  "vibeos-settings-clamp"
+#define SCROLL_KEY "vibeos-settings-scroller"
 
 /* ---- pages ---- */
 
@@ -50,6 +51,7 @@ page_with (const char *title, GtkWidget *child, gboolean scroll)
       gtk_box_append (GTK_BOX (content), child);
       g_object_set_data (G_OBJECT (page), CLAMP_KEY, clamp);
       sc = vibeos_settings_scroller_new (clamp);
+      g_object_set_data (G_OBJECT (page), SCROLL_KEY, sc);
       vibeos_top_bar_set_large (VIBEOS_TOP_BAR (bar), TRUE);
       vibeos_top_bar_set_scroll (VIBEOS_TOP_BAR (bar), spongy_scroll_view_get_vadjustment (SPONGY_SCROLL_VIEW (sc)));
     }
@@ -109,6 +111,15 @@ vibeos_settings_page_set_width (GtkWidget *page, int maximum)
 
   if (clamp)
     vibeos_clamp_set_maximum (clamp, maximum);
+}
+
+void
+vibeos_settings_page_scroll_to_top (GtkWidget *page)
+{
+  GtkWidget *sc = g_object_get_data (G_OBJECT (page), SCROLL_KEY);
+
+  if (sc)
+    spongy_scroll_view_scroll_to (SPONGY_SCROLL_VIEW (sc), 0);
 }
 
 /* ---- cards and notes ---- */
