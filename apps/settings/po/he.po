@@ -3399,6 +3399,26 @@ msgstr "יש להזין את הסיסמה הנוכחית."
 msgid "Enter your current PIN."
 msgstr "יש להזין את קוד האימות הנוכחי."
 
+#: src/ns-pattern.c
+msgid "Current pattern"
+msgstr "קו ביטול הנעילה הנוכחי"
+
+#: src/ns-pattern.c
+msgid "Current password"
+msgstr "הסיסמה הנוכחית"
+
+#: src/ns-pattern.c
+msgid "Current PIN"
+msgstr "קוד האימות הנוכחי"
+
+#: src/ns-pattern.c
+msgid "The PINs did not match. Enter a new PIN."
+msgstr "קודי האימות לא תאמו. יש להזין קוד אימות חדש."
+
+#: src/ns-pattern.c
+msgid "The patterns did not match. Draw a new pattern."
+msgstr "קווי ביטול הנעילה לא תאמו. יש לצייר קו ביטול נעילה חדש."
+
 # android: Settings security_settings_remoteauth_enroll_introduction_agree
 #: src/ns-pattern.c
 msgid "Continue"
@@ -3432,16 +3452,8 @@ msgid "Connect at least 4 dots. Try again."
 msgstr "צריך לחבר 4 נקודות לפחות. יש לנסות שוב."
 
 #: src/ns-pattern.c
-msgid "That was a different pattern. Try again."
-msgstr "זה היה קו ביטול נעילה אחר. יש לנסות שוב."
-
-#: src/ns-pattern.c
 msgid "Pattern recorded."
 msgstr "קו ביטול הנעילה נשמר."
-
-#: src/ns-pattern.c
-msgid "Pattern confirmed."
-msgstr "קו ביטול הנעילה אושר."
 
 #: src/ns-pattern.c
 msgid "Moving the keyring to the new password…"
@@ -3495,10 +3507,6 @@ msgstr "זה לא קוד האימות הנוכחי."
 #: src/ns-pattern.c
 msgid "Checking…"
 msgstr "בבדיקה…"
-
-#: src/ns-pattern.c
-msgid "That was a different PIN. Try again."
-msgstr "זה היה קוד אימות אחר. יש לנסות שוב."
 
 #: src/ns-pattern.c
 msgid "Setting the PIN as your password…"

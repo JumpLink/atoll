@@ -5,8 +5,11 @@
 //     the Settings actions are YES, at once and without a prompt;
 //   - every exception is left to polkit as before (NOT_HANDLED), pkexec running a program too (but the system update's
 //     own helper under its own action), and so is any action the rule does not list;
+//   - the same for a process outside any session (no seat, no session: App Installer started by D-Bus activation, an
+//     app from the launcher), which polkit counts as the user's graphical session, local and active as that is;
 //   - nothing is granted to an ssh login (not local), a session in the background (not active), another seat, root, a
-//     user not in vibeos-swipe, or one in it who is not an administrator;
+//     user not in vibeos-swipe, or one in it who is not an administrator; nor to a process outside any session when
+//     the user's graphical session is not local or not active;
 //   - set-screen-lock: YES for the active local session, NO for anything else;
 //   - both files are ES5, as polkitd's duktape needs: no arrow functions, let, const, classes or template strings.
 /* eslint-disable no-var */
@@ -165,12 +168,37 @@ check('swipe: the system update over ssh is still asked for',
     swipe(action('org.vibeos.system-update', {program: '/usr/libexec/vibeos-system-update'}), subject({local: false})) ===
         Result.NOT_HANDLED);
 
+// a process outside any logind session: polkit leaves its seat and session unset (sd_pid_get_session fails) and takes
+// local and active from the user's graphical session. App Installer, started by D-Bus activation, is one: every
+// install, update and uninstall comes from it
+var seatless = {
+    'no seat at all (App Installer, D-Bus activated)': {seat: undefined, session: undefined},
+    'seat null': {seat: null, session: null},
+    'seat empty': {seat: '', session: ''},
+};
+Object.keys(seatless).forEach(function (how) {
+    ['org.freedesktop.packagekit.package-install', 'org.freedesktop.packagekit.package-remove',
+        'org.freedesktop.packagekit.system-update', 'org.freedesktop.timedate1.set-timezone'].forEach(function (id) {
+        check('swipe, outside any session, ' + how + ': ' + id + ' needs no prompt',
+            swipe(action(id), subject(seatless[how])) === Result.YES);
+    });
+    check('swipe, outside any session, ' + how + ': a package from a file is still asked for',
+        swipe(action('org.freedesktop.packagekit.package-install-untrusted'), subject(seatless[how])) ===
+            Result.NOT_HANDLED);
+});
+check('swipe, outside any session: nothing when the graphical session is not local (an ssh login\'s own)',
+    swipe(action('org.freedesktop.packagekit.package-install'), subject({seat: undefined, session: undefined,
+        local: false})) === Result.NOT_HANDLED);
+check('swipe, outside any session: nothing when the graphical session is in the background',
+    swipe(action('org.freedesktop.packagekit.package-install'), subject({seat: undefined, session: undefined,
+        active: false})) === Result.NOT_HANDLED);
+
 // who is never let through
 var others = {
     'an ssh login (not local)': {local: false},
     'a session in the background': {active: false},
     'a session on another seat': {seat: 'seat1'},
-    'a process outside any seat': {seat: ''},
+    'an ssh login on no seat': {seat: undefined, session: '7', local: false},
     'root': {user: 'root', groups: ['root', 'sudo', 'vibeos-swipe']},
     'a user with a secure lock': {groups: ['user', 'sudo']},
     'another user, not an administrator': {user: 'guest', groups: ['guest', 'vibeos-swipe']},
