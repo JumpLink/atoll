@@ -1,5 +1,7 @@
-/* Network and internet's SSH row: OpenSSH's server on or off, and what to type to log in on each link the device is
- * on (user@address, for Wi-Fi, an Ethernet adapter and the USB port to a computer).
+/* Network and internet's SSH row: OpenSSH's server on or off, and, while it is on, a row under it for each link the
+ * device is on, with the link's icon and the address to log in at: Wi-Fi, an Ethernet adapter (LAN) and the USB port
+ * to a computer (shown while a computer is connected to it, the address a computer at the other end of the cable
+ * reaches the device at).
  *
  * The switch shows what systemd says: on while ssh.service runs (or ssh.socket listens for it), whoever turned it on.
  * It follows systemd's changes (PropertiesChanged of both units, after Subscribe). Flipping it runs vibeos-ssh on or
@@ -7,7 +9,9 @@
  * (the shell's prompt), off asks for nothing. A prompt dismissed puts the switch back.
  *
  * The addresses come from NetworkManager (its devices' current IPv4 and IPv6 settings, ns_ip_pick_ssh's pick of
- * each), shown on the row only: never logged. A row without an OpenSSH server (no ssh.service) is hidden. */
+ * each: an IPv4 address, else a global IPv6 one), and follow its changes; they are shown on the rows only, never
+ * logged. A row without an OpenSSH server (no ssh.service) is hidden. The SSH row is the last of its card: the
+ * address rows go after it. */
 #include "ns-ssh.h"
 
 #include "ns-ip.h"
@@ -33,7 +37,9 @@ enum { SERVICE, SOCKET, UNITS };
 static const char *const unit_names[UNITS] = { "ssh.service", "ssh.socket" };
 
 typedef struct {
-  GtkWidget       *row, *sw;
+  GtkWidget       *row, *sw, *group;
+  GPtrArray       *links;         /* the address rows under the row */
+  char            *shown;         /* what they show: a line of the link's icon and the address each */
   GDBusConnection *bus;
   GCancellable    *cancel;
   char            *path[UNITS];
@@ -72,23 +78,32 @@ ssh_free (Ssh *s)
   if (client)
     g_signal_handlers_disconnect_by_data (client, s);
   g_clear_handle_id (&s->later, g_source_remove);
+  g_ptr_array_unref (s->links);
+  g_free (s->shown);
   g_free (s->error);
   g_free (s);
 }
 
-/* ---- what to type ---- */
+/* ---- where to log in ---- */
 
+/* the link's name, which a screen reader says with its address, and its icon; NULL: not a link a login comes in on */
 static const char *
-link_name (NMDevice *dev)
+link_name (NMDevice *dev, const char **icon)
 {
   switch (nm_device_get_device_type (dev)) {
   case NM_DEVICE_TYPE_WIFI:
+    *icon = "network-wireless-symbolic";
     return _("Wi-Fi");
   case NM_DEVICE_TYPE_ETHERNET:
-    /* TRANSLATORS: where an SSH login comes in: this device's USB port, connected to a computer */
-    return ns_wired_is_gadget (dev) ? _("USB")
-                                    /* TRANSLATORS: where an SSH login comes in: an Ethernet adapter (a USB-C hub's) */
-                                    : _("LAN");
+    if (ns_wired_is_gadget (dev)) {
+      /* the computer at the cable's other end */
+      *icon = "computer-symbolic";
+      /* TRANSLATORS: where an SSH login comes in: this device's USB port, connected to a computer */
+      return _("USB");
+    }
+    *icon = "network-wired-symbolic";
+    /* TRANSLATORS: where an SSH login comes in: an Ethernet adapter (a USB-C hub's) */
+    return _("LAN");
   default:
     return NULL;
   }
@@ -127,7 +142,7 @@ watch (Ssh *s, gpointer obj, const char *const *signals)
   g_ptr_array_add (s->watched, g_object_ref (obj));
 }
 
-/* "user@address (Wi-Fi)" lines, one per link with an address; NULL: none */
+/* "icon\taddress\tname" lines, one per link with an address; NULL: none */
 static char *
 logins (Ssh *s)
 {
@@ -141,7 +156,7 @@ logins (Ssh *s)
   const GPtrArray *devs = nm_client_get_devices (client);
   for (guint i = 0; i < devs->len; i++) {
     NMDevice *dev = devs->pdata[i];
-    const char *name = link_name (dev);
+    const char *icon = NULL, *name = link_name (dev, &icon);
     if (!name)
       continue;
     watch (s, dev, dev_signals);
@@ -159,13 +174,31 @@ logins (Ssh *s)
     const char *addr = ns_ip_pick_ssh (list);
     if (!addr)
       continue;
-    if (text->len)
-      g_string_append_c (text, '\n');
-    /* what to type, as ssh takes it, and the link's name. A narrow row wraps the line after the "@" (a zero width
-     * space there), not inside the address */
-    g_string_append_printf (text, "%s@\u200b%s (%s)", g_get_user_name (), addr, name);
+    g_string_append_printf (text, "%s\t%s\t%s\n", icon, addr, name);
   }
   return text->len ? g_strdup (text->str) : NULL;
+}
+
+/* the address rows for `lines` (logins'), or none for NULL; made again only when what they show changes */
+static void
+show_links (Ssh *s, const char *lines)
+{
+  if (!g_strcmp0 (lines, s->shown))
+    return;
+  g_free (s->shown);
+  s->shown = g_strdup (lines);
+  for (guint i = 0; i < s->links->len; i++)
+    vibeos_card_list_remove (VIBEOS_CARD_LIST (s->group), s->links->pdata[i]);
+  g_ptr_array_set_size (s->links, 0);
+  g_auto (GStrv) each = lines ? g_strsplit (lines, "\n", -1) : NULL;
+  for (guint i = 0; each && each[i]; i++) {
+    g_auto (GStrv) f = g_strsplit (each[i], "\t", 3);
+    if (g_strv_length (f) < 3)
+      continue;
+    GtkWidget *row = ns_row (s->group, f[0], f[1], NULL);
+    gtk_accessible_update_property (GTK_ACCESSIBLE (row), GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, f[2], -1);
+    g_ptr_array_add (s->links, row);
+  }
 }
 
 /* ---- the row ---- */
@@ -181,24 +214,27 @@ ssh_show (Ssh *s)
 {
   /* nothing to show until systemd has said whether there is a server at all */
   gtk_widget_set_visible (s->row, s->known[SERVICE] && s->found[SERVICE]);
-  if (!s->known[SERVICE])
+  if (!s->known[SERVICE] || !s->found[SERVICE]) {
+    show_links (s, NULL);
     return;
+  }
   gtk_widget_set_sensitive (s->row, !s->busy);
   if (!s->busy)
     ns_switch_quiet (s->sw, is_on (s));
-  g_autofree char *where = NULL, *sub = NULL;
+  g_autofree char *where = NULL;
+  const char *sub = NULL;
   if (s->busy)
-    sub = g_strdup (ns_switch_get_active (s->sw) ? _("Turning on…") : _("Turning off…"));
+    sub = ns_switch_get_active (s->sw) ? _("Turning on…") : _("Turning off…");
   else if (s->error)
-    sub = g_strdup (s->error);
+    sub = s->error;
   else if (!is_on (s))
-    sub = g_strdup (_("Off"));
-  else if ((where = logins (s)))
-    sub = g_strdup_printf ("%s\n%s", _("On"), where);
-  else
+    sub = _("Off");
+  else if (!(where = logins (s)))
     /* TRANSLATORS: SSH is on, and the device is on no network a login could come from */
-    sub = g_strdup (_("On · Not connected"));
+    sub = _("On · Not connected");
+  /* on, on a network: the switch says it is on, the rows under it where */
   ns_row_set_subtitle (s->row, sub);
+  show_links (s, where);
 }
 
 static void
@@ -397,7 +433,9 @@ ns_ssh_row (NsPage *page, GtkWidget *group)
 {
   Ssh *s = g_new0 (Ssh, 1);
   s->watched = g_ptr_array_new_with_free_func (g_object_unref);
+  s->links = g_ptr_array_new ();
   s->cancel = g_cancellable_new ();
+  s->group = group;
   s->row = ns_row (group, "utilities-terminal-symbolic", "SSH", _("Off"));
   s->sw = ns_row_add_switch (s->row, FALSE);
   gtk_widget_set_visible (s->row, FALSE);
