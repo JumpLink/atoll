@@ -87,10 +87,11 @@ run() {
 		VIBEOS_SESSION_END_STEP=0.05 sh "$src/vibeos-wait-session-end")
 	took=$(($(date +%s) - start))
 }
-# the "at once" and "after 2 s" checks allow this many seconds more: 0, and 3 under emulation (VIBEOS_TEST_EMULATED:
-# the arm64 package build under qemu-user, where starting the helper's few processes alone can take a second)
+# the "at once" and "after 2 s" checks allow this many seconds more: 0, and 10 under emulation (VIBEOS_TEST_EMULATED:
+# the arm64 package build under qemu-user, where starting the helper's few processes alone can take a second, and
+# took 5 s on a loaded desk with four tests at once, 12-05). Waiting wrongly takes the 30 s limit: still told apart
 slack=0
-[ -z "${VIBEOS_TEST_EMULATED:-}" ] || slack=3
+[ -z "${VIBEOS_TEST_EMULATED:-}" ] || slack=10
 fail=0
 check() {
 	if [ "$1" = ok ]; then echo "ok - $2"; else echo "not ok - $2"; fail=1; fi
