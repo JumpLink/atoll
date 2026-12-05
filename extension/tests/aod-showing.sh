@@ -54,7 +54,7 @@ printf "export const dismissKeyboard = () => {};\nexport const keyboardOverlays 
 	> "$t/p/keyboard/keyboard.js"
 printf "export class LaunchTransition {\n    cancelSplash() {}\n    destroy() {}\n}\n" > "$t/p/launch.js"
 printf "export class Navigation {\n    setKeyguard() {}\n    destroy() {}\n}\n" > "$t/p/navigation.js"
-printf "export const setExpectWindow = () => {};\n" > "$t/p/settings.js"
+printf "export const setExpectWindow = () => {};\nexport const openAppInfo = () => {};\nexport const settingsApp = () => null;\n" > "$t/p/settings.js"
 # q/: the same on a tablet (units.js TABLET), for power.js's wake floor
 cp -R "$t/p" "$t/q"
 sed -i 's/TABLET = false/TABLET = true/' "$t/q/units.js"

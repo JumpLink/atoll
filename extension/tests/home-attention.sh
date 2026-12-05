@@ -36,4 +36,6 @@ export const windowAttentionHandler = Main.windowAttentionHandler;
 export const activateWindow = win => Main.activated.push(win);
 EOF
 printf "export class SingleStack {\n    destroy() {}\n}\n" > "$t/stack.js"
+# the phone's own screen (screens.js): the test's windows on monitor 0 (PHONE) are the phone's, on 1 (TV) a TV's
+printf "export const onPhone = win => win.get_monitor() === 0;\n" > "$t/screens.js"
 gjs -m "$t/home-attention.js"
