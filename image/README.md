@@ -36,7 +36,17 @@ same session, with `adb sideload`.
    recovery's kernel enforces SELinux (LineageOS 22.2 on the POCO), both zips make it permissive while their loop
    devices exist, and enforcing again after. The root file system is in the zip in 1 GiB parts, because LineageOS's
    updater cannot extract an entry of 4 GiB or more; each part is checked against `vibeos-sums.txt` after it is
-   written. It leaves `/tmp/vibeos.prop` (where it wrote the system) for the device zip, and says to install the
+   written. Each part goes through a loop device into the root's partition, and the parts' loop devices hold that
+   partition open, so its pages stayed in recovery's page cache, 1 GiB a part (a block device's pages go by
+   themselves only at its last close; a part's loop device loses its own when the updater closes it). Recovery has
+   no swap and nothing it may kill: the fifth part ran a Galaxy S10e (5.5 GB, LineageOS 23's recovery) out of memory
+   into a kernel panic. So `prepare` caps the dirty pages (`vm.dirty_background_bytes` 16 MiB, `vm.dirty_bytes`
+   64 MiB) and keeps `vm.min_free_kbytes` at 65536 or more; after part N, `install.sh flush N` writes its loop
+   device out and lets it go (`losetup -d`), writes the root's device out and drops its pages (`blockdev
+   --flushbufs`), then `sync` and `drop_caches` (the sideloaded zip's pages too), and logs the block devices' pages
+   (Buffers) before and after; a failure there is only logged. `finish`, `abort` and any error put the old values
+   back (kept in `/tmp/vibeos-vm.saved`). The tests give the recovery chroot a `/proc/sys/vm` of its own, so none
+   of this reaches the desk. It leaves `/tmp/vibeos.prop` (where it wrote the system) for the device zip, and says to install the
    device zip next.
 2. **The device zip** (`zip/device-install.sh`, or `nura/zip/nura-install.sh` for a converted one) finds that root,
    unpacks its payload into it (the kernel's modules, all the firmware, the device's settings, its Debian packages

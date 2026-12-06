@@ -83,6 +83,7 @@ end_session() {
 	for l in $(losetup -a 2>/dev/null | grep -F -e "($R/" -e "($F/" -e "(${LA:-/none}p" -e "(${LE:-/none}p" | cut -d: -f1); do
 		[ $l = "$LA" ] || [ $l = "$LE" ] || losetup -d $l 2>/dev/null	# not the fake LUNs themselves
 	done
+	mountpoint -q $R/proc/sys/vm && umount $R/proc/sys/vm
 	for m in dev sys proc; do mountpoint -q $R/$m && umount $R/$m; done
 	mountpoint -q $R/tmp && { cp $R/tmp/vibeos.prop $F/vibeos.prop.$1 2>/dev/null; umount $R/tmp; }
 	set -u
@@ -270,6 +271,11 @@ start_session() {
 	echo 1 > $R/t/selinux-enforce	# a fresh boot of recovery: enforcing
 	unzip -p $SYSZIP META-INF/com/google/android/update-binary > $R/tmp/update-binary; chmod 755 $R/tmp/update-binary
 	for m in proc sys dev; do mount --bind /$m $R/$m; mount --make-rslave $R/$m; done
+	# /proc/sys/vm a tmpfs of its own: the installer's vm settings and drop_caches (install.sh prepare, flush) stay in
+	# the test (zip-test.sh)
+	mount -t tmpfs -o size=64k,mode=755 vtvm $R/proc/sys/vm || exit 2
+	for kv in dirty_background_ratio=5 dirty_background_bytes=0 dirty_ratio=20 dirty_bytes=0 min_free_kbytes=9193 drop_caches=0; do
+		echo ${kv#*=} > $R/proc/sys/vm/${kv%%=*}; done
 	echo "  (by-name: $(ls $R/t/by-name | tr '\n' ' '))"
 }
 run() {	# ZIP LABEL

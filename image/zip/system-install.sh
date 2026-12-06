@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# install.sh choose|auto|prepare|chunks|finish: the VibeOS system zip (one root file system for every device), run by
+# install.sh choose|auto|prepare|chunks|flush|finish: the VibeOS system zip (one root file system for every device), run by
 # updater-script in LineageOS recovery. The device's own zip comes right after it, in the same recovery session.
 # The one-zip install (vibeos-VERSION-DEVICE.zip, 0.1.8: this system and one device's zip in a single zip, for a new
 # user) runs auto instead of choose, then the same steps, then the device zip's in the same updater-script.
@@ -38,14 +38,19 @@
 #   chunks   maps each part of rootfs.img (rootfs.img.0, .1, ...: LineageOS's updater cannot extract a zip entry
 #            of 4 GiB or more) to /tmp/vibeos-root.N, a loop device over its bytes of the root's place (the
 #            partition, or the image file, made to the root's size first)
-#   (updater-script then writes each part there)
-#   abort    after a part could not be written: the loop devices released, SELinux as prepare found it
+#   (updater-script then writes each part there, and runs flush N after part N, 0 the first)
+#   flush N  part N's loop device written out and let go, then the root's device written out and its pages dropped,
+#            then every clean page cache (vm_drop); never fails the install (a loop device it cannot let go, finish
+#            does). prepare has capped the dirty pages first (vm_tame): recovery has no swap, and the root's pages
+#            of five parts, held by their loop devices, ran a Galaxy S10e out of memory into a kernel panic
+#   abort    after a part could not be written: the loop devices released, SELinux and the vm settings as prepare
+#            found them
 #   finish   read the root back against the zip's sums, e2fsck it, record where it went (/etc/vibeos/installed-to
 #            in it, /tmp/vibeos.prop for the device zip); image: the file grown to its size and pinned (chattr +i);
 #            new: Android's data and /metadata formatted as LineageOS's "Format data" does.
 #
 # Writes nothing to efs, sec_efs, cpefs, radio, modem or persist, and prints no IMEI, serial, MAC or BD address.
-ACTION=${1:-}
+ACTION=${1:-} PART=${2:-}
 . /tmp/vibeos-lib.sh
 set -u
 SUMS=$T-sums.txt
@@ -284,6 +289,7 @@ prepare)
 	chmod 755 $VP
 	MODE=$(get mode)
 	loops_on	# before anything is written: the root's loop devices, here and in chunks and finish, need it
+	vm_tame		# before anything is written: the dirty pages capped (put back by finish, abort and die)
 	case $MODE in
 	existing)
 		existing
@@ -389,12 +395,29 @@ chunks)
 		i=$((i + 1))
 	done
 	;;
+flush)
+	# after part PART (updater-script): its loop device written out and let go, so that it holds the root's device no
+	# longer; then the root's device written out and its pages dropped (the loop devices of the parts still to come
+	# keep it open, and a block device's pages go by themselves only at its last close), and every clean cache
+	L=$(readlink $T-root.$PART 2>/dev/null)
+	if [ -n "$PART" ] && [ -b "$L" ]; then
+		blockdev --flushbufs $L 2>/dev/null || echo "vibeos: flush: blockdev --flushbufs $L failed" >&2
+		if losetup -d $L 2>/dev/null; then
+			grep -vx "$L" $T-chunkloops > $T-chunkloops.new; mv $T-chunkloops.new $T-chunkloops
+			rm -f $T-root.$PART
+		else
+			echo "vibeos: flush: cannot let go of $L (part $((PART + 1))): finish does" >&2
+		fi
+	fi
+	vm_drop "part $(( ${PART:-0} + 1 ))" $(readlink $T-root 2>/dev/null) $(get loop)
+	;;
 abort)
 	# a part of the root could not be written, and updater-script stops after this: the loop devices let go, and
-	# SELinux as it was
+	# SELinux and the vm settings as they were
 	for L in $(cat $T-chunkloops 2>/dev/null); do losetup -d $L 2>/dev/null; done
 	rm -f $T-chunkloops $T-root.[0-9]*
 	LOOP=$(get loop); close_root
+	vm_restore
 	loops_off
 	;;
 finish)
@@ -417,6 +440,7 @@ finish)
 		[ -b "$RDEV" ] || die "no root device"
 		check $RDEV rootfs $SUMS ;;
 	esac
+	vm_drop "the read-back"	# the whole root read: its clean pages dropped before e2fsck
 	say "  checking the file system"
 	fsck_root $RDEV
 	grow $RDEV 65536
@@ -457,10 +481,11 @@ finish)
 			break
 		done
 	fi
+	vm_restore
 	loops_off
 	put done 1
 	say "  the system is in: $(case $KIND in image) echo "$IMG" ;; nested) echo "the root inside '$NAME'" ;; *) echo "partition '$NAME'" ;; esac)"
 	;;
-*) die "usage: install.sh choose|auto|prepare|chunks|finish|abort" ;;
+*) die "usage: install.sh choose|auto|prepare|chunks|flush|finish|abort" ;;
 esac
 exit 0

@@ -29,7 +29,7 @@ say() {
 	case "$OUTFD" in ''|*[!0-9]*) ;; *) echo "ui_print $*" > /proc/$PPID/fd/$OUTFD 2>/dev/null ;; esac
 	echo "$*" >&2
 }
-die() { echo "error=$(echo "$*" | tr '\n' ' ')" >> $P; echo "vibeos: $*" >&2; loops_off; exit 1; }
+die() { echo "error=$(echo "$*" | tr '\n' ' ')" >> $P; echo "vibeos: $*" >&2; vm_restore; loops_off; exit 1; }
 get() { grep "^$1=" $P 2>/dev/null | tail -n 1 | cut -d= -f2-; }
 put() { echo "$1=$2" >> $P; }
 
@@ -224,6 +224,53 @@ loops_off() {
 	[ -s $SEM ] || return 0
 	[ "$(cat $SEM)" = 0 ] || echo 1 > $SEF 2>/dev/null
 	rm -f $SEM
+}
+# Memory while the root is written. Recovery has no swap, and the updater runs with oom_score_adj -950 under an init
+# of -1000: an out-of-memory there ends in a kernel panic. Each part goes through a loop device into the root's
+# partition, so the page cache holds its pages twice (the loop device's and the partition's), with the sideloaded
+# zip's FUSE pages on top: a 5.5 GB Galaxy S10e panicked at the third 1 GiB part (LineageOS 23's recovery, kernel
+# 4.14, 2026-12-06), in the fifth and last part: what piles up is the root's partition's pages, 1 GiB a part, as
+# the parts' loop devices hold it open (a block device's pages go only when its last user closes it; each part's loop
+# device loses its own when the updater closes it). vm_tame (install.sh prepare) caps the dirty pages at 64 MiB
+# (background writeback from 16 MiB) and keeps 64 MiB free; install.sh flush N, after every part, lets that part's
+# loop device go and vm_drop writes the root's device out and drops its pages and every other clean cache (logging
+# Buffers, the block devices' pages, before and after). The old values are kept in VMS; vm_restore (finish, abort,
+# die) puts them back
+VM=/proc/sys/vm
+VMS=/tmp/vibeos-vm.saved
+vm_tame() {
+	[ -s $VMS ] || for _vk in dirty_background_ratio dirty_background_bytes dirty_ratio dirty_bytes min_free_kbytes; do
+		echo "$_vk=$(cat $VM/$_vk 2>/dev/null)"; done > $VMS
+	_vm=$(sed -n 's/^min_free_kbytes=//p' $VMS); [ "${_vm:-0}" -gt 65536 ] 2>/dev/null || _vm=65536	# never lowered
+	for _kv in dirty_background_bytes=16777216 dirty_bytes=67108864 min_free_kbytes=$_vm; do
+		echo ${_kv#*=} > $VM/${_kv%%=*} 2>/dev/null || echo "vibeos: vm: cannot set ${_kv%%=*}" >&2
+	done
+	echo "vibeos: vm: $(tr '\n' ' ' < $VMS)-> dirty_background_bytes=$(cat $VM/dirty_background_bytes 2>/dev/null) dirty_bytes=$(cat $VM/dirty_bytes 2>/dev/null) min_free_kbytes=$(cat $VM/min_free_kbytes 2>/dev/null)" >&2
+}
+vm_restore() {
+	[ -s $VMS ] || return 0
+	# a ratio written sets its bytes value to 0, and a bytes value cannot be written as 0: the one that was set
+	for _vp in dirty_background dirty; do
+		_vb=$(sed -n "s/^${_vp}_bytes=//p" $VMS) _vr=$(sed -n "s/^${_vp}_ratio=//p" $VMS)
+		if [ -n "$_vb" ] && [ "$_vb" != 0 ]; then echo $_vb > $VM/${_vp}_bytes
+		elif [ -n "$_vr" ]; then echo $_vr > $VM/${_vp}_ratio; fi 2>/dev/null || echo "vibeos: vm: cannot put back $_vp" >&2
+	done
+	_vm=$(sed -n 's/^min_free_kbytes=//p' $VMS)
+	[ -z "$_vm" ] || echo $_vm > $VM/min_free_kbytes 2>/dev/null || echo "vibeos: vm: cannot put back min_free_kbytes" >&2
+	echo "vibeos: vm: put back $(tr '\n' ' ' < $VMS)" >&2
+	rm -f $VMS
+}
+kb() { sed -n "s/^$1: *\([0-9]*\) kB$/\1/p" /proc/meminfo 2>/dev/null; }	# kb FIELD: /proc/meminfo's, in kB
+vm_drop() {	# WHEN DEVICE...: each device's buffers written out and dropped (loop devices first), then every clean cache
+	_vw=$1; shift
+	_vb=$(kb Buffers) _vc=$(kb Cached)
+	for _vd in "$@"; do
+		[ -b "$_vd" ] || continue
+		blockdev --flushbufs "$_vd" 2>/dev/null || echo "vibeos: flush: blockdev --flushbufs $_vd failed" >&2
+	done
+	sync
+	echo 3 > $VM/drop_caches 2>/dev/null || echo "vibeos: flush: drop_caches failed" >&2
+	echo "vibeos: flushed after $_vw: Buffers $_vb -> $(kb Buffers) kB, Cached $_vc -> $(kb Cached) kB, MemAvailable $(kb MemAvailable) kB, Dirty $(kb Dirty) kB" >&2
 }
 # newloop: a free loop device (one with no file bound: no loop/ in sysfs), as a node of our own in /tmp: toybox's
 # losetup -f fails when ueventd has not made /dev/block/loopN for a loop device the kernel added on demand

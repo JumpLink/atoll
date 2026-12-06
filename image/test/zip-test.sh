@@ -83,6 +83,34 @@ bad() { echo "  FAIL: $*"; FAILS=$((FAILS + 1)); }
 # made the next run's bind of /dev land on the host's /dev too (2026-12-06: seven copies stacked there hid /dev/pts,
 # /dev/shm and /dev/mqueue from every new process)
 umnt() { for i in 1 2 3 4 5 6 7 8 9 10; do mountpoint -q "$1" || return 0; sudo -n umount "$1" 2>/dev/null && return 0; sleep 1; done; sudo -n umount -l "$1"; }
+# The chroot's /proc/sys/vm is a tmpfs of its own, with the values LineageOS 23's recovery has on a Galaxy S10e
+# (2026-12-06): the installer's vm settings and drop_caches (install.sh prepare, flush) never reach the desk's kernel,
+# and vmcheck reads what the installer did there
+VMDEF="dirty_background_ratio=5 dirty_background_bytes=0 dirty_ratio=20 dirty_bytes=0 min_free_kbytes=9193 drop_caches=0"
+binds() {
+	for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; sudo -n mount --make-rslave $R/$m; done
+	sudo -n mount -t tmpfs -o size=64k,mode=755 vtvm $R/proc/sys/vm || { echo "no tmpfs on $R/proc/sys/vm: not run" >&2; exit 2; }
+	for kv in $VMDEF; do echo ${kv#*=} | sudo -n tee $R/proc/sys/vm/${kv%%=*} > /dev/null; done
+}
+unbinds() { umnt $R/proc/sys/vm; for m in dev sys proc; do umnt $R/$m; done; }
+vmv() { sudo -n cat $R/proc/sys/vm/$1 2>/dev/null; }
+vmback() {	# LABEL: the vm settings as recovery had them, and their saved copy gone
+	[ "$(vmv dirty_ratio) $(vmv dirty_background_ratio) $(vmv min_free_kbytes)" = "20 5 9193" ] && [ ! -e $R/tmp/vibeos-vm.saved ] &&
+		ok "$1: vm settings put back" ||
+		bad "$1: vm settings now: dirty_ratio $(vmv dirty_ratio), dirty_background_ratio $(vmv dirty_background_ratio), min_free_kbytes $(vmv min_free_kbytes)$([ -e $R/tmp/vibeos-vm.saved ] && echo ', saved copy left')"
+}
+vmcheck() {	# LABEL ERRFILE: dirty pages capped before the parts, a flush after each, the settings put back after
+	unzip -p $R/sideload/sys.zip install.sh 2>/dev/null | grep -q '^flush)' || return 0	# a zip from before 2026-12-06
+	local n=$(unzip -p $R/sideload/sys.zip vibeos-sums.txt | awk '$1 == "chunks" {print $2}') f
+	grep -q '^vibeos: vm: .*-> dirty_background_bytes=16777216 dirty_bytes=67108864 min_free_kbytes=65536$' $2 &&
+		ok "$1: dirty pages capped before the parts (16 / 64 MiB, min_free_kbytes 65536)" || bad "$1: no vm settings before the parts"
+	f=$(grep -c '^vibeos: flushed after part [0-9]*:' $2)
+	[ "$f" = "$n" ] && ok "$1: after each of the $n parts its loop device let go, the root's pages dropped" || bad "$1: $f flushes for $n parts"
+	grep '^vibeos: flushed after ' $2 | sed 's/^vibeos: /    /'	# (the desk's meminfo, not recovery's)
+	! grep -q 'vibeos: flush: \|vibeos: vm: cannot' $2 || bad "$1: $(grep -m1 'vibeos: flush: \|vibeos: vm: cannot' $2)"
+	[ "$(vmv drop_caches)" = 3 ] || bad "$1: the caches were never dropped"
+	vmback $1
+}
 L= WATCH= HOLD=
 VTD=vtdata$$ VTM=vtmeta$$ VTT=vibeostest$$ VTH=vtheld$$	# dm names of this run only
 inchroot() { sudo -n sh -c 'for p in /proc/[0-9]*; do case "$(readlink $p/root 2>/dev/null)" in '"$R"'|'"$R"'/*) echo ${p#/proc/} ;; esac; done'; }
@@ -100,7 +128,7 @@ cleanup() {
 		[ -n "$L" ] && sudo -n dmsetup deps -o devname $d 2>/dev/null | grep -q "(${L##*/}p" && sudo -n dmsetup remove $d
 	done
 	for l in $(sudo -n losetup -a 2>/dev/null | grep -F -e "($R/" -e "($F/" -e "(${L:-/none}p" | cut -d: -f1); do sudo -n losetup -d $l 2>/dev/null; done
-	for m in dev sys proc; do umnt $R/$m; done
+	unbinds
 	[ -d $F ] && mountpoint -q $R/tmp && sudo -n cp $R/tmp/vibeos.prop $F/ 2>/dev/null
 	mountpoint -q $R/tmp && sudo -n umount $R/tmp
 	[ -n "$L" ] && sudo -n losetup -d $L
@@ -283,7 +311,7 @@ prep_dev() {	# ZIP NAME: the test copy of a device zip, /sideload/NAME.zip
 	(cd $Y && zip -q $R/sideload/$2.zip vibeos-lib.sh META-INF/com/google/android/updater-script $X)
 }
 [ "$DEVZIP" = - ] || [ -n "$FULL" ] || prep_dev $DEVZIP dev
-for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; sudo -n mount --make-rslave $R/$m; done
+binds
 run() {	# ZIP LABEL
 	T0=$SECONDS
 	sudo -n chroot $R /system/bin/sh -c "cd /tmp && PATH=/t/bin:/system/bin exec /tmp/update-binary 3 1 /sideload/$1" 2>$F/$2.err | cat > $F/$2.screen
@@ -311,7 +339,7 @@ fi
 # restart: a new recovery session on this disk (this zip's update-binary, an empty /tmp, by-name as after a boot)
 restart() {
 	for k in $(inchroot); do bad "$1: left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
-	for m in dev sys proc; do umnt $R/$m; done
+	unbinds
 	unhold
 	sudo -n cp $R/tmp/vibeos.prop $F/vibeos-$1.prop 2>/dev/null
 	sudo -n umount $R/tmp
@@ -320,7 +348,7 @@ restart() {
 	sudo -n blockdev --flushbufs $L
 	new_session
 	: > $R/t/keys
-	for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; sudo -n mount --make-rslave $R/$m; done
+	binds
 }
 if [ -n "${HELD:-}" ]; then
 	[ $PRE != wholed ] || { echo "HELD: PRE fresh or existing (a userdata to map)" >&2; exit 2; }
@@ -333,6 +361,7 @@ if [ -n "${HELD:-}" ]; then
 		bad "held: exit $SRC, $(grep '^error=' $R/tmp/vibeos.prop)"
 	ch=$(changed | tr ' ' '\n' | grep -vx -e "$PNEW" -e '' | tr '\n' ' ')	# (PRE existing: the earlier PNAME behind userdata is gone)
 	[ -z "$ch" ] && ok "held: no partition but userdata touched yet" || bad "held: partitions changed: $ch"
+	grep -q '^vibeos: vm: .*-> dirty_background_bytes=16777216' $F/held.err && vmback held
 	SHOWH=$($HOST show $D); echo "  held table: $(echo "$SHOWH" | grep -E " (userdata|$PNAME) " | awk '{printf "#%s %s; ", $1, $6}')"
 	sudo -n dmsetup remove $VTH && echo "  (harness: the restart drops $VTH)"
 	restart held
@@ -340,6 +369,7 @@ if [ -n "${HELD:-}" ]; then
 fi
 run sys.zip system; SRC=$?
 echo "  prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
+[ $SRC != 0 ] || vmcheck system $F/system.err
 if [ -n "$FULL" ]; then
 	grep -q -E 'Volume Up/Down|Power: choose' $F/system.screen && bad "a question on the screen" || ok "no question asked"
 	[ "$(grep '^full=' $R/tmp/vibeos.prop | tail -n1)" = full=1 ] && ok "full=1" || bad "no full=1 in the prop"
@@ -352,7 +382,7 @@ if [ "${EXPECT:-}" = refused ]; then
 		bad "system zip not refused (exit $SRC): $(grep '^error=' $R/tmp/vibeos.prop)"
 	[ ! -e $R/tmp/vibeos-ready-s20 ] || bad "a /tmp/vibeos-ready-s20 that no device zip wrote"
 	for k in $(inchroot); do bad "left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
-	for m in dev sys proc; do umnt $R/$m; done
+	unbinds
 	sudo -n blockdev --flushbufs $L
 	ch=$(changed); [ -z "$ch" ] && [ "$($HOST show $D)" = "$SHOW0" ] && ok "the table and every partition as they were" || bad "changed: table or$ch"
 	echo "== $FAILS failures"
@@ -387,7 +417,7 @@ data_free() {
 }
 [ "$DRC" != 0 ] || data_free "after the device zip" "$( [ -z "${NEWDEV:-}" ] && echo strict)"
 for k in $(inchroot); do case "$(tr '\0' ' ' < /proc/$k/cmdline)" in *vibeos-km-run*) echo "  (keepmisc running: $k, killed)" ;; *) bad "left a process: $(tr '\0' ' ' < /proc/$k/cmdline)" ;; esac; sudo -n kill -9 $k; done
-for m in dev sys proc; do umnt $R/$m; done
+unbinds
 prop() { grep "^$1=" $R/tmp/vibeos.prop 2>/dev/null | tail -n1 | cut -d= -f2-; }
 KIND=$(prop kind) MODE=$(prop mode)
 # ---- checks from the host
@@ -524,10 +554,11 @@ if [ -n "${AGAIN:-}" ]; then
 	unzip -p $SYSZIP META-INF/com/google/android/update-binary > $R/tmp/update-binary; chmod 755 $R/tmp/update-binary
 	new_session
 	: > $R/t/keys; for k in $AGAIN; do echo $k >> $R/t/keys; done
-	for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; sudo -n mount --make-rslave $R/$m; done
+	binds
 	run sys.zip system2; SRC2=$?
 	for k in $(inchroot); do bad "again: left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
-	for m in dev sys proc; do umnt $R/$m; done
+	[ $SRC2 != 0 ] || vmcheck again $F/system2.err
+	unbinds
 	[ $SRC2 = 0 ] && ok "again: system zip succeeded" || bad "again: system zip failed: $(grep '^error=' $R/tmp/vibeos.prop)"
 	[ -z "$(cat $R/t/keys)" ] && ok "again: every key was read" || bad "again: keys left over: $(cat $R/t/keys | tr '\n' ' ')"
 	echo "  again prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
@@ -598,10 +629,10 @@ if [ -n "${NEWDEV:-}" ]; then
 		: > $R/t/keys
 		new_session
 		prep_dev $NEWDEV dev2
-		for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; sudo -n mount --make-rslave $R/$m; done
+		binds
 		run dev2.zip device2; DRC2=$?
 		for k in $(inchroot); do case "$(tr '\0' ' ' < /proc/$k/cmdline)" in *vibeos-km-run*) ;; *) bad "newdev: left a process: $(tr '\0' ' ' < /proc/$k/cmdline)" ;; esac; sudo -n kill -9 $k; done
-		for m in dev sys proc; do umnt $R/$m; done
+		unbinds
 		[ $DRC2 = 0 ] && ok "newdev: the device zip alone succeeded" || bad "newdev: device zip failed: $(grep '^error=' $R/tmp/vibeos.prop)"
 		[ $DRC2 != 0 ] || data_free "newdev: after the device zip" strict
 		echo "  newdev prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
@@ -678,7 +709,8 @@ if [ -n "${FAGAIN:-}" ]; then
 		restart first
 		run sys.zip system2; SRC2=$?
 		for k in $(inchroot); do bad "fagain: left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
-		for m in dev sys proc; do umnt $R/$m; done
+		[ $SRC2 != 0 ] || vmcheck fagain $F/system2.err
+		unbinds
 		unhold
 		[ $SRC2 = 0 ] && ok "fagain: succeeded" || bad "fagain: failed: $(grep '^error=' $R/tmp/vibeos.prop)"
 		echo "  fagain prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"

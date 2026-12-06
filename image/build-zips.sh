@@ -40,6 +40,23 @@ mkdir -p "$W/META-INF/com/google/android"
 cp "$UB" "$W/META-INF/com/google/android/update-binary"
 cp "$Z/vibeos-lib.sh" "$W/vibeos-lib.sh"
 sum() { set -- "$1" "$2" "$(stat -L -c %s "$2")" "$(sha256sum < "$2" | cut -d' ' -f1)"; echo "$1 $3 $4"; }
+# pkg_guard ROOTFS: the packages every zip carries (owner, 2026-12-06: the sounds, every icon pack, every parallax
+# wallpaper set and VibeOS's fonts), each "install ok installed" in the root's dpkg status, or no zip is built.
+# OnePlus's icon pack stays out (owner, 2026-11-12)
+MUST_PKGS="vibeos-sounds vibeos-iconpack-gnome-free vibeos-iconpack-h2o vibeos-iconpack-oneui vibeos-iconpack-vibeos
+	vibeos-parallax-sets vibeos-parallax-solar-system fonts-vibeos-roboto fonts-vibeos-sansflex"
+pkg_guard() {
+	st=$("$(command -v debugfs || echo /sbin/debugfs)" -R "cat /var/lib/dpkg/status" "$1" 2>/dev/null |
+		awk -v RS= -F'\n' '{ p = s = ""; for (i = 1; i <= NF; i++) { if ($i ~ /^Package: /) p = substr($i, 10); if ($i ~ /^Status: /) s = substr($i, 9) }
+			if (p != "") print p " " s }')
+	[ -n "$st" ] || { echo "$1: no dpkg status in it" >&2; exit 1; }
+	miss=
+	for k in $MUST_PKGS; do echo "$st" | grep -qx "$k install ok installed" || miss="$miss $k"; done
+	[ -z "$miss" ] || { echo "$1: not installed:$miss (every zip carries them)" >&2; exit 1; }
+	op=$(echo "$st" | awk '$1 ~ /^vibeos-iconpack-oneplus/ && $NF == "installed" {print $1}')
+	[ -z "$op" ] || { echo "$1: $op is installed: OnePlus's icons stay out" >&2; exit 1; }
+	echo "build-zips: guard: all $(echo $MUST_PKGS | wc -w) installed ($(echo $MUST_PKGS)); no OnePlus icon pack" >&2
+}
 # the system's part (system, full): install.sh, vibeos-part, the root file system's parts and their sums in W; SV
 # its release, WRITE the updater-script lines that write the parts (progress from 0.02 up to 0.02 + SPAN)
 sys_files() {
@@ -50,13 +67,17 @@ sys_files() {
 	# the release the image carries, from the image itself (no mount: debugfs reads it)
 	SV=$("$(command -v debugfs || echo /sbin/debugfs)" -R "cat /etc/vibeos/system-image" "$S/rootfs.img" 2>/dev/null | sed -n 's/^VERSION=1:\([0-9][0-9.]*\)$/\1/p')
 	[ -n "$SV" ] || { echo "$S/rootfs.img: no VERSION=1:X.Y.Z in /etc/vibeos/system-image" >&2; exit 1; }
+	pkg_guard "$S/rootfs.img"
 	# the GPT tool, from src/ (make -C src)
 	VP=${VIBEOS_PART:-$T/src/s10e-part}
 	[ -s "$VP" ] || { echo "no $VP: make -C image/src" >&2; exit 1; }
 	cp "$VP" "$W/vibeos-part"
 	same "$W/vibeos-part" a97b9da397761cb6 vibeos-part
 	# rootfs.img in parts of CHUNK_MB (1 GiB): LineageOS's updater cannot extract an entry of 4 GiB or more (32-bit
-	# ZipEntry), and the image is bigger than that. install.sh chunks maps each part's place; the updater writes it
+	# ZipEntry), and the image is bigger than that. install.sh chunks maps each part's place; the updater writes it,
+	# then install.sh flush N lets go of its loop device and drops the root's pages and the clean caches (its exit
+	# status ignored: a failure is only logged). Without it, the root's pages of five parts, held by their loop
+	# devices, ran a Galaxy S10e's recovery (no swap) out of memory into a kernel panic (2026-12-06)
 	CB=$((${CHUNK_MB:-1024} * 1048576))
 	sum rootfs "$S/rootfs.img" > "$W/vibeos-sums.txt"
 	RBYTES=$(stat -L -c %s "$S/rootfs.img")
@@ -68,8 +89,8 @@ sys_files() {
 		"$(cut -d' ' -f3 "$W/vibeos-sums.txt")" ] || { echo "the parts do not make rootfs.img" >&2; exit 1; }
 	echo "chunks $NCH $CB" >> "$W/vibeos-sums.txt"
 	WRITE=$(i=0; while [ $i -lt $NCH ]; do
-		printf 'ui_print("  part %d of %d");\npackage_extract_file("rootfs.img.%d", "/tmp/vibeos-root.%d") ||\n    (run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "abort"); abort("ERROR: could not write part %d of %d of the system"));\n' \
-			$((i + 1)) $NCH $i $i $((i + 1)) $NCH
+		printf 'ui_print("  part %d of %d");\npackage_extract_file("rootfs.img.%d", "/tmp/vibeos-root.%d") ||\n    (run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "abort"); abort("ERROR: could not write part %d of %d of the system"));\nrun_program("/system/bin/sh", "/tmp/vibeos-install.sh", "flush", "%d");\n' \
+			$((i + 1)) $NCH $i $i $((i + 1)) $NCH $i
 		[ $((i + 1)) = $NCH ] || printf 'set_progress(%s);\n' "$(awk -v i=$i -v n=$NCH -v s=$SPAN 'BEGIN {printf "%.6f", 0.02 + s * (i + 1) / n}')"
 		i=$((i + 1)); done)
 	SYSF="vibeos-lib.sh install.sh vibeos-part vibeos-sums.txt $(cd "$W" && ls rootfs.img.[0-9] | tr '\n' ' ')"
