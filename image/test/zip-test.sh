@@ -333,7 +333,7 @@ if [ -n "${HELD:-}" ]; then
 		bad "held: exit $SRC, $(grep '^error=' $R/tmp/vibeos.prop)"
 	ch=$(changed | tr ' ' '\n' | grep -vx -e "$PNEW" -e '' | tr '\n' ' ')	# (PRE existing: the earlier PNAME behind userdata is gone)
 	[ -z "$ch" ] && ok "held: no partition but userdata touched yet" || bad "held: partitions changed: $ch"
-	echo "  held table: $($HOST show $D | grep -E " (userdata|$PNAME) " | awk '{printf "#%s %s; ", $1, $6}')"
+	SHOWH=$($HOST show $D); echo "  held table: $(echo "$SHOWH" | grep -E " (userdata|$PNAME) " | awk '{printf "#%s %s; ", $1, $6}')"
 	sudo -n dmsetup remove $VTH && echo "  (harness: the restart drops $VTH)"
 	restart held
 	echo "---- the same zip after the restart"
@@ -444,7 +444,10 @@ case $MODE in
 new) echo "$SHOW" | grep -q " $PNEW .* $PNAME " && ok "new $PNAME #$PNEW" || bad "no $PNAME #$PNEW"
      [ "$(sudo -n dd if=$(p $PUD) bs=1 skip=1080 count=2 status=none | od -An -tx1 | tr -d ' ')" = 53ef ] && ok "userdata formatted again (ext4, as it was)" || bad "userdata not formatted" ;;
 whole) [ "$(echo "$SHOW" | awk -v n=$PNAME '$6==n{print $1}')" = $PUD ] && ! echo "$SHOW" | grep -q ' userdata ' && ok "userdata became $PNAME #$PUD" || bad "table" ;;
-existing|image) [ "$(echo "$SHOW" | grep -c " $PNAME ")" = "$( [ $PRE = fresh ] && echo 0 || echo 1)" ] && ok "table unchanged" || bad "table changed" ;;
+existing|image) if [ -n "${HELD:-}" ]; then	# the held session wrote the table (userdata became PNAME), this one kept it
+	[ "$SHOW" = "$SHOWH" ] && [ "$(echo "$SHOW" | awk -v n=$PNAME '$6==n{print $1}')" = $PUD ] && ! echo "$SHOW" | grep -q ' userdata ' &&
+		ok "userdata became $PNAME #$PUD in the held session; the table as it left it" || bad "table: not as the held session left it"
+	else [ "$(echo "$SHOW" | grep -c " $PNAME ")" = "$( [ $PRE = fresh ] && echo 0 || echo 1)" ] && ok "table unchanged" || bad "table changed"; fi ;;
 esac
 # the boot pieces
 same() { [ "$(sudo -n head -c $3 $1 | sha256sum)" = "$(unzip -p $DEVZIP $2 | head -c $3 | sha256sum)" ]; }
