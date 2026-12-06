@@ -257,6 +257,12 @@ NetworkManager connection planted in between must be gone.
 checks afterwards that every listed path still holds the overlay's copy, that the package's copy is beside it as
 `.vibeos-deb` under a local diversion, and that `dpkg --verify` of the device package is clean.
 
+`test/efs-import-test.sh ROOTIMG` runs the S20 FE package's `r8s-efs-import` (the phone's own modem NV data and Wi-Fi
+MAC, read from its EFS partition) in setup-test's installed root, against made-up EFS images: no EFS, one whose md5
+does not vouch for the NV data, a good one, and the next boot over a changed one. The NV copy only when the md5
+vouches for it (0600, in a 0700 directory), the MAC only in `/run`, nothing printed, and the EFS image byte-identical
+afterwards with its device set read-only.
+
 `test/zip-test-poco.sh SYSZIP DEVZIP CASE` does the same for the POCO X3 NFC, as root, in the POCO's own LineageOS
 recovery (`OUT/work/test/rpoco`, made the same way from LineageOS surya's `recovery.img`), on two LUNs with the
 POCO's partition layout: `stock` (userdata becomes `linux`), `existing` (an earlier install's `linux` is reused),
