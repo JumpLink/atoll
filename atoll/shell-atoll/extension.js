@@ -73,11 +73,16 @@ export default class AtollExtension extends Extension {
         this._parts = [];
         this._enabled = true;
         this._restoreOverviewGesture = layOutBeforeOverviewGesture();
+        // locked first, before anything awaits: on a shell without holdStartup() a lock that came after the startup
+        // animation had begun left that animation unfinished, and the startup never completed (Debian's gnome-shell
+        // 51 in CI, 2026-12-06). Fails closed: locked even when nothing of VibeOS's can be imported
         const release = holdAtStartup();
+        if (release)
+            lockAtStartup(release);
         const VIBEOS = this.dir.get_parent().get_child('shell@vibeos').get_uri();
         const load = async names => Object.fromEntries(await Promise.all(names
             .map(async name => [name, await import(`${VIBEOS}/${MODULES[name]}`)])));
-        // The shell's components kept to the session mode, before the lock: GNOME Shell's ComponentManager left the
+        // The shell's components kept to the session mode: GNOME Shell's ComponentManager left the
         // keyring's prompter on under the lock screen, and a session that starts locked had GNOME's standalone
         // gcr-prompter ask for the keyring's password in a window of its own, over the apps, with no keyboard
         // (measured on the 6T, 2026-12-05: two prompts after the automatic login). componentsync.js turns the
@@ -90,9 +95,6 @@ export default class AtollExtension extends Extension {
         } catch (e) {
             console.error(`Atoll: the shell's components kept to the session mode: ${e}`);
         }
-        // fail closed: locked even when nothing of VibeOS's could be imported
-        if (release)
-            lockAtStartup(release);
         let m;
         try {
             m = await load(['cutout', 'displaychange']);
