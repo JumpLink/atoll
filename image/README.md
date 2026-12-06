@@ -9,7 +9,7 @@ same session, with `adb sideload`.
 | `build-base.sh` | the base image the system image starts from: Debian sid and Mobian staging with `mmdebstrap` (`base/`: the package list, the apt pin) |
 | `build-chroot.sh`, `build-mutter.sh`, `build-mobile.sh`, `mutter-patches-marker.sh` | an arm64 build chroot; mutter 51.0-3+gp1 in it (`MUTTER`); GNOME Shell mobile in `/opt/gnome-mobile` (`MOBILE`); the list of mutter patches each mutter build installs (`share/vibeos/mutter-patches`) |
 | `build-system.sh` | the system image (root file system): Debian sid, GNOME Shell mobile, VibeOS's packages, the first-boot units |
-| `build-zips.sh` | the zips: `system`, or a device (`s10e`, `s5e`, `poco`, `s20`) from what `build-device.sh` made, or `full s10e`/`full s20`: both in one zip (see "The one-zip install") |
+| `build-zips.sh` | the zips: `system`, or a device (`s10e`, `s5e`, `poco`, `s20`) from what `build-device.sh` made, or `full s10e`/`full s20`/`full poco`: both in one zip (see "The one-zip install") |
 | `full-device.sh` | the device folder of a one-zip install, from the device package as the archive published it, the GNSS packages, the boot pieces and an overlay (see "The one-zip install") |
 | `build-device.sh` | the device half of our four devices (S10e, POCO X3 NFC, Tab S5e, S20 FE): device package, payload, boot images |
 | `build-apt-device.sh` | a device folder's package split for the apt archive: `vibeos-device-DEVICE`, `vibeos-kernel-KVER` (the modules), `vibeos-kernel-DEVICE` |
@@ -64,9 +64,9 @@ same session, with `adb sideload`.
    `vibeos-device-setup` installs the device's packages offline, before GDM, and restarts once. Login: `user`,
    password `147147`.
 
-### The one-zip install (Galaxy S10e, Galaxy S20 FE)
+### The one-zip install (Galaxy S10e, Galaxy S20 FE, POCO X3 NFC)
 
-`build-zips.sh full s10e` (or `s20`) puts the system zip and that phone's device zip into one,
+`build-zips.sh full s10e` (or `s20`, `poco`) puts the system zip and that phone's device zip into one,
 `vibeos-VERSION-DEVICE.zip`, for a new user: it asks nothing and takes the whole phone. One updater-script
 (`zip/full/updater-script.in`) runs, in order: the device installer's `check` (a boot partition, not on the
 never-written list, with room for the boot piece; nothing written), the system installer's `auto` instead of its
@@ -81,6 +81,16 @@ boot). `full=1` in `/tmp/vibeos.prop` tells the device installer that on the S10
 writes only `boot` in any case. When recovery keeps Android's data mapped after unmounting it (metadata encryption),
 the install stops after the table is written and says to restart into recovery and install the zip again: the
 second run finds the partition and installs into it.
+
+On the POCO X3 NFC the partition is `linux` with a GPT of its own inside (kind `nested`: the ESP, then the root), as
+its U-Boot boots it: `auto` makes userdata and the `linux` behind it one `linux` and gives it that GPT, or uses an
+earlier `linux` again, with that GPT or without it. Its U-Boot is built into LineageOS 22.2-20261102's boot image,
+whose DTB the phone's ABL overlays with the `dtbo` partition under `vbmeta`; the one-zip install writes neither (nor
+`recovery`): `check` reads both and refuses, before anything is written, unless they are that build's (their sums are
+in the zip, the images are not), and the device part writes the ESP inside `linux` and U-Boot to `boot`. Its device
+folder comes from `full-device.sh poco OUT` with `FULL_SRC` (the release's POCO device folder as published, checked
+against its `SHA256SUMS`) and an overlay appended to that `payload.tar`, which may hold no path the payload or the
+package has (there are no diversions on this path).
 
 The device folder such a zip is built from (`DEV_DIR`) comes from `full-device.sh DEVICE OUT`: the release's device
 package as the archive has it (`FULL_DEB`, not built again), the GNSS packages (`GNSS_DEBS`), the boot pieces
