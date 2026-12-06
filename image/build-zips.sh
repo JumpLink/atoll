@@ -75,10 +75,12 @@ sys_files() {
 	cp "$VP" "$W/vibeos-part"
 	same "$W/vibeos-part" 0809e754b82961c0 vibeos-part
 	# rootfs.img in parts of CHUNK_MB (1 GiB): LineageOS's updater cannot extract an entry of 4 GiB or more (32-bit
-	# ZipEntry), and the image is bigger than that. install.sh chunks maps each part's place; the updater writes it,
-	# then install.sh flush N lets go of its loop device and drops the root's pages and the clean caches (its exit
-	# status ignored: a failure is only logged). Without it, the root's pages of five parts, held by their loop
-	# devices, ran a Galaxy S10e's recovery (no swap) out of memory into a kernel panic (2026-12-06)
+	# ZipEntry), and the image is bigger than that. The updater does not extract them at all: install.sh write N
+	# reads part N straight from the package (zip-offsets.py adds where each one is, once the zip is made) and writes
+	# it with O_DIRECT, then reads it back the same way against its sum ("rootfs.img.N BYTES SHA256" in the sums);
+	# then install.sh flush N drops what the root's device still holds and the clean caches (its status ignored).
+	# package_extract_file into loop devices over the root, flushed after each part or not, ran a Galaxy S10e's
+	# recovery (no swap) out of memory into a kernel panic (2026-12-06)
 	CB=$((${CHUNK_MB:-1024} * 1048576))
 	sum rootfs "$S/rootfs.img" > "$W/vibeos-sums.txt"
 	RBYTES=$(stat -L -c %s "$S/rootfs.img")
@@ -89,9 +91,10 @@ sys_files() {
 	[ "$(cat $(i=0; while [ $i -lt $NCH ]; do echo "$W/rootfs.img.$i"; i=$((i + 1)); done) | sha256sum | cut -d' ' -f1)" = \
 		"$(cut -d' ' -f3 "$W/vibeos-sums.txt")" ] || { echo "the parts do not make rootfs.img" >&2; exit 1; }
 	echo "chunks $NCH $CB" >> "$W/vibeos-sums.txt"
+	i=0; while [ $i -lt $NCH ]; do sum rootfs.img.$i "$W/rootfs.img.$i" >> "$W/vibeos-sums.txt"; i=$((i + 1)); done
 	WRITE=$(i=0; while [ $i -lt $NCH ]; do
-		printf 'ui_print("  part %d of %d");\npackage_extract_file("rootfs.img.%d", "/tmp/vibeos-root.%d") ||\n    (run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "abort"); abort("ERROR: could not write part %d of %d of the system"));\nrun_program("/system/bin/sh", "/tmp/vibeos-install.sh", "flush", "%d");\n' \
-			$((i + 1)) $NCH $i $i $((i + 1)) $NCH $i
+		printf 'ui_print("  part %d of %d");\nif run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "write", "%d") != 0 then\n    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));\nendif;\nrun_program("/system/bin/sh", "/tmp/vibeos-install.sh", "flush", "%d");\n' \
+			$((i + 1)) $NCH $i $i
 		[ $((i + 1)) = $NCH ] || printf 'set_progress(%s);\n' "$(awk -v i=$i -v n=$NCH -v s=$SPAN 'BEGIN {printf "%.6f", 0.02 + s * (i + 1) / n}')"
 		i=$((i + 1)); done)
 	SYSF="vibeos-lib.sh install.sh vibeos-part vibeos-sums.txt $(cd "$W" && ls rootfs.img.[0-9] | tr '\n' ' ')"
@@ -221,6 +224,11 @@ grep -rl -i -E "$(echo $FORBID | tr ' ' '|')" "$W/install.sh" ${FDEV:+"$W/dinsta
 sh -n "$W/install.sh" && sh -n "$W/vibeos-lib.sh"
 [ -z "$FDEV" ] || sh -n "$W/dinstall.sh"
 (cd "$W" && find $FILES -exec touch -h -d '2026-11-21 12:00:00' {} + && zip -q -0 -r -X "$OUTZ.part" $FILES)
+# the root's parts: where each one is in the zip (vibeos-offsets.txt, appended), every one checked there first
+if echo " $FILES " | grep -q ' rootfs\.img\.0 '; then
+	python3 -I "$T/zip-offsets.py" "$OUTZ.part" > "$W/offsets.out" || { echo "zip-offsets.py failed" >&2; exit 1; }
+	sed 's/^/build-zips: offsets: /' "$W/offsets.out" >&2
+fi
 mv "$OUTZ.part" "$OUTZ"
 rm -rf "${W:?}"
 sha256sum "$OUTZ" | sed "s|$O/||"

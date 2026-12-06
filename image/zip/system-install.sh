@@ -35,17 +35,20 @@
 #            carries its own GPT, through a loop device) and clears its first and last MiB (wipe_ends: an earlier
 #            system's GPT or file system there must not outlive the install). The POCO's whole: the GPT tool writes
 #            the partition's own GPT (nest: the ESP of ESP_MIB, the root behind it to the end) first
-#   chunks   maps each part of rootfs.img (rootfs.img.0, .1, ...: LineageOS's updater cannot extract a zip entry
-#            of 4 GiB or more) to /tmp/vibeos-root.N, a loop device over its bytes of the root's place (the
-#            partition, or the image file, made to the root's size first)
-#   (updater-script then writes each part there, and runs flush N after part N, 0 the first)
-#   flush N  part N's loop device written out and let go, then the root's device written out and its pages dropped,
-#            then every clean page cache (vm_drop); never fails the install (a loop device it cannot let go, finish
-#            does). prepare has capped the dirty pages first (vm_tame): recovery has no swap, and the root's pages
-#            of five parts, held by their loop devices, ran a Galaxy S10e out of memory into a kernel panic
-#   abort    after a part could not be written: the loop devices released, SELinux and the vm settings as prepare
-#            found them
-#   finish   read the root back against the zip's sums, e2fsck it, record where it went (/etc/vibeos/installed-to
+#   chunks   the write path for the parts of rootfs.img (rootfs.img.0, .1, ...: LineageOS's updater cannot extract
+#            a zip entry of 4 GiB or more): the device the root goes to and where on it (a partition from its
+#            start; the root partition inside a "linux" that carries its own GPT at that root's place in the
+#            "linux"; or the image file, made to the root's size first), and whether the package can be read with
+#            O_DIRECT. The zip says where each part's data starts in it (vibeos-offsets.txt, added when it was made)
+#   write N  part N (0 the first; updater-script runs it for each): read from the package itself at that place
+#            (its local header checked first) and written at N * the part size into the root's device, then read
+#            back and checked against the part's sum; both ways O_DIRECT, so no page cache, and no loop device.
+#            package_extract_file into loop devices over the root ran a 5.5 GB Galaxy S10e's recovery (no swap)
+#            out of memory into a kernel panic twice (2026-12-06), the second time with every flush in place
+#   flush N  after part N: the root's device written out and its pages dropped, then every clean page cache
+#            (vm_drop); never fails the install. A backstop, as is prepare's cap on the dirty pages (vm_tame)
+#   abort    SELinux, the vm settings and the memory log as prepare found them
+#   finish   every part read back right (write), e2fsck the root, record where it went (/etc/vibeos/installed-to
 #            in it, /tmp/vibeos.prop for the device zip); image: the file grown to its size and pinned (chattr +i);
 #            new: Android's data and /metadata formatted as LineageOS's "Format data" does.
 #
@@ -54,6 +57,7 @@ ACTION=${1:-} PART=${2:-}
 . /tmp/vibeos-lib.sh
 set -u
 SUMS=$T-sums.txt
+OFFS=$T-offsets.txt	# "part N HEADER DATA BYTES": where part N's local header and its data are in the package
 ROOT=$T-mnt
 SIZES_NEW="10 20 30 50"
 SIZES_IMG="10 20 30 40 50 100"
@@ -293,7 +297,8 @@ choose)
 prepare)
 	chmod 755 $VP
 	MODE=$(get mode)
-	loops_on	# before anything is written: the root's loop devices, here and in chunks and finish, need it
+	mem_start	# the memory log (pmsg: it outlives a panic), until finish, abort or die
+	loops_on	# before anything is written: the root's loop devices, here and in finish, need it
 	vm_tame		# before anything is written: the dirty pages capped (put back by finish, abort and die)
 	case $MODE in
 	existing)
@@ -377,60 +382,82 @@ prepare)
 	fi
 	;;
 chunks)
-	# "chunks COUNT BYTES" in the sums: COUNT parts of BYTES each (the last one the rest)
+	# "chunks COUNT BYTES" in the sums: COUNT parts of BYTES each (the last one the rest); OFFS has each one's place in
+	# the package, which is the updater's ZIP (its third argument: /sideload/package.zip in adb sideload)
 	set -- $(grep '^chunks ' $SUMS)
 	[ $# = 3 ] || die "no chunks line in the sums"
-	N=$2 CB=$3
-	if [ "$(get kind)" = image ]; then
-		TGT=$IMG
-		rm -f $TGT && fallocate -l $RB $TGT || die "cannot make $TGT ($RB bytes)"
-	else
-		TGT=$(readlink $T-root)
-		[ -b "$TGT" ] || die "no root device"
-	fi
-	: > $T-chunkloops
-	i=0
-	while [ $i -lt $N ]; do
-		OFF=$(expr $i \* $CB)
-		if [ $i = $((N - 1)) ]; then SZ=$(expr $RB - $OFF); else SZ=$CB; fi
-		L=$(newloop) && losetup -o $OFF -S $SZ $L "$TGT" || die "cannot map part $((i + 1)) of the root"
-		echo $L >> $T-chunkloops
-		[ "$(expr $(sectors512 $L) \* 512)" = "$SZ" ] || die "part $((i + 1)): the loop device has the wrong size"
-		ln -sf $L $T-root.$i || die "cannot link $L"
-		i=$((i + 1))
-	done
+	N=$2
+	[ "$(grep -c '^part [0-9]' $OFFS 2>/dev/null)" = "$N" ] || die "the zip does not say where its $N parts are"
+	[ -n "$ZIP" ] && [ -f "$ZIP" ] && [ -r "$ZIP" ] || die "cannot read the package itself (${ZIP:-no path})"
+	case $(get kind) in
+	image)
+		# a file in Android's data (encrypted): through its page cache, dropped after each part
+		rm -f $IMG && fallocate -l $RB $IMG || die "cannot make $IMG ($RB bytes)"
+		WDEV=$IMG WBASE=0 OFL= ;;
+	part) WDEV=$(readlink $T-root) WBASE=0 OFL=,direct ;;
+	nested)
+		# the root inside the partition's own GPT: at its place in the partition, not through the root's loop device
+		# (that would write through the partition's page cache again)
+		WDEV=$(get dev)
+		[ -b "$WDEV" ] || die "no partition for the root"
+		set -- $(nested "$WDEV")
+		[ $# = 3 ] || die "no root inside $WDEV"
+		WBASE=$(expr $2 \* $1) OFL=,direct ;;
+	*) die "no root to write to" ;;
+	esac
+	[ -b "$WDEV" ] || [ -f "$WDEV" ] || die "no device for the root (${WDEV:-none})"
+	# the package with O_DIRECT too where its file system allows it; else its pages go in flush
+	IFL=; dd if="$ZIP" of=/dev/null bs=4096 count=1 iflag=direct 2>/dev/null && IFL=,direct
+	put wdev "$WDEV"; put wbase $WBASE; put ofl "$OFL"; put ifl "$IFL"
+	pmsg "write path: $N parts from $ZIP (read $([ -n "$IFL" ] && echo O_DIRECT || echo cached)) to $WDEV at $WBASE (written $([ -n "$OFL" ] && echo O_DIRECT || echo cached))"
+	;;
+write)
+	# part PART: the zip's local header at HEADER must be rootfs.img.PART's, stored (method 0), its data at DATA
+	set -- $(grep '^chunks ' $SUMS)
+	[ $# = 3 ] || die "no chunks line in the sums"
+	CB=$3
+	set -- $(grep "^part $PART " $OFFS 2>/dev/null)
+	[ $# = 5 ] || die "the zip does not say where part $((PART + 1)) is"
+	H=$3 D=$4 LEN=$5
+	set -- $(grep "^rootfs\.img\.$PART " $SUMS)
+	[ $# = 3 ] && [ "$2" = "$LEN" ] || die "no sum for part $((PART + 1))"
+	SHA=$3
+	WDEV=$(get wdev) WBASE=$(get wbase) OFL=$(get ofl) IFL=$(get ifl)
+	[ -n "$WDEV" ] && [ -n "$WBASE" ] || die "no write path for the parts"
+	set -- $(dd if="$ZIP" bs=30 count=1 iflag=skip_bytes skip=$H 2>/dev/null | od -An -tu2 -v)
+	[ $# = 15 ] && [ $1 = 19280 ] && [ $2 = 1027 ] && [ $5 = 0 ] && [ "$(expr $H + 30 + ${14} + ${15})" = "$D" ] ||
+		die "part $((PART + 1)): the package holds no stored file at $H whose data starts at $D"
+	[ "$(dd if="$ZIP" bs=${14} count=1 iflag=skip_bytes skip=$(expr $H + 30) 2>/dev/null)" = "rootfs.img.$PART" ] ||
+		die "part $((PART + 1)): the file at $H in the package is not rootfs.img.$PART"
+	OFF=$(expr $WBASE + $PART \* $CB)
+	pmsg "part $((PART + 1)) start: $LEN bytes from $D to $WDEV at $OFF"
+	S0=$(date +%s)
+	# ibs and obs apart: dd gathers short reads into whole 1 MiB writes (O_DIRECT takes whole 4 KiB blocks only)
+	dd if="$ZIP" of="$WDEV" ibs=1048576 obs=1048576 iflag=skip_bytes,count_bytes$IFL skip=$D count=$LEN \
+		oflag=seek_bytes$OFL seek=$OFF conv=notrunc 2> $T-dd.err ||
+		die "cannot write part $((PART + 1)) of the system: $(lastlines $T-dd.err)"
+	S1=$(date +%s)
+	pmsg "part $((PART + 1)) written in $((S1 - S0)) s; reading it back"
+	[ "$(dd if="$WDEV" bs=1048576 iflag=skip_bytes,count_bytes$OFL skip=$OFF count=$LEN 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$SHA" ] ||
+		die "part $((PART + 1)) of the system was not written correctly"
+	put checked$PART 1
+	pmsg "part $((PART + 1)) end: read back right in $(($(date +%s) - S1)) s"
 	;;
 flush)
-	# after part PART (updater-script): its loop device written out and let go, so that it holds the root's device no
-	# longer; then the root's device written out and its pages dropped (the loop devices of the parts still to come
-	# keep it open, and a block device's pages go by themselves only at its last close), and every clean cache
-	L=$(readlink $T-root.$PART 2>/dev/null)
-	if [ -n "$PART" ] && [ -b "$L" ]; then
-		blockdev --flushbufs $L 2>/dev/null || echo "vibeos: flush: blockdev --flushbufs $L failed" >&2
-		if losetup -d $L 2>/dev/null; then
-			grep -vx "$L" $T-chunkloops > $T-chunkloops.new; mv $T-chunkloops.new $T-chunkloops
-			rm -f $T-root.$PART
-		else
-			echo "vibeos: flush: cannot let go of $L (part $((PART + 1))): finish does" >&2
-		fi
-	fi
-	vm_drop "part $(( ${PART:-0} + 1 ))" $(readlink $T-root 2>/dev/null) $(get loop)
+	# after part PART (updater-script; its status ignored): the root's device written out and its pages dropped, and
+	# every clean cache (where the package is read through its page cache: its pages too)
+	vm_drop "part $(( ${PART:-0} + 1 ))" $(get wdev) $(readlink $T-root 2>/dev/null)
 	;;
 abort)
-	# a part of the root could not be written, and updater-script stops after this: the loop devices let go, and
-	# SELinux and the vm settings as they were
-	for L in $(cat $T-chunkloops 2>/dev/null); do losetup -d $L 2>/dev/null; done
-	rm -f $T-chunkloops $T-root.[0-9]*
+	# the install stops after this (die does the same): SELinux, the vm settings and the memory log as they were
 	LOOP=$(get loop); close_root
+	mem_stop
 	vm_restore
 	loops_off
 	;;
 finish)
 	KIND=$(get kind) NAME=$(get name) MODE=$(get mode)
-	# the parts' loop devices: flushed and gone before the root is read back from its own device or file
 	sync
-	for L in $(cat $T-chunkloops 2>/dev/null); do blockdev --flushbufs $L 2>/dev/null; losetup -d $L || die "cannot release $L"; done
-	rm -f $T-chunkloops $T-root.[0-9]*
 	case $KIND in
 	image)
 		[ -s $IMG ] || die "rootfs.img was not written"
@@ -443,9 +470,16 @@ finish)
 	*)
 		RDEV=$(readlink $T-root); LOOP=$(get loop)
 		[ -b "$RDEV" ] || die "no root device"
-		check $RDEV rootfs $SUMS ;;
+		# every part read back from the device right after it was written (write): together the whole root
+		set -- $(grep '^chunks ' $SUMS)
+		[ $# = 3 ] || die "no chunks line in the sums"
+		i=0
+		while [ $i -lt $2 ]; do [ "$(get checked$i)" = 1 ] || die "part $((i + 1)) of the system was not written"; i=$((i + 1)); done
+		# the root's own device lets go of what it held from before the writes (the POCO's: a loop device over the
+		# partition, written past it)
+		blockdev --flushbufs $RDEV 2>/dev/null ;;
 	esac
-	vm_drop "the read-back"	# the whole root read: its clean pages dropped before e2fsck
+	vm_drop "the writes" $RDEV	# clean caches dropped before e2fsck
 	say "  checking the file system"
 	fsck_root $RDEV
 	grow $RDEV 65536
@@ -486,11 +520,12 @@ finish)
 			break
 		done
 	fi
+	mem_stop
 	vm_restore
 	loops_off
 	put done 1
 	say "  the system is in: $(case $KIND in image) echo "$IMG" ;; nested) echo "the root inside '$NAME'" ;; *) echo "partition '$NAME'" ;; esac)"
 	;;
-*) die "usage: install.sh choose|auto|prepare|chunks|flush|finish|abort" ;;
+*) die "usage: install.sh choose|auto|prepare|chunks|write N|flush N|finish|abort" ;;
 esac
 exit 0

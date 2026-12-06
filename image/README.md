@@ -36,16 +36,21 @@ same session, with `adb sideload`.
    recovery's kernel enforces SELinux (LineageOS 22.2 on the POCO), both zips make it permissive while their loop
    devices exist, and enforcing again after. The root file system is in the zip in 1 GiB parts, because LineageOS's
    updater cannot extract an entry of 4 GiB or more; each part is checked against `vibeos-sums.txt` after it is
-   written. Each part goes through a loop device into the root's partition, and the parts' loop devices hold that
-   partition open, so its pages stayed in recovery's page cache, 1 GiB a part (a block device's pages go by
-   themselves only at its last close; a part's loop device loses its own when the updater closes it). Recovery has
-   no swap and nothing it may kill: the fifth part ran a Galaxy S10e (5.5 GB, LineageOS 23's recovery) out of memory
-   into a kernel panic. So `prepare` caps the dirty pages (`vm.dirty_background_bytes` 16 MiB, `vm.dirty_bytes`
-   64 MiB) and keeps `vm.min_free_kbytes` at 65536 or more; after part N, `install.sh flush N` writes its loop
-   device out and lets it go (`losetup -d`), writes the root's device out and drops its pages (`blockdev
-   --flushbufs`), then `sync` and `drop_caches` (the sideloaded zip's pages too), and logs the block devices' pages
-   (Buffers) before and after; a failure there is only logged. `finish`, `abort` and any error put the old values
-   back (kept in `/tmp/vibeos-vm.saved`). The tests give the recovery chroot a `/proc/sys/vm` of its own, so none
+   written. The updater does not extract the parts: `install.sh write N` reads part N straight from the package
+   (the updater's third argument, `/sideload/package.zip` in adb sideload) at its data offset, which `zip-offsets.py`
+   appends to the zip as `vibeos-offsets.txt` once the zip is made, checks the zip's local header there first, and
+   writes it with toybox `dd oflag=direct` (`iflag=direct` too where the package's file system allows it) to its
+   place on the root's device, then reads it back with `iflag=direct` against its sum. No loop device and no page
+   cache: `package_extract_file` through loop devices over the root ran a Galaxy S10e (5.5 GB, LineageOS 23's
+   recovery, no swap, nothing it may kill) out of memory into a kernel panic twice, the second time with the page
+   cache flushed after every part. As a backstop `prepare` caps the dirty pages (`vm.dirty_background_bytes`
+   16 MiB, `vm.dirty_bytes` 64 MiB) and keeps `vm.min_free_kbytes` at 65536 or more, and `install.sh flush N`
+   drops the root's device's pages (`blockdev --flushbufs`), then runs `sync` and `drop_caches` and logs the
+   Buffers before and after; a failure there is only logged. `prepare` also starts a memory log that outlives a
+   panic: every 5 s one line (MiB available, free, buffers, cached, mapped, dirty, writeback, anonymous, shmem,
+   unreclaimable slab; the three biggest processes) to `/dev/pmsg0` and `/tmp/vibeos-mem.log`, with each part's
+   start and end and each flush; after a panic it is in `/sys/fs/pstore/pmsg-ramoops-0`. `finish`, `abort` and any
+   error stop it and put the old vm values back (kept in `/tmp/vibeos-vm.saved`). The tests give the recovery chroot a `/proc/sys/vm` of its own, so none
    of this reaches the desk. It leaves `/tmp/vibeos.prop` (where it wrote the system) for the device zip, and says to install the
    device zip next.
 2. **The device zip** (`zip/device-install.sh`, or `nura/zip/nura-install.sh` for a converted one) finds that root,
@@ -124,13 +129,15 @@ A checklist for adding a device to `build-zips.sh full`; the Galaxy S10e and S20
    names. Add the new SoC's per-unit partitions by their by-name names (modem NV and its backups, calibration,
    persist, keystores, the bootloader's pieces). Per-unit data (modem NV, MAC and Bluetooth addresses, calibration)
    is read from the phone itself at install or first boot, read only, and never bundled from another unit.
-6. **Recovery's memory**: the root goes in 1 GiB parts through loop devices, and those hold the root's partition
-   open, so without `flush N` its pages pile up in recovery's page cache, 1 GiB a part. Recovery has no swap and the
-   updater cannot be killed, so running out of memory panics the kernel in the middle of the write (an S10e, 5.5 GB,
-   in its fifth part). Keep `vm_tame` and `flush N` for every device, and on its first hardware install read the
-   `flushed after part N: Buffers A -> B` lines in `/tmp/recovery.log`: Buffers has to fall back after every part.
-   The sandbox cannot show any of this: it runs recovery's programs under qemu-user on the desk's kernel and memory,
-   with a `/proc/sys/vm` of its own. With much less RAM, use smaller parts (`CHUNK_MB`; ten parts at most).
+6. **Recovery's memory**: recovery has no swap and nothing it may kill, so running out of memory panics the kernel
+   in the middle of the write. Writing the root through the page cache did that on an S10e (5.5 GB), flushed after
+   every part or not; the parts now go from the package to the device with O_DIRECT (`write N`). The root's device
+   must take O_DIRECT in whole 4 KiB blocks at 4 KiB offsets (a partition, or a root at a 4 KiB-aligned place in
+   one; never a loop device, which writes through the partition's page cache again). On the first hardware
+   install read the `vibeos ... mem MiB` lines (in `/tmp/vibeos-mem.log`, or after a panic in
+   `/sys/fs/pstore/pmsg-ramoops-0`): MemAvailable has to stay up through every part. The sandbox cannot show any of
+   this: it runs recovery's programs under qemu-user on the desk's kernel and memory, with a `/proc/sys/vm` of its
+   own.
 7. **The sandbox** (`test/zip-test.sh ZIP full PRE -- DEVICE`) needs the device's partition table: a sparse test
    disk made with `test/gpt-model.py` from a copy of the LUN's first sectors (only the protective MBR, the GPT
    header and its entries are copied, the GUIDs are replaced, no partition's contents), then in `zip-test.sh` the
@@ -140,8 +147,8 @@ A checklist for adding a device to `build-zips.sh full`; the Galaxy S10e and S20
    `HELD=1`, then `test/setup-test.sh` on the device folder for the first boot's setup.
 8. **The hardware test**, on a phone with an unlocked bootloader and LineageOS recovery, battery at 50 % or more,
    everything on it copied off first (the install erases it) and, kept private, a copy of its per-unit partitions:
-   sideload the zip; read `/tmp/recovery.log` (the vm line, one flush line a part with Buffers falling back, no
-   error); first boot: the setup runs and restarts once, `dpkg --verify` is clean, `dpkg-divert --list` shows the
+   sideload the zip; read `/tmp/recovery.log` and `/tmp/vibeos-mem.log` (the vm line, the write path line, each
+   part read back right, MemAvailable steady, no error); first boot: the setup runs and restarts once, `dpkg --verify` is clean, `dpkg-divert --list` shows the
    zip's diversions; the device's hardware works as its device zip's does (modem, Wi-Fi, Bluetooth, audio, camera,
    GNSS); VibeOS's partition runs to the disk's end and the per-unit partitions are unchanged; the boot menu's
    entries, and nothing offers to start Android; the recovery key combination still starts LineageOS's recovery,

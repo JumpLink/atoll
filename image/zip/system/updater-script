@@ -5,6 +5,8 @@ package_extract_file("vibeos-lib.sh", "/tmp/vibeos-lib.sh");
 package_extract_file("install.sh", "/tmp/vibeos-install.sh");
 package_extract_file("vibeos-part", "/tmp/vibeos-part");
 package_extract_file("vibeos-sums.txt", "/tmp/vibeos-sums.txt");
+package_extract_file("vibeos-offsets.txt", "/tmp/vibeos-offsets.txt") ||
+    abort("ERROR: this zip does not say where the parts of the system are in it");
 if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "choose") != 0 then
     abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
 endif;

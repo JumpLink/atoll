@@ -29,7 +29,7 @@ say() {
 	case "$OUTFD" in ''|*[!0-9]*) ;; *) echo "ui_print $*" > /proc/$PPID/fd/$OUTFD 2>/dev/null ;; esac
 	echo "$*" >&2
 }
-die() { echo "error=$(echo "$*" | tr '\n' ' ')" >> $P; echo "vibeos: $*" >&2; vm_restore; loops_off; exit 1; }
+die() { echo "error=$(echo "$*" | tr '\n' ' ')" >> $P; echo "vibeos: $*" >&2; pmsg "error: $*"; mem_stop; vm_restore; loops_off; exit 1; }
 get() { grep "^$1=" $P 2>/dev/null | tail -n 1 | cut -d= -f2-; }
 put() { echo "$1=$2" >> $P; }
 
@@ -261,6 +261,45 @@ vm_restore() {
 	rm -f $VMS
 }
 kb() { sed -n "s/^$1: *\([0-9]*\) kB$/\1/p" /proc/meminfo 2>/dev/null; }	# kb FIELD: /proc/meminfo's, in kB
+# A memory log that outlives a kernel panic. Recovery's own log reaches pmsg only when the install ends, so a panic
+# (the S10e's out-of-memory ones, 2026-12-06) left nothing that said how far the install got or where the memory
+# went. pmsg LINE: LINE to /dev/pmsg0 (ramoops: /sys/fs/pstore/pmsg-ramoops-0 after the restart) and to MEMLOG.
+# mem_start (prepare) starts a sampler that adds a mem_line every 5 s; it ends with mem_stop (finish, abort, die),
+# and by itself once the updater that started it is gone (no orphan holding recovery's pipe to the updater)
+MEMLOG=/tmp/vibeos-mem.log MEMPID=/tmp/vibeos-mem.pid
+pmsg() {
+	_pl="vibeos $(date +%H:%M:%S 2>/dev/null) $*"
+	echo "$_pl" >> $MEMLOG 2>/dev/null
+	echo "$_pl" > /dev/pmsg0 2>/dev/null
+	return 0
+}
+# mem_line: MiB of MemAvailable MemFree Buffers Cached Mapped Dirty Writeback AnonPages Shmem SUnreclaim, then the
+# three processes with the most resident memory (name:pid=MiB)
+mem_line() {
+	_ml=$(sed -E -n -e 's/^(MemAvailable|MemFree|Buffers|Cached|Mapped|Dirty|Writeback|AnonPages|Shmem|SUnreclaim): *([0-9]+) kB$/\1 \2/p' /proc/meminfo 2>/dev/null |
+		while read _k _v; do
+			case $_k in MemAvailable) _k=Av ;; MemFree) _k=Fr ;; Buffers) _k=Bu ;; Cached) _k=Ca ;; Mapped) _k=Ma ;;
+			Dirty) _k=Di ;; Writeback) _k=Wb ;; AnonPages) _k=An ;; Shmem) _k=Sh ;; SUnreclaim) _k=SU ;; esac
+			printf '%s=%d ' $_k $((_v / 1024))
+		done)
+	_mt=$(grep -s '^VmRSS:' /proc/[0-9]*/status 2>/dev/null | sort -n -r -k 2 | head -n 3 |
+		while read _f _v _u; do _p=${_f#/proc/}; _p=${_p%%/*}; printf '%s:%s=%d ' "$(cat /proc/$_p/comm 2>/dev/null)" $_p $((_v / 1024)); done)
+	echo "mem MiB ${_ml}top ${_mt}"
+}
+mem_start() {
+	[ -s $MEMPID ] && kill -0 $(cat $MEMPID) 2>/dev/null && return 0
+	_mu=$PPID
+	( while kill -0 $_mu 2>/dev/null; do pmsg "$(mem_line)"; sleep 5; done ) < /dev/null > /dev/null 2>&1 &
+	echo $! > $MEMPID
+	pmsg "memory log started (every 5 s; this file and /dev/pmsg0)"
+}
+mem_stop() {
+	[ -s $MEMPID ] || return 0
+	kill $(cat $MEMPID) 2>/dev/null
+	rm -f $MEMPID
+	pmsg "$(mem_line)"
+	pmsg "memory log stopped"
+}
 vm_drop() {	# WHEN DEVICE...: each device's buffers written out and dropped (loop devices first), then every clean cache
 	_vw=$1; shift
 	_vb=$(kb Buffers) _vc=$(kb Cached)
@@ -270,7 +309,8 @@ vm_drop() {	# WHEN DEVICE...: each device's buffers written out and dropped (loo
 	done
 	sync
 	echo 3 > $VM/drop_caches 2>/dev/null || echo "vibeos: flush: drop_caches failed" >&2
-	echo "vibeos: flushed after $_vw: Buffers $_vb -> $(kb Buffers) kB, Cached $_vc -> $(kb Cached) kB, MemAvailable $(kb MemAvailable) kB, Dirty $(kb Dirty) kB" >&2
+	_vl="flushed after $_vw: Buffers $_vb -> $(kb Buffers) kB, Cached $_vc -> $(kb Cached) kB, MemAvailable $(kb MemAvailable) kB, Dirty $(kb Dirty) kB"
+	echo "vibeos: $_vl" >&2; pmsg "$_vl"
 }
 # newloop: a free loop device (one with no file bound: no loop/ in sysfs), as a node of our own in /tmp: toybox's
 # losetup -f fails when ueventd has not made /dev/block/loopN for a loop device the kernel added on demand
