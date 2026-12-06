@@ -94,6 +94,60 @@ What the installers never write: `efs`, `sec_efs`, `cpefs`, `radio`, `modem`, `p
 `fsg`, `fsc` (`NEVER` in `zip/vibeos-lib.sh`), nor any partition but the root's, the boot partitions the device zip
 names and, for a new partition, userdata's table entry. They print no IMEI, serial number, MAC or Bluetooth address.
 
+### Porting the one-zip install to another device
+
+A checklist for adding a device to `build-zips.sh full`; the Galaxy S10e and S20 FE are the worked examples.
+
+1. **The device folder** (`full-device.sh DEVICE OUT`, then `build-zips.sh full DEVICE` with `DEV_DIR=OUT`):
+   `FULL_DEB` is the archive's `vibeos-device-DEVICE` package, whose version must be the system image's release;
+   `FULL_BOOT` holds the boot pieces (what goes into the boot partition: a U-Boot image, or a boot image with U-Boot
+   and the kernel; the power-on logos where the device has a logo partition); `FULL_OVERLAY` (optional) is a root
+   tree of files the device needs that its package lacks or has older copies of, diverted at the first boot as
+   described above (better: fix the package); `FULL_REMOVE` (optional) lists package paths that make no sense once
+   Android is gone; `GNSS_DEBS` (optional) adds GNSS packages that are not in the device package. `full-device.sh`
+   refuses forbidden names and home paths; scrub the result as "Before a release's images" says.
+2. **The codename check**: `dev_files` in `build-zips.sh` sets the device's `NAME`, `CODES` and `ASSERT`, the
+   updater-script's `assert` on `ro.product.device` / `ro.build.product` (every codename LineageOS uses for it), and
+   the device installer's `check` makes the same test. Add the device to the `full` device lists in `build-zips.sh`
+   and `test/zip-test.sh`.
+3. **The root partition**: `zip/system-install.sh` sets per codename the kinds of install the device can boot
+   (`KINDS`) and the name of VibeOS's partition (`PNAME`, `linux` unless set). The name must be the one the device's
+   boot looks for: U-Boot's `root=PARTLABEL=...` bootargs, or the initramfs built into the kernel. `auto` makes
+   userdata that partition up to the disk's last usable block, so userdata has to be the last partition of its disk
+   (or followed only by an earlier VibeOS partition); the GPT tool (`src/s10e-part.c`, `vibeos-part` in the zip)
+   checks the whole table first and refuses anything else before a byte is written.
+4. **The boot piece**: the device installer's `boot` step writes it to the device's boot partition (the rest of that
+   partition zeros) and the logos to its logo partition. The recovery partition is never written: LineageOS's
+   recovery stays the way to install again or to go back. A device whose recovery lives inside boot (A/B, no
+   recovery partition) has no such partition to keep: decide how the install keeps a way back before porting it.
+5. **The never-written list**: `NEVER` in `zip/vibeos-lib.sh`; `guard` refuses to write a partition by any of those
+   names. Add the new SoC's per-unit partitions by their by-name names (modem NV and its backups, calibration,
+   persist, keystores, the bootloader's pieces). Per-unit data (modem NV, MAC and Bluetooth addresses, calibration)
+   is read from the phone itself at install or first boot, read only, and never bundled from another unit.
+6. **Recovery's memory**: the root goes in 1 GiB parts through loop devices, and those hold the root's partition
+   open, so without `flush N` its pages pile up in recovery's page cache, 1 GiB a part. Recovery has no swap and the
+   updater cannot be killed, so running out of memory panics the kernel in the middle of the write (an S10e, 5.5 GB,
+   in its fifth part). Keep `vm_tame` and `flush N` for every device, and on its first hardware install read the
+   `flushed after part N: Buffers A -> B` lines in `/tmp/recovery.log`: Buffers has to fall back after every part.
+   The sandbox cannot show any of this: it runs recovery's programs under qemu-user on the desk's kernel and memory,
+   with a `/proc/sys/vm` of its own. With much less RAM, use smaller parts (`CHUNK_MB`; ten parts at most).
+7. **The sandbox** (`test/zip-test.sh ZIP full PRE -- DEVICE`) needs the device's partition table: a sparse test
+   disk made with `test/gpt-model.py` from a copy of the LUN's first sectors (only the protective MBR, the GPT
+   header and its entries are copied, the GUIDs are replaced, no partition's contents), then in `zip-test.sh` the
+   numbers of the never-written partitions (`EFSN`), the logo, boot, recovery, misc, metadata and userdata
+   partitions, the one a dual-boot install made (`PNEW`), `PNAME`, the by-name list (`BYN`) and a `getprop` stub
+   that answers the codename. Run the cases `fresh` (with `FAGAIN=1`), `existing`, `wholed` and `fresh` with
+   `HELD=1`, then `test/setup-test.sh` on the device folder for the first boot's setup.
+8. **The hardware test**, on a phone with an unlocked bootloader and LineageOS recovery, battery at 50 % or more,
+   everything on it copied off first (the install erases it) and, kept private, a copy of its per-unit partitions:
+   sideload the zip; read `/tmp/recovery.log` (the vm line, one flush line a part with Buffers falling back, no
+   error); first boot: the setup runs and restarts once, `dpkg --verify` is clean, `dpkg-divert --list` shows the
+   zip's diversions; the device's hardware works as its device zip's does (modem, Wi-Fi, Bluetooth, audio, camera,
+   GNSS); VibeOS's partition runs to the disk's end and the per-unit partitions are unchanged; the boot menu's
+   entries, and nothing offers to start Android; the recovery key combination still starts LineageOS's recovery,
+   installing the zip again works, and the way back to Android (the maker's firmware, then LineageOS) is written in
+   the device's INSTALL text.
+
 ## Setting up
 
 ```sh
