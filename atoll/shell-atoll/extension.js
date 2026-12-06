@@ -14,6 +14,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 // the modules that need nothing of VibeOS's look; see docs/projects/vibeos-fork.md in werkstatt
 const MODULES = {
+    componentsync: 'componentsync.js',
     cutout: 'cutout.js',
     displaychange: 'displaychange.js',
 };
@@ -22,11 +23,15 @@ const MODULES = {
 // unlocked (measured on the 6T, 2026-12-05). The stage stays hidden (holdStartup(), patches/gnome-shell/0004) until the
 // lock screen is up; the atoll mode's lockedStartup (0006) never shows it otherwise, and ends the session when the
 // lock screen did not come up within 120 s. Only at startup: the extension stays enabled on the lock screen
-// (session-modes), so it is not enabled again by an unlock.
-function lockAtStartup() {
+// (session-modes), so it is not enabled again by an unlock. holdStartup() returns the release; lockAtStartup(release)
+// locks and releases the hold once the lock screen is shown.
+function holdAtStartup() {
     if (!Main.layoutManager._startingUp)
-        return;
-    const release = Main.layoutManager.holdStartup?.() ?? (() => {});
+        return null;
+    return Main.layoutManager.holdStartup?.() ?? (() => {});
+}
+
+function lockAtStartup(release) {
     // GNOME Shell has a lock screen only with GDM and systemd (LoginManager.canLock()): without one the hold stays
     if (!Main.screenShield) {
         console.error('Atoll: no lock screen to start on (no GDM?): the stage stays hidden');
@@ -48,12 +53,29 @@ export default class AtollExtension extends Extension {
     async enable() {
         this._parts = [];
         this._enabled = true;
-        lockAtStartup();
+        const release = holdAtStartup();
         const VIBEOS = this.dir.get_parent().get_child('shell@vibeos').get_uri();
+        const load = async names => Object.fromEntries(await Promise.all(names
+            .map(async name => [name, await import(`${VIBEOS}/${MODULES[name]}`)])));
+        // The shell's components kept to the session mode, before the lock: GNOME Shell's ComponentManager left the
+        // keyring's prompter on under the lock screen, and a session that starts locked had GNOME's standalone
+        // gcr-prompter ask for the keyring's password in a window of its own, over the apps, with no keyboard
+        // (measured on the 6T, 2026-12-05: two prompts after the automatic login). componentsync.js turns the
+        // components the mode does not list off, has the shell's prompter (off: every prompt cancelled) own the name,
+        // and ends a standalone prompter.
+        try {
+            const {componentsync} = await load(['componentsync']);
+            if (this._enabled)
+                this._parts.push(new componentsync.ComponentSync(Main.componentManager, Main.sessionMode));
+        } catch (e) {
+            console.error(`Atoll: the shell's components kept to the session mode: ${e}`);
+        }
+        // fail closed: locked even when nothing of VibeOS's could be imported
+        if (release)
+            lockAtStartup(release);
         let m;
         try {
-            m = Object.fromEntries(await Promise.all(Object.entries(MODULES)
-                .map(async ([name, file]) => [name, await import(`${VIBEOS}/${file}`)])));
+            m = await load(['cutout', 'displaychange']);
         } catch (e) {
             console.error(`Atoll: cannot import VibeOS's modules from ${VIBEOS}: ${e}`);
             return;

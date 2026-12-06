@@ -8,7 +8,9 @@
 # The shell: a headless GNOME Shell of the test's own (SHELL, gnome-shell by default) with --mode=atoll, the mode file
 # and shell@atoll as atoll-session and gnome-shell-extension-atoll install them, and VibeOS's extension
 # (VIBEOS_EXTENSION, the tree's extension/ by default) installed next to it as shell@vibeos, as on the phone.
-# session-mode.js, its automation script, checks that the session starts on the lock screen, that the mode enables
+# GNOME's standalone keyring prompter (a stand-in) owns its name on the session bus before the shell starts, as on the
+# 6T after the automatic login. session-mode.js, its automation script, checks that the session starts on the lock
+# screen, that the shell's own prompter, off, has the name then, that the mode enables
 # shell@atoll, that shell@vibeos stays off (both register the same GObject types), and that after an unlock shell@atoll
 # runs VibeOS's modules.
 #
@@ -60,7 +62,21 @@ cp -r "$vibeos" "$t/share/gnome-shell/extensions/shell@vibeos"
 # VibeOS's modules read libvibeos's settings (vibeos.Interface, vibeos.Shell)
 [ -d "$vibeos/../libvibeos/data" ] && cp "$vibeos"/../libvibeos/data/*.gschema.xml "$t/schemas/" 2>/dev/null || true
 glib-compile-schemas "$t/schemas"
-cp "$here/session-mode.js" "$here/session-mode-gdm.js" "$t/"
+cp "$here/session-mode.js" "$here/session-mode-gdm.js" "$here/session-mode-prompter.js" "$t/"
+# GNOME's standalone keyring prompter, already on the session bus when the shell starts (session-mode-prompter.js): a
+# process named gcr-prompter, which is the only one the extension may end
+mkdir "$t/bin"
+ln -s "$(readlink -f "$(command -v gjs)")" "$t/bin/gcr-prompter"
+cat > "$t/start.sh" <<EOF
+"$t/bin/gcr-prompter" -m "$t/session-mode-prompter.js" > "$t/prompter.log" 2>&1 &
+i=0
+until grep -q ready "$t/prompter.log"; do
+	i=\$((i + 1))
+	[ \$i -lt 300 ] || { echo "session-mode: no prompter stand-in" >&2; exit 1; }
+	sleep 0.1
+done
+exec "\$@"
+EOF
 dbus-daemon --session --address="unix:path=$t/run/system_bus" --nofork --nopidfile > /dev/null 2>&1 &
 bus=$!
 i=0
@@ -82,7 +98,7 @@ env -i PATH=/usr/bin:/bin HOME="$t/home" XDG_RUNTIME_DIR="$t/run" XDG_DATA_HOME=
 	GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$t/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}" \
 	LANG=C.UTF-8 NO_AT_BRIDGE=1 GTK_A11Y=none GIO_USE_VFS=local \
 	DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" \
-	dbus-run-session -- timeout -k 10 600 "$shell" --headless --wayland --no-x11 --mode=atoll \
+	dbus-run-session -- sh "$t/start.sh" timeout -k 10 600 "$shell" --headless --wayland --no-x11 --mode=atoll \
 	--virtual-monitor 1080x2340 --automation-script "$t/session-mode.js" > "$t/shell.log" 2>&1 || true
 i=0
 while mountpoint -q "$t/run/doc" 2>/dev/null && [ $i -lt 50 ]; do

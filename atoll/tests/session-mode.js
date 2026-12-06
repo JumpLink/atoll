@@ -1,6 +1,7 @@
 // session-mode.sh's automation script, inside GNOME Shell started with --mode=atoll: the session starts locked, the
 // mode turns shell@atoll on, shell@vibeos (installed next to it) stays off, and after an unlock shell@atoll runs
 // VibeOS's modules from it.
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 
@@ -58,11 +59,33 @@ export async function run() {
     check('the session starts locked', Main.screenShield.locked && Main.sessionMode.currentMode === 'unlock-dialog',
         `locked ${Main.screenShield.locked}, mode ${Main.sessionMode.currentMode}`);
     check('the lock screen is shown', Main.screenShield.actor.visible);
+    // the keyring's prompter: the shell's own, and off (every prompt cancelled) while locked, so that no password
+    // dialog opens over the lock screen or in a window of GNOME's standalone gcr-prompter (componentsync.js)
+    const keyring = () => Main.componentManager._allComponents?.keyring;
+    const owner = () => {
+        try {
+            return Gio.DBus.session.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                'GetNameOwner', new GLib.Variant('(s)', ['org.gnome.keyring.SystemPrompter']), null,
+                Gio.DBusCallFlags.NONE, -1, null).deepUnpack()[0];
+        } catch {
+            return null;
+        }
+    };
+    const shellOwns = () => owner() === Gio.DBus.session.get_unique_name();
+    await until(() => keyring() && !keyring()._enabled && shellOwns(), 10000);
+    check("locked: the keyring's prompter is loaded and off", keyring() && !keyring()._enabled,
+        keyring() ? `enabled ${keyring()._enabled}` : 'not loaded');
+    check('locked: the shell owns org.gnome.keyring.SystemPrompter', shellOwns(), `owner ${owner()}`);
+    check("locked: the components are the lock screen's",
+        JSON.stringify(Main.componentManager._enabledComponents) === JSON.stringify(Main.sessionMode.components),
+        `${JSON.stringify(Main.componentManager._enabledComponents)} for ${JSON.stringify(Main.sessionMode.components)}`);
     // the unlock (no password in a test): the shell's own end of an authenticated unlock
     Main.screenShield.deactivate(false);
     await until(() => !Main.screenShield.locked && Main.sessionMode.currentMode === 'atoll', 30000);
     check('the session mode is atoll after the unlock', Main.sessionMode.currentMode === 'atoll',
         Main.sessionMode.currentMode);
+    await until(() => keyring()?._enabled, 10000);
+    check("unlocked: the keyring's prompter is on", keyring()?._enabled === true);
     check('the mode enables shell@atoll and nothing else',
         JSON.stringify(Main.sessionMode.enabledExtensions) === '["shell@atoll"]',
         JSON.stringify(Main.sessionMode.enabledExtensions));
