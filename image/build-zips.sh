@@ -33,6 +33,42 @@ same() {	# FILE SUM16 WHAT
 	[ -z "${STRICT:-}" ] || { echo "$3 is not the release's ($2)" >&2; exit 1; }
 	echo "build-zips: note: $3 differs from the release's ($2)" >&2
 }
+# check_files IMAGE PARTS BYTES: "file SHA256 PATH" lines for the files install.sh finish reads back from the root it
+# wrote, its pages dropped: a few an S20 FE lost (all zeros on the phone, at 4 GiB, 2026-12-06), and the regular file
+# (64 MiB at most) nearest each end of every part, found with debugfs (icheck, ncheck) in the image
+CHECK_FILES="/usr/share/glib-2.0/schemas/gschemas.compiled /usr/lib/systemd/user/vibeos-unifiedpush.service
+	/usr/lib/systemd/system/vibeos-system-update-complete.service /etc/systemd/user/org.gnome.Shell@vibeos.service.d/50-mobile.conf
+	/etc/vibeos/system-image"
+check_files() {
+	DF=$(command -v debugfs || echo /sbin/debugfs)
+	nb=$(($(stat -L -c %s "$1") / 4096)) pb=$(($3 / 4096))
+	cf=$CHECK_FILES
+	i=0; while [ $i -lt $2 ]; do
+		s0=$((i * pb)) e0=$(((i + 1) * pb - 1)); [ $e0 -lt $nb ] || e0=$((nb - 1))
+		for side in start end; do
+			for d in 256 1024 4096 16384 65536; do
+				if [ $side = start ]; then b=$((s0 + d)); else b=$((e0 - d)); fi
+				[ $b -gt $s0 ] && [ $b -lt $e0 ] || continue
+				ino=$("$DF" -R "icheck $b" "$1" 2>/dev/null | awk 'NR == 2 && $2 ~ /^[0-9]+$/ { print $2 }')
+				[ -n "$ino" ] || continue
+				st=$("$DF" -R "stat <$ino>" "$1" 2>/dev/null)
+				echo "$st" | grep -q 'Type: regular' || continue
+				sz=$(echo "$st" | sed -n 's/.*[^A-Za-z]Size: \([0-9]*\).*/\1/p' | head -n 1)
+				[ -n "$sz" ] && [ "$sz" -le 67108864 ] || continue
+				f=$("$DF" -R "ncheck -c $ino" "$1" 2>/dev/null | awk 'NR == 2 { print $2 }')
+				echo "$f" | grep -Eq '^/[A-Za-z0-9_./+@:-]+$' || continue
+				cf="$cf $f"; break
+			done
+		done
+		i=$((i + 1))
+	done
+	n=0
+	for f in $(echo $cf | tr ' ' '\n' | awk '!seen[$0]++'); do
+		"$DF" -R "stat $f" "$1" 2>/dev/null | grep -q 'Type: regular' || { echo "build-zips: check_files: no $f in the image" >&2; continue; }
+		echo "file $("$DF" -R "cat $f" "$1" 2>/dev/null | sha256sum | cut -d' ' -f1) $f"; n=$((n + 1))
+	done
+	[ $n -ge 3 ] || { echo "build-zips: check_files: only $n files" >&2; exit 1; }
+}
 UB=${UPDATE_BINARY:-$T/zip/update-binary}
 [ -s "$UB" ] || { echo "no $UB: image/get-update-binary.sh LINEAGEOS.zip makes it" >&2; exit 1; }
 same "$UB" 3748b295ec2a0340 update-binary
@@ -92,6 +128,7 @@ sys_files() {
 		"$(cut -d' ' -f3 "$W/vibeos-sums.txt")" ] || { echo "the parts do not make rootfs.img" >&2; exit 1; }
 	echo "chunks $NCH $CB" >> "$W/vibeos-sums.txt"
 	i=0; while [ $i -lt $NCH ]; do sum rootfs.img.$i "$W/rootfs.img.$i" >> "$W/vibeos-sums.txt"; i=$((i + 1)); done
+	check_files "$S/rootfs.img" $NCH $CB >> "$W/vibeos-sums.txt"
 	WRITE=$(i=0; while [ $i -lt $NCH ]; do
 		printf 'ui_print("  part %d of %d");\nif run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "write", "%d") != 0 then\n    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));\nendif;\nrun_program("/system/bin/sh", "/tmp/vibeos-install.sh", "flush", "%d");\n' \
 			$((i + 1)) $NCH $i $i

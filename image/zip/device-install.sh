@@ -42,6 +42,7 @@ put_logo() {
 	1:*) say "  power-on logo left as it was: $(cat $T-logo.err)" ;;
 	*) say "  WARNING: the power-on logo did not write: $(cat $T-logo.err)" ;;
 	esac
+	devsync $BY/up_param
 }
 
 # the Tab S5e's root, an image file in Android's data, is opened the way its initramfs opens it: dm-linear over the
@@ -152,6 +153,19 @@ install)
 	sync
 	umount -D $ROOT || die "cannot unmount the system"
 	fsck_root $RDEV
+	# what went in, read back past every cache once it is out of the storage's write cache too: the device files
+	# under etc/ and usr/lib/systemd/ against payload.tar, and the packages (an S20 FE, 2026-12-06: its watchdog
+	# hand-off, which the payload carries, was not on the root after the install)
+	devsync $RDEV ${ODEV:-}
+	vm_drop "the device files" $RDEV ${ODEV:-}
+	mount -t ext4 -o ro,noatime $RDEV $ROOT || die "cannot mount the system to check it"
+	nv=$(verify_unpack $T-payload.tar $ROOT) || { umount -D $ROOT; die "the device files did not reach the storage"; }
+	for f in $(grep '^deb ' $SUMS | cut -d' ' -f2); do
+		[ "$(sha256sum < $D/debs/$f | cut -d' ' -f1)" = "$(grep "^deb $f " $SUMS | cut -d' ' -f3)" ] ||
+			{ umount -D $ROOT; die "$f did not reach the storage"; }
+	done
+	umount -D $ROOT || die "cannot unmount the system"
+	pmsg "device install: $nv device files and $n packages read back right"
 	if [ $KIND = image ]; then
 		close_image_raw || die "cannot remove the map over Android's data ($(cat $T-dmr.err)): restart recovery before anything else uses /data"
 	else
@@ -201,9 +215,11 @@ boot)
 		EB=$(grep '^esp ' $SUMS | cut -d' ' -f2)
 		[ "$(expr \( $3 - $2 + 1 \) \* 4096 \>= $EB)" = 1 ] || die "the ESP inside $NAME is smaller than the zip's"
 		say "  kernel and boot loader (the ESP inside '$NAME')"
-		dd if=$T-esp.img of=$d bs=4096 seek=$2 conv=notrunc 2>/dev/null || die "cannot write the ESP"
-		sync; blockdev --flushbufs $d 2>/dev/null
-		[ "$(dd if=$d bs=4096 skip=$2 count=$(expr $EB / 4096) 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$(grep '^esp ' $SUMS | cut -d' ' -f3)" ] ||
+		# O_DIRECT both ways, as the system's parts (no page cache; out of the storage's write cache: fsync)
+		EO=$(expr $2 \* 4096)
+		dd if=$T-esp.img of=$d bs=1048576 oflag=seek_bytes,direct seek=$EO conv=notrunc,fsync 2> $T-dd.err ||
+			die "cannot write the ESP: $(lastlines $T-dd.err)"
+		[ "$(dd if=$d bs=1048576 iflag=skip_bytes,count_bytes,direct skip=$EO count=$EB 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$(grep '^esp ' $SUMS | cut -d' ' -f3)" ] ||
 			die "the ESP was not written correctly"
 		# put_img NAME PART WHAT: the zip's NAME image at the start of partition PART, the rest of it zeros, read
 		# back; nothing written when the partition holds exactly that already

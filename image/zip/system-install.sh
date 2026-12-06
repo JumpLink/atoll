@@ -432,9 +432,10 @@ write)
 	OFF=$(expr $WBASE + $PART \* $CB)
 	pmsg "part $((PART + 1)) start: $LEN bytes from $D to $WDEV at $OFF"
 	S0=$(date +%s)
-	# ibs and obs apart: dd gathers short reads into whole 1 MiB writes (O_DIRECT takes whole 4 KiB blocks only)
+	# ibs and obs apart: dd gathers short reads into whole 1 MiB writes (O_DIRECT takes whole 4 KiB blocks only);
+	# fsync: out of the storage's write cache too (devsync)
 	dd if="$ZIP" of="$WDEV" ibs=1048576 obs=1048576 iflag=skip_bytes,count_bytes$IFL skip=$D count=$LEN \
-		oflag=seek_bytes$OFL seek=$OFF conv=notrunc 2> $T-dd.err ||
+		oflag=seek_bytes$OFL seek=$OFF conv=notrunc,fsync 2> $T-dd.err ||
 		die "cannot write part $((PART + 1)) of the system: $(lastlines $T-dd.err)"
 	S1=$(date +%s)
 	pmsg "part $((PART + 1)) written in $((S1 - S0)) s; reading it back"
@@ -483,6 +484,7 @@ finish)
 	say "  checking the file system"
 	fsck_root $RDEV
 	grow $RDEV 65536
+	vm_drop "the resize" $RDEV $(get wdev)	# nothing of the root left in a cache: the files below come from the device
 	mkdir -p $ROOT
 	# noinit_itable: no lazy zeroing of inode tables not zeroed yet (the block groups the grow adds). Through a loop device
 	# over the image file it would punch holes into the file (the loop driver turns write-zeroes into
@@ -490,12 +492,25 @@ finish)
 	mount -t ext4 -o noatime,noinit_itable $RDEV $ROOT || die "cannot mount the root file system"
 	fail() { cd /; umount -D $ROOT; close_root; die "$@"; }
 	[ -s $ROOT/etc/vibeos/system-image ] || fail "this is not a VibeOS system image"
+	# files of the image read back from the mounted root, past every cache: a few an S20 FE had lost (zeros, at
+	# 4 GiB, 2026-12-06) and one near each end of every part ("file SHA256 PATH" in the sums, from the image)
+	grep '^file ' $SUMS > $T-files
+	nf=0
+	while read -r _ fs fp; do
+		[ -f "$ROOT$fp" ] || fail "$fp is missing from the system written"
+		[ "$(sha256sum < "$ROOT$fp" | cut -d' ' -f1)" = "$fs" ] && { nf=$((nf + 1)); continue; }
+		[ "$(tr -d '\000' < "$ROOT$fp" | wc -c)" != 0 ] || fail "$fp in the system written is all zeros: its blocks never reached the storage"
+		fail "$fp in the system written is not the image's"
+	done < $T-files
+	[ $nf -gt 0 ] || fail "the zip names no files to check"
+	pmsg "finish: $nf files of the image read back right from the root"
 	{ echo "kind=$KIND"; echo "name=$NAME"; echo "mode=$MODE"; echo "size=$(get size)"
 	  echo "image=$( [ $KIND = image ] && echo $IMG)"; echo "device=$DEVICE"; } > $ROOT/etc/vibeos/installed-to ||
 		fail "cannot write /etc/vibeos/installed-to"
 	sync
 	umount -D $ROOT || die "cannot unmount the root file system"
 	fsck_root $RDEV
+	devsync $RDEV $(get wdev)
 	close_root
 	if [ $KIND = image ]; then
 		sync

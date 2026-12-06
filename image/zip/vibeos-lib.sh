@@ -358,17 +358,53 @@ fsck_root() {
 	[ $? -lt 4 ] || die "the root file system does not check: $(lastlines $T-fsck.log)"
 }
 # check DEV NAME SUMS: the first BYTES of DEV against "NAME BYTES SHA256" in SUMS, read from the device itself
+# devsync DEV...: what each device (or file) holds written out AND out of the storage's own write cache: an fsync
+# of the device (blkdev_fsync sends the cache flush). sync(2) and blockdev --flushbufs write the pages out but send
+# no cache flush for a raw block device, so a write the storage only cached could still be lost at the restart (an
+# S20 FE, 2026-12-06: parts of the root zero after the install had read them back right)
+devsync() {
+	for _ds in "$@"; do
+		[ -b "$_ds" ] || [ -f "$_ds" ] || continue
+		dd if=/dev/zero of="$_ds" bs=4096 count=0 conv=notrunc,fsync 2>/dev/null || echo "vibeos: devsync $_ds failed" >&2
+	done
+	return 0
+}
+# check DEV WHAT SUMS: the first BYTES of DEV (a device: read with O_DIRECT, past every cache) against WHAT's sum
 check() {
 	set -- "$1" "$2" $(grep "^$2 " "$3")
 	[ $# = 5 ] || die "no sum for $2"
 	sync
+	devsync "$1"
 	blockdev --flushbufs "$1" 2>/dev/null
-	[ "$(head -c $4 "$1" | sha256sum | cut -d' ' -f1)" = "$5" ] || die "$2 was not written correctly to $1"
+	if [ -b "$1" ] && [ "$(expr $4 % 4096)" = 0 ]; then
+		# 1 MiB reads: toybox gives a buffer that size page-aligned, as O_DIRECT needs (a 4 KiB one it does not)
+		_cs=$(dd if="$1" bs=1048576 iflag=count_bytes,direct count=$4 2>/dev/null | sha256sum | cut -d' ' -f1)
+	else
+		_cs=$(head -c $4 "$1" | sha256sum | cut -d' ' -f1)
+	fi
+	[ "$_cs" = "$5" ] || die "$2 was not written correctly to $1"
 }
 # unpack TAR DIR: TAR into DIR, where a regular file in TAR first replaces a symlink at its place in DIR. toybox tar
 # writes a file through a symlink that is there; an absolute one points into recovery's own tree, and tar refuses it:
 # the system's usr/lib/firmware/regulatory.db{,.p7s} are links to /etc/alternatives/... (wireless-regdb), the OnePlus
 # 6T's payload ships them as files, and its device zip stopped at "not under '/tmp/vibeos-mnt'"
+# verify_unpack TAR DIR: after unpack TAR DIR, the root unmounted and mounted again with its pages dropped: every
+# regular file of TAR under etc/ and usr/lib/systemd/ (the boot's own settings: the S20 FE's watchdog hand-off among
+# them) read back from DIR against TAR's copy. Prints the count
+verify_unpack() {
+	sed -n -e 's/^-[^ ]*  *[^ ]*  *[^ ]*  *[^ ]*  *[^ ]*  *//p' $T-tarlist | grep -E '^(\./)?(etc|usr/lib/systemd)/[^ ]*$' > $T-vlist
+	rm -rf $T-v; mkdir -p $T-v || return 1
+	[ -s $T-vlist ] || { echo 0; return 0; }
+	tar -C $T-v -xf "$1" $(cat $T-vlist) || return 1
+	_vn=0
+	while IFS= read -r _vf; do
+		[ "$(sha256sum < "$2/$_vf" 2>/dev/null | cut -d' ' -f1)" = "$(sha256sum < "$T-v/$_vf" | cut -d' ' -f1)" ] || {
+			echo "vibeos: $_vf is not what the zip holds" >&2; return 1; }
+		_vn=$((_vn + 1))
+	done < $T-vlist
+	rm -rf $T-v
+	echo $_vn
+}
 unpack() {
 	tar -tvf "$1" > $T-tarlist || return 1
 	# every file and symlink of the archive: an old symlink there goes first. A file must not be written through
