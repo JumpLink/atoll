@@ -24,6 +24,9 @@
 #            userdata but that partition (an earlier whole install, or one a restart cut short after the table was
 #            written), it is used again, all it holds erased (existing). Anything else: refused, nothing written. The
 #            name is the device's (PNAME: linux, the S20 FE's vibeos). Only on the devices one-zip installs exist for.
+#            The POCO X3 NFC's partition is "linux" with a GPT of its own inside (kind nested: the ESP, then the root),
+#            made new in all of it: an earlier "linux" with that GPT, or one without (a restart cut the install short
+#            after the table was written), is used again, all it holds erased.
 #   The POCO X3 NFC asks nothing: a partition "linux" that carries its own GPT (an earlier install's) is used
 #            as it is (existing: only the root in it is replaced, the table and Android's data are not touched); with
 #            none, all of userdata becomes "linux" (whole) and gets that GPT, as the POCO's U-Boot boots it: Android
@@ -191,8 +194,9 @@ auto)
 	[ -n "$BY" ] || die "no partitions by name (no userdata, linux or recovery)"
 	[ -s $SUMS ] && [ -n "$RB" ] || die "the zip's sums are missing"
 	case $DEVICE in
-	beyond0lte|beyond0|r8s|r8sxx) ;;
-	*) die "the one-zip install is for the Galaxy S10e and the Galaxy S20 FE, not ${DEVICE:-this device}. Nothing was changed" ;;
+	beyond0lte|beyond0|r8s|r8sxx) FK=part ;;
+	surya|karna) FK=nested ;;
+	*) die "the one-zip install is for the Galaxy S10e, the Galaxy S20 FE and the POCO X3 NFC, not ${DEVICE:-this device}. Nothing was changed" ;;
 	esac
 	say " "
 	say "VibeOS for: $DEVICE. It takes the whole phone."
@@ -201,7 +205,7 @@ auto)
 		[ -z "$EX" ] || [ $EX = $PNAME ] || die "a partition named '$EX' is there beside userdata: this phone boots only one named '$PNAME'. Nothing was changed"
 		DISK=$(disk_of $BY/userdata)
 		$VP $NAMEOPT plan-whole $DISK > $T-whole.txt 2> $T-whole.err || die "VibeOS cannot take this phone's userdata: $(cat $T-whole.err | tr '\n' ' '). Nothing was changed"
-		printf 'mode=whole\nkind=part\nname=%s\nfull=1\n' $PNAME >> $P
+		printf 'mode=whole\nkind=%s\nname=%s\nfull=1\n' $FK $PNAME >> $P
 		if grep -q ', over userdata$' $T-whole.txt; then
 			# an earlier VibeOS partition right in front of Android's data (a phone where VibeOS came first)
 			say "The VibeOS partition '$EX' in front of Android's data grows over it, to the end of the storage."
@@ -212,9 +216,15 @@ auto)
 		say "Android, its apps and ALL data on the internal storage are ERASED."
 	elif [ -n "$EX" ]; then
 		[ $EX = $PNAME ] || die "a partition named '$EX' is there: this phone boots only one named '$PNAME'. Nothing was changed"
-		[ $EXK = part ] || die "the partition '$EX' carries a partition table of its own, which this phone does not boot. Nothing was changed"
-		fits $EXB || die "the partition $EX has room for $(expr $EXB / 1048576) MiB, the system needs $(expr $RB / 1048576) MiB. Nothing was changed"
-		printf 'mode=existing\nkind=part\nname=%s\nfull=1\n' $EX >> $P
+		if [ $FK = nested ] && [ $EXK = part ]; then
+			# the POCO's "linux" with no GPT of its own yet (the table was written, a restart came before the rest)
+			fits $(expr $EXB - 536870912) || die "the partition $EX has room for $(expr $EXB / 1048576) MiB, the system needs $(expr $RB / 1048576) MiB and the boot partition 480. Nothing was changed"
+			printf 'mode=existing\nkind=nested\nname=%s\nnest=1\nfull=1\n' $EX >> $P
+		else
+			[ $EXK = $FK ] || die "the partition '$EX' carries a partition table of its own, which this phone does not boot. Nothing was changed"
+			fits $EXB || die "the partition $EX has room for $(expr $EXB / 1048576) MiB, the system needs $(expr $RB / 1048576) MiB. Nothing was changed"
+			printf 'mode=existing\nkind=%s\nname=%s\nfull=1\n' $FK $EX >> $P
+		fi
 		say "VibeOS goes into the partition '$EX' of an earlier install ($(expr $EXB / 1073741824) GB)."
 		say "Everything in it is ERASED."
 	else

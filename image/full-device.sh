@@ -16,13 +16,61 @@
 #                 PATH.vibeos-deb and PATH stays absent
 # payload.tar: the package's files, then the overlay's, owned by root. Every file of debs/, the overlay and boot/ is
 # checked for the names no image may have (FORBID) and for this machine's home paths.
+# The POCO X3 NFC (DEVICE poco) instead starts from the release's own POCO device folder as published:
+#   FULL_SRC      that folder (payload.tar: the package's files, modules, firmware, sensor registry; debs/: the
+#                 package and the device's own builds of what Debian lacks; boot/: esp.img, boot.img (U-Boot),
+#                 dtbo.img, vbmeta.img, oldrecovery.sum), checked against its SHA256SUMS and copied as it is
+#   FULL_OVERLAY  optional: appended to payload.tar. No path in it may be in payload.tar or in the device package
+#                 (no diversions here), so the first boot's dpkg -i replaces nothing of it
 set -eu
 umask 022
 DEV=${1:?s10e|s20} OUT=${2:?OUT}
 T=$(cd "$(dirname "$0")" && pwd)
 [ ! -f "$T/local.conf" ] || . "$T/local.conf"
 FORBID="gsm2sip waydroid ${FORBID_EXTRA:-}"
-case $DEV in s10e) BP=uboot.img ;; s20) BP=boot.img ;; *) echo "DEVICE: s10e or s20" >&2; exit 1 ;; esac
+case $DEV in s10e) BP=uboot.img ;; s20) BP=boot.img ;; poco) BP= ;; *) echo "DEVICE: s10e, s20 or poco" >&2; exit 1 ;; esac
+if [ $DEV = poco ]; then
+	SRC=${FULL_SRC:?FULL_SRC: the POCO device folder of the release}
+	OV=${FULL_OVERLAY:-}
+	[ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
+	[ -s "$SRC/payload.tar" ] && [ -d "$SRC/debs" ] && [ -s "$SRC/SHA256SUMS" ] || { echo "$SRC: no payload.tar, debs/ or SHA256SUMS" >&2; exit 1; }
+	for f in esp.img boot.img dtbo.img vbmeta.img oldrecovery.sum; do [ -s "$SRC/boot/$f" ] || { echo "no $SRC/boot/$f" >&2; exit 1; }; done
+	set -- "$SRC"/debs/vibeos-device-poco_*_arm64.deb
+	[ $# = 1 ] && [ -f "$1" ] || { echo "not one vibeos-device-poco in $SRC/debs" >&2; exit 1; }
+	DEB=$1
+	(cd "$SRC" && sha256sum --quiet -c SHA256SUMS) || { echo "$SRC does not match its SHA256SUMS" >&2; exit 1; }
+	W=$(mktemp -d "${TMPDIR:-/tmp}/full-device.XXXXXX")
+	trap 'rm -rf "${W:?}"' EXIT
+	mkdir "$W/o"
+	cp -r "$SRC/debs" "$SRC/boot" "$W/o/"; cp "$SRC/payload.tar" "$W/o/payload.tar"
+	if [ -n "$OV" ]; then
+		[ -d "$OV" ] || { echo "no $OV" >&2; exit 1; }
+		(cd "$OV" && find . ! -type d | LC_ALL=C sort) > "$W/ov.txt"
+		[ -s "$W/ov.txt" ] || { echo "$OV is empty" >&2; exit 1; }
+		! grep -q "[^A-Za-z0-9_./+@:= -]" "$W/ov.txt" || { echo "an overlay path has odd characters" >&2; exit 1; }
+		for t in $(cd "$OV" && ls -A); do
+			case $t in etc|usr|var|opt|root) [ -d "$OV/$t" ] && [ ! -L "$OV/$t" ] || { echo "overlay: /$t is not a directory" >&2; exit 1; } ;;
+			*) echo "overlay: /$t at the top (only etc usr var opt root)" >&2; exit 1 ;; esac
+		done
+		tar -tf "$W/o/payload.tar" | sed -e 's|/$||' | LC_ALL=C sort -u > "$W/pl.txt"
+		dpkg-deb --fsys-tarfile "$DEB" | tar -tf - | sed -e 's|/$||' | LC_ALL=C sort -u > "$W/deb.txt"
+		if LC_ALL=C comm -12 "$W/ov.txt" "$W/pl.txt" | grep . || LC_ALL=C comm -12 "$W/ov.txt" "$W/deb.txt" | grep .; then
+			echo "overlay paths the payload or the package has already (above)" >&2; exit 1
+		fi
+		if for w in $FORBID; do grep -i "$w" "$W/ov.txt"; done | grep .; then echo "forbidden names in the overlay" >&2; exit 1; fi
+		for u in $(ls /home); do
+			! grep -rIlF -e "/home/$u/" -e "/media/$u/" "$OV" | grep . || { echo "this machine's /home/$u or /media/$u in the overlay" >&2; exit 1; }
+		done
+		(cd "$OV" && tar --owner=0 --group=0 --numeric-owner -rf "$W/o/payload.tar" $(cat "$W/ov.txt"))
+		echo "overlay: $(wc -l < "$W/ov.txt") paths appended to payload.tar: $(tr '\n' ' ' < "$W/ov.txt")"
+	fi
+	mkdir -p "$OUT"
+	mv "$W/o/debs" "$W/o/boot" "$W/o/payload.tar" "$OUT/"
+	chmod -R a+rX "$OUT"
+	(cd "$OUT" && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum) > "$OUT/SHA256SUMS"
+	echo "done: $OUT ($(du -sh "$OUT" | cut -f1)), payload $(tar -tf "$OUT/payload.tar" | grep -vc '/$') files"
+	exit 0
+fi
 DEB=${FULL_DEB:?FULL_DEB: vibeos-device-$DEV .deb as the archive has it}
 BOOTD=${FULL_BOOT:?FULL_BOOT: the boot pieces}
 OV=${FULL_OVERLAY:-} RM=${FULL_REMOVE:-}

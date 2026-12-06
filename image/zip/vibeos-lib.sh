@@ -390,19 +390,25 @@ check() {
 # 6T's payload ships them as files, and its device zip stopped at "not under '/tmp/vibeos-mnt'"
 # verify_unpack TAR DIR: after unpack TAR DIR, the root unmounted and mounted again with its pages dropped: every
 # regular file of TAR under etc/ and usr/lib/systemd/ (the boot's own settings: the S20 FE's watchdog hand-off among
-# them) read back from DIR against TAR's copy. Prints the count
+# them) read back from DIR against TAR's copy, and every symbolic link there (unit masks, .wants links) pointing
+# where TAR's does. Prints the count
 verify_unpack() {
 	sed -n -e 's/^-[^ ]*  *[^ ]*  *[^ ]*  *[^ ]*  *[^ ]*  *//p' $T-tarlist | grep -E '^(\./)?(etc|usr/lib/systemd)/[^ ]*$' > $T-vlist
-	rm -rf $T-v; mkdir -p $T-v || return 1
-	[ -s $T-vlist ] || { echo 0; return 0; }
-	tar -C $T-v -xf "$1" $(cat $T-vlist) || return 1
+	rm -rf "${T:?}-v"; mkdir -p $T-v || return 1
 	_vn=0
+	[ ! -s $T-vlist ] || tar -C $T-v -xf "$1" $(cat $T-vlist) || return 1
 	while IFS= read -r _vf; do
 		[ "$(sha256sum < "$2/$_vf" 2>/dev/null | cut -d' ' -f1)" = "$(sha256sum < "$T-v/$_vf" | cut -d' ' -f1)" ] || {
 			echo "vibeos: $_vf is not what the zip holds" >&2; return 1; }
 		_vn=$((_vn + 1))
 	done < $T-vlist
-	rm -rf $T-v
+	rm -rf "${T:?}-v"
+	sed -n -e 's/^l[^ ]*  *[^ ]*  *[^ ]*  *[^ ]*  *[^ ]*  *\([^ ]*\) -> \([^ ]*\)$/\1 \2/p' $T-tarlist |
+		grep -E '^(\./)?(etc|usr/lib/systemd)/' > $T-vlinks
+	while read -r _vf _vt; do
+		[ "$(readlink "$2/$_vf")" = "$_vt" ] || { echo "vibeos: the link $_vf is not what the zip holds" >&2; return 1; }
+		_vn=$((_vn + 1))
+	done < $T-vlinks
 	echo $_vn
 }
 unpack() {

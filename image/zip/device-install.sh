@@ -81,11 +81,24 @@ check)
 	[ -n "$BY" ] || die "no partitions by name"
 	b=$(part boot) || die "no boot partition. Nothing was changed"
 	guard $b
-	case $DEV in s10e) BP=uboot ;; s20) BP=boot ;; *) die "no one-zip install for $DEV" ;; esac
+	case $DEV in s10e) BP=uboot ;; s20|poco) BP=boot ;; *) die "no one-zip install for $DEV" ;; esac
+	if [ $DEV = poco ]; then
+		# The POCO's U-Boot sits in LineageOS 22.2 20261102's boot image, whose DTB ABL overlays with the dtbo
+		# partition, under vbmeta: a one-zip install writes neither (they stay LineageOS's), so they must already be
+		# that build's. Read only
+		for p in dtbo vbmeta; do
+			b=$(part $p) || die "no $p partition. Nothing was changed"
+			set -- $(grep "^$p " $SUMS)
+			[ $# = 3 ] || die "no sum for $p"
+			[ $(($(blocks4k $b) * 4096)) -ge $2 ] && [ "$(head -c $2 $b | sha256sum | cut -d' ' -f1)" = "$3" ] ||
+				die "the $p partition is not LineageOS 22.2 20261102's, which VibeOS's boot loader on the POCO X3 NFC needs. Install that LineageOS build (its recovery, dtbo and vbmeta) first. Nothing was changed"
+		done
+		say "  dtbo and vbmeta are LineageOS 22.2 20261102's, as VibeOS's boot loader needs"
+	fi
 	IB=$(grep "^$BP " $SUMS | cut -d' ' -f2)
 	[ -n "$IB" ] && [ $((IB % 4096)) = 0 ] || die "no sum for $BP"
 	[ $(($(blocks4k $b) * 4096)) -ge $IB ] || die "the boot partition is smaller than the zip's $BP image ($IB bytes). Nothing was changed"
-	[ -b $BY/up_param ] || say "  (no up_param: the power-on logo will stay as it is)"
+	[ $DEV = poco ] || [ -b $BY/up_param ] || say "  (no up_param: the power-on logo will stay as it is)"
 	say "  the boot partition has room for VibeOS's boot loader"
 	;;
 find)
@@ -112,6 +125,7 @@ find)
 	[ "$KIND" = "$KINDS" ] || die "the system is in $(what $KIND) ($NAME$IMGF); this device boots only $(what $KINDS): install the VibeOS system zip again and choose that. Nothing was changed"
 	[ $DEV != s10e ] || [ "$NAME" = linux ] || die "the system is in '$NAME'; the S10e boots only the partition named linux"
 	[ $DEV != s20 ] || [ "$NAME" = vibeos ] || die "the system is in '$NAME'; the S20 FE boots only the partition named vibeos"
+	[ $DEV != poco ] || [ "$NAME" = linux ] || die "the system is in '$NAME'; the POCO X3 NFC boots only the partition named linux"
 	put kind $KIND; put name "$NAME"; put image "$IMGF"; put dev "$DEVP"
 	say "  the system: $(case $KIND in image) echo "$IMGF" ;; nested) echo "the root inside '$NAME'" ;; *) echo "partition '$NAME'" ;; esac)"
 	;;
@@ -166,6 +180,9 @@ install)
 	done
 	umount -D $ROOT || die "cannot unmount the system"
 	pmsg "device install: $nv device files and $n packages read back right"
+	# recovery's /tmp is memory (no swap): what this step unpacked there goes, before the boot pieces come (the
+	# POCO's are 1 GB of payload and packages, then 600 MB of ESP and U-Boot)
+	rm -rf "${T:?}-payload.tar" "${T:?}-debs" "${T:?}-v"
 	if [ $KIND = image ]; then
 		close_image_raw || die "cannot remove the map over Android's data ($(cat $T-dmr.err)): restart recovery before anything else uses /data"
 	else
@@ -221,6 +238,7 @@ boot)
 			die "cannot write the ESP: $(lastlines $T-dd.err)"
 		[ "$(dd if=$d bs=1048576 iflag=skip_bytes,count_bytes,direct skip=$EO count=$EB 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$(grep '^esp ' $SUMS | cut -d' ' -f3)" ] ||
 			die "the ESP was not written correctly"
+		rm -f "${T:?}-esp.img"	# 480 MiB of recovery's memory
 		# put_img NAME PART WHAT: the zip's NAME image at the start of partition PART, the rest of it zeros, read
 		# back; nothing written when the partition holds exactly that already
 		put_img() {
@@ -241,8 +259,11 @@ boot)
 				die "cannot clear the rest of $2"
 			check $b $1 $SUMS
 		}
-		put_img dtbo dtbo "LineageOS 20261102's dtbo"
-		put_img vbmeta vbmeta "LineageOS 20261102's vbmeta"
+		# a one-zip install leaves dtbo and vbmeta as they are (check found them that build's)
+		if [ "$(get full)" != 1 ]; then
+			put_img dtbo dtbo "LineageOS 20261102's dtbo"
+			put_img vbmeta vbmeta "LineageOS 20261102's vbmeta"
+		fi
 		put_img boot boot "U-Boot"
 		# a recovery partition still holding the U-Boot an earlier VibeOS put there: LineageOS's recovery goes
 		# back in by hand (only the earlier VibeOS can be started from it)

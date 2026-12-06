@@ -4,7 +4,7 @@
 #           VERSION is the one the image says (/etc/vibeos/system-image)
 #   DEVICE  OUT/DEVICE/vibeos-device-DEVICE-VERSION.zip: payload.tar, debs/, the boot pieces + the device installer;
 #           VERSION is the device package's (build-device.sh: the system image's), less a "+N" rebuild suffix
-#   full DEVICE (s10e, s20)  OUT/full/vibeos-VERSION-DEVICE.zip (FULL_DIR: another folder): both in one zip, the
+#   full DEVICE (s10e, s20, poco)  OUT/full/vibeos-VERSION-DEVICE.zip (FULL_DIR: another folder): both in one zip, the
 #           one-zip install for a new user (owner, 2026-12-06): no question, VibeOS on the whole phone (the system
 #           part's auto), then the device's files and boot pieces, then a restart. VERSION is the system image's,
 #           and the device package's must be the same release
@@ -15,8 +15,8 @@ umask 022	# the modes stored in the zip, whoever builds it (the 0.1.3 zips were 
 WHAT=${1:?system|s10e|poco|s5e|s20|full DEVICE}
 FDEV=
 if [ "$WHAT" = full ]; then
-	FDEV=${2:?full DEVICE: s10e or s20}
-	case $FDEV in s10e|s20) ;; *) echo "full: s10e or s20, not $FDEV" >&2; exit 1 ;; esac
+	FDEV=${2:?full DEVICE: s10e, s20 or poco}
+	case $FDEV in s10e|s20|poco) ;; *) echo "full: s10e, s20 or poco, not $FDEV" >&2; exit 1 ;; esac
 fi
 T=$(cd "$(dirname "$0")" && pwd)
 [ ! -f "$T/local.conf" ] || . "$T/local.conf"	# this machine's settings (local.conf.example)
@@ -247,6 +247,10 @@ full)
 	case $FDEV in
 	s10e) DONE='ui_print("Power on starts VibeOS; LineageOS recovery: Volume Up + Bixby + Power. Restarting.");
 run_program("/system/bin/setprop", "sys.powerctl", "reboot");' ;;
+	# the POCO: dtbo and vbmeta stay LineageOS's (dinstall.sh check finds them that build's; boot leaves them),
+	# so the zip carries only their sums, not the images
+	poco) BOOTFILES=$(printf '%s\n' "$BOOTFILES" | grep -v -e '"dtbo.img"' -e '"vbmeta.img"')
+		BOOTF="esp.img boot.img" ;;
 	esac
 	script "$Z/full/updater-script.in" "$SV"
 	write_parts
