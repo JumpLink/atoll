@@ -36,14 +36,15 @@ same session, with `adb sideload`.
    recovery's kernel enforces SELinux (LineageOS 22.2 on the POCO), both zips make it permissive while their loop
    devices exist, and enforcing again after. The root file system is in the zip in 1 GiB parts, because LineageOS's
    updater cannot extract an entry of 4 GiB or more; each part is checked against `vibeos-sums.txt` after it is
-   written. The updater does not extract the parts: `install.sh write N` reads part N straight from the package
-   (the updater's third argument, `/sideload/package.zip` in adb sideload) at its data offset, which `zip-offsets.py`
-   appends to the zip as `vibeos-offsets.txt` once the zip is made, checks the zip's local header there first, and
-   writes it with toybox `dd oflag=direct` (`iflag=direct` too where the package's file system allows it) to its
-   place on the root's device, then reads it back with `iflag=direct` against its sum. No loop device and no page
-   cache: `package_extract_file` through loop devices over the root ran a Galaxy S10e (5.5 GB, LineageOS 23's
-   recovery, no swap, nothing it may kill) out of memory into a kernel panic twice, the second time with the page
-   cache flushed after every part. As a backstop `prepare` caps the dirty pages (`vm.dirty_background_bytes`
+   written. The zips are deflated (`zip -6`; `zip-parts.py` unpacks every part of a new zip against its sum and
+   prints the sizes). The updater does not extract the parts: `install.sh write N` streams part N from the package
+   (the updater's third argument, `/sideload/package.zip` in adb sideload) with recovery's own `unzip -p` (ziptool,
+   which checks the part's CRC) into toybox `dd oflag=direct`, to its place on the root's device, then reads it back
+   with `iflag=direct` against its sum. No loop device and no page cache: `package_extract_file` through loop
+   devices over the root ran a Galaxy S10e (5.5 GB, LineageOS 23's recovery, no swap, nothing it may kill) out of
+   memory into a kernel panic twice, the second time with the page cache flushed after every part. Deflated because
+   that recovery's adb sideload (`minadbd`) keeps every byte it has served in memory: a stored 5.2 GB zip, read
+   once with O_DIRECT, still ran it out of memory 4.5 GB in. As a backstop `prepare` caps the dirty pages (`vm.dirty_background_bytes`
    16 MiB, `vm.dirty_bytes` 64 MiB) and keeps `vm.min_free_kbytes` at 65536 or more, and `install.sh flush N`
    drops the root's device's pages (`blockdev --flushbufs`), then runs `sync` and `drop_caches` and logs the
    Buffers before and after; a failure there is only logged. `prepare` also starts a memory log that outlives a
@@ -131,7 +132,9 @@ A checklist for adding a device to `build-zips.sh full`; the Galaxy S10e and S20
    is read from the phone itself at install or first boot, read only, and never bundled from another unit.
 6. **Recovery's memory**: recovery has no swap and nothing it may kill, so running out of memory panics the kernel
    in the middle of the write. Writing the root through the page cache did that on an S10e (5.5 GB), flushed after
-   every part or not; the parts now go from the package to the device with O_DIRECT (`write N`). The root's device
+   every part or not; the parts now go from the package to the device with O_DIRECT (`write N`). The S10e's adb
+   sideload also keeps every byte it serves in memory (`minadbd` grew to 4.5 GB), so the whole zip, compressed, has
+   to fit in memory beside everything else: keep it deflated, and small. The root's device
    must take O_DIRECT in whole 4 KiB blocks at 4 KiB offsets (a partition, or a root at a 4 KiB-aligned place in
    one; never a loop device, which writes through the partition's page cache again). On the first hardware
    install read the `vibeos ... mem MiB` lines (in `/tmp/vibeos-mem.log`, or after a panic in

@@ -41,13 +41,13 @@
 #   chunks   the write path for the parts of rootfs.img (rootfs.img.0, .1, ...: LineageOS's updater cannot extract
 #            a zip entry of 4 GiB or more): the device the root goes to and where on it (a partition from its
 #            start; the root partition inside a "linux" that carries its own GPT at that root's place in the
-#            "linux"; or the image file, made to the root's size first), and whether the package can be read with
-#            O_DIRECT. The zip says where each part's data starts in it (vibeos-offsets.txt, added when it was made)
-#   write N  part N (0 the first; updater-script runs it for each): read from the package itself at that place
-#            (its local header checked first) and written at N * the part size into the root's device, then read
-#            back and checked against the part's sum; both ways O_DIRECT, so no page cache, and no loop device.
-#            package_extract_file into loop devices over the root ran a 5.5 GB Galaxy S10e's recovery (no swap)
-#            out of memory into a kernel panic twice (2026-12-06), the second time with every flush in place
+#            "linux"; or the image file, made to the root's size first), and that recovery's unzip reads the package
+#   write N  part N (0 the first; updater-script runs it for each): unzipped from the package itself (deflated:
+#            recovery's unzip -p, its CRC checked) straight into dd, written at N * the part size into the root's
+#            device with O_DIRECT (no page cache, no loop device), then read back the same way against the part's
+#            sum. package_extract_file into loop devices over the root ran a 5.5 GB Galaxy S10e's recovery (no swap)
+#            out of memory into a kernel panic twice (2026-12-06); a stored 5.2 GB zip, read once, did too, as its
+#            adb sideload (minadbd) keeps every byte it has served in memory (2026-12-07)
 #   flush N  after part N: the root's device written out and its pages dropped, then every clean page cache
 #            (vm_drop); never fails the install. A backstop, as is prepare's cap on the dirty pages (vm_tame)
 #   abort    SELinux, the vm settings and the memory log as prepare found them
@@ -60,7 +60,6 @@ ACTION=${1:-} PART=${2:-}
 . /tmp/vibeos-lib.sh
 set -u
 SUMS=$T-sums.txt
-OFFS=$T-offsets.txt	# "part N HEADER DATA BYTES": where part N's local header and its data are in the package
 ROOT=$T-mnt
 SIZES_NEW="10 20 30 50"
 SIZES_IMG="10 20 30 40 50 100"
@@ -392,13 +391,18 @@ prepare)
 	fi
 	;;
 chunks)
-	# "chunks COUNT BYTES" in the sums: COUNT parts of BYTES each (the last one the rest); OFFS has each one's place in
-	# the package, which is the updater's ZIP (its third argument: /sideload/package.zip in adb sideload)
+	# "chunks COUNT BYTES" in the sums: COUNT parts of BYTES each (the last one the rest), deflated in the package,
+	# which is the updater's ZIP (its third argument: /sideload/package.zip in adb sideload); recovery's own unzip
+	# (ziptool) streams each one to its place. The package is read once, compressed: a recovery whose adb sideload
+	# keeps every byte it has served in memory (the S10e recovery's minadbd, Android 16, 2026-12-07: 4.5 GB served, then out
+	# of memory) holds only that
 	set -- $(grep '^chunks ' $SUMS)
 	[ $# = 3 ] || die "no chunks line in the sums"
 	N=$2
-	[ "$(grep -c '^part [0-9]' $OFFS 2>/dev/null)" = "$N" ] || die "the zip does not say where its $N parts are"
 	[ -n "$ZIP" ] && [ -f "$ZIP" ] && [ -r "$ZIP" ] || die "cannot read the package itself (${ZIP:-no path})"
+	command -v unzip > /dev/null || die "this recovery has no unzip"
+	[ "$(unzip -p "$ZIP" vibeos-sums.txt 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$(sha256sum < $SUMS | cut -d' ' -f1)" ] ||
+		die "this recovery's unzip cannot read the package"
 	case $(get kind) in
 	image)
 		# a file in Android's data (encrypted): through its page cache, dropped after each part
@@ -416,37 +420,32 @@ chunks)
 	*) die "no root to write to" ;;
 	esac
 	[ -b "$WDEV" ] || [ -f "$WDEV" ] || die "no device for the root (${WDEV:-none})"
-	# the package with O_DIRECT too where its file system allows it; else its pages go in flush
-	IFL=; dd if="$ZIP" of=/dev/null bs=4096 count=1 iflag=direct 2>/dev/null && IFL=,direct
-	put wdev "$WDEV"; put wbase $WBASE; put ofl "$OFL"; put ifl "$IFL"
-	pmsg "write path: $N parts from $ZIP (read $([ -n "$IFL" ] && echo O_DIRECT || echo cached)) to $WDEV at $WBASE (written $([ -n "$OFL" ] && echo O_DIRECT || echo cached))"
+	put wdev "$WDEV"; put wbase $WBASE; put ofl "$OFL"
+	pmsg "write path: $N parts unzipped from $ZIP to $WDEV at $WBASE (written $([ -n "$OFL" ] && echo O_DIRECT || echo cached))"
 	;;
 write)
-	# part PART: the zip's local header at HEADER must be rootfs.img.PART's, stored (method 0), its data at DATA
+	# part PART: rootfs.img.PART, unzipped from the package straight to its place
 	set -- $(grep '^chunks ' $SUMS)
 	[ $# = 3 ] || die "no chunks line in the sums"
 	CB=$3
-	set -- $(grep "^part $PART " $OFFS 2>/dev/null)
-	[ $# = 5 ] || die "the zip does not say where part $((PART + 1)) is"
-	H=$3 D=$4 LEN=$5
 	set -- $(grep "^rootfs\.img\.$PART " $SUMS)
-	[ $# = 3 ] && [ "$2" = "$LEN" ] || die "no sum for part $((PART + 1))"
-	SHA=$3
-	WDEV=$(get wdev) WBASE=$(get wbase) OFL=$(get ofl) IFL=$(get ifl)
+	[ $# = 3 ] || die "no sum for part $((PART + 1))"
+	LEN=$2 SHA=$3
+	WDEV=$(get wdev) WBASE=$(get wbase) OFL=$(get ofl)
 	[ -n "$WDEV" ] && [ -n "$WBASE" ] || die "no write path for the parts"
-	set -- $(dd if="$ZIP" bs=30 count=1 iflag=skip_bytes skip=$H 2>/dev/null | od -An -tu2 -v)
-	[ $# = 15 ] && [ $1 = 19280 ] && [ $2 = 1027 ] && [ $5 = 0 ] && [ "$(expr $H + 30 + ${14} + ${15})" = "$D" ] ||
-		die "part $((PART + 1)): the package holds no stored file at $H whose data starts at $D"
-	[ "$(dd if="$ZIP" bs=${14} count=1 iflag=skip_bytes skip=$(expr $H + 30) 2>/dev/null)" = "rootfs.img.$PART" ] ||
-		die "part $((PART + 1)): the file at $H in the package is not rootfs.img.$PART"
 	OFF=$(expr $WBASE + $PART \* $CB)
-	pmsg "part $((PART + 1)) start: $LEN bytes from $D to $WDEV at $OFF"
+	pmsg "part $((PART + 1)) start: $LEN bytes to $WDEV at $OFF"
 	S0=$(date +%s)
-	# ibs and obs apart: dd gathers short reads into whole 1 MiB writes (O_DIRECT takes whole 4 KiB blocks only);
-	# fsync: out of the storage's write cache too (devsync)
-	dd if="$ZIP" of="$WDEV" ibs=1048576 obs=1048576 iflag=skip_bytes,count_bytes$IFL skip=$D count=$LEN \
-		oflag=seek_bytes$OFL seek=$OFF conv=notrunc,fsync 2> $T-dd.err ||
+	# ibs and obs apart: dd gathers the pipe's short reads into whole 1 MiB writes (O_DIRECT takes whole 4 KiB
+	# blocks only; every part is that); fsync: out of the storage's write cache too (devsync). unzip checks the
+	# part's CRC; its status, and the bytes dd wrote, are checked after
+	rm -f $T-unzip.rc
+	{ unzip -p "$ZIP" rootfs.img.$PART 2> $T-unzip.err; echo $? > $T-unzip.rc; } |
+		dd of="$WDEV" ibs=1048576 obs=1048576 oflag=seek_bytes$OFL seek=$OFF conv=notrunc,fsync 2> $T-dd.err ||
 		die "cannot write part $((PART + 1)) of the system: $(lastlines $T-dd.err)"
+	[ "$(cat $T-unzip.rc 2>/dev/null)" = 0 ] || die "cannot read part $((PART + 1)) from the package: $(lastlines $T-unzip.err)"
+	[ "$(sed -n 's/^\([0-9][0-9]*\) bytes .*/\1/p' $T-dd.err | tail -n 1)" = "$LEN" ] ||
+		die "part $((PART + 1)): $LEN bytes expected, dd says: $(lastlines $T-dd.err)"
 	S1=$(date +%s)
 	pmsg "part $((PART + 1)) written in $((S1 - S0)) s; reading it back"
 	[ "$(dd if="$WDEV" bs=1048576 iflag=skip_bytes,count_bytes$OFL skip=$OFF count=$LEN 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$SHA" ] ||

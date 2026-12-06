@@ -9,7 +9,7 @@
 #           part's auto), then the device's files and boot pieces, then a restart. VERSION is the system image's,
 #           and the device package's must be the same release
 # Every file the installers write is listed with its size and sha256 in the zip's sums; the installers read each
-# one back against it. Stored (zip -0) for the big images: recovery streams them to the device.
+# one back against it. Deflated: the root's parts are streamed from the package by recovery's unzip.
 set -eu
 umask 022	# the modes stored in the zip, whoever builds it (the 0.1.3 zips were built as root)
 WHAT=${1:?system|s10e|poco|s5e|s20|full DEVICE}
@@ -112,11 +112,12 @@ sys_files() {
 	same "$W/vibeos-part" 0809e754b82961c0 vibeos-part
 	# rootfs.img in parts of CHUNK_MB (1 GiB): LineageOS's updater cannot extract an entry of 4 GiB or more (32-bit
 	# ZipEntry), and the image is bigger than that. The updater does not extract them at all: install.sh write N
-	# reads part N straight from the package (zip-offsets.py adds where each one is, once the zip is made) and writes
-	# it with O_DIRECT, then reads it back the same way against its sum ("rootfs.img.N BYTES SHA256" in the sums);
-	# then install.sh flush N drops what the root's device still holds and the clean caches (its status ignored).
-	# package_extract_file into loop devices over the root, flushed after each part or not, ran a Galaxy S10e's
-	# recovery (no swap) out of memory into a kernel panic (2026-12-06)
+	# streams part N, deflated, from the package with recovery's unzip -p into dd, which writes it with O_DIRECT; then
+	# it is read back the same way against its sum ("rootfs.img.N BYTES SHA256" in the sums), and install.sh flush N
+	# drops what the root's device still holds and the clean caches (its status ignored). package_extract_file into
+	# loop devices over the root ran a Galaxy S10e's recovery (no swap) out of memory into a kernel panic
+	# (2026-12-06); so did a stored zip of 5.2 GB read once, O_DIRECT, by the S10e's adb sideload (its minadbd keeps
+	# every byte it serves: 2026-12-07)
 	CB=$((${CHUNK_MB:-1024} * 1048576))
 	sum rootfs "$S/rootfs.img" > "$W/vibeos-sums.txt"
 	RBYTES=$(stat -L -c %s "$S/rootfs.img")
@@ -264,11 +265,13 @@ esac
 grep -rl -i -E "$(echo $FORBID | tr ' ' '|')" "$W/install.sh" ${FDEV:+"$W/dinstall.sh"} "$W/vibeos-lib.sh" "$W/META-INF/com/google/android/updater-script" && { echo "forbidden name in the installer" >&2; exit 1; }
 sh -n "$W/install.sh" && sh -n "$W/vibeos-lib.sh"
 [ -z "$FDEV" ] || sh -n "$W/dinstall.sh"
-(cd "$W" && find $FILES -exec touch -h -d '2026-11-21 12:00:00' {} + && zip -q -0 -r -X "$OUTZ.part" $FILES)
-# the root's parts: where each one is in the zip (vibeos-offsets.txt, appended), every one checked there first
+# deflated (zip stores what does not get smaller): a recovery whose adb sideload keeps every byte it has served in
+# memory (the S10e's, 2026-12-07) holds the package as it is sent; the root's free space is zeros
+(cd "$W" && find $FILES -exec touch -h -d '2026-11-21 12:00:00' {} + && zip -q -6 -r -X "$OUTZ.part" $FILES)
+# the root's parts, unpacked from the zip as the installer streams them, against their sums
 if echo " $FILES " | grep -q ' rootfs\.img\.0 '; then
-	python3 -I "$T/zip-offsets.py" "$OUTZ.part" > "$W/offsets.out" || { echo "zip-offsets.py failed" >&2; exit 1; }
-	sed 's/^/build-zips: offsets: /' "$W/offsets.out" >&2
+	python3 -I "$T/zip-parts.py" "$OUTZ.part" > "$W/parts.out" || { echo "zip-parts.py failed" >&2; exit 1; }
+	sed 's/^/build-zips: /' "$W/parts.out" >&2
 fi
 mv "$OUTZ.part" "$OUTZ"
 rm -rf "${W:?}"
