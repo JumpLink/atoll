@@ -10,6 +10,7 @@
 import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 // the modules that need nothing of VibeOS's look; see docs/projects/vibeos-fork.md in werkstatt
@@ -49,10 +50,29 @@ function lockAtStartup(release) {
     console.log(`Atoll: locked at startup: ${Main.screenShield.locked}`);
 }
 
+// A held startup has no startup animation, so the overview's controls are first allocated when a gesture first shows
+// the overview, and that gesture found none of the boxes it takes its distance from: from then on every swipe from the
+// bottom edge logged "Invalid position" and a swipe up and back down left the overview over the app (the 6T's first
+// Atoll session, 2026-12-05; atoll/tests/gestures.sh). The controls are laid out before the gesture reads them.
+// fixed upstream in VibeOS: patches/gnome-shell/0010 (pulpoff/vibeos#56); remove once /opt/gnome-mobile carries it
+function layOutBeforeOverviewGesture() {
+    const controls = Main.overview._overview?.controls;
+    if (!controls?.overviewGestureBegin || !controls.layoutManager?.getWorkspacesBoxForState)
+        return null;
+    const begin = controls.overviewGestureBegin;
+    controls.overviewGestureBegin = function (...args) {
+        if (!this.layoutManager.getWorkspacesBoxForState(ControlsState.HIDDEN))
+            this.get_allocation_box();
+        return begin.apply(this, args);
+    };
+    return () => delete controls.overviewGestureBegin;
+}
+
 export default class AtollExtension extends Extension {
     async enable() {
         this._parts = [];
         this._enabled = true;
+        this._restoreOverviewGesture = layOutBeforeOverviewGesture();
         const release = holdAtStartup();
         const VIBEOS = this.dir.get_parent().get_child('shell@vibeos').get_uri();
         const load = async names => Object.fromEntries(await Promise.all(names
@@ -92,6 +112,8 @@ export default class AtollExtension extends Extension {
 
     disable() {
         this._enabled = false;
+        this._restoreOverviewGesture?.();
+        this._restoreOverviewGesture = null;
         for (const part of this._parts?.reverse() ?? [])
             part.destroy();
         this._parts = [];
