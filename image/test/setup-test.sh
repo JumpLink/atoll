@@ -239,6 +239,23 @@ cp "$D"/debs/*.deb "$M/var/lib/vibeos/device/debs/"
 dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${db:Status-Abbrev} ${Package} ${Version}\n' > "$W/pkgs-before.txt"
 ls "$M/boot" > "$W/boot-after-payload.txt"
 for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; done
+# a one-zip install's diversions (full-device.sh: vibeos-zip-divert.service, ordered before vibeos-device-setup): run
+# first, as the boot does. The zip's copies of the listed paths must stay, the package's go beside them
+ZD=
+if { [ -s "$M/etc/vibeos/zip-divert.list" ] || [ -s "$M/etc/vibeos/zip-remove.list" ]; } && [ -x "$M/usr/local/sbin/vibeos-zip-divert" ]; then
+	ZD=1
+	: > "$W/zipdivert-before.txt"; : > "$W/zipremove.txt"
+	[ ! -s "$M/etc/vibeos/zip-divert.list" ] ||
+		while IFS= read -r x; do echo "$(sha256sum < "$M$x" | cut -d' ' -f1) $x"; done < "$M/etc/vibeos/zip-divert.list" > "$W/zipdivert-before.txt"
+	[ ! -s "$M/etc/vibeos/zip-remove.list" ] || cp "$M/etc/vibeos/zip-remove.list" "$W/zipremove.txt"
+	n=0; while IFS= read -r x; do [ ! -e "$M$x" ] || { bad "$x (left out) is in the payload"; n=1; }; done < "$W/zipremove.txt"
+	[ $n = 0 ] && [ -s "$W/zipremove.txt" ] && ok "left out of the payload: $(tr '\n' ' ' < "$W/zipremove.txt")"
+	chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/vibeos-zip-divert > "$W/zipdivert.out" 2>&1 ||
+		bad "vibeos-zip-divert failed: $(cat "$W/zipdivert.out")"
+	[ -L "$M/etc/systemd/system/vibeos-device-setup.service.wants/vibeos-zip-divert.service" ] &&
+		grep -qx 'Before=vibeos-device-setup.service' "$M/etc/systemd/system/vibeos-zip-divert.service" &&
+		ok "vibeos-zip-divert.service: wanted by and ordered before vibeos-device-setup" || bad "vibeos-zip-divert.service not wired before the setup"
+fi
 if [ -n "${OLD:-}" ]; then
 	# the restart, recorded instead of done; every other systemctl call goes through
 	mkdir -p "$M/run/setup-test-bin"
@@ -281,6 +298,23 @@ grep -q "update-initramfs: Generating" "$W/setup.out" && bad "update-initramfs g
 ls "$M/boot" > "$W/boot-after.txt"
 cmp -s "$W/boot-after-payload.txt" "$W/boot-after.txt" && ok "/boot as the payload left it" || bad "/boot changed: $(diff "$W/boot-after-payload.txt" "$W/boot-after.txt" | tr '\n' ' ')"
 [ -z "$(ls -A "$M/var/lib/vibeos/device/debs")" ] && ok "debs moved to installed/" || bad "debs left in debs/"
+if [ -n "$ZD" ]; then
+	n=0 PD=$(ls "$D"/debs/vibeos-device-*.deb); PK=$(dpkg-deb -f "$PD" Package)
+	while read -r h x; do
+		[ "$(sha256sum < "$M$x" | cut -d' ' -f1)" = "$h" ] || { bad "$x: not the zip's copy after the setup"; n=1; }
+		[ "$(sha256sum < "$M$x.vibeos-deb" 2>/dev/null | cut -d' ' -f1)" = "$(dpkg-deb --fsys-tarfile "$PD" | tar -xOf - ".$x" | sha256sum | cut -d' ' -f1)" ] ||
+			{ bad "$x.vibeos-deb: not the package's copy"; n=1; }
+		chroot "$M" dpkg-divert --list "$x" | grep -qF "local diversion of $x to $x.vibeos-deb" || { bad "$x: no local diversion"; n=1; }
+	done < "$W/zipdivert-before.txt"
+	while IFS= read -r x; do
+		[ ! -e "$M$x" ] && [ ! -L "$M$x" ] || { bad "$x: there after the setup (should be left out)"; n=1; }
+		[ "$(sha256sum < "$M$x.vibeos-deb" 2>/dev/null | cut -d' ' -f1)" = "$(dpkg-deb --fsys-tarfile "$PD" | tar -xOf - ".$x" | sha256sum | cut -d' ' -f1)" ] ||
+			{ bad "$x.vibeos-deb: not the package's copy"; n=1; }
+		chroot "$M" dpkg-divert --list "$x" | grep -qF "local diversion of $x to $x.vibeos-deb" || { bad "$x: no local diversion"; n=1; }
+	done < "$W/zipremove.txt"
+	chroot "$M" dpkg --verify "$PK" > "$W/verify.txt" 2>&1 && [ ! -s "$W/verify.txt" ] || { bad "dpkg --verify $PK: $(head -n 3 "$W/verify.txt" | tr '\n' ' ')"; n=1; }
+	[ $n = 0 ] && ok "the zip's copies kept ($(cut -d' ' -f2 "$W/zipdivert-before.txt" | tr '\n' ' ')), left out ($(tr '\n' ' ' < "$W/zipremove.txt")); the package's copies as .vibeos-deb, dpkg --verify $PK clean"
+fi
 # the regulatory database these kernels accept: wireless-regdb's upstream-signed copy, chosen by hand
 RL=$(readlink "$M/etc/alternatives/regulatory.db" || true)
 [ "$RL" = /lib/firmware/regulatory.db-upstream ] && [ "$(head -n 1 "$M/var/lib/dpkg/alternatives/regulatory.db")" = manual ] &&

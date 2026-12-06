@@ -1,6 +1,8 @@
 #!/system/bin/sh
-# install.sh choose|prepare|chunks|finish: the VibeOS system zip (one root file system for every device), run by
+# install.sh choose|auto|prepare|chunks|finish: the VibeOS system zip (one root file system for every device), run by
 # updater-script in LineageOS recovery. The device's own zip comes right after it, in the same recovery session.
+# The one-zip install (vibeos-VERSION-DEVICE.zip, 0.1.8: this system and one device's zip in a single zip, for a new
+# user) runs auto instead of choose, then the same steps, then the device zip's in the same updater-script.
 #
 #   choose   two questions, each a short menu (Volume Down / Up move the ">", Power chooses), answers to /tmp/vibeos.prop:
 #            1. where:  existing  the partition named "linux" (or "vibeos") an earlier install made: only the system
@@ -15,7 +17,14 @@
 #            2. size:   new and image only (GB)
 #            Only what this device's zip can boot is offered (devices this zip knows; any other: everything).
 #            Nothing pressed for two minutes: cancel, nothing written.
-#            The POCO X3 NFC asks nothing: a partition "linux" that carries its own GPT (an earlier install's) is used
+#   auto     the one-zip install's choice, made without a question (owner, 2026-12-06: "no questions asked",
+#            "automatic creating of linux partition for complete storage on device"): VibeOS takes the whole phone.
+#            With userdata, it and an earlier partition of VibeOS's name behind it (a dual-boot install's) become that
+#            partition up to the end of the disk (whole: Android, its data and the earlier Linux are erased). With no
+#            userdata but that partition (an earlier whole install, or one a restart cut short after the table was
+#            written), it is used again, all it holds erased (existing). Anything else: refused, nothing written. The
+#            name is the device's (PNAME: linux, the S20 FE's vibeos). Only on the devices one-zip installs exist for.
+#   The POCO X3 NFC asks nothing: a partition "linux" that carries its own GPT (an earlier install's) is used
 #            as it is (existing: only the root in it is replaced, the table and Android's data are not touched); with
 #            none, all of userdata becomes "linux" (whole) and gets that GPT, as the POCO's U-Boot boots it: Android
 #            and its data are gone. A "linux" without a GPT of its own (an install cut short between the two) gets it.
@@ -167,6 +176,38 @@ gbytes() {	# literal byte counts (mksh math is 32-bit)
 }
 
 case "$ACTION" in
+auto)
+	: > $P
+	chmod 755 $VP
+	[ -n "$BY" ] || die "no partitions by name (no userdata, linux or recovery)"
+	[ -s $SUMS ] && [ -n "$RB" ] || die "the zip's sums are missing"
+	case $DEVICE in
+	beyond0lte|beyond0|r8s|r8sxx) ;;
+	*) die "the one-zip install is for the Galaxy S10e and the Galaxy S20 FE, not ${DEVICE:-this device}. Nothing was changed" ;;
+	esac
+	say " "
+	say "VibeOS for: $DEVICE. It takes the whole phone."
+	existing
+	if [ -e $BY/userdata ]; then
+		[ -z "$EX" ] || [ $EX = $PNAME ] || die "a partition named '$EX' is there beside userdata: this phone boots only one named '$PNAME'. Nothing was changed"
+		DISK=$(disk_of $BY/userdata)
+		$VP $NAMEOPT plan-whole $DISK > $T-whole.txt 2> $T-whole.err || die "VibeOS cannot take this phone's userdata: $(cat $T-whole.err | tr '\n' ' '). Nothing was changed"
+		printf 'mode=whole\nkind=part\nname=%s\nfull=1\n' $PNAME >> $P
+		say "Android's data partition becomes VibeOS's partition '$PNAME', to the end of the storage."
+		[ -z "$EX" ] || say "The earlier VibeOS partition '$EX' behind it goes too."
+		say "Android, its apps and ALL data on the internal storage are ERASED."
+	elif [ -n "$EX" ]; then
+		[ $EX = $PNAME ] || die "a partition named '$EX' is there: this phone boots only one named '$PNAME'. Nothing was changed"
+		[ $EXK = part ] || die "the partition '$EX' carries a partition table of its own, which this phone does not boot. Nothing was changed"
+		fits $EXB || die "the partition $EX has room for $(expr $EXB / 1048576) MiB, the system needs $(expr $RB / 1048576) MiB. Nothing was changed"
+		printf 'mode=existing\nkind=part\nname=%s\nfull=1\n' $EX >> $P
+		say "VibeOS goes into the partition '$EX' of an earlier install ($(expr $EXB / 1073741824) GB)."
+		say "Everything in it is ERASED."
+	else
+		die "no userdata and no partition '$PNAME': nothing this zip can install onto. Nothing was changed"
+	fi
+	say "$SEP"
+	;;
 choose)
 	: > $P
 	chmod 755 $VP
@@ -276,6 +317,7 @@ prepare)
 		OUT=$($VP $NAMEOPT whole $DISK 2> $T-part.err)
 		RC=$?
 		[ $RC = 3 ] && [ -n "$AUTO" ] && die "$(cat $T-part.err). userdata is \"linux\" in the table now: restart into recovery and install again"
+		[ $RC = 3 ] && [ "$(get full)" = 1 ] && die "$(cat $T-part.err). userdata is \"$PNAME\" in the table now: restart into recovery and install this zip again"
 		[ $RC = 3 ] && die "$(cat $T-part.err). userdata is \"$PNAME\" in the table now: restart into recovery, install again and choose the existing partition"
 		[ $RC = 0 ] || die "partitioning failed ($RC): $(cat $T-part.err)"
 		set -- $(echo "$OUT" | grep '^whole ')
@@ -317,7 +359,7 @@ prepare)
 		# new partition is userdata's, still under it, and nothing could check or mount the root there. The table is
 		# written; after a restart the map is gone (there is no userdata any more) and the existing partition is chosen
 		HELD=$(holders "$RDEV")
-		[ -z "$HELD" ] || die "Android's data is still mapped over $RDEV ($HELD): recovery keeps that map after /data is unmounted, and the root cannot be checked under it. The partition table is written: restart into recovery$( [ -n "$AUTO" ] && echo ' and install again' || echo ', install again and choose the existing partition')"
+		[ -z "$HELD" ] || die "Android's data is still mapped over $RDEV ($HELD): recovery keeps that map after /data is unmounted, and the root cannot be checked under it. The partition table is written: restart into recovery$( { [ -n "$AUTO" ] || [ "$(get full)" = 1 ]; } && echo ' and install again' || echo ', install again and choose the existing partition')"
 		wipe_ends "$RDEV"
 		ln -sf $RDEV $T-root || die "cannot link $RDEV"
 		put dev "${ODEV:-$RDEV}"; put loop "$LOOP"
@@ -419,6 +461,6 @@ finish)
 	put done 1
 	say "  the system is in: $(case $KIND in image) echo "$IMG" ;; nested) echo "the root inside '$NAME'" ;; *) echo "partition '$NAME'" ;; esac)"
 	;;
-*) die "usage: install.sh choose|prepare|chunks|finish|abort" ;;
+*) die "usage: install.sh choose|auto|prepare|chunks|finish|abort" ;;
 esac
 exit 0

@@ -1,7 +1,12 @@
 #!/system/bin/sh
 # install.sh find|install|boot: a VibeOS device zip, run by updater-script in LineageOS recovery after the VibeOS
 # system zip (the same session, or any later one: then it updates the device layer of the system installed).
+# In a one-zip install (vibeos-VERSION-DEVICE.zip, 0.1.8: the system and this device's layer in one zip; the system
+# part's auto leaves full=1 in /tmp/vibeos.prop) the same steps follow the system part, and check runs first.
 #
+#   check    (one-zip install, before its system part writes anything) the phone has a boot partition, not one
+#            of those never written (guard), with room for the boot piece (U-Boot, or the S20 FE's boot image);
+#            nothing written
 #   find     where the system zip put the root (this session's /tmp/vibeos.prop, else a partition named linux or
 #            vibeos, else the image file), and that this device boots that kind of root
 #   (updater-script then unpacks payload.tar and the debs to /tmp)
@@ -71,6 +76,17 @@ open_image_raw() {
 }
 
 case "$ACTION" in
+check)
+	[ -n "$BY" ] || die "no partitions by name"
+	b=$(part boot) || die "no boot partition. Nothing was changed"
+	guard $b
+	case $DEV in s10e) BP=uboot ;; s20) BP=boot ;; *) die "no one-zip install for $DEV" ;; esac
+	IB=$(grep "^$BP " $SUMS | cut -d' ' -f2)
+	[ -n "$IB" ] && [ $((IB % 4096)) = 0 ] || die "no sum for $BP"
+	[ $(($(blocks4k $b) * 4096)) -ge $IB ] || die "the boot partition is smaller than the zip's $BP image ($IB bytes). Nothing was changed"
+	[ -b $BY/up_param ] || say "  (no up_param: the power-on logo will stay as it is)"
+	say "  the boot partition has room for VibeOS's boot loader"
+	;;
 find)
 	[ -n "$BY" ] || die "no partitions by name"
 	# "ready" is only this run's (updater-script reads it: the S20's first run below)
@@ -157,7 +173,10 @@ boot)
 		[ $UB -gt 0 ] || die "no sum for uboot"
 		# (in the session of a whole-device install userdata keeps its by-name link until the next boot)
 		B=; { [ "$(get mode)" = whole ] || [ ! -e $BY/userdata ]; } && B=boot
-		for p in $B recovery; do
+		# a one-zip install: BOOT alone. RECOVERY keeps LineageOS's recovery (Volume Up + Bixby + Power at power-on),
+		# the way to install again or go back
+		PARTS="$B recovery"; [ "$(get full)" != 1 ] || PARTS=boot
+		for p in $PARTS; do
 			say "  U-Boot to $p"
 			b=$(part $p) || die "no $p partition"
 			guard $b
@@ -263,6 +282,6 @@ boot)
 	esac
 	sync
 	;;
-*) die "usage: install.sh find|install|boot" ;;
+*) die "usage: install.sh check|find|install|boot" ;;
 esac
 exit 0

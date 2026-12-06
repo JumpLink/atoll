@@ -1,0 +1,13 @@
+[Unit]
+Description=VibeOS: the one-zip install's own versions of device files (dpkg diversions, before the device setup)
+ConditionPathExists=|/etc/vibeos/zip-divert.list
+ConditionPathExists=|/etc/vibeos/zip-remove.list
+After=local-fs.target vibeos-growroot.service
+Before=vibeos-device-setup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vibeos-zip-divert
+
+[Install]
+WantedBy=vibeos-device-setup.service

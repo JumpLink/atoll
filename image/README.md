@@ -9,7 +9,8 @@ same session, with `adb sideload`.
 | `build-base.sh` | the base image the system image starts from: Debian sid and Mobian staging with `mmdebstrap` (`base/`: the package list, the apt pin) |
 | `build-chroot.sh`, `build-mutter.sh`, `build-mobile.sh`, `mutter-patches-marker.sh` | an arm64 build chroot; mutter 51.0-3+gp1 in it (`MUTTER`); GNOME Shell mobile in `/opt/gnome-mobile` (`MOBILE`); the list of mutter patches each mutter build installs (`share/vibeos/mutter-patches`) |
 | `build-system.sh` | the system image (root file system): Debian sid, GNOME Shell mobile, VibeOS's packages, the first-boot units |
-| `build-zips.sh` | the zips: `system`, or a device (`s10e`, `s5e`, `poco`, `s20`) from what `build-device.sh` made |
+| `build-zips.sh` | the zips: `system`, or a device (`s10e`, `s5e`, `poco`, `s20`) from what `build-device.sh` made, or `full s10e`/`full s20`: both in one zip (see "The one-zip install") |
+| `full-device.sh` | the device folder of a one-zip install, from the device package as the archive published it, the GNSS packages, the boot pieces and an overlay (see "The one-zip install") |
 | `build-device.sh` | the device half of our four devices (S10e, POCO X3 NFC, Tab S5e, S20 FE): device package, payload, boot images |
 | `build-apt-device.sh` | a device folder's package split for the apt archive: `vibeos-device-DEVICE`, `vibeos-kernel-KVER` (the modules), `vibeos-kernel-DEVICE` |
 | `nura/` | `nura-to-vibeos`: a device zip for any phone [Nura](https://nura.eco) (postmarketOS) has a build for |
@@ -46,6 +47,35 @@ same session, with `adb sideload`.
 3. **The first start**: `vibeos-growroot` grows the file system to its partition or image file;
    `vibeos-device-setup` installs the device's packages offline, before GDM, and restarts once. Login: `user`,
    password `147147`.
+
+### The one-zip install (Galaxy S10e, Galaxy S20 FE)
+
+`build-zips.sh full s10e` (or `s20`) puts the system zip and that phone's device zip into one,
+`vibeos-VERSION-DEVICE.zip`, for a new user: it asks nothing and takes the whole phone. One updater-script
+(`zip/full/updater-script.in`) runs, in order: the device installer's `check` (a boot partition, not on the
+never-written list, with room for the boot piece; nothing written), the system installer's `auto` instead of its
+menu, then the system zip's steps (`prepare`, the parts, `finish`) and the device zip's (`find`, `install`, `boot`),
+then a restart. `auto` chooses without a question: with userdata, it and an earlier partition of VibeOS's name right
+behind it (a dual-boot install's) become that partition up to the disk's last block (whole); with no userdata but
+that partition (an earlier whole install, or one a restart cut short after the table was written), the system goes
+into it again, its contents erased (existing); anything else is refused before anything is written. The partition is
+named `linux` on the S10e and `vibeos` on the S20 FE (the name its initramfs, built into its kernel, and its U-Boot
+boot). `full=1` in `/tmp/vibeos.prop` tells the device installer that on the S10e U-Boot goes to `boot` alone:
+`recovery` keeps LineageOS's recovery, the way to install again (Volume Up + Bixby + Power). The S20's device part
+writes only `boot` in any case. When recovery keeps Android's data mapped after unmounting it (metadata encryption),
+the install stops after the table is written and says to restart into recovery and install the zip again: the
+second run finds the partition and installs into it.
+
+The device folder such a zip is built from (`DEV_DIR`) comes from `full-device.sh DEVICE OUT`: the release's device
+package as the archive has it (`FULL_DEB`, not built again), the GNSS packages (`GNSS_DEBS`), the boot pieces
+(`FULL_BOOT`: `uboot.img` or the S20's `boot.img`, the logos) and an optional overlay (`FULL_OVERLAY`: a root tree of
+what the release's phones run and the package lacks, such as newer firmware, unit masks or a newer copy of a file).
+A path in both the package and the overlay goes into `/etc/vibeos/zip-divert.list`; at the first boot
+`vibeos-zip-divert.service` (`zip/full/`, wanted by and ordered before `vibeos-device-setup.service`) gives each a
+local dpkg diversion without a rename, so the setup's `dpkg -i` leaves the overlay's copy in place and writes the
+package's beside it as `PATH.vibeos-deb`; `dpkg --verify` stays clean. A later device package that ships the newer
+file itself has to remove the diversion in its preinst (`dpkg-divert --local --no-rename --remove PATH`), or its copy
+too goes to `.vibeos-deb`.
 
 What the installers never write: `efs`, `sec_efs`, `cpefs`, `radio`, `modem`, `persist`, `modemst1`, `modemst2`,
 `fsg`, `fsc` (`NEVER` in `zip/vibeos-lib.sh`), nor any partition but the root's, the boot partitions the device zip
@@ -210,6 +240,19 @@ be gone and the rest of recovery untouched; `TAIL_OUT` keeps that tail for `init
 newer device zip alone over the system the first session installed, as on a phone already on VibeOS: a file in
 `/home/user` and a NetworkManager connection planted in between must stay as they were, and the root's payload, its
 debs and the boot pieces must be the new zip's.
+
+`test/zip-test.sh FULLZIP full PRE -- s10e|s20` runs a one-zip install (`build-zips.sh full`) the same way, with no
+keys: no question may show, the partition must be the only one of its name and end at the disk's last usable block,
+`boot` must be the zip's boot piece (U-Boot on the S10e) with the rest zeros, and `recovery` and every other
+partition but userdata, up_param and the harness's metadata must be untouched. `HELD=1` keeps a dm map over userdata
+the installer cannot remove, as a recovery with metadata encryption does: the first session must stop after the table
+is written and say to restart and install again, and a second one must install. `FAGAIN=1` then runs the zip once
+more over the VibeOS it installed: no question, the same table and boot, and a file in `/home/user` and a
+NetworkManager connection planted in between must be gone.
+
+`test/setup-test.sh` runs `vibeos-zip-divert` first when the payload has a `zip-divert.list`, as the boot does, and
+checks afterwards that every listed path still holds the overlay's copy, that the package's copy is beside it as
+`.vibeos-deb` under a local diversion, and that `dpkg --verify` of the device package is clean.
 
 `test/zip-test-poco.sh SYSZIP DEVZIP CASE` does the same for the POCO X3 NFC, as root, in the POCO's own LineageOS
 recovery (`OUT/work/test/rpoco`, made the same way from LineageOS surya's `recovery.img`), on two LUNs with the

@@ -18,6 +18,18 @@
 #            Its whole-phone install needs the device zip's first run before the system zip (PREDEV=1: it must
 #            change nothing and leave /tmp/vibeos-ready-s20); without it the system zip must refuse
 #            (EXPECT=refused: no keys, the table and every partition as they were, the error naming the device zip)
+# DEVZIP "full": SYSZIP is a one-zip install (build-zips.sh full s10e|s20, vibeos-VERSION-DEVICE.zip): no keys (it
+#   asks nothing), no device zip of its own; the device checks read its payload, debs and boot pieces. Besides those:
+#   no question on the screen, the partition named PNAME up to the disk's last usable block (the whole storage), BOOT
+#   = U-Boot (the S10e) or the boot image (the S20) and the rest of it zeros, RECOVERY and every other partition but
+#   userdata/PNAME, up_param and the harness's metadata untouched.
+#   HELD=1    (environment, PRE fresh or existing) a dm map over userdata that the installer cannot remove, as a
+#             LineageOS recovery with metadata encryption keeps after /data is unmounted: the first session must
+#             stop with "restart into recovery and install ... again", and a second one (the restart drops the
+#             map) must install
+#   FAGAIN=1  (environment) then a second session with the same zip over the VibeOS the first one installed, after
+#             a file in /home/user and a NetworkManager connection went into its root: it must install again, without
+#             a question, into the same partition (the table as the first left it), and both files must be gone
 # The test zips differ from the real ones in: vibeos-part (an x86-64 static build of the same source: qemu-user does
 # not pass BLKPG_RESIZE_PARTITION), one line of vibeos-lib.sh (BY: the loop device's by-name links), and in the
 # device zip's updater-script the device check and the final setprop. Touches only work/test and its loop/dm devices.
@@ -39,6 +51,14 @@ s10e|s5e|s20|-) ;;
 poco) echo "the POCO's zips: zip-test-poco.sh (a POCO-shaped disk; its case existing is this table's nested)" >&2; exit 2 ;;
 *) echo "DEVICE: s10e | s5e | s20 | -" >&2; exit 2 ;;
 esac
+FULL=
+if [ "$DEVZIP" = full ]; then
+	FULL=1 DEVZIP=$SYSZIP
+	case $DEVICE in s10e|s20) ;; *) echo "full: DEVICE s10e or s20" >&2; exit 2 ;; esac
+	[ -z "$KEYS" ] || { echo "full: no keys (it asks nothing)" >&2; exit 2; }
+	[ -z "${AGAIN:-}${NEWDEV:-}${PREDEV:-}" ] || { echo "full: FAGAIN, not AGAIN, NEWDEV or PREDEV" >&2; exit 2; }
+fi
+[ -z "${HELD:-}${FAGAIN:-}" ] || [ -n "$FULL" ] || { echo "HELD and FAGAIN: with a one-zip install (full)" >&2; exit 2; }
 # the table's partitions: efs, sec_efs and radio (EFSN), up_param, boot, recovery, misc, metadata, userdata, the one
 # PRE existing makes (PNEW); the name the installers give VibeOS's partition (PNAME; HOSTN: the GPT tool's option)
 GPTM=sda-real.img EFSN="3 7 16" PUP=5 PBOOT=14 PREC=15 PMISC=19 PMETA=29 PUD=31 PNEW=32 PNAME=linux HOSTN= TABLE=s10e
@@ -59,7 +79,7 @@ FAILS=0
 ok() { echo "  ok: $*"; }
 bad() { echo "  FAIL: $*"; FAILS=$((FAILS + 1)); }
 L= WATCH= HOLD=
-VTD=vtdata$$ VTM=vtmeta$$ VTT=vibeostest$$	# dm names of this run only
+VTD=vtdata$$ VTM=vtmeta$$ VTT=vibeostest$$ VTH=vtheld$$	# dm names of this run only
 inchroot() { sudo -n sh -c 'for p in /proc/[0-9]*; do case "$(readlink $p/root 2>/dev/null)" in '"$R"'|'"$R"'/*) echo ${p#/proc/} ;; esac; done'; }
 cleanup() {
 	set +e
@@ -68,7 +88,7 @@ cleanup() {
 	for k in $(inchroot); do sudo -n kill -9 $k 2>/dev/null; done
 	sleep 1
 	for m in $R/tmp/vibeos-mnt $R/data $R/metadata; do mountpoint -q $m && sudo -n umount $m; done
-	for m in $VTD $VTM; do sudo -n dmsetup remove $m 2>/dev/null; done
+	for m in $VTD $VTM $VTH; do sudo -n dmsetup remove $m 2>/dev/null; done
 	# only this run's: the device zip's dm map over this fake disk, loops over files in this chroot or this disk
 	# (other sessions run zip tests of their own on this host)
 	for d in $(sudo -n dmsetup ls 2>/dev/null | awk '/^vibeos[0-9]/{print $1}'); do
@@ -111,7 +131,7 @@ if [ -z "$UPP" ]; then
 	tar -C $W/upp -cf $UPP logo.jpg svb_orange.jpg booting_warning.jpg other.jpg
 fi
 sudo -n dd if=$UPP of=$(p $PUP) bs=1M status=none conv=fsync
-UPB=$W/up_param-before.img UPA=$W/up_param-after.img
+UPB=$F/up_param-before.img UPA=$F/up_param-after.img	# (this run's: ZT_ID runs side by side)
 sudo -n dd if=$(p $PUP) of=$UPB bs=1M status=none
 sumof() { sudo -n dd if=$1 bs=1M count=${2:-8} status=none | sha256sum | cut -d' ' -f1; }
 declare -A BEFORE
@@ -205,8 +225,12 @@ echo "/dev/input/event2: EV_SYN       SYN_REPORT           00000000"
 EOF
 chmod 755 $R/t/bin/getevent
 rm -f $R/t/bin/getprop
-if [ $TABLE = s20 ]; then
-	printf '#!/system/bin/sh\ncase $1 in ro.product.device|ro.build.product) echo r8s ;; *) exec /system/bin/getprop "$@" ;; esac\n' > $R/t/bin/getprop
+# the device's name, as recovery's getprop gives it on the phone (the chroot has no property service): r8s on the S20's
+# table; beyond0lte on the S10e's for a one-zip install (which refuses any other device). The S10e's table with
+# another zip stays an unknown device, which every kind of install is offered to
+GP=; [ $TABLE = s20 ] && GP=r8s; [ $TABLE = s10e ] && [ -n "$FULL" ] && GP=beyond0lte
+if [ -n "$GP" ]; then
+	printf '#!/system/bin/sh\ncase $1 in ro.product.device|ro.build.product) echo %s ;; *) exec /system/bin/getprop "$@" ;; esac\n' $GP > $R/t/bin/getprop
 	chmod 755 $R/t/bin/getprop
 fi
 : > $R/t/keys; for k in $KEYS; do echo $k >> $R/t/keys; done
@@ -221,30 +245,39 @@ a='SEF=/sys/fs/selinux/enforce\n'	# never the host's SELinux switch (zip-test-po
 assert s.count(a)<=1; s=s.replace(a,'SEF=/t/no-selinux\n'); open(p,'w').write(s)	# none: a zip from before the switch
 EOF
 }
+# a device zip's updater-script (or a one-zip install's): no device check, no restart at the end
+redirect_script() {
+	sed -i -e 's#^assert(.*#assert("x" == "x" ||#' -e 's#^run_program("/system/bin/setprop", "sys.powerctl", "reboot\(,recovery\)\{0,1\}");$#run_program("/system/bin/echo", "TEST: here recovery would restart");#' $1
+	grep -q '^assert("x" == "x" ||' $1 && ! grep -q setprop $1 || { echo "updater-script not redirected" >&2; exit 1; }
+}
 Z=$F/sys; mkdir -p $Z
 (cd $Z && unzip -q -o $SYSZIP vibeos-lib.sh)
 redirect_lib $Z/vibeos-lib.sh
 cp $HOST $Z/vibeos-part
+ZX=
+if [ -n "$FULL" ]; then
+	(cd $Z && unzip -q -o $SYSZIP META-INF/com/google/android/updater-script)
+	redirect_script $Z/META-INF/com/google/android/updater-script
+	ZX=META-INF/com/google/android/updater-script
+fi
 # the zips as adb sideload serves them (/sideload, not recovery's /tmp: a big zip and what it unpacks would not
 # both fit in this tmpfs)
 sudo -n mkdir -p $R/sideload; sudo -n chown $(id -u):$(id -g) $R/sideload
 cp $SYSZIP $R/sideload/sys.zip; chmod 644 $R/sideload/sys.zip
-(cd $Z && zip -q $R/sideload/sys.zip vibeos-lib.sh vibeos-part)
+(cd $Z && zip -q $R/sideload/sys.zip vibeos-lib.sh vibeos-part $ZX)
 unzip -p $SYSZIP META-INF/com/google/android/update-binary > $R/tmp/update-binary; chmod 755 $R/tmp/update-binary
 prep_dev() {	# ZIP NAME: the test copy of a device zip, /sideload/NAME.zip
 	local Y=$F/$2 U X
 	mkdir -p $Y
 	(cd $Y && unzip -q -o $1 vibeos-lib.sh META-INF/com/google/android/updater-script)
 	redirect_lib $Y/vibeos-lib.sh
-	U=$Y/META-INF/com/google/android/updater-script
-	sed -i -e 's#^assert(.*#assert("x" == "x" ||#' -e 's#^run_program("/system/bin/setprop", "sys.powerctl", "reboot\(,recovery\)\{0,1\}");$#run_program("/system/bin/echo", "TEST: here recovery would restart");#' $U
-	grep -q '^assert("x" == "x" ||' $U && ! grep -q setprop $U || { echo "updater-script not redirected" >&2; exit 1; }
+	redirect_script $Y/META-INF/com/google/android/updater-script
 	# dmlinear: qemu-user garbles DM_TABLE_LOAD; an x86-64 static build of the same source runs here
 	X=; unzip -Z1 $1 | grep -qx dmlinear && { cp $W/dmlinear-x86static $Y/dmlinear; X=dmlinear; }
 	cp $1 $R/sideload/$2.zip; chmod 644 $R/sideload/$2.zip
 	(cd $Y && zip -q $R/sideload/$2.zip vibeos-lib.sh META-INF/com/google/android/updater-script $X)
 }
-[ "$DEVZIP" = - ] || prep_dev $DEVZIP dev
+[ "$DEVZIP" = - ] || [ -n "$FULL" ] || prep_dev $DEVZIP dev
 for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; done
 run() {	# ZIP LABEL
 	T0=$SECONDS
@@ -270,8 +303,44 @@ if [ -n "${PREDEV:-}" ]; then
 	ch=$(changed); [ -z "$ch" ] && [ "$($HOST show $D)" = "$SHOW0" ] && ok "pre: the table and every partition as they were" || bad "pre: changed: table or$ch"
 	echo "---- the system zip"
 fi
+# restart: a new recovery session on this disk (this zip's update-binary, an empty /tmp, by-name as after a boot)
+restart() {
+	for k in $(inchroot); do bad "$1: left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
+	for m in dev sys proc; do mountpoint -q $R/$m && sudo -n umount $R/$m; done
+	unhold
+	sudo -n cp $R/tmp/vibeos.prop $F/vibeos-$1.prop 2>/dev/null
+	sudo -n umount $R/tmp
+	sudo -n mount -t tmpfs -o size=3g,mode=1777 tmpfs $R/tmp; sudo -n chown $(id -u):$(id -g) $R/tmp
+	unzip -p $SYSZIP META-INF/com/google/android/update-binary > $R/tmp/update-binary; chmod 755 $R/tmp/update-binary
+	sudo -n blockdev --flushbufs $L
+	new_session
+	: > $R/t/keys
+	for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; done
+}
+if [ -n "${HELD:-}" ]; then
+	[ $PRE != wholed ] || { echo "HELD: PRE fresh or existing (a userdata to map)" >&2; exit 2; }
+	echo "0 $(sudo -n blockdev --getsz $(p $PUD)) linear $(p $PUD) 0" | sudo -n dmsetup create $VTH || exit 1
+	echo "  (harness: $VTH maps userdata and stays, as a recovery with metadata encryption keeps its map)"
+	run sys.zip held; SRC=$?
+	echo "  prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
+	[ $SRC != 0 ] && grep -q '^error=.*restart into recovery and install' $R/tmp/vibeos.prop &&
+		ok "held: stopped, telling to restart and install again: $(grep '^error=' $R/tmp/vibeos.prop | cut -c7-80)..." ||
+		bad "held: exit $SRC, $(grep '^error=' $R/tmp/vibeos.prop)"
+	ch=$(changed | tr ' ' '\n' | grep -vx -e "$PNEW" -e '' | tr '\n' ' ')	# (PRE existing: the earlier PNAME behind userdata is gone)
+	[ -z "$ch" ] && ok "held: no partition but userdata touched yet" || bad "held: partitions changed: $ch"
+	echo "  held table: $($HOST show $D | grep -E " (userdata|$PNAME) " | awk '{printf "#%s %s; ", $1, $6}')"
+	sudo -n dmsetup remove $VTH && echo "  (harness: the restart drops $VTH)"
+	restart held
+	echo "---- the same zip after the restart"
+fi
 run sys.zip system; SRC=$?
 echo "  prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
+if [ -n "$FULL" ]; then
+	grep -q -E 'Volume Up/Down|Power: choose' $F/system.screen && bad "a question on the screen" || ok "no question asked"
+	[ "$(grep '^full=' $R/tmp/vibeos.prop | tail -n1)" = full=1 ] && ok "full=1" || bad "no full=1 in the prop"
+	WM=whole; [ $PRE = wholed ] || [ -n "${HELD:-}" ] && WM=existing
+	[ "$(grep '^mode=' $R/tmp/vibeos.prop | tail -n1)" = mode=$WM ] && ok "mode $WM" || bad "mode: $(grep '^mode=' $R/tmp/vibeos.prop | tail -n1), want $WM"
+fi
 if [ "${EXPECT:-}" = refused ]; then
 	[ -z "$(cat $R/t/keys)" ] && ok "every key was read" || bad "keys left over: $(cat $R/t/keys | tr '\n' ' ')"
 	[ $SRC != 0 ] && grep -q '^error=.*device zip' $R/tmp/vibeos.prop && ok "system zip refused: $(grep '^error=' $R/tmp/vibeos.prop | cut -c7-90)..." ||
@@ -288,7 +357,8 @@ fi
 [ $SRC = 0 ] && ok "system zip succeeded" || bad "system zip failed: $(grep '^error=' $R/tmp/vibeos.prop)"
 DRC=-
 vtblk
-if [ $SRC = 0 ] && [ "$DEVZIP" != - ]; then run dev.zip device; DRC=$?; [ $DRC = 0 ] && ok "device zip succeeded" || bad "device zip failed: $(grep '^error=' $R/tmp/vibeos.prop)"; fi
+if [ -n "$FULL" ]; then DRC=$SRC
+elif [ $SRC = 0 ] && [ "$DEVZIP" != - ]; then run dev.zip device; DRC=$?; [ $DRC = 0 ] && ok "device zip succeeded" || bad "device zip failed: $(grep '^error=' $R/tmp/vibeos.prop)"; fi
 # data_free WHAT STRICT: Android's data can still be mounted in this session: nothing of the zips' holds userdata
 # (the Tab S5e's device zip opens its image file by a dm map over it, and must remove it), and, after an image install,
 # it mounts. Not STRICT (the first session's older device zip under NEWDEV): said, not failed
@@ -322,6 +392,11 @@ SHOW=$($HOST show $D)
 echo "  table: $(echo "$SHOW" | grep -E " (userdata|$PNAME) " | awk '{printf "#%s %s %s %s; ", $1, $6, $4, $5}')"
 for n in $EFSN; do [ "$(sumof $(p $n))" = "${BEFORE[$n]}" ] || bad "partition $n (efs/sec_efs/radio) changed"; done
 ok "efs, sec_efs, radio untouched"
+if [ -n "$FULL" ]; then
+	UE=$(echo "$SHOW" | sed -n 's/.*, usable [0-9]*-\([0-9]*\),.*/\1/p'); PE=$(echo "$SHOW" | awk -v n=$PNAME '$6==n{print $3}')
+	[ -n "$UE" ] && [ "$PE" = "$UE" ] && [ "$(echo "$SHOW" | grep -c " $PNAME ")" = 1 ] &&
+		ok "one $PNAME, up to the disk's last usable block ($UE): the whole storage" || bad "$PNAME ends at '$PE', the disk at '$UE'"
+fi
 grep -i -E '([0-9a-f]{2}:){5}[0-9a-f]{2}|imei|serial' $F/*.screen && bad "an identifier on the screen" || ok "no identifiers on the screen"
 # the root, as the device would see it
 RD=
@@ -371,7 +446,18 @@ same() { [ "$(sudo -n head -c $3 $1 | sha256sum)" = "$(unzip -p $DEVZIP $2 | hea
 if [ "$DRC" = 0 ]; then
 	case $DEVICE in
 	s10e|s20)
-		if [ $DEVICE = s10e ]; then
+		if [ $DEVICE = s10e ] && [ -n "$FULL" ]; then
+			# the one-zip install: BOOT = U-Boot, the rest zeros; LineageOS recovery stays in RECOVERY
+			same $(p $PBOOT) uboot.img 4194304 && [ -z "$(sudo -n tail -c +$((4194304 + 1)) $(p $PBOOT) | tr -d '\000' | head -c 1)" ] &&
+				ok "boot = U-Boot (4 MiB), the rest zeros" || bad "boot"
+			[ "$(sumof $(p $PREC))" = "${BEFORE[$PREC]}" ] && ok "recovery (LineageOS recovery) untouched" || bad "recovery changed"
+			ch=; for n in $(seq 1 40); do
+				[ -n "${BEFORE[$n]:-}" ] || continue
+				case $n in $PBOOT|$PUP|$PMETA|$PUD|$PNEW) continue ;; esac
+				[ "$(sumof $(p $n))" = "${BEFORE[$n]}" ] || ch="$ch $n"
+			done
+			[ -z "$ch" ] && ok "every other partition untouched" || bad "partitions changed:$ch"
+		elif [ $DEVICE = s10e ]; then
 			same $(p $PREC) uboot.img 4194304 && ok "recovery = U-Boot" || bad "recovery"
 			if [ $MODE = whole ] || [ $PRE = wholed ]; then same $(p $PBOOT) uboot.img 4194304 && ok "boot = U-Boot (no Android)" || bad "boot"
 			else [ "$(sumof $(p $PBOOT))" = "${BEFORE[$PBOOT]}" ] && ok "boot (Android's) untouched" || bad "boot changed"; fi
@@ -562,6 +648,52 @@ EOF
 			DEVZIP=$NEWDEV same $(p $PREC) recovery.img $RB && ok "newdev: recovery = the new zip's U-Boot + LineageOS recovery + Linux" || bad "newdev: recovery"
 			[ "$(unzip -p $NEWDEV recovery.img | sha256sum)" != "$(unzip -p $DEVZIP recovery.img | sha256sum)" ] && ok "newdev: (its recovery.img differs from the first zip's: the new init)" ;;
 		esac
+	fi
+fi
+# FAGAIN: the same one-zip install again, over the VibeOS the first session installed (the user's files planted
+# first must be gone, the partition the same)
+if [ -n "${FAGAIN:-}" ]; then
+	echo "---- fagain: the same zip again, over the VibeOS the first session installed"
+	mkdir -p $F/mr
+	if [ "$DRC" != 0 ] || ! open_rd before; then
+		bad "fagain: no installed system to start from"
+	elif ! sudo -n mount -t ext4 $RD $F/mr; then
+		bad "fagain: cannot mount the root"; close_rd
+	else
+		echo "vibeos test file $$" | sudo -n tee $F/mr/home/user/vibeos-test-marker > /dev/null
+		printf '[connection]\nid=vibeos-test\ntype=wifi\n\n[wifi]\nssid=vibeos-test\n' |
+			sudo -n tee $F/mr/etc/NetworkManager/system-connections/vibeos-test.nmconnection > /dev/null
+		sudo -n umount $F/mr; close_rd
+		echo "  planted: home/user/vibeos-test-marker, a NetworkManager connection"
+		SHOW1=$($HOST show $D)
+		BOOT1=$(sumof $(p $PBOOT) 64)
+		restart first
+		run sys.zip system2; SRC2=$?
+		for k in $(inchroot); do bad "fagain: left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
+		for m in dev sys proc; do sudo -n umount $R/$m; done
+		unhold
+		[ $SRC2 = 0 ] && ok "fagain: succeeded" || bad "fagain: failed: $(grep '^error=' $R/tmp/vibeos.prop)"
+		echo "  fagain prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
+		grep -q -E 'Volume Up/Down|Power: choose' $F/system2.screen && bad "fagain: a question on the screen" || ok "fagain: no question asked"
+		[ "$(prop mode)" = existing ] && ok "fagain: mode existing ($(prop name))" || bad "fagain: mode $(prop mode)"
+		sudo -n blockdev --flushbufs $L
+		[ "$($HOST show $D)" = "$SHOW1" ] && ok "fagain: the table as the first session left it" || bad "fagain: the table changed"
+		for n2 in $EFSN; do [ "$(sumof $(p $n2))" = "${BEFORE[$n2]}" ] || bad "fagain: partition $n2 (efs/sec_efs/radio) changed"; done
+		[ "$(sumof $(p $PREC))" = "${BEFORE[$PREC]}" ] && ok "fagain: recovery untouched" || bad "fagain: recovery changed"
+		[ "$(sumof $(p $PBOOT) 64)" = "$BOOT1" ] && ok "fagain: boot as the first session wrote it" || bad "fagain: boot differs"
+		if open_rd after; then
+			sudo -n e2fsck -fn $RD > $F/fsck2.log 2>&1 && ok "fagain: e2fsck -fn clean" || bad "fagain: e2fsck: $(tail -n 3 $F/fsck2.log)"
+			for f in /home/user/vibeos-test-marker /etc/NetworkManager/system-connections/vibeos-test.nmconnection; do
+				sudo -n debugfs -R "stat $f" $RD 2>/dev/null | grep -q '^Inode:' && bad "fagain: $f is still there" || ok "fagain: $f gone"
+			done
+			DD=$(sudo -n debugfs -R "ls /var/lib/vibeos/device/debs" $RD 2>/dev/null | tr -s ' ' '\n' | grep '\.deb$' | sort | tr '\n' ' ')
+			WANT=$(unzip -Z1 $DEVZIP | sed -n 's|^debs/\(.*\.deb\)$|\1|p' | sort | tr '\n' ' ')
+			[ "$DD" = "$WANT" ] && ok "fagain: debs for the first boot: $(echo $DD | wc -w)" || bad "fagain: debs '$DD' want '$WANT'"
+			[ "$(sudo -n debugfs -R "cat /etc/vibeos/device" $RD 2>/dev/null)" = "device=$DEVICE" ] && ok "fagain: /etc/vibeos/device" || bad "fagain: /etc/vibeos/device"
+			close_rd
+		else
+			bad "fagain: the root does not open after it"
+		fi
 	fi
 fi
 echo "== $FAILS failures"

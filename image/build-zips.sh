@@ -1,14 +1,23 @@
 #!/bin/sh
-# build-zips.sh system|s10e|poco|s5e|s20: the LineageOS recovery zips of VibeOS, from the built pieces:
+# build-zips.sh system|s10e|poco|s5e|s20|full DEVICE: the LineageOS recovery zips of VibeOS, from the built pieces:
 #   system  OUT/system/vibeos-system-VERSION-arm64.zip: rootfs.img (OUT/system/rootfs.img) + the generic installer;
 #           VERSION is the one the image says (/etc/vibeos/system-image)
 #   DEVICE  OUT/DEVICE/vibeos-device-DEVICE-VERSION.zip: payload.tar, debs/, the boot pieces + the device installer;
 #           VERSION is the device package's (build-device.sh: the system image's), less a "+N" rebuild suffix
+#   full DEVICE (s10e, s20)  OUT/full/vibeos-VERSION-DEVICE.zip (FULL_DIR: another folder): both in one zip, the
+#           one-zip install for a new user (owner, 2026-12-06): no question, VibeOS on the whole phone (the system
+#           part's auto), then the device's files and boot pieces, then a restart. VERSION is the system image's,
+#           and the device package's must be the same release
 # Every file the installers write is listed with its size and sha256 in the zip's sums; the installers read each
 # one back against it. Stored (zip -0) for the big images: recovery streams them to the device.
 set -eu
 umask 022	# the modes stored in the zip, whoever builds it (the 0.1.3 zips were built as root)
-WHAT=${1:?system|s10e|poco|s5e|s20}
+WHAT=${1:?system|s10e|poco|s5e|s20|full DEVICE}
+FDEV=
+if [ "$WHAT" = full ]; then
+	FDEV=${2:?full DEVICE: s10e or s20}
+	case $FDEV in s10e|s20) ;; *) echo "full: s10e or s20, not $FDEV" >&2; exit 1 ;; esac
+fi
 T=$(cd "$(dirname "$0")" && pwd)
 [ ! -f "$T/local.conf" ] || . "$T/local.conf"	# this machine's settings (local.conf.example)
 O=${VIBEOS_OUT:?set VIBEOS_OUT (image/local.conf): the directory builds, work files and logs go to}
@@ -26,20 +35,21 @@ same() {	# FILE SUM16 WHAT
 UB=${UPDATE_BINARY:-$T/zip/update-binary}
 [ -s "$UB" ] || { echo "no $UB: image/get-update-binary.sh LINEAGEOS.zip makes it" >&2; exit 1; }
 same "$UB" 3748b295ec2a0340 update-binary
-W=$(mktemp -d "$O/tmp/zip-$WHAT.XXXXXX")
+W=$(mktemp -d "$O/tmp/zip-$WHAT$FDEV.XXXXXX")
 mkdir -p "$W/META-INF/com/google/android"
 cp "$UB" "$W/META-INF/com/google/android/update-binary"
 cp "$Z/vibeos-lib.sh" "$W/vibeos-lib.sh"
 sum() { set -- "$1" "$2" "$(stat -L -c %s "$2")" "$(sha256sum < "$2" | cut -d' ' -f1)"; echo "$1 $3 $4"; }
-case $WHAT in
-system)
+# the system's part (system, full): install.sh, vibeos-part, the root file system's parts and their sums in W; SV
+# its release, WRITE the updater-script lines that write the parts (progress from 0.02 up to 0.02 + SPAN)
+sys_files() {
+	SPAN=$1
 	S=${SYS_DIR:-$O/system}
 	[ -s "$S/rootfs.img" ] || { echo "no $S/rootfs.img" >&2; exit 1; }
 	cp "$Z/system-install.sh" "$W/install.sh"
 	# the release the image carries, from the image itself (no mount: debugfs reads it)
 	SV=$("$(command -v debugfs || echo /sbin/debugfs)" -R "cat /etc/vibeos/system-image" "$S/rootfs.img" 2>/dev/null | sed -n 's/^VERSION=1:\([0-9][0-9.]*\)$/\1/p')
 	[ -n "$SV" ] || { echo "$S/rootfs.img: no VERSION=1:X.Y.Z in /etc/vibeos/system-image" >&2; exit 1; }
-	sed "s/@VERSION@/$SV/" "$Z/system/updater-script" > "$W/META-INF/com/google/android/updater-script"
 	# the GPT tool, from src/ (make -C src)
 	VP=${VIBEOS_PART:-$T/src/s10e-part}
 	[ -s "$VP" ] || { echo "no $VP: make -C image/src" >&2; exit 1; }
@@ -60,22 +70,27 @@ system)
 	WRITE=$(i=0; while [ $i -lt $NCH ]; do
 		printf 'ui_print("  part %d of %d");\npackage_extract_file("rootfs.img.%d", "/tmp/vibeos-root.%d") ||\n    (run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "abort"); abort("ERROR: could not write part %d of %d of the system"));\n' \
 			$((i + 1)) $NCH $i $i $((i + 1)) $NCH
-		[ $((i + 1)) = $NCH ] || printf 'set_progress(%s);\n' "$(awk -v i=$i -v n=$NCH 'BEGIN {printf "%.6f", 0.02 + 0.88 * (i + 1) / n}')"
+		[ $((i + 1)) = $NCH ] || printf 'set_progress(%s);\n' "$(awk -v i=$i -v n=$NCH -v s=$SPAN 'BEGIN {printf "%.6f", 0.02 + s * (i + 1) / n}')"
 		i=$((i + 1)); done)
+	SYSF="vibeos-lib.sh install.sh vibeos-part vibeos-sums.txt $(cd "$W" && ls rootfs.img.[0-9] | tr '\n' ' ')"
+}
+# write_parts: WRITE into the updater-script in place of its @WRITE@ line
+write_parts() {
 	U=$W/META-INF/com/google/android/updater-script
 	awk -v w="$WRITE" '$0 == "@WRITE@" {print w; next} {print}' "$U" > "$U.new" && mv "$U.new" "$U"
 	! grep -q '@WRITE@' "$U" || exit 1
-	OUTZ=$S/vibeos-system-$SV-arm64.zip
-	FILES="META-INF vibeos-lib.sh install.sh vibeos-part vibeos-sums.txt $(cd "$W" && ls rootfs.img.[0-9] | tr '\n' ' ')"
-	;;
-s10e|poco|s5e|s20)
+}
+# the device's part (DEVICE, full): its installer as INST, payload.tar, debs/, the boot pieces and their sums in W;
+# what its updater-script needs (NAME CODES ASSERT TOOLS BOOTFILES DONE), BOOTF the boot pieces' names, V its release
+dev_files() {
+	WHAT=$1 INST=$2	# (full: from here on WHAT is the device)
 	D=${DEV_DIR:-$O/$WHAT}
 	[ -s "$D/payload.tar" ] || { echo "no $D/payload.tar: build-device.sh $WHAT first" >&2; exit 1; }
 	set -- "$D"/debs/vibeos-device-${WHAT}_*_arm64.deb
 	[ $# = 1 ] && [ -f "$1" ] || { echo "not one vibeos-device-$WHAT package in $D/debs" >&2; exit 1; }
 	V=$(dpkg-deb -f "$1" Version); V=${V#*:}; V=${V%%+*}
 	echo "$V" | grep -Eq '^[0-9]+(\.[0-9]+)+$' || { echo "vibeos-device-$WHAT's version '$V'" >&2; exit 1; }
-	sed "s/@DEV@/$WHAT/" "$Z/device-install.sh" > "$W/install.sh"
+	sed "s/@DEV@/$WHAT/" "$Z/device-install.sh" > "$W/$INST"
 	cp "$D/payload.tar" "$W/payload.tar"; cp -r "$D/debs" "$W/debs"
 	{ sum payload "$W/payload.tar"; for f in "$W"/debs/*.deb; do echo "deb $(basename "$f") $(sha256sum < "$f" | cut -d' ' -f1)"; done; } > "$W/device-sums.txt"
 	case $WHAT in
@@ -133,7 +148,10 @@ package_extract_dir("boot-logo", "/tmp/vibeos-boot-logo");'
 run_program("/system/bin/setprop", "sys.powerctl", "reboot");'
 		BOOTF="boot.img s10e-logo boot-logo" ;;
 	esac
-	python3 -I - "$Z/device/updater-script.in" "$W/META-INF/com/google/android/updater-script" "$NAME" "$CODES" "$ASSERT" "$TOOLS" "$BOOTFILES" "$DONE" "$V" <<'EOF'
+}
+# script TEMPLATE VERSION: the updater-script from TEMPLATE, its @NAME@ ... @VERSION@ filled in
+script() {
+	python3 -I - "$1" "$W/META-INF/com/google/android/updater-script" "$NAME" "$CODES" "$ASSERT" "$TOOLS" "$BOOTFILES" "$DONE" "$2" <<'EOF'
 import sys
 src,dst,name,codes,a,tools,bootf,done,ver=sys.argv[1:]
 s=open(src).read()
@@ -141,14 +159,45 @@ for k,v in (("@NAME@",name),("@CODES@",codes),("@ASSERT@",a),("@TOOLS@",tools),(
     assert k in s,k; s=s.replace(k,v)
 open(dst,'w').write(s)
 EOF
+}
+DEVF="device-sums.txt payload.tar debs"
+case $WHAT in
+system)
+	sys_files 0.88
+	sed "s/@VERSION@/$SV/" "$Z/system/updater-script" > "$W/META-INF/com/google/android/updater-script"
+	write_parts
+	OUTZ=$S/vibeos-system-$SV-arm64.zip
+	FILES="META-INF $SYSF"
+	;;
+s10e|poco|s5e|s20)
+	dev_files $WHAT install.sh
+	script "$Z/device/updater-script.in" "$V"
 	OUTZ=$D/vibeos-device-$WHAT-$V.zip
-	FILES="META-INF vibeos-lib.sh install.sh device-sums.txt payload.tar debs $BOOTF"
+	FILES="META-INF vibeos-lib.sh install.sh $DEVF $BOOTF"
+	;;
+full)
+	# the system's part, then the device's (its installer as dinstall.sh), one updater-script for both
+	sys_files 0.76
+	dev_files $FDEV dinstall.sh
+	[ "$V" = "$SV" ] || { echo "full $FDEV: the device package is $V, the system image $SV: not one release" >&2; exit 1; }
+	# the end of a one-zip install: VibeOS starts at once. The S10e's U-Boot is in BOOT alone (RECOVERY keeps
+	# LineageOS's recovery), so power-on starts VibeOS, not "restart to recovery" as its device zip's
+	case $FDEV in
+	s10e) DONE='ui_print("Power on starts VibeOS; LineageOS recovery: Volume Up + Bixby + Power. Restarting.");
+run_program("/system/bin/setprop", "sys.powerctl", "reboot");' ;;
+	esac
+	script "$Z/full/updater-script.in" "$SV"
+	write_parts
+	FO=${FULL_DIR:-$O/full}; mkdir -p "$FO"
+	OUTZ=$FO/vibeos-$SV-$FDEV.zip
+	FILES="META-INF $SYSF dinstall.sh $DEVF $BOOTF"
 	;;
 *) echo "unknown $WHAT" >&2; exit 1 ;;
 esac
 [ ! -e "$OUTZ" ] || { echo "$OUTZ exists: move it aside first" >&2; exit 1; }
-grep -rl -i -E "$(echo $FORBID | tr ' ' '|')" "$W/install.sh" "$W/vibeos-lib.sh" "$W/META-INF/com/google/android/updater-script" && { echo "forbidden name in the installer" >&2; exit 1; }
+grep -rl -i -E "$(echo $FORBID | tr ' ' '|')" "$W/install.sh" ${FDEV:+"$W/dinstall.sh"} "$W/vibeos-lib.sh" "$W/META-INF/com/google/android/updater-script" && { echo "forbidden name in the installer" >&2; exit 1; }
 sh -n "$W/install.sh" && sh -n "$W/vibeos-lib.sh"
+[ -z "$FDEV" ] || sh -n "$W/dinstall.sh"
 (cd "$W" && find $FILES -exec touch -h -d '2026-11-21 12:00:00' {} + && zip -q -0 -r -X "$OUTZ.part" $FILES)
 mv "$OUTZ.part" "$OUTZ"
 rm -rf "${W:?}"

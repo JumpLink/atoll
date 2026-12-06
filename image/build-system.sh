@@ -16,7 +16,10 @@
 # third-party icon packs and parallax sets: ROM only, never in the repo or a release; optional); STAGE (the S10e
 # device stage, whose every file is the device layer to remove: the r7 base only); MOBILE_DEB (0.1.8 and later: the
 # vibeos-mobile-shell .deb, GNOME Shell mobile in /opt/gnome-mobile: build-mobile-deb.sh) or MOBILE (0.1.7 and
-# before, when no package had it: build-mobile.sh's tar of /opt/gnome-mobile); KIT (the Poco kit: home layout,
+# before, when no package had it: build-mobile.sh's tar of /opt/gnome-mobile); MM (optional, 0.1.8 and later: the
+# VibeOS archive's ModemManager build, 1.24.2-2+suryaN, patches/modemmanager: modemmanager, libmm-glib0 and
+# gir1.2-modemmanager-1.0 over the base's held build, not held: vibeos-archive-keyring's pin keeps them, as on a
+# phone that took 0.1.8 by System update; unset, the base's build stays, held); KIT (the Poco kit: home layout,
 # drawer override, the shell drop-in, the list of GNOME apps to remove). EXTRA_DEBS (optional): Debian's own .debs
 # that Debian no longer carries, each named in EXTRA_DEBS/SHA256SUMS (0.1.5: libggml0 0.29.0-1 and libllama0
 # 1:0.9.0+dfsg-1, which Debian unstable dropped in November 2026 when ggml 1.0 and llama.cpp 1.0 renamed them
@@ -60,6 +63,8 @@ ART=${ART:-}	# the third-party icon packs and parallax sets (not in this reposit
 EXTRA_DEBS=${EXTRA_DEBS:-}	# Debian .debs Debian dropped (above): left out when unset
 case $SV in 0.1.[0-6]) WEBKIT=${WEBKIT:-} ;; *) WEBKIT=${WEBKIT:?set WEBKIT: the directory with WebKitGTK 6.0 +neoN} ;; esac
 WK="libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1"
+case $SV in 0.1.[0-7] | 0.1.[0-7].*) MM=${MM:-}; [ -z "$MM" ] || { echo "MM: 0.1.8 and later" >&2; exit 1; } ;; *) MM=${MM:-} ;; esac
+MMP="modemmanager libmm-glib0 gir1.2-modemmanager-1.0"
 STAGE=${STAGE:-}	# the S10e device stage: needed only for the r7 base
 # GNOME Shell mobile: from 0.1.8 the vibeos-mobile-shell package, installed by its name (vibeos-session only recommends
 # it, this build installs --no-install-recommends, and apt never adds later a Recommends the installed version had);
@@ -104,6 +109,17 @@ WKV=
 	echo "$v" | grep -Eq '\+neo[0-9]+$' || { echo "$1: $v is not a VibeOS build (+neoN)" >&2; exit 1; }
 	[ -z "$WKV" ] || [ "$v" = "$WKV" ] || { echo "$WEBKIT: $p $v, not $WKV" >&2; exit 1; }
 	WKV=$v
+	cp "$1" "$P/"
+done
+# ModemManager when MM is set: exactly one .deb of each of MMP there, all three at one +suryaN version (MMV)
+MMV=
+[ -z "$MM" ] || for p in $MMP; do
+	set -- "$MM"/${p}_*_arm64.deb
+	[ -f "$1" ] && [ $# = 1 ] || { echo "$MM: not exactly one $p .deb" >&2; exit 1; }
+	v=$(dpkg-deb -f "$1" Version)
+	echo "$v" | grep -Eq '\+surya[0-9]+$' || { echo "$1: $v is not a VibeOS release build (+suryaN)" >&2; exit 1; }
+	[ -z "$MMV" ] || [ "$v" = "$MMV" ] || { echo "$MM: $p $v, not $MMV" >&2; exit 1; }
+	MMV=$v
 	cp "$1" "$P/"
 done
 # the speech packages: every vibeos-dictate-* .deb in SPEECH, whatever its revision, but only one of each
@@ -156,6 +172,7 @@ for f in "$P"/*.deb; do
 	case $p=$v in
 	*=1:$SV|gir1.2-mutter-51=51.0-3+gp1|libmutter-51-0=51.0-3+gp1|mutter-common=51.0-3+gp1|mutter-common-bin=51.0-3+gp1) ;;
 	libwebkitgtk-6.0-4=$WKV|libjavascriptcoregtk-6.0-1=$WKV) [ -n "$WKV" ] || { echo "refusing $f: no WEBKIT" >&2; exit 1; } ;;
+	modemmanager=$MMV|libmm-glib0=$MMV|gir1.2-modemmanager-1.0=$MMV) [ -n "$MMV" ] || { echo "refusing $f: no MM" >&2; exit 1; } ;;
 	vibeos-dictate-*=*|vibeos-iconpack-h2o=*|vibeos-iconpack-oneui=*|vibeos-parallax-sets=*) ;;
 	vibeos-mobile-shell=$MSV) [ -n "$MSV" ] || { echo "refusing $f: no MOBILE_DEB" >&2; exit 1; } ;;
 	*) case " $EXTRA_OK " in *" $p=$v "*) ;; *) echo "refusing $f: $p $v is not one of the build's packages" >&2; exit 1 ;; esac ;;
@@ -331,6 +348,11 @@ if [ -n "$WKV" ]; then
 	WH=$(for p in $WK; do [ "$($CH dpkg-query -W -f '${db:Status-Abbrev}' "$p" 2>/dev/null)" = "hi " ] && echo "$p"; done | tr '\n' ' ')
 	[ -z "$WH" ] || { $CH apt-mark unhold $WH > /dev/null; log "WebKitGTK: the base's hold lifted ($WH)"; }
 fi
+# the base holds its ModemManager build (the r7 base: +surya3); MM's replaces it, so the hold goes first
+if [ -n "$MMV" ]; then
+	MH=$(for p in $MMP; do [ "$($CH dpkg-query -W -f '${db:Status-Abbrev}' "$p" 2>/dev/null)" = "hi " ] && echo "$p"; done | tr '\n' ' ')
+	[ -z "$MH" ] || { $CH apt-mark unhold $MH > /dev/null; log "ModemManager: the base's hold lifted ($MH)"; }
+fi
 # the package's /opt/gnome-mobile goes where no other is: the r7 base's own (a tar's, no package's) out first
 if [ -n "$MSV" ]; then
 	! $CH dpkg-query -S /opt/gnome-mobile > /dev/null 2>&1 || { echo "/opt/gnome-mobile: a package of the base has it" >&2; exit 1; }
@@ -378,6 +400,16 @@ if [ -n "$WKV" ]; then
 	done
 	[ -s "$M/etc/apt/preferences.d/vibeos-builds.pref" ] || { echo "WebKitGTK: no /etc/apt/preferences.d/vibeos-builds.pref" >&2; exit 1; }
 	add "WebKitGTK 6.0 $WKV ($WK), not held: vibeos-archive-keyring's pin (vibeos-builds.pref) keeps it"
+fi
+# ModemManager: MM's version, installed and not held, under the same pin
+if [ -n "$MMV" ]; then
+	for p in $MMP; do
+		s=$($CH dpkg-query -W -f '${db:Status-Abbrev}|${Version}' "$p" 2>/dev/null || true)
+		[ "$s" = "ii |$MMV" ] || { echo "ModemManager: $p is \"$s\", not installed at $MMV without a hold" >&2; exit 1; }
+	done
+	grep -q '^Package: modemmanager libmm-glib0 gir1.2-modemmanager-1.0$' "$M/etc/apt/preferences.d/vibeos-builds.pref" ||
+		{ echo "ModemManager: vibeos-builds.pref does not pin it" >&2; exit 1; }
+	add "ModemManager $MMV ($MMP), not held: vibeos-archive-keyring's pin (vibeos-builds.pref) keeps it"
 fi
 # GNOME's own apps out (the ROM's list, as the S10e/POCO/S20): exactly the installed part of it, or nothing
 RL=$(for p in $(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$KIT/ourapps-remove"); do

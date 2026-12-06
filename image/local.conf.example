@@ -22,6 +22,8 @@ MUTTER=/srv/vibeos-debs/mutter		# mutter 51.0-3+gp1: Debian's mutter 51.0-3 with
 SPEECH=/srv/vibeos-debs/speech		# the vibeos-dictate-* packages: tools/vibeos-dictate-speech/build-debs.sh
 MOBILE=/srv/gnome-mobile.tar		# GNOME Shell mobile with patches/gnome-shell, as a tar of opt/gnome-mobile (build-mobile.sh): 0.1.7 and before
 # MOBILE_DEB=/srv/vibeos-debs/vibeos-mobile-shell_51.1.mobile.22-1+vibeos1_arm64.deb	# the same as a package (build-mobile-deb.sh): 0.1.8 and later
+# MM=/srv/vibeos-debs/modemmanager	# 0.1.8 and later, optional: the archive's ModemManager build (1.24.2-2+suryaN: modemmanager,
+					# libmm-glib0, gir1.2-modemmanager-1.0), over the base's held one, as System update gives it
 STAGE=					# only for the S10e r7 base (the 0.1.3 release's): its device stage, whose files are removed
 BASE_ORIG=				# the base image itself: build-system.sh refuses to work on it, only on a copy
 # ART=					# the third-party icon packs and parallax sets: not in this repository, left out unset
@@ -35,6 +37,7 @@ BASE_ORIG=				# the base image itself: build-system.sh refuses to work on it, on
 # STRICT=1				# refuse any update-binary or vibeos-part but the 0.1.3 zips' own
 # CHUNK_MB=1024				# the system image's part size in the zip (LineageOS's updater: under 4 GiB each)
 # SYS_DIR=				# where rootfs.img is (default: OUT/system)
+# FULL_DIR=				# build-zips.sh full DEVICE: where the one-zip install goes (default: OUT/full)
 
 # ---- build-device.sh: our four devices, from their device stages (none of them is in this repository: each holds
 # a kernel build and firmware read from our own phones)
