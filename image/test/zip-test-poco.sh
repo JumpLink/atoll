@@ -269,7 +269,7 @@ start_session() {
 	mount -t tmpfs -o size=3g,mode=1777 tmpfs $R/tmp
 	echo 1 > $R/t/selinux-enforce	# a fresh boot of recovery: enforcing
 	unzip -p $SYSZIP META-INF/com/google/android/update-binary > $R/tmp/update-binary; chmod 755 $R/tmp/update-binary
-	for m in proc sys dev; do mount --bind /$m $R/$m; done
+	for m in proc sys dev; do mount --bind /$m $R/$m; mount --make-rslave $R/$m; done
 	echo "  (by-name: $(ls $R/t/by-name | tr '\n' ' '))"
 }
 run() {	# ZIP LABEL

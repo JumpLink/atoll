@@ -75,7 +75,10 @@ A path in both the package and the overlay goes into `/etc/vibeos/zip-divert.lis
 local dpkg diversion without a rename, so the setup's `dpkg -i` leaves the overlay's copy in place and writes the
 package's beside it as `PATH.vibeos-deb`; `dpkg --verify` stays clean. A later device package that ships the newer
 file itself has to remove the diversion in its preinst (`dpkg-divert --local --no-rename --remove PATH`), or its copy
-too goes to `.vibeos-deb`.
+too goes to `.vibeos-deb`. Paths of the package the zip must not have (`FULL_REMOVE`, such as `/etc/vibeos/android`,
+the power menu's restart into Android, on an S10e with no Android left) are left out of `payload.tar` and listed in
+`/etc/vibeos/zip-remove.list`: their diversion renames, so the package's copy lands at `PATH.vibeos-deb` and `PATH`
+stays absent.
 
 What the installers never write: `efs`, `sec_efs`, `cpefs`, `radio`, `modem`, `persist`, `modemst1`, `modemst2`,
 `fsg`, `fsc` (`NEVER` in `zip/vibeos-lib.sh`), nor any partition but the root's, the boot partitions the device zip

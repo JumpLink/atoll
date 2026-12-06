@@ -41,7 +41,10 @@ truncate -s +3G "$W/root.img"
 e2fsck -fy "$W/root.img" > /dev/null 2>&1 || [ $? -lt 4 ]
 resize2fs "$W/root.img" > /dev/null 2>&1
 mount -o loop "$W/root.img" "$M"
-cleanup() { for m in dev/pts dev sys proc; do mountpoint -q "$M/$m" && umount "$M/$m"; done; mountpoint -q "$M" && umount "$M"; }
+# the binds into the chroot are slaves (they see the host's mounts; nothing in or on them reaches the host, see
+# zip-test.sh), and an unmount waits up to 10 s for a process that is still exiting, then detaches lazily
+umnt() { for i in 1 2 3 4 5 6 7 8 9 10; do mountpoint -q "$1" || return 0; umount "$1" 2>/dev/null && return 0; sleep 1; done; umount -l "$1"; }
+cleanup() { for m in dev/pts dev sys proc; do umnt "$M/$m"; done; mountpoint -q "$M" && umount "$M"; }
 trap cleanup EXIT
 ls "$M/boot" > "$W/boot-before.txt" 2>/dev/null || true
 F=0
@@ -82,7 +85,7 @@ apt_upgrade() {
 	dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${db:Status-Abbrev} ${Package} ${Version}\n' > "$W/pkgs-before.txt"
 	mkdir -p "$M/run/setup-test-apt"; cp "$@" "$M/run/setup-test-apt/"
 	echo "== $DEV: the archive's packages over it: $(for f in "$@"; do echo "$(dpkg-deb -f "$f" Package) $(dpkg-deb -f "$f" Version)"; done | tr '\n' ' ')"
-	for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; done
+	for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; mount --make-rslave "$M/$m"; done
 	if [ -n "${INTERRUPT:-}" ]; then
 		mkdir -p "$M/run/setup-test-bin"; rm -f "$M/run/setup-test-stopped"
 		cat > "$M/run/setup-test-bin/dpkg-stop" <<EOF
@@ -123,7 +126,7 @@ EOF
 	for x in $KM; do chroot "$M" modinfo -k "$KV" -F filename "$x" 2>&1 | head -n 1; done > "$W/modinfo.txt"
 	[ -z "${HANDKV:-}" ] || for x in $KM; do chroot "$M" modinfo -k "$HANDKV" -F filename "$x" 2>&1 | head -n 1; done > "$W/modinfo-hand.txt"
 	chroot "$M" dpkg-divert --list > "$W/diversions.txt" 2>&1 || true
-	for m in dev/pts dev sys proc; do umount "$M/$m"; done
+	for m in dev/pts dev sys proc; do umnt "$M/$m"; done
 	sed 's/^/  | /' "$W/apt.out" | tail -n 12
 	[ $RC = 0 ] && ok "apt-get install of them all: exit 0" || bad "apt-get install: exit $RC"
 	AO=$W/apt.out; [ -z "${INTERRUPT:-}" ] || AO=$W/apt-both.out
@@ -219,9 +222,9 @@ if [ -n "${OLD:-}" ]; then
 	tar -C "$M" -xf "$OLD/payload.tar"
 	mkdir -p "$M/var/lib/vibeos/device/debs"
 	cp "$OLD"/debs/*.deb "$M/var/lib/vibeos/device/debs/"
-	for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; done
+	for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; mount --make-rslave "$M/$m"; done
 	chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin NOREBOOT=1 /usr/local/sbin/vibeos-device-setup > "$W/setup-old.out" 2>&1 || true
-	for m in dev/pts dev sys proc; do umount "$M/$m"; done
+	for m in dev/pts dev sys proc; do umnt "$M/$m"; done
 	[ "$(cat "$M/var/lib/vibeos/device/result" 2>/dev/null)" = ok ] && ok "the earlier device package set up: $(dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${Version}' vibeos-device-$DEV)" ||
 		bad "the earlier setup: $(cat "$M/var/lib/vibeos/device/result" 2>/dev/null)"
 	if [ -n "${APT:-}" ]; then apt_upgrade; exit $?; fi
@@ -238,7 +241,7 @@ mkdir -p "$M/var/lib/vibeos/device/debs"
 cp "$D"/debs/*.deb "$M/var/lib/vibeos/device/debs/"
 dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${db:Status-Abbrev} ${Package} ${Version}\n' > "$W/pkgs-before.txt"
 ls "$M/boot" > "$W/boot-after-payload.txt"
-for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; done
+for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; mount --make-rslave "$M/$m"; done
 # a one-zip install's diversions (full-device.sh: vibeos-zip-divert.service, ordered before vibeos-device-setup): run
 # first, as the boot does. The zip's copies of the listed paths must stay, the package's go beside them
 ZD=
@@ -266,7 +269,7 @@ if [ -n "${OLD:-}" ]; then
 else
 	chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin NOREBOOT=1 /usr/local/sbin/vibeos-device-setup > "$W/setup.out" 2>&1 || true
 fi
-for m in dev/pts dev sys proc; do umount "$M/$m"; done
+for m in dev/pts dev sys proc; do umnt "$M/$m"; done
 echo "== $DEV: vibeos-device-setup$( [ -z "${OLD:-}" ] || echo ', the upgrade')"
 sed 's/^/  | /' "$M/var/log/vibeos-device-setup.log" | tail -n 25
 [ "$(cat "$M/var/lib/vibeos/device/result" 2>/dev/null)" = ok ] && ok "result: ok" || bad "result: $(cat "$M/var/lib/vibeos/device/result" 2>/dev/null)"

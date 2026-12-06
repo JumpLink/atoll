@@ -33,7 +33,7 @@ truncate -s 16G "$IMG"; sudo -n resize2fs "$IMG" > /dev/null 2>&1
 sudo -n mount -o loop "$IMG" "$M"
 for d in proc sys dev dev/pts run; do sudo -n mkdir -p "$M/$d"; done
 sudo -n mount -t proc proc "$M/proc"; sudo -n mount -t sysfs sys "$M/sys"
-sudo -n mount --bind /dev "$M/dev"; sudo -n mount --bind /dev/pts "$M/dev/pts"; sudo -n mount -t tmpfs tmpfs "$M/run"
+sudo -n mount --bind /dev "$M/dev"; sudo -n mount --make-rslave "$M/dev"; sudo -n mount --bind /dev/pts "$M/dev/pts"; sudo -n mount --make-rslave "$M/dev/pts"; sudo -n mount -t tmpfs tmpfs "$M/run"
 sudo -n mv "$M/etc/resolv.conf" "$M/etc/resolv.conf.qemu-boot" 2>/dev/null || true
 sudo -n cp -L /etc/resolv.conf "$M/etc/resolv.conf"
 printf '#!/bin/sh\nexit 101\n' | sudo -n tee "$M/usr/sbin/policy-rc.d" > /dev/null; sudo -n chmod 755 "$M/usr/sbin/policy-rc.d"

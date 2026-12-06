@@ -78,6 +78,11 @@ F=$W/t${ID:+-$ID}; rm -rf $F; mkdir -p $F
 FAILS=0
 ok() { echo "  ok: $*"; }
 bad() { echo "  FAIL: $*"; FAILS=$((FAILS + 1)); }
+# The chroot's binds of /proc, /sys and /dev are made slaves at once: they see the host's mounts, and nothing mounted
+# or unmounted in or on them reaches the host. As shared peers of the host's /dev, a bind left behind by a busy umount
+# made the next run's bind of /dev land on the host's /dev too (2026-12-06: seven copies stacked there hid /dev/pts,
+# /dev/shm and /dev/mqueue from every new process)
+umnt() { for i in 1 2 3 4 5 6 7 8 9 10; do mountpoint -q "$1" || return 0; sudo -n umount "$1" 2>/dev/null && return 0; sleep 1; done; sudo -n umount -l "$1"; }
 L= WATCH= HOLD=
 VTD=vtdata$$ VTM=vtmeta$$ VTT=vibeostest$$ VTH=vtheld$$	# dm names of this run only
 inchroot() { sudo -n sh -c 'for p in /proc/[0-9]*; do case "$(readlink $p/root 2>/dev/null)" in '"$R"'|'"$R"'/*) echo ${p#/proc/} ;; esac; done'; }
@@ -95,7 +100,7 @@ cleanup() {
 		[ -n "$L" ] && sudo -n dmsetup deps -o devname $d 2>/dev/null | grep -q "(${L##*/}p" && sudo -n dmsetup remove $d
 	done
 	for l in $(sudo -n losetup -a 2>/dev/null | grep -F -e "($R/" -e "($F/" -e "(${L:-/none}p" | cut -d: -f1); do sudo -n losetup -d $l 2>/dev/null; done
-	for m in dev sys proc; do mountpoint -q $R/$m && sudo -n umount $R/$m; done
+	for m in dev sys proc; do umnt $R/$m; done
 	[ -d $F ] && mountpoint -q $R/tmp && sudo -n cp $R/tmp/vibeos.prop $F/ 2>/dev/null
 	mountpoint -q $R/tmp && sudo -n umount $R/tmp
 	[ -n "$L" ] && sudo -n losetup -d $L
@@ -278,7 +283,7 @@ prep_dev() {	# ZIP NAME: the test copy of a device zip, /sideload/NAME.zip
 	(cd $Y && zip -q $R/sideload/$2.zip vibeos-lib.sh META-INF/com/google/android/updater-script $X)
 }
 [ "$DEVZIP" = - ] || [ -n "$FULL" ] || prep_dev $DEVZIP dev
-for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; done
+for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; sudo -n mount --make-rslave $R/$m; done
 run() {	# ZIP LABEL
 	T0=$SECONDS
 	sudo -n chroot $R /system/bin/sh -c "cd /tmp && PATH=/t/bin:/system/bin exec /tmp/update-binary 3 1 /sideload/$1" 2>$F/$2.err | cat > $F/$2.screen
@@ -306,7 +311,7 @@ fi
 # restart: a new recovery session on this disk (this zip's update-binary, an empty /tmp, by-name as after a boot)
 restart() {
 	for k in $(inchroot); do bad "$1: left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
-	for m in dev sys proc; do mountpoint -q $R/$m && sudo -n umount $R/$m; done
+	for m in dev sys proc; do umnt $R/$m; done
 	unhold
 	sudo -n cp $R/tmp/vibeos.prop $F/vibeos-$1.prop 2>/dev/null
 	sudo -n umount $R/tmp
@@ -315,7 +320,7 @@ restart() {
 	sudo -n blockdev --flushbufs $L
 	new_session
 	: > $R/t/keys
-	for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; done
+	for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; sudo -n mount --make-rslave $R/$m; done
 }
 if [ -n "${HELD:-}" ]; then
 	[ $PRE != wholed ] || { echo "HELD: PRE fresh or existing (a userdata to map)" >&2; exit 2; }
@@ -347,7 +352,7 @@ if [ "${EXPECT:-}" = refused ]; then
 		bad "system zip not refused (exit $SRC): $(grep '^error=' $R/tmp/vibeos.prop)"
 	[ ! -e $R/tmp/vibeos-ready-s20 ] || bad "a /tmp/vibeos-ready-s20 that no device zip wrote"
 	for k in $(inchroot); do bad "left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
-	for m in dev sys proc; do sudo -n umount $R/$m; done
+	for m in dev sys proc; do umnt $R/$m; done
 	sudo -n blockdev --flushbufs $L
 	ch=$(changed); [ -z "$ch" ] && [ "$($HOST show $D)" = "$SHOW0" ] && ok "the table and every partition as they were" || bad "changed: table or$ch"
 	echo "== $FAILS failures"
@@ -382,7 +387,7 @@ data_free() {
 }
 [ "$DRC" != 0 ] || data_free "after the device zip" "$( [ -z "${NEWDEV:-}" ] && echo strict)"
 for k in $(inchroot); do case "$(tr '\0' ' ' < /proc/$k/cmdline)" in *vibeos-km-run*) echo "  (keepmisc running: $k, killed)" ;; *) bad "left a process: $(tr '\0' ' ' < /proc/$k/cmdline)" ;; esac; sudo -n kill -9 $k; done
-for m in dev sys proc; do sudo -n umount $R/$m; done
+for m in dev sys proc; do umnt $R/$m; done
 prop() { grep "^$1=" $R/tmp/vibeos.prop 2>/dev/null | tail -n1 | cut -d= -f2-; }
 KIND=$(prop kind) MODE=$(prop mode)
 # ---- checks from the host
@@ -516,10 +521,10 @@ if [ -n "${AGAIN:-}" ]; then
 	unzip -p $SYSZIP META-INF/com/google/android/update-binary > $R/tmp/update-binary; chmod 755 $R/tmp/update-binary
 	new_session
 	: > $R/t/keys; for k in $AGAIN; do echo $k >> $R/t/keys; done
-	for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; done
+	for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; sudo -n mount --make-rslave $R/$m; done
 	run sys.zip system2; SRC2=$?
 	for k in $(inchroot); do bad "again: left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
-	for m in dev sys proc; do sudo -n umount $R/$m; done
+	for m in dev sys proc; do umnt $R/$m; done
 	[ $SRC2 = 0 ] && ok "again: system zip succeeded" || bad "again: system zip failed: $(grep '^error=' $R/tmp/vibeos.prop)"
 	[ -z "$(cat $R/t/keys)" ] && ok "again: every key was read" || bad "again: keys left over: $(cat $R/t/keys | tr '\n' ' ')"
 	echo "  again prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
@@ -590,10 +595,10 @@ if [ -n "${NEWDEV:-}" ]; then
 		: > $R/t/keys
 		new_session
 		prep_dev $NEWDEV dev2
-		for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; done
+		for m in proc sys dev; do sudo -n mount --bind /$m $R/$m; sudo -n mount --make-rslave $R/$m; done
 		run dev2.zip device2; DRC2=$?
 		for k in $(inchroot); do case "$(tr '\0' ' ' < /proc/$k/cmdline)" in *vibeos-km-run*) ;; *) bad "newdev: left a process: $(tr '\0' ' ' < /proc/$k/cmdline)" ;; esac; sudo -n kill -9 $k; done
-		for m in dev sys proc; do sudo -n umount $R/$m; done
+		for m in dev sys proc; do umnt $R/$m; done
 		[ $DRC2 = 0 ] && ok "newdev: the device zip alone succeeded" || bad "newdev: device zip failed: $(grep '^error=' $R/tmp/vibeos.prop)"
 		[ $DRC2 != 0 ] || data_free "newdev: after the device zip" strict
 		echo "  newdev prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
@@ -670,7 +675,7 @@ if [ -n "${FAGAIN:-}" ]; then
 		restart first
 		run sys.zip system2; SRC2=$?
 		for k in $(inchroot); do bad "fagain: left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
-		for m in dev sys proc; do sudo -n umount $R/$m; done
+		for m in dev sys proc; do umnt $R/$m; done
 		unhold
 		[ $SRC2 = 0 ] && ok "fagain: succeeded" || bad "fagain: failed: $(grep '^error=' $R/tmp/vibeos.prop)"
 		echo "  fagain prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
