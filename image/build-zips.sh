@@ -262,6 +262,8 @@ run_program("/system/bin/setprop", "sys.powerctl", "reboot");' ;;
 *) echo "unknown $WHAT" >&2; exit 1 ;;
 esac
 [ ! -e "$OUTZ" ] || { echo "$OUTZ exists: move it aside first" >&2; exit 1; }
+# zip -r would add to a .part a failed build left (and that build's work folder stays in $O/tmp, for a look)
+[ ! -e "$OUTZ.part" ] || { echo "$OUTZ.part exists (a build that stopped): move it aside first" >&2; exit 1; }
 grep -rl -i -E "$(echo $FORBID | tr ' ' '|')" "$W/install.sh" ${FDEV:+"$W/dinstall.sh"} "$W/vibeos-lib.sh" "$W/META-INF/com/google/android/updater-script" && { echo "forbidden name in the installer" >&2; exit 1; }
 sh -n "$W/install.sh" && sh -n "$W/vibeos-lib.sh"
 [ -z "$FDEV" ] || sh -n "$W/dinstall.sh"

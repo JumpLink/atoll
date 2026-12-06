@@ -18,7 +18,7 @@ with zipfile.ZipFile(zp) as z:
         f = line.split()
         if len(f) == 3 and f[0] == 'chunks':
             chunks = (int(f[1]), int(f[2]))
-        elif len(f) == 3:
+        elif len(f) == 3 and re.fullmatch(r'rootfs\.img\.\d+', f[0]):
             sums[f[0]] = (int(f[1]), f[2])
     parts = []
     for i in z.infolist():
