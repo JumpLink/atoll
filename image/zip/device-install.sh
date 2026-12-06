@@ -91,9 +91,9 @@ check)
 			set -- $(grep "^$p " $SUMS)
 			[ $# = 3 ] || die "no sum for $p"
 			[ $(($(blocks4k $b) * 4096)) -ge $2 ] && [ "$(head -c $2 $b | sha256sum | cut -d' ' -f1)" = "$3" ] ||
-				die "the $p partition is not LineageOS 22.2 20261102's, which VibeOS's boot loader on the POCO X3 NFC needs. Install that LineageOS build (its recovery, dtbo and vbmeta) first. Nothing was changed"
+				die "the $p partition is not LineageOS 22.2-20261102's, which VibeOS's boot loader needs. First flash that LineageOS build's dtbo.img, vbmeta.img and recovery with fastboot, as INSTALL-poco.txt says under LINEAGEOS 22.2-20261102 FIRST. Nothing was changed"
 		done
-		say "  dtbo and vbmeta are LineageOS 22.2 20261102's, as VibeOS's boot loader needs"
+		say "  dtbo and vbmeta are LineageOS 22.2-20261102's, as VibeOS's boot loader needs"
 	fi
 	IB=$(grep "^$BP " $SUMS | cut -d' ' -f2)
 	[ -n "$IB" ] && [ $((IB % 4096)) = 0 ] || die "no sum for $BP"
