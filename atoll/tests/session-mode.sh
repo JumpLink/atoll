@@ -14,8 +14,7 @@
 # shell@atoll, that shell@vibeos stays off (both register the same GObject types), and that after an unlock shell@atoll
 # runs VibeOS's modules.
 #
-# Everything the shell uses is the test's own (a session bus and a system bus with a stand-in for GDM, the runtime directory, HOME and
-# XDG directories in a temporary directory, settings in memory): it never touches a session that is running.
+# Everything the shell uses is the test's own (headless-shell.sh): it never touches a session that is running.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=$here/..
@@ -45,29 +44,14 @@ grep -q 'org.gnome.Shell@atoll.service.d' "$pkg/debian/atoll-session.install" &&
 	! grep -q 'org.gnome.Shell@.service.d\|org.gnome.Shell@vibeos' "$pkg/debian/atoll-session.install" &&
 	ok "the drop-in goes to org.gnome.Shell@atoll only" || fail "atoll-session.install: the drop-in's directory"
 
-command -v "$shell" >/dev/null || { echo "no $shell"; exit 1; }
-# GNOME Shell has a lock screen only on a systemd system (LoginManager.canLock()); in a container: mkdir it
-[ -d /run/systemd/seats ] || { echo "no /run/systemd/seats: GNOME Shell would have no lock screen to start on"; exit 1; }
-echo "$("$shell" --version) in the atoll mode:"
-t=$(mktemp -d) || exit 1
-bus=
-gdm=
-trap 'set +e; [ -z "$gdm" ] || kill "$gdm" 2>/dev/null; [ -z "$bus" ] || kill "$bus" 2>/dev/null; rm -rf "${t:?}"' EXIT
-mkdir "$t/home" "$t/data" "$t/config" "$t/cache" "$t/schemas"
-mkdir -p "$t/share/gnome-shell/modes" "$t/share/gnome-shell/extensions"
-mkdir -m 700 "$t/run"
-cp "$s/atoll.json" "$t/share/gnome-shell/modes/"
-cp -r "$pkg/shell-atoll" "$t/share/gnome-shell/extensions/shell@atoll"
-cp -r "$vibeos" "$t/share/gnome-shell/extensions/shell@vibeos"
-# VibeOS's modules read libvibeos's settings (vibeos.Interface, vibeos.Shell)
-[ -d "$vibeos/../libvibeos/data" ] && cp "$vibeos"/../libvibeos/data/*.gschema.xml "$t/schemas/" 2>/dev/null || true
-glib-compile-schemas "$t/schemas"
-cp "$here/session-mode.js" "$here/session-mode-gdm.js" "$here/session-mode-prompter.js" "$t/"
+echo "$("$shell" --version 2>/dev/null || echo "no $shell") in the atoll mode:"
+. "$here/headless-shell.sh"
+shell_setup
+cp "$here/session-mode-prompter.js" "$t/"
 # GNOME's standalone keyring prompter, already on the session bus when the shell starts (session-mode-prompter.js): a
 # process named gcr-prompter, which is the only one the extension may end
-mkdir "$t/bin"
 ln -s "$(readlink -f "$(command -v gjs)")" "$t/bin/gcr-prompter"
-cat > "$t/start.sh" <<EOF
+shell_run "$here/session-mode.js" "$(cat <<EOF
 "$t/bin/gcr-prompter" -m "$t/session-mode-prompter.js" > "$t/prompter.log" 2>&1 &
 i=0
 until grep -q ready "$t/prompter.log"; do
@@ -75,42 +59,8 @@ until grep -q ready "$t/prompter.log"; do
 	[ \$i -lt 300 ] || { echo "session-mode: no prompter stand-in" >&2; exit 1; }
 	sleep 0.1
 done
-exec "\$@"
 EOF
-dbus-daemon --session --address="unix:path=$t/run/system_bus" --nofork --nopidfile > /dev/null 2>&1 &
-bus=$!
-i=0
-until [ -S "$t/run/system_bus" ]; do
-	i=$((i + 1))
-	[ $i -lt 300 ] || { echo "session-mode: no system bus" >&2; exit 1; }
-	sleep 0.1
-done
-DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" gjs -m "$t/session-mode-gdm.js" > "$t/gdm.log" 2>&1 &
-gdm=$!
-i=0
-until grep -q ready "$t/gdm.log"; do
-	i=$((i + 1))
-	[ $i -lt 300 ] && kill -0 "$gdm" 2>/dev/null || { echo "session-mode: no GDM stand-in: $(cat "$t/gdm.log")" >&2; exit 1; }
-	sleep 0.1
-done
-env -i PATH=/usr/bin:/bin HOME="$t/home" XDG_RUNTIME_DIR="$t/run" XDG_DATA_HOME="$t/data" \
-	XDG_CONFIG_HOME="$t/config" XDG_CACHE_HOME="$t/cache" XDG_DATA_DIRS="$t/share:/usr/local/share:/usr/share" \
-	GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$t/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}" \
-	LANG=C.UTF-8 NO_AT_BRIDGE=1 GTK_A11Y=none GIO_USE_VFS=local \
-	DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" \
-	dbus-run-session -- sh "$t/start.sh" timeout -k 10 600 "$shell" --headless --wayland --no-x11 --mode=atoll \
-	--virtual-monitor 1080x2340 --automation-script "$t/session-mode.js" > "$t/shell.log" 2>&1 || true
-i=0
-while mountpoint -q "$t/run/doc" 2>/dev/null && [ $i -lt 50 ]; do
-	sleep 0.2
-	i=$((i + 1))
-done
-# console.log's lines carry GLib's prefix ("GNOME Shell-Message: <time>: ")
-sed -n 's/.*: TEST /  /p' "$t/shell.log"
-sed -n 's/.*\(Atoll: .*\)/  LOG \1/p' "$t/shell.log" | head -5
-grep -q ': TEST ALL PASSED$' "$t/shell.log" || {
-	grep -A8 'JS ERROR\|Script failed' "$t/shell.log" || tail -30 "$t/shell.log"
-	FAILS=$((FAILS + 1))
-}
+)"
+shell_report
 [ $FAILS -eq 0 ] && echo "all ok" || echo "$FAILS failed"
 exit $FAILS
