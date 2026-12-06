@@ -198,8 +198,13 @@ auto)
 		DISK=$(disk_of $BY/userdata)
 		$VP $NAMEOPT plan-whole $DISK > $T-whole.txt 2> $T-whole.err || die "VibeOS cannot take this phone's userdata: $(cat $T-whole.err | tr '\n' ' '). Nothing was changed"
 		printf 'mode=whole\nkind=part\nname=%s\nfull=1\n' $PNAME >> $P
-		say "Android's data partition becomes VibeOS's partition '$PNAME', to the end of the storage."
-		[ -z "$EX" ] || say "The earlier VibeOS partition '$EX' behind it goes too."
+		if grep -q ', over userdata$' $T-whole.txt; then
+			# an earlier VibeOS partition right in front of Android's data (a phone where VibeOS came first)
+			say "The VibeOS partition '$EX' in front of Android's data grows over it, to the end of the storage."
+		else
+			say "Android's data partition becomes VibeOS's partition '$PNAME', to the end of the storage."
+			[ -z "$EX" ] || say "The earlier VibeOS partition '$EX' behind it goes too."
+		fi
 		say "Android, its apps and ALL data on the internal storage are ERASED."
 	elif [ -n "$EX" ]; then
 		[ $EX = $PNAME ] || die "a partition named '$EX' is there: this phone boots only one named '$PNAME'. Nothing was changed"
@@ -323,7 +328,7 @@ prepare)
 		OUT=$($VP $NAMEOPT whole $DISK 2> $T-part.err)
 		RC=$?
 		[ $RC = 3 ] && [ -n "$AUTO" ] && die "$(cat $T-part.err). userdata is \"linux\" in the table now: restart into recovery and install again"
-		[ $RC = 3 ] && [ "$(get full)" = 1 ] && die "$(cat $T-part.err). userdata is \"$PNAME\" in the table now: restart into recovery and install this zip again"
+		[ $RC = 3 ] && [ "$(get full)" = 1 ] && die "$(cat $T-part.err). \"$PNAME\" reaches to the end of the storage in the table now: restart into recovery and install this zip again"
 		[ $RC = 3 ] && die "$(cat $T-part.err). userdata is \"$PNAME\" in the table now: restart into recovery, install again and choose the existing partition"
 		[ $RC = 0 ] || die "partitioning failed ($RC): $(cat $T-part.err)"
 		set -- $(echo "$OUT" | grep '^whole ')

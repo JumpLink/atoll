@@ -19,14 +19,19 @@
    it; a disk that has 'linux' already is left alone ("exists N").  whole
    deletes an earlier 'linux' behind userdata, renames 'userdata' to
    'linux' (Linux file system type) and extends it to the last usable LBA:
-   Android's data, and that earlier Linux, are gone.  plan and plan-whole
+   Android's data, and that earlier Linux, are gone.  An earlier 'linux'
+   directly IN FRONT of a last userdata (a phone whose Linux came first)
+   is kept as the partition instead: userdata's entry is deleted and that
+   'linux' extended over its space to the last usable LBA.  plan and plan-whole
    print what apply and whole would do and write nothing.  Everything is
    read and checked (header CRC, entries CRC, layout) before a single byte
    is written.
 
    Output the installer reads: apply prints "created N START LEN" (bytes)
    or "exists N"; whole prints "deleted M" for an earlier linux, then
-   "whole N START LEN" (N keeps userdata's number).
+   "whole N START LEN" (N keeps userdata's number); or, for a linux in
+   front of userdata, "deleted M" for userdata and "whole N START LEN"
+   with N that linux's number.
 
    nest writes a partition table INSIDE a partition (the POCO's 'linux':
    an ESP and a root, as U-Boot and its initramfs map it) and touches
@@ -731,13 +736,17 @@ cmd_plan (struct disk *d, const char *gib_arg, int apply)
 
 /* The whole phone for Linux.  userdata must be the last partition, or be
    followed only by a 'linux' of the Linux type (what apply made); that one
-   is deleted, and userdata becomes 'linux' up to the last usable LBA.  */
+   is deleted, and userdata becomes 'linux' up to the last usable LBA.  A
+   'linux' of the Linux type that ends right where a last userdata starts
+   ("before") is kept instead: userdata is deleted, and that 'linux' grows
+   over its space up to the last usable LBA.  Any other place of an
+   earlier 'linux' is refused.  */
 static int
 cmd_whole (struct disk *d, int apply)
 {
   struct gpt g, b;
-  uint64_t ud_start, ud_end, new_end, lx_start = 0, lx_end = 0;
-  int ud, lx, have_backup;
+  uint64_t ud_start, ud_end, new_end, lx_start = 0, lx_end = 0, base;
+  int ud, lx, have_backup, before = 0;
   const char *why;
   char sz1[32], sz2[32];
 
@@ -757,10 +766,13 @@ cmd_whole (struct disk *d, int apply)
       if (memcmp (entry (&g, (uint32_t) lx), linux_type, 16) != 0)
         die (1, "partition %d is named '%s' but is not of the Linux"
              " file system type; refusing", lx + 1, pname);
-      if (lx_start <= ud_end)
-        die (1, "'%s' (#%d, %" PRIu64 "-%" PRIu64 ") is not behind"
-             " userdata (ends at %" PRIu64 "); refusing", pname, lx + 1,
-             lx_start, lx_end, ud_end);
+      if (lx_end + 1 == ud_start)
+        before = 1;
+      else if (lx_start <= ud_end)
+        die (1, "'%s' (#%d, %" PRIu64 "-%" PRIu64 ") is neither behind"
+             " userdata (ends at %" PRIu64 ") nor directly in front of it"
+             " (starts at %" PRIu64 "); refusing", pname, lx + 1,
+             lx_start, lx_end, ud_end, ud_start);
     }
 
   /* Nothing but that linux may end at or after userdata's start.  */
@@ -774,7 +786,9 @@ cmd_whole (struct disk *d, int apply)
   new_end = g.last;
   if (new_end < ud_end)
     die (1, "userdata ends after the last usable LBA");
-  if ((new_end - ud_start + 1) * d->ss < MIN_LINUX_GIB * GIB)
+  /* where the partition that ends up holding Linux starts */
+  base = before ? lx_start : ud_start;
+  if ((new_end - base + 1) * d->ss < MIN_LINUX_GIB * GIB)
     die (1, "%s would be smaller than %d GiB", pname, MIN_LINUX_GIB);
 
   /* the backup, as in apply: kept in step only when it is really there */
@@ -789,17 +803,31 @@ cmd_whole (struct disk *d, int apply)
              " the primary", g.alt);
     }
 
-  if (lx >= 0)
+  if (before)
     {
+      fmt_size ((ud_end - ud_start + 1) * d->ss, sz1);
+      printf ("userdata (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> deleted\n",
+              ud + 1, ud_start, ud_end, sz1);
       fmt_size ((lx_end - lx_start + 1) * d->ss, sz1);
-      printf ("%-8s (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> deleted\n",
-              pname, lx + 1, lx_start, lx_end, sz1);
+      fmt_size ((new_end - lx_start + 1) * d->ss, sz2);
+      printf ("%s (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> %s %" PRIu64
+              "-%" PRIu64 " (%s), over userdata\n", pname, lx + 1, lx_start,
+              lx_end, sz1, pname, lx_start, new_end, sz2);
     }
-  fmt_size ((ud_end - ud_start + 1) * d->ss, sz1);
-  fmt_size ((new_end - ud_start + 1) * d->ss, sz2);
-  printf ("userdata (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> %s %" PRIu64
-          "-%" PRIu64 " (%s)\n", ud + 1, ud_start, ud_end, sz1, pname,
-          ud_start, new_end, sz2);
+  else
+    {
+      if (lx >= 0)
+        {
+          fmt_size ((lx_end - lx_start + 1) * d->ss, sz1);
+          printf ("%-8s (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> deleted\n",
+                  pname, lx + 1, lx_start, lx_end, sz1);
+        }
+      fmt_size ((ud_end - ud_start + 1) * d->ss, sz1);
+      fmt_size ((new_end - ud_start + 1) * d->ss, sz2);
+      printf ("userdata (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> %s %" PRIu64
+              "-%" PRIu64 " (%s)\n", ud + 1, ud_start, ud_end, sz1, pname,
+              ud_start, new_end, sz2);
+    }
   printf ("backup GPT: %s\n", have_backup ? "present, will be updated"
           : "none, disk end left alone");
 
@@ -817,15 +845,26 @@ cmd_whole (struct disk *d, int apply)
     const char *nm = pname;
     uint32_t ecrc;
 
-    if (lx >= 0)
-      memset (entry (&g, (uint32_t) lx), 0, g.esz);
-    /* same unique GUID, start and attributes; the Linux type, the name,
-       the end */
-    memcpy (ue, linux_type, 16);
-    put64 (ue + 40, new_end);
-    memset (ue + 56, 0, 2 * NAME_UNITS);
-    for (size_t k = 0; nm[k]; k++)
-      ue[56 + 2 * k] = (uint8_t) nm[k];
+    if (before)
+      {
+        /* userdata's entry gone; the linux in front of it keeps its type,
+           name, unique GUID, start and attributes, and gets userdata's
+           space up to the last usable LBA */
+        memset (ue, 0, g.esz);
+        put64 (entry (&g, (uint32_t) lx) + 40, new_end);
+      }
+    else
+      {
+        if (lx >= 0)
+          memset (entry (&g, (uint32_t) lx), 0, g.esz);
+        /* same unique GUID, start and attributes; the Linux type, the
+           name, the end */
+        memcpy (ue, linux_type, 16);
+        put64 (ue + 40, new_end);
+        memset (ue + 56, 0, 2 * NAME_UNITS);
+        for (size_t k = 0; nm[k]; k++)
+          ue[56 + 2 * k] = (uint8_t) nm[k];
+      }
 
     ecrc = crc32 (g.ent, g.ent_bytes);
     put32 (g.hdr + 88, ecrc);
@@ -854,21 +893,38 @@ cmd_whole (struct disk *d, int apply)
   if (fsync (d->fd) < 0)
     die (2, "fsync: %s", strerror (errno));
 
-  /* the old linux goes first, so that the grown userdata overlaps
-     nothing */
+  /* the partition that goes is deleted first, so that the grown one
+     overlaps nothing (before: userdata; a recovery that still maps
+     Android's data over it refuses, and the restart shows the new table) */
   if (d->is_blk)
     {
-      if (lx >= 0)
-        tell_kernel (d, BLKPG_DEL_PARTITION, (uint32_t) lx + 1, 0, 0,
-                     "delete");
-      tell_kernel (d, BLKPG_RESIZE_PARTITION, (uint32_t) ud + 1, ud_start,
-                   new_end - ud_start + 1, "resize");
+      if (before)
+        {
+          tell_kernel (d, BLKPG_DEL_PARTITION, (uint32_t) ud + 1, 0, 0,
+                       "delete");
+          tell_kernel (d, BLKPG_RESIZE_PARTITION, (uint32_t) lx + 1,
+                       lx_start, new_end - lx_start + 1, "resize");
+        }
+      else
+        {
+          if (lx >= 0)
+            tell_kernel (d, BLKPG_DEL_PARTITION, (uint32_t) lx + 1, 0, 0,
+                         "delete");
+          tell_kernel (d, BLKPG_RESIZE_PARTITION, (uint32_t) ud + 1,
+                       ud_start, new_end - ud_start + 1, "resize");
+        }
     }
 
-  if (lx >= 0)
-    printf ("deleted %d\n", lx + 1);
-  printf ("whole %d %" PRIu64 " %" PRIu64 "\n", ud + 1, ud_start * d->ss,
-          (new_end - ud_start + 1) * d->ss);
+  if (before)
+    printf ("deleted %d\nwhole %d %" PRIu64 " %" PRIu64 "\n", ud + 1,
+            lx + 1, lx_start * d->ss, (new_end - lx_start + 1) * d->ss);
+  else
+    {
+      if (lx >= 0)
+        printf ("deleted %d\n", lx + 1);
+      printf ("whole %d %" PRIu64 " %" PRIu64 "\n", ud + 1,
+              ud_start * d->ss, (new_end - ud_start + 1) * d->ss);
+    }
   if (have_backup)
     gpt_free (&b);
   gpt_free (&g);
