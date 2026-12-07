@@ -503,9 +503,11 @@ fi
 [ $SRC != 0 ] || vmcheck system $F/system.err
 if [ -n "$FULL" ]; then
 	grep -q -E 'Volume Up/Down|Power: choose' $F/system.screen && bad "a question on the screen" || ok "no question asked"
-	[ "$(grep '^full=' $R/tmp/vibeos.prop | tail -n1)" = full=1 ] && ok "full=1" || bad "no full=1 in the prop"
-	WM=whole; [ $PRE = wholed ] || [ -n "${HELD:-}" ] && WM=existing
-	[ "$(grep '^mode=' $R/tmp/vibeos.prop | tail -n1)" = mode=$WM ] && ok "mode $WM" || bad "mode: $(grep '^mode=' $R/tmp/vibeos.prop | tail -n1), want $WM"
+	if [ "${EXPECT:-}" != slot ]; then	# (EXPECT=slot stops before full= and mode=: below)
+		[ "$(grep '^full=' $R/tmp/vibeos.prop | tail -n1)" = full=1 ] && ok "full=1" || bad "no full=1 in the prop"
+		WM=whole; [ $PRE = wholed ] || [ -n "${HELD:-}" ] && WM=existing
+		[ "$(grep '^mode=' $R/tmp/vibeos.prop | tail -n1)" = mode=$WM ] && ok "mode $WM" || bad "mode: $(grep '^mode=' $R/tmp/vibeos.prop | tail -n1), want $WM"
+	fi
 fi
 if [ "${EXPECT:-}" = slot ]; then
 	[ $TABLE = nabu ] && [ "${ZT_SLOT:-_a}" != _a ] || { echo "EXPECT=slot: DEVICE nabu with a ZT_SLOT other than _a" >&2; exit 2; }
