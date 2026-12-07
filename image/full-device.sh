@@ -171,7 +171,7 @@ if [ $DEV = poco ]; then
 	DEB=$1
 	(cd "$SRC" && sha256sum --quiet -c SHA256SUMS) || { echo "$SRC does not match its SHA256SUMS" >&2; exit 1; }
 	W=$(mktemp -d "${TMPDIR:-/tmp}/full-device.XXXXXX")
-	trap 'rm -rf "${W:?}"' EXIT
+	trap 'st=$?; if [ $st = 0 ]; then rm -rf "${W:?}"; else echo "full-device.sh stopped: its work folder stays, $W" >&2; fi' EXIT	# (removed only after success)
 	mkdir "$W/o"
 	cp -r "$SRC/debs" "$SRC/boot" "$W/o/"; cp "$SRC/payload.tar" "$W/o/payload.tar"
 	# the logo U-Boot shows at power-on: VibeOS's (Plymouth's own picture where it draws), not Debian's red swirl;
@@ -232,7 +232,7 @@ for f in "$BOOTD/$BP" "$BOOTD/s10e-logo" "$BOOTD/boot-logo/logo.jpg" "$BOOTD/boo
 	[ -s "$f" ] || { echo "no $f" >&2; exit 1; }
 done
 W=$(mktemp -d "${TMPDIR:-/tmp}/full-device.XXXXXX")
-trap 'rm -rf "${W:?}"' EXIT
+trap 'st=$?; if [ $st = 0 ]; then rm -rf "${W:?}"; else echo "full-device.sh stopped: its work folder stays, $W" >&2; fi' EXIT	# (removed only after success)
 mkdir -p "$W/debs" "$W/boot/boot-logo" "$W/x"
 cp "$DEB" "$W/debs/"
 if [ -n "${GNSS_DEBS:-}" ]; then
