@@ -32,6 +32,10 @@
 #                 dtbo.img, vbmeta.img, oldrecovery.sum), checked against its SHA256SUMS and copied as it is, but
 #                 for boot.img's U-Boot logo: VibeOS's instead of Debian's swirl (poco/uboot-logo.py, with POCO_AVB:
 #                 the folder with avbtool.py)
+#   FULL_ADD_DEBS optional: a folder of .debs for debs/ beside the release's, which the first boot's dpkg -i takes
+#                 with them (the fingerprint stack and the Debian packages it needs that the system image lacks):
+#                 checked against its SHA256SUMS, which lists every one; no package the release's debs/ has, none
+#                 twice, no path in two debs, no forbidden name in their files
 #   FULL_OVERLAY  optional: appended to payload.tar. No path in it may be in payload.tar or in the device package
 #                 (no diversions of the device package here), so the first boot's dpkg -i replaces nothing of it
 #   FULL_SYSDIVERT, FULL_ROOTFS as above (vibeos-zip-divert and its list appended to payload.tar too)
@@ -174,6 +178,23 @@ if [ $DEV = poco ]; then
 	trap 'st=$?; if [ $st = 0 ]; then rm -rf "${W:?}"; else echo "full-device.sh stopped: its work folder stays, $W" >&2; fi' EXIT	# (removed only after success)
 	mkdir "$W/o"
 	cp -r "$SRC/debs" "$SRC/boot" "$W/o/"; cp "$SRC/payload.tar" "$W/o/payload.tar"
+	if [ -n "${FULL_ADD_DEBS:-}" ]; then
+		AD=$FULL_ADD_DEBS
+		(cd "$AD" && sha256sum --quiet -c SHA256SUMS) || { echo "$AD does not match its SHA256SUMS" >&2; exit 1; }
+		set -- "$AD"/*.deb
+		[ -f "$1" ] && [ $# = "$(grep -c '\.deb$' "$AD/SHA256SUMS")" ] || { echo "$AD: its .debs are not the ones its SHA256SUMS lists" >&2; exit 1; }
+		for f in "$W"/o/debs/*.deb; do dpkg-deb -f "$f" Package; done | LC_ALL=C sort > "$W/relpk.txt"
+		for f; do dpkg-deb -f "$f" Package; done | LC_ALL=C sort > "$W/addpk.txt"
+		if LC_ALL=C comm -12 "$W/relpk.txt" "$W/addpk.txt" | grep . || uniq -d "$W/addpk.txt" | grep .; then
+			echo "FULL_ADD_DEBS: packages the release's debs/ has already, or two of one (above)" >&2; exit 1
+		fi
+		for f; do dpkg-deb -c "$f"; done > "$W/addfiles.txt"
+		if for w in $FORBID; do grep -i "$w" "$W/addfiles.txt"; done | grep .; then echo "forbidden names in FULL_ADD_DEBS (above)" >&2; exit 1; fi
+		cp -n "$@" "$W/o/debs/"
+		echo "debs/: $# added from FULL_ADD_DEBS: $(for f; do basename "$f"; done | tr '\n' ' ')"
+		for f in "$W"/o/debs/*.deb; do dpkg-deb -c "$f" | awk '$1 !~ /^d/ { n = $6; sub(/^\./, "", n); print n }'; done | LC_ALL=C sort | uniq -d > "$W/shared.txt"
+		[ ! -s "$W/shared.txt" ] || { echo "paths in more than one deb: $(head -n 3 "$W/shared.txt" | tr '\n' ' ')" >&2; exit 1; }
+	fi
 	# the logo U-Boot shows at power-on: VibeOS's (Plymouth's own picture where it draws), not Debian's red swirl;
 	# nothing else of u-boot.bin changes, packed again as mkrecovery.py made the release's boot.img
 	mkdir "$W/logo"
