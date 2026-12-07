@@ -123,11 +123,14 @@ u32() { set -- $(od -An -tu4 -j "$2" -N 4 "$1" 2>/dev/null); echo "${1:-}"; }
 # The backup half is everything from the backup's entries up to its header, as it is: a disk may leave sectors
 # between them (the POCO's: 32 entries, one 4 KiB sector, right after the last usable sector, then 3 sectors of
 # zeros, then the header), so it is not always as long as the primary's entries and header.
-# gpt_stash PART puts both, as one 4 KiB text block and the table, 4 MiB into PART (the partition the root's goes
-# into, before the table changes; that place survives the GPT the POCO's "linux" gets, its cleared first and last
-# MiB and the ESP at 8 MiB) and reads them back; gpt_unstash PART takes them out again (a later run, after a restart)
+# gpt_stash PART [AT] puts both, as one 4 KiB text block and the table, AT 4 KiB blocks into PART, and reads them
+# back; gpt_unstash PART [AT] takes them out again (a later run, after a restart). The POCO: 4 MiB into the partition
+# the root goes into, before the table changes (that place survives the GPT the POCO's "linux" gets, its cleared first
+# and last MiB and the ESP at 8 MiB). The Tab S5e, whose root starts at its partition's first byte: the last 512 KiB
+# of the recovery partition (gpt_tail_at), past the boot images there
 GPTB=$T-gpt-before
 GPT_AT=1024	# 4 KiB blocks: 4 MiB
+gpt_tail_at() { echo $(($(blocks4k "$1") - 128)); }	# PART: its last 512 KiB, in 4 KiB blocks
 gpt_save() {
 	rm -f $GPTB.bin $GPTB.txt
 	_gs=
@@ -183,13 +186,15 @@ gpt_check() {
 }
 gpt_stash() {
 	gpt_check || return 1
+	_ga=${2:-$GPT_AT}
 	dd if=/dev/zero of=$T-gst bs=4096 count=1 2>/dev/null && dd if=$GPTB.txt of=$T-gst conv=notrunc 2>/dev/null &&
 		dd if=$GPTB.bin bs=4096 conv=sync >> $T-gst 2>/dev/null || return 1
 	_gn=$(($(stat -c %s $T-gst) / 4096))
-	dd if=$T-gst of="$1" bs=4096 seek=$GPT_AT conv=notrunc,fsync 2>/dev/null || return 1
+	[ $((_ga + _gn)) -le $(blocks4k "$1") ] || return 1
+	dd if=$T-gst of="$1" bs=4096 seek=$_ga conv=notrunc,fsync 2>/dev/null || return 1
 	dio "$1"	# (below)
 	[ -n "$DIO" ] || blockdev --flushbufs "$1" 2>/dev/null
-	[ "$(dd if="$1" bs=1048576 iflag=skip_bytes,count_bytes$DIO skip=$((GPT_AT * 4096)) count=$((_gn * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1)" = \
+	[ "$(dd if="$1" bs=1048576 iflag=skip_bytes,count_bytes$DIO skip=$((_ga * 4096)) count=$((_gn * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1)" = \
 		"$(sha256sum < $T-gst | cut -d' ' -f1)" ]
 }
 # gpt_to_esp DEV OFFSET BYTES: $GPTB.bin and .txt into the FAT file system (the ESP) at byte OFFSET of DEV, BYTES
@@ -212,12 +217,13 @@ gpt_to_esp() {
 }
 gpt_unstash() {
 	rm -f $GPTB.bin $GPTB.txt
-	dd if="$1" bs=4096 skip=$GPT_AT count=1 2>/dev/null | tr -d '\000' > $T-gsh
+	_ga=${2:-$GPT_AT}
+	dd if="$1" bs=4096 skip=$_ga count=1 2>/dev/null | tr -d '\000' > $T-gsh
 	[ "$(head -n 1 $T-gsh)" = "VIBEOS-GPT-BEFORE 1" ] && grep -qx END $T-gsh || return 1
 	sed -n '1,/^END$/p' $T-gsh > $GPTB.txt
 	_gb=$(sed -n 's/^bytes //p' $GPTB.txt)
 	[ -n "$_gb" ] && [ "$_gb" -gt 0 ] && [ "$_gb" -le 1048576 ] || return 1
-	dd if="$1" bs=4096 iflag=skip_bytes,count_bytes skip=$(((GPT_AT + 1) * 4096)) count=$_gb of=$GPTB.bin 2>/dev/null
+	dd if="$1" bs=4096 iflag=skip_bytes,count_bytes skip=$(((_ga + 1) * 4096)) count=$_gb of=$GPTB.bin 2>/dev/null
 	gpt_check || { rm -f $GPTB.bin $GPTB.txt; return 1; }
 }
 # nested DEV: "SS FIRST LAST" (sector size, first and last sector) of the Linux root partition in the GPT that DEV

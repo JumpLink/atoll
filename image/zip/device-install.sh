@@ -29,7 +29,8 @@ ROOT=$T-mnt
 case $DEV in
 s10e) KINDS=part ;;		# U-Boot boots the partition named linux
 poco) KINDS=nested; DIO_CACHED=1 ;;	# U-Boot (in BOOT) boots the GPT inside the partition named linux. LineageOS 22.2's recovery: dio
-s5e)  KINDS=image ;;		# the initramfs maps the image file in Android's data by its extents
+s5e)  KINDS=image		# the initramfs maps the image file in Android's data by its extents, or boots the
+      [ "$(get full)" != 1 ] || KINDS=part ;;	# partition named linux (the whole tablet: the one-zip install)
 s20)  KINDS=part ;;		# the initramfs (in the kernel U-Boot starts from BOOT) boots the partition named vibeos
 esac
 # the power-on logo (s10e-logo: up_param's logo.jpg and the two unlocked-bootloader warnings from boot-logo/, every
@@ -83,7 +84,7 @@ check)
 	[ -n "$BY" ] || die "no partitions by name"
 	b=$(part boot) || die "no boot partition. Nothing was changed"
 	guard $b
-	case $DEV in s10e) BP=uboot ;; s20|poco) BP=boot ;; *) die "no one-zip install for $DEV" ;; esac
+	case $DEV in s10e|s5e) BP=uboot ;; s20|poco) BP=boot ;; *) die "no one-zip install for $DEV" ;; esac
 	# this recovery's dd with O_DIRECT (dio_check): one 4 KiB read of BOOT. Without it the S10e and the S20 FE stop
 	# here (they need LineageOS 23's recovery or newer); the POCO, whose own is LineageOS 22.2's, writes cached
 	dio_check $b || :
@@ -99,6 +100,16 @@ check)
 				die "the $p partition is not LineageOS 22.2-20261102's, which VibeOS's boot loader needs. First flash that LineageOS build's dtbo.img, vbmeta.img and recovery with fastboot, as INSTALL-poco.txt says under LINEAGEOS 22.2-20261102 FIRST. Nothing was changed"
 		done
 		say "  dtbo and vbmeta are LineageOS 22.2-20261102's, as VibeOS's boot loader needs"
+	fi
+	if [ $DEV = s5e ]; then
+		# the Tab S5e's recovery partition takes recovery.img (U-Boot, LineageOS's recovery, Linux) and, in its last
+		# 512 KiB, the copy of the partition table
+		r=$(part recovery) || die "no recovery partition. Nothing was changed"
+		guard $r
+		RB=$(grep '^recovery ' $SUMS | cut -d' ' -f2)
+		[ -n "$RB" ] && [ $((RB % 4096)) = 0 ] || die "no sum for recovery"
+		[ $((RB / 4096)) -le $(gpt_tail_at $r) ] || die "the recovery partition ($(blocks4k $r) blocks) has no room for the zip's recovery image ($RB bytes) and 512 KiB. Nothing was changed"
+		[ -b $BY/misc ] || die "no misc partition. Nothing was changed"
 	fi
 	IB=$(grep "^$BP " $SUMS | cut -d' ' -f2)
 	[ -n "$IB" ] && [ $((IB % 4096)) = 0 ] || die "no sum for $BP"
@@ -131,6 +142,7 @@ find)
 	[ $DEV != s10e ] || [ "$NAME" = linux ] || die "the system is in '$NAME'; the S10e boots only the partition named linux"
 	[ $DEV != s20 ] || [ "$NAME" = vibeos ] || die "the system is in '$NAME'; the S20 FE boots only the partition named vibeos"
 	[ $DEV != poco ] || [ "$NAME" = linux ] || die "the system is in '$NAME'; the POCO X3 NFC boots only the partition named linux"
+	[ $DEV != s5e ] || [ $KIND != part ] || [ "$NAME" = linux ] || die "the system is in '$NAME'; the Tab S5e boots only the partition named linux"
 	put kind $KIND; put name "$NAME"; put image "$IMGF"; put dev "$DEVP"
 	say "  the system: $(case $KIND in image) echo "$IMGF" ;; nested) echo "the root inside '$NAME'" ;; *) echo "partition '$NAME'" ;; esac)"
 	;;
@@ -169,9 +181,10 @@ install)
 	done
 	[ $n = $(ls $D/debs | wc -l) ] || fail "the packages copied are not the zip's ($n in its sums)"
 	echo "device=$DEV" > $ROOT/etc/vibeos/device || fail "cannot write /etc/vibeos/device"
-	# the POCO: the partition table from before VibeOS (system part's auto), for the way back
+	# the POCO, the Tab S5e: the partition table from before VibeOS (system part's auto), for the way back
 	GI=$ROOT/var/lib/vibeos/install
-	if [ $DEV = poco ] && gpt_check; then
+	GK=; case $DEV in poco) GK=1 ;; s5e) [ "$(get full)" != 1 ] || GK=1 ;; esac
+	if [ -n "$GK" ] && gpt_check; then
 		mkdir -p $GI && cp $GPTB.bin $GI/gpt-before.bin && cp $GPTB.txt $GI/gpt-before.txt &&
 			chmod 644 $GI/gpt-before.bin $GI/gpt-before.txt || fail "cannot write /var/lib/vibeos/install/gpt-before.*"
 		say "  the partition table from before VibeOS: /var/lib/vibeos/install/gpt-before.bin"
@@ -190,7 +203,7 @@ install)
 		[ "$(sha256sum < $D/debs/$f | cut -d' ' -f1)" = "$(grep "^deb $f " $SUMS | cut -d' ' -f3)" ] ||
 			{ umount -D $ROOT; die "$f did not reach the storage"; }
 	done
-	if [ $DEV = poco ] && gpt_check; then
+	if [ -n "$GK" ] && gpt_check; then
 		cmp -s $GPTB.bin $GI/gpt-before.bin && cmp -s $GPTB.txt $GI/gpt-before.txt ||
 			{ umount -D $ROOT; die "the partition table's copy did not reach the storage"; }
 	fi
@@ -319,6 +332,68 @@ boot)
 		check $b boot $SUMS
 		;;
 	s5e)
+		if [ "$(get full)" = 1 ]; then
+			# The whole tablet (the one-zip install: Android gone, the root in the partition named linux). Samsung's
+			# bootloader starts RECOVERY while misc says boot-recovery and BOOT otherwise; both get U-Boot, which
+			# starts Linux (and, from its menu, LineageOS's recovery) from RECOVERY. BOOT first: U-Boot, the rest of
+			# it zeros, read back. LineageOS in BOOT cannot start without userdata any more, and from here on a
+			# RECOVERY that a failure left half written still has U-Boot in BOOT, whose menu offers fastboot and USB
+			# mass storage. Then RECOVERY by its regions (U-Boot, LineageOS's recovery, Linux, zeros up to its last
+			# 512 KiB), each compared and written only where it differs, read back as a whole; then the copy of the
+			# partition table in those last 512 KiB, read back. keepmisc last: "boot-recovery" in misc until the
+			# restart, so that the first boot takes RECOVERY's path, the one the dual-boot install proved
+			rsum() {	# DEV AT COUNT: sha256 of COUNT 4 KiB blocks at block AT (a device read with O_DIRECT)
+				_rf=skip_bytes,count_bytes; [ ! -b "$1" ] || _rf=$_rf,direct
+				dd if="$1" bs=1048576 iflag=$_rf skip=$(($2 * 4096)) count=$(($3 * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1
+			}
+			b=$(part boot) || die "no boot partition"
+			guard $b
+			UB=$(grep '^uboot ' $SUMS | cut -d' ' -f2)
+			[ -n "$UB" ] && [ $((UB % 4096)) = 0 ] || die "no sum for uboot"
+			n=$(blocks4k $b)
+			[ $((n * 4096)) -ge $UB ] || die "the boot partition ($n blocks) is smaller than U-Boot ($UB bytes)"
+			say "  U-Boot to boot"
+			dd if=$T-uboot.img of=$b bs=1048576 conv=fsync 2>/dev/null || die "cannot write U-Boot to boot"
+			[ $((n * 4096)) = $UB ] || dd if=/dev/zero of=$b bs=4096 seek=$((UB / 4096)) count=$((n - UB / 4096)) conv=fsync 2>/dev/null ||
+				die "cannot clear the rest of boot"
+			check $b uboot $SUMS
+			r=$(part recovery) || die "no recovery partition"
+			guard $r
+			RB=$(grep '^recovery ' $SUMS | cut -d' ' -f2)
+			[ -n "$RB" ] && [ $((RB % 4096)) = 0 ] || die "no sum for recovery"
+			RN=$((RB / 4096)) TA=$(gpt_tail_at $r)
+			[ $RN -gt 8704 ] && [ $RN -le $TA ] || die "the recovery partition ($(blocks4k $r) blocks) has no room for the recovery image ($RN) and 512 KiB"
+			w=
+			for x in 0:1024 1024:7680 8704:$((RN - 8704)); do
+				a=${x%%:*} c=${x##*:}
+				[ "$(rsum $r $a $c)" != "$(rsum $T-recovery.img $a $c)" ] || continue
+				dd if=$T-recovery.img of=$r bs=4096 skip=$a seek=$a count=$c conv=notrunc,fsync 2> $T-dd.err ||
+					die "cannot write recovery (blocks $a to $((a + c))): $(lastlines $T-dd.err)"
+				w="$w $a-$((a + c))"
+			done
+			c=$((TA - RN))
+			zr() { [ -z "$(dd if=$r bs=1048576 iflag=skip_bytes,count_bytes,direct skip=$((RN * 4096)) count=$((c * 4096)) 2>/dev/null | tr -d '\000' | head -c 1)" ]; }
+			if [ $c -gt 0 ] && ! zr; then
+				dd if=/dev/zero of=$r bs=4096 seek=$RN count=$c conv=notrunc,fsync 2>/dev/null || die "cannot clear recovery"
+				w="$w $RN-$TA(zeros)"
+			fi
+			check $r recovery $SUMS
+			[ $c = 0 ] || zr || die "recovery was not cleared up to its last 512 KiB"
+			if [ -n "$w" ]; then say "  U-Boot, LineageOS recovery and Linux to recovery (blocks$w)"
+			else say "  U-Boot, LineageOS recovery and Linux in recovery: there already"; fi
+			pmsg "boot: recovery written at blocks${w:- (none)}, read back right"
+			if gpt_check; then
+				gpt_stash $r $TA || die "the copy of the partition table did not go into the end of recovery"
+				say "  the partition table from before VibeOS: also in the last 512 KiB of recovery"
+			fi
+			d=$(get dev); [ -b "$d" ] || d=$(part "$NAME") || die "no partition $NAME"
+			chmod 755 $T-km && $T-km stop $BY/misc 2>/dev/null
+			rm -f $T-km-run && cp $T-km $T-km-run && chmod 755 $T-km-run || die "keepmisc was not unpacked"
+			$T-km-run start $BY/misc $d > /dev/null 2> $T-km.err || die "keepmisc: $(cat $T-km.err)"
+			[ "$(dd if=$BY/misc bs=32 count=1 2>/dev/null | tr -d '\000')" = boot-recovery ] || die "misc does not say boot-recovery"
+			sync
+			exit 0
+		fi
 		# The recovery partition: U-Boot (dual boot) and LineageOS recovery in its first 34 MiB, Linux (kernel
 		# 7.2.15-gts4lv-uc, its initramfs, the DT) at 34 MiB, the rest cleared, and the image file's extent list
 		# in its last 512 KiB, where the initramfs reads it. Then keepmisc holds "boot-recovery" in misc until

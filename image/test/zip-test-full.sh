@@ -54,6 +54,8 @@ memcheck() {
 #   6. the S10e: a plain restart starts VibeOS. Its DT gives a restart with no word recovery's magic, so tmpfiles
 #      writes "android" to /run/systemd/reboot-param and a system-shutdown hook does where the file is empty; and no
 #      /etc/vibeos/android (the power menu's restart into an Android that is gone)
+#   7. the Tab S5e: the units its 0.1.8 configuration masks (the modem's, the DSP's, sleep: the zip's overlay) masked,
+#      the dconf databases full-device.sh compiled (its keyfiles and the overlay's) in place, and no /etc/vibeos/android
 fullroot() {
 	local dev=$1 pl=$2 p to m k o n d md h c
 	tar -xOf "$pl" ./etc/vibeos/zip-divert.list > $F/zip-divert.list 2> /dev/null || : > $F/zip-divert.list
@@ -117,6 +119,22 @@ fullroot() {
 		else
 			bad "no restart fix on the S10e: a restart from VibeOS would start LineageOS recovery (its DT's normal mode is recovery's magic)"
 		fi
+		[ -z "$(rtype /etc/vibeos/android)" ] && ok "no /etc/vibeos/android (no Android to restart into)" || bad "/etc/vibeos/android is in the root"
+	fi
+	if [ "$dev" = s5e ]; then
+		o=0 n=0
+		for u in rmtfs.service hexagonrpcd.service hexagonrpcd-resume.service hexagonrpcd-suspend.service sleep.target \
+			suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target droid-juicer.service qcom-modem-setup.service; do
+			n=$((n + 1))
+			[ "$(rtype /etc/systemd/system/$u)" = symlink ] && rstat /etc/systemd/system/$u | grep -q 'Fast link dest: "/dev/null"' || { bad "$u is not masked"; o=1; }
+		done
+		[ $o = 1 ] || ok "the Tab S5e's $n masks (/dev/null links)"
+		for d in local gdm; do
+			[ -n "$(rcat /etc/dconf/db/$d)" ] && [ "$(rcat /etc/dconf/db/$d | sha256sum)" = "$(tar -xOf "$pl" ./etc/dconf/db/$d | sha256sum)" ] &&
+				[ "$(rtype /etc/dconf/db/$d.d/04-gts4lv-brightness)" = regular ] &&
+				ok "dconf database $d: the payload's, with 04-gts4lv-brightness beside it ($(rcat /etc/dconf/db/$d | sha256sum | cut -c1-16))" ||
+				bad "dconf database $d: missing or not the payload's"
+		done
 		[ -z "$(rtype /etc/vibeos/android)" ] && ok "no /etc/vibeos/android (no Android to restart into)" || bad "/etc/vibeos/android is in the root"
 	fi
 }

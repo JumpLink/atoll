@@ -4,7 +4,7 @@
 #           VERSION is the one the image says (/etc/vibeos/system-image)
 #   DEVICE  OUT/DEVICE/vibeos-device-DEVICE-VERSION.zip: payload.tar, debs/, the boot pieces + the device installer;
 #           VERSION is the device package's (build-device.sh: the system image's), less a "+N" rebuild suffix
-#   full DEVICE (s10e, s20, poco)  OUT/full/vibeos-VERSION-DEVICE.zip (FULL_DIR: another folder): both in one zip, the
+#   full DEVICE (s10e, s20, poco, s5e)  OUT/full/vibeos-VERSION-DEVICE.zip (FULL_DIR: another folder): both in one zip, the
 #           one-zip install for a new user (owner, 2026-12-06): no question, VibeOS on the whole phone (the system
 #           part's auto), then the device's files and boot pieces, then a restart. VERSION is the system image's,
 #           and the device package's must be the same release
@@ -15,8 +15,8 @@ umask 022	# the modes stored in the zip, whoever builds it (the 0.1.3 zips were 
 WHAT=${1:?system|s10e|poco|s5e|s20|full DEVICE}
 FDEV=
 if [ "$WHAT" = full ]; then
-	FDEV=${2:?full DEVICE: s10e, s20 or poco}
-	case $FDEV in s10e|s20|poco) ;; *) echo "full: s10e, s20 or poco, not $FDEV" >&2; exit 1 ;; esac
+	FDEV=${2:?full DEVICE: s10e, s20, poco or s5e}
+	case $FDEV in s10e|s20|poco|s5e) ;; *) echo "full: s10e, s20, poco or s5e, not $FDEV" >&2; exit 1 ;; esac
 fi
 T=$(cd "$(dirname "$0")" && pwd)
 [ ! -f "$T/local.conf" ] || . "$T/local.conf"	# this machine's settings (local.conf.example)
@@ -189,7 +189,8 @@ run_program("/system/bin/setprop", "sys.powerctl", "reboot");'
 	s5e)
 		NAME="Galaxy Tab S5e Wi-Fi" CODES=gts4lvwifi
 		ASSERT='getprop("ro.product.device") == "gts4lvwifi" || getprop("ro.build.product") == "gts4lvwifi"'
-		cp "$D/boot/recovery.img" "$D/boot/extents" "$D/boot/keepmisc" "$D/boot/dmlinear" "$W/"
+		cp "$D/boot/recovery.img" "$D/boot/keepmisc" "$W/"
+		[ -n "$FDEV" ] || cp "$D/boot/extents" "$D/boot/dmlinear" "$W/"	# (the whole tablet's has no image file)
 		sum recovery "$W/recovery.img" >> "$W/device-sums.txt"
 		TOOLS='package_extract_file("extents", "/tmp/vibeos-extents");
 package_extract_file("dmlinear", "/tmp/vibeos-dmlinear");
@@ -261,6 +262,19 @@ else
     ui_print("Power on starts VibeOS; Volume Up + Power starts LineageOS recovery. Restarting.");
     run_program("/system/bin/setprop", "sys.powerctl", "reboot");
 endif;' ;;
+	# the Tab S5e, the whole tablet (full-device.sh s5e): no image file in Android's data, so no extents or dmlinear.
+	# BOOT and RECOVERY both start U-Boot (uboot.img: recovery.img's first 4 MiB), which starts Linux from RECOVERY;
+	# keepmisc holds "boot-recovery" until the restart, so that the first boot takes RECOVERY's path, the dual-boot
+	# install's
+	s5e) [ -s "$D/boot/uboot.img" ] && [ "$(head -c 4194304 "$D/boot/recovery.img" | sha256sum)" = "$(sha256sum < "$D/boot/uboot.img")" ] ||
+			{ echo "full s5e: no $D/boot/uboot.img that is recovery.img's first 4 MiB (full-device.sh s5e)" >&2; exit 1; }
+		cp "$D/boot/uboot.img" "$W/"; sum uboot "$W/uboot.img" >> "$W/device-sums.txt"
+		TOOLS='package_extract_file("keepmisc", "/tmp/vibeos-km");'
+		BOOTFILES='package_extract_file("recovery.img", "/tmp/vibeos-recovery.img") || abort("ERROR: could not unpack the recovery image");
+package_extract_file("uboot.img", "/tmp/vibeos-uboot.img") || abort("ERROR: could not unpack U-Boot");'
+		DONE='ui_print("Power on starts VibeOS; Volume Down at power-on: the boot menu (LineageOS recovery). Restarting.");
+run_program("/system/bin/setprop", "sys.powerctl", "reboot");'
+		BOOTF="recovery.img uboot.img keepmisc" ;;
 	esac
 	script "$Z/full/updater-script.in" "$SV"
 	write_parts

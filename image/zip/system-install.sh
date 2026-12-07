@@ -88,6 +88,18 @@ S20READY=/tmp/vibeos-ready-s20
 S20WAIT=
 case $DEVICE in r8s|r8sxx) grep -qx device=s20 $S20READY 2>/dev/null || S20WAIT=1 ;; esac
 can() { case " $KINDS " in *" $1 "*) return 0 ;; esac; return 1; }
+# A one-zip install that keeps the partition table from before it, for the way back (gpt_save): the POCO's and the
+# Tab S5e's, whose makers' firmware is not known to put it back. GPTDOC: the zip's INSTALL file that says how.
+# gpt_where: the place of that copy, GSP (partition) and GSA (4 KiB block): the POCO's 4 MiB into the partition the
+# root goes into (NAME, or $BY/userdata before the table changes), the Tab S5e's the last 512 KiB of recovery
+GPTDOC=
+case $DEVICE in surya|karna) GPTDOC=INSTALL-poco.txt ;; gts4lvwifi|gts4lv) GPTDOC=INSTALL-s5e.txt ;; esac
+gpt_where() {
+	case $DEVICE in
+	gts4lvwifi|gts4lv) GSP=$(part recovery) || die "no recovery partition"; guard "$GSP"; GSA=$(gpt_tail_at "$GSP") ;;
+	*) GSP=$1 GSA=$GPT_AT ;;
+	esac
+}
 ESP_MIB=480	# the POCO's ESP, as its k22 image has it (blocks 2048-124927 of 4 KiB): the device zip writes esp.img there
 VP=$T-part
 # the root file system's size in the zip, as a string (over 2 GiB)
@@ -193,9 +205,9 @@ auto)
 	[ -n "$BY" ] || die "no partitions by name (no userdata, linux or recovery)"
 	[ -s $SUMS ] && [ -n "$RB" ] || die "the zip's sums are missing"
 	case $DEVICE in
-	beyond0lte|beyond0|r8s|r8sxx) FK=part ;;
+	beyond0lte|beyond0|r8s|r8sxx|gts4lvwifi|gts4lv) FK=part ;;
 	surya|karna) FK=nested ;;
-	*) die "the one-zip install is for the Galaxy S10e, the Galaxy S20 FE and the POCO X3 NFC, not ${DEVICE:-this device}. Nothing was changed" ;;
+	*) die "the one-zip install is for the Galaxy S10e, the Galaxy S20 FE, the Galaxy Tab S5e and the POCO X3 NFC, not ${DEVICE:-this device}. Nothing was changed" ;;
 	esac
 	say " "
 	say "VibeOS for: $DEVICE. It takes the whole phone."
@@ -205,10 +217,10 @@ auto)
 		DISK=$(disk_of $BY/userdata)
 		$VP $NAMEOPT plan-whole $DISK > $T-whole.txt 2> $T-whole.err || die "VibeOS cannot take this phone's userdata: $(cat $T-whole.err | tr '\n' ' '). Nothing was changed"
 		printf 'mode=whole\nkind=%s\nname=%s\nfull=1\n' $FK $PNAME >> $P
-		if [ $FK = nested ]; then
-			# the POCO: its partition table as it is now, kept for the way back (see gpt_save)
+		if [ -n "$GPTDOC" ]; then
+			# the POCO, the Tab S5e: its partition table as it is now, kept for the way back (see gpt_save)
 			gpt_save $DISK 2> $T-gpt.err || die "cannot read this phone's partition table to keep a copy of it: $(cat $T-gpt.err). Nothing was changed"
-			say "The partition table as it is now is kept (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...), for the way back: INSTALL-poco.txt, GOING BACK."
+			say "The partition table as it is now is kept (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...), for the way back: $GPTDOC, GOING BACK."
 			pmsg "auto: partition table of $DISK saved: $(grep -E '^(sector|primary|backup|bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
 		fi
 		if grep -q ', over userdata$' $T-whole.txt; then
@@ -221,14 +233,16 @@ auto)
 		say "Android, its apps and ALL data on the internal storage are ERASED."
 	elif [ -n "$EX" ]; then
 		[ $EX = $PNAME ] || die "a partition named '$EX' is there: this phone boots only one named '$PNAME'. Nothing was changed"
-		if [ $FK = nested ]; then
-			# the copy of the partition table the first run kept inside it, if it is there
+		if [ -n "$GPTDOC" ]; then
+			# the copy of the partition table the first run kept (inside it; the Tab S5e's in recovery), if it is there
 			rm -f $GPTB.bin $GPTB.txt
-			if gpt_unstash "$(part $EX)"; then
-				say "The partition table from before VibeOS is still kept in '$EX' (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...)."
-				pmsg "auto: partition table from before found in $EX: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
+			gpt_where "$(part $EX)"
+			GSN="'$EX'"; [ "$GSP" = "$(part $EX)" ] || GSN="the end of recovery"
+			if gpt_unstash "$GSP" $GSA; then
+				say "The partition table from before VibeOS is still kept in $GSN (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...)."
+				pmsg "auto: partition table from before found in $GSN: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
 			else
-				say "(No copy of a partition table from before VibeOS in '$EX'.)"
+				say "(No copy of a partition table from before VibeOS in $GSN.)"
 			fi
 		fi
 		if [ $FK = nested ] && [ $EXK = part ]; then
@@ -355,12 +369,15 @@ prepare)
 	whole)
 		DISK=$(disk_of $BY/userdata)
 		unmount_android
-		if [ "$(get full)" = 1 ] && [ "$(get kind)" = nested ]; then
-			# the POCO: the copy of its partition table auto made goes 4 MiB into what becomes "linux" (userdata, or
-			# the VibeOS partition in front of it), where a run after a restart finds it again; read back
+		if [ "$(get full)" = 1 ] && [ -n "$GPTDOC" ]; then
+			# the copy of its partition table auto made goes where a run after a restart finds it again, read back:
+			# the POCO's 4 MiB into what becomes "linux" (userdata, or the VibeOS partition in front of it), the Tab
+			# S5e's into the last 512 KiB of recovery (its root starts at the first byte of "linux")
 			if grep -q ', over userdata$' $T-whole.txt; then GP=$(part $(get name)); else GP=$BY/userdata; fi
-			gpt_stash "$GP" || die "cannot keep the copy of the partition table in $GP. The partition table was not changed"
-			pmsg "prepare: the partition table's copy is 4 MiB into $GP"
+			gpt_where "$GP"
+			gpt_stash "$GSP" $GSA || die "cannot keep the copy of the partition table in $GSP. The partition table was not changed"
+			if [ "$GSP" = "$GP" ]; then pmsg "prepare: the partition table's copy is 4 MiB into $GP"
+			else pmsg "prepare: the partition table's copy is in the last 512 KiB of $GSP (block $GSA)"; fi
 		fi
 		OUT=$($VP $NAMEOPT whole $DISK 2> $T-part.err)
 		RC=$?

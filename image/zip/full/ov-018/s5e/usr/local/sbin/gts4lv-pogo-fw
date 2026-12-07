@@ -1,0 +1,226 @@
+#!/usr/bin/python3
+"""gts4lv-pogo-fw: the Book Cover Keyboard's FPGA bitstream on the Galaxy Tab S5e (SM-T720).
+
+The keyboard (EJ-FT720) reaches the tablet through a Lattice iCE5LP4K FPGA that is loaded over SPI on
+every boot: the kernel's stm32-pogo-kbd asks for samsung/gts4lv/pogo_fpga.fw. The bitstream is
+Samsung's, so the image does not ship it. This copies it out of the LineageOS kernel already on the
+tablet (LineageOS's recovery, 4 MiB into the recovery partition, which every install of this image has;
+else the boot partition), checked by its sha256, to /usr/lib/firmware/samsung/gts4lv/pogo_fpga.fw, and
+binds the FPGA if it is waiting for the file. gts4lv-pogo-fw.service runs it at boot, before udev loads
+the driver, for as long as the file is not there.
+
+  gts4lv-pogo-fw              find it on the tablet and install it (writes nothing when it is there)
+  gts4lv-pogo-fw --from FILE  from a LineageOS boot.img or recovery.img, a kernel Image(.gz),
+                              pogo_fpga.fw.ihex (LineageOS android_kernel_samsung_sdm670, firmware/fpga/)
+                              or the .fw itself
+  gts4lv-pogo-fw --check      is it there (reads only)
+
+Test hooks (environment): GTS4LV_RECOVERY, GTS4LV_BOOT (partition or image file), GTS4LV_ROOT (prefix
+for the firmware path), GTS4LV_SYS (instead of /sys).
+"""
+import argparse, hashlib, os, struct, sys, zlib
+
+ENV = os.environ.get
+ROOT = ENV("GTS4LV_ROOT", "")
+SYS = ENV("GTS4LV_SYS", "/sys")
+FW_DEST = ROOT + "/usr/lib/firmware/samsung/gts4lv/pogo_fpga.fw"
+FW_LEN = 71339
+FW_SHA = "b4ae5c6f13d66501a6b78e68068a70f4659dfd23aacd16b98ac5e6a4a7450072"
+FW_SIG = b"\xff\x00Lattice\x00iCEcube2"
+FPGA_COMPAT = b"samsung,gts4lv-pogo-fpga"
+LINEAGE_OFF = 4 << 20       # LineageOS recovery in the recovery partition (U-Boot before it)
+LINUX_OFF = 34 << 20        # Linux after it
+
+
+class NotFound(Exception):
+    pass
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def pad(n, page):
+    return (n + page - 1) // page * page
+
+
+def kernel_of(b, off=0):
+    """The kernel of the Android boot image at off, or None."""
+    if b[off:off + 8] != b"ANDROID!":
+        return None
+    ks = struct.unpack_from("<I", b, off + 8)[0]
+    page = struct.unpack_from("<I", b, off + 36)[0]
+    if page not in (2048, 4096):
+        return None
+    return b[off + page:off + page + ks]
+
+
+def find_fw(blob):
+    """The bitstream inside a boot image, a kernel Image(.gz) or the bitstream itself."""
+    if len(blob) == FW_LEN and sha(blob) == FW_SHA:
+        return blob
+    k = kernel_of(blob)
+    c = k if k is not None else blob
+    if c[:2] == b"\x1f\x8b":
+        try:
+            c = zlib.decompressobj(31).decompress(c)
+        except zlib.error:
+            return None
+    i = c.find(FW_SIG)
+    while i >= 0:
+        if sha(c[i:i + FW_LEN]) == FW_SHA:
+            return c[i:i + FW_LEN]
+        i = c.find(FW_SIG, i + 1)
+    return None
+
+
+def ihex(text):
+    data, base = {}, 0
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith(":"):
+            continue
+        r = bytes.fromhex(line[1:])
+        n, addr, typ, p = r[0], (r[1] << 8) | r[2], r[3], r[4:4 + r[0]]
+        if typ == 0:
+            for i, x in enumerate(p):
+                data[base + addr + i] = x
+        elif typ == 1:
+            break
+        elif typ in (2, 4):
+            base = int.from_bytes(p, "big") << (4 if typ == 2 else 16)
+    return bytes(data.get(i, 0xff) for i in range(max(data) + 1)) if data else b""
+
+
+def partition(name):
+    """/dev node of the eMMC partition called name, from sysfs (udev may not have run yet)."""
+    try:
+        entries = sorted(os.listdir(SYS + "/class/block"))
+    except OSError:
+        return None
+    for e in entries:
+        try:
+            ue = open("%s/class/block/%s/uevent" % (SYS, e)).read().split("\n")
+        except OSError:
+            continue
+        kv = dict(l.split("=", 1) for l in ue if "=" in l)
+        if kv.get("PARTNAME") == name and kv.get("DEVNAME"):
+            return "/dev/" + kv["DEVNAME"]
+    return None
+
+
+def read(path, n=-1):
+    with open(path, "rb") as f:
+        return f.read(n)
+
+
+def from_tablet():
+    tried = []
+    rec = ENV("GTS4LV_RECOVERY") or partition("recovery")
+    if rec:
+        tried.append(rec)
+        try:
+            part = read(rec, LINUX_OFF)
+            k = kernel_of(part, LINEAGE_OFF)
+            fw = find_fw(k) if k is not None else None
+            if fw:
+                return fw, "LineageOS recovery in %s" % rec
+        except OSError:
+            pass
+    boot = ENV("GTS4LV_BOOT") or partition("boot")
+    if boot:
+        tried.append(boot)
+        try:
+            fw = find_fw(read(boot))
+            if fw:
+                return fw, "the kernel in %s" % boot
+        except OSError:
+            pass
+    raise NotFound("not in LineageOS's kernels on this tablet (looked in %s)" % (", ".join(tried) or "nothing"))
+
+
+def install(fw):
+    os.makedirs(os.path.dirname(FW_DEST), exist_ok=True)
+    with open(FW_DEST + ".new", "wb") as f:
+        f.write(fw)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(FW_DEST + ".new", 0o644)
+    os.replace(FW_DEST + ".new", FW_DEST)
+
+
+def bind_waiting_fpga():
+    """Probe the FPGA again where it failed for want of the file (the keyboard follows it)."""
+    d = SYS + "/bus/spi/devices"
+    try:
+        devs = sorted(os.listdir(d))
+    except OSError:
+        return []
+    done = []
+    for n in devs:
+        try:
+            if FPGA_COMPAT not in read("%s/%s/of_node/compatible" % (d, n)):
+                continue
+        except OSError:
+            continue
+        if os.path.exists("%s/%s/driver" % (d, n)):
+            continue
+        try:
+            with open(SYS + "/bus/spi/drivers_probe", "w") as f:
+                f.write(n)
+            done.append(n)
+        except OSError as e:
+            print("gts4lv-pogo-fw: probing %s again: %s" % (n, e.strerror), file=sys.stderr)
+    return done
+
+
+def there():
+    try:
+        return sha(read(FW_DEST)) == FW_SHA
+    except OSError:
+        return False
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--from", dest="source", help="a LineageOS boot/recovery image, kernel, .fw.ihex or .fw")
+    p.add_argument("--check", action="store_true", help="only say whether it is there")
+    a = p.parse_args()
+    if a.check:
+        print("%s: %s" % (FW_DEST, "OK" if there() else "missing" if not os.path.exists(FW_DEST) else "WRONG"))
+        return 0 if there() else 1
+    if there() and not a.source:
+        print("gts4lv-pogo-fw: %s is there" % FW_DEST)
+        return 0
+    if os.geteuid() != 0 and not ENV("GTS4LV_ROOT"):
+        print("gts4lv-pogo-fw: run it as root (sudo)", file=sys.stderr)
+        return 1
+    try:
+        if a.source:
+            b = read(a.source)
+            if b.lstrip()[:1] == b":":
+                b = ihex(b.decode("ascii", "replace"))
+            fw = find_fw(b)
+            if not fw:
+                raise NotFound("not in %s" % a.source)
+            where = a.source
+        else:
+            fw, where = from_tablet()
+        install(fw)
+    except NotFound as e:
+        print("gts4lv-pogo-fw: the keyboard's FPGA bitstream is %s. The Book Cover Keyboard will not work "
+              "until it is there: get pogo_fpga.fw.ihex from github.com/LineageOS/android_kernel_samsung_sdm670 "
+              "(firmware/fpga/) or a LineageOS boot.img for gts4lv, then: sudo gts4lv-pogo-fw --from FILE" % e,
+              file=sys.stderr)
+        return 1
+    except OSError as e:
+        print("gts4lv-pogo-fw: %s: %s" % (e.filename or "", e.strerror), file=sys.stderr)
+        return 1
+    print("gts4lv-pogo-fw: installed %s from %s (sha256 %s...)" % (FW_DEST, where, FW_SHA[:16]))
+    for n in bind_waiting_fpga():
+        print("gts4lv-pogo-fw: probed the FPGA (%s) again" % n)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
