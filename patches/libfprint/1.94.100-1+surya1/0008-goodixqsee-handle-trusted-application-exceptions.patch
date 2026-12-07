@@ -1,0 +1,100 @@
+From 430e24e538ba137b6edcfe2e1b3b8cc29c66fa6a Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Dawid=20Wr=C3=B3bel?= <me@dawidwrobel.com>
+Date: Mon, 10 Aug 2026 23:15:21 +0200
+Subject: [PATCH 08/18] goodixqsee: handle trusted application exceptions
+
+---
+ libfprint/drivers/goodixqsee/goodix-qsee-proto.c     | 9 +++++++++
+ libfprint/drivers/goodixqsee/goodix-qsee-proto.h     | 4 ++++
+ libfprint/drivers/goodixqsee/goodix-qsee-transport.c | 3 ++-
+ tests/goodix-qsee-proto.c                            | 6 ++++++
+ 4 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-proto.c b/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
+index bf7b296..762949b 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
+@@ -26,6 +26,15 @@ put32 (uint8_t *p, uint32_t value)
+   memcpy (p, &value, sizeof (value));
+ }
+ 
++uint32_t
++goodix_qsee_parse_response_status (const uint8_t response[GOODIX_QSEE_RESPONSE_SIZE])
++{
++  if (get32 (response + 4))
++    return GOODIX_QSEE_TA_DEAD;
++
++  return get32 (response);
++}
++
+ size_t
+ goodix_qsee_parse_enumerate (const uint8_t payload[GOODIX_QSEE_ENUMERATE_SIZE],
+                        struct goodix_qsee_finger out[GOODIX_QSEE_ENUMERATE_MAX],
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-proto.h b/libfprint/drivers/goodixqsee/goodix-qsee-proto.h
+index 1cdfae4..a90fc52 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-proto.h
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-proto.h
+@@ -11,6 +11,7 @@
+ #define GOODIX_QSEE_ENUMERATE_MAX 10u
+ #define GOODIX_QSEE_IRQ_SIZE 327624u
+ #define GOODIX_QSEE_HAT_SIZE 69u
++#define GOODIX_QSEE_RESPONSE_SIZE 8u
+ 
+ enum goodix_qsee_status {
+   GOODIX_QSEE_SUCCESS = 0,
+@@ -22,6 +23,7 @@ enum goodix_qsee_status {
+   GOODIX_QSEE_IMAGER_DIRTY_1058 = 1058,
+   GOODIX_QSEE_ACQUIRED_PARTIAL_1060 = 1060,
+   GOODIX_QSEE_FINGER_NOT_EXIST = 1047,
++  GOODIX_QSEE_TA_DEAD = 1049,
+   GOODIX_QSEE_UNTRUSTED_ENROLL = 1057,
+   GOODIX_QSEE_MATCH_FAIL_AND_RETRY = 1064,
+   GOODIX_QSEE_TOO_FAST = 1094,
+@@ -30,6 +32,8 @@ enum goodix_qsee_status {
+   GOODIX_QSEE_TOO_SLOW = 1117,
+ };
+ 
++uint32_t goodix_qsee_parse_response_status (const uint8_t response[GOODIX_QSEE_RESPONSE_SIZE]);
++
+ struct goodix_qsee_finger {
+   uint32_t group_id;
+   uint32_t finger_id;
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-transport.c b/libfprint/drivers/goodixqsee/goodix-qsee-transport.c
+index 59feae5..e1a328b 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-transport.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-transport.c
+@@ -182,7 +182,8 @@ goodix_qsee_qsee_invoke (struct goodix_qsee_qsee *qsee, uint32_t command,
+   if (ioctl (qsee->fd, TEE_IOC_INVOKE, &data) || request.arg.ret)
+     { if (!errno) errno = EIO; goto out; }
+   memcpy (payload, body.data, payload_size);
+-  if (status) memcpy (status, (uint8_t *) message.data + 128, 4);
++  if (status)
++    *status = goodix_qsee_parse_response_status ((uint8_t *) message.data + 128);
+   rc = 0;
+ out:
+   saved = errno;
+diff --git a/tests/goodix-qsee-proto.c b/tests/goodix-qsee-proto.c
+index 32f065d..316ef52 100644
+--- a/tests/goodix-qsee-proto.c
++++ b/tests/goodix-qsee-proto.c
+@@ -12,11 +12,17 @@ main (void)
+ {
+   uint8_t enumerate[GOODIX_QSEE_ENUMERATE_SIZE] = {0};
+   uint8_t irq[GOODIX_QSEE_IRQ_SIZE] = {0};
++  uint8_t response[GOODIX_QSEE_RESPONSE_SIZE] = {0};
+   uint8_t enroll[180], hat[GOODIX_QSEE_HAT_SIZE] = {0};
+   struct goodix_qsee_finger fingers[GOODIX_QSEE_ENUMERATE_MAX];
+   struct goodix_qsee_irq_result result;
+   bool mismatch;
+ 
++  put32 (response, GOODIX_QSEE_TOO_FAST);
++  assert (goodix_qsee_parse_response_status (response) == GOODIX_QSEE_TOO_FAST);
++  put32 (response + 4, 1);
++  assert (goodix_qsee_parse_response_status (response) == GOODIX_QSEE_TA_DEAD);
++
+   put32 (enumerate + 100, 2);
+   put32 (enumerate + 104, 3); put32 (enumerate + 144, 0x1234);
+   put32 (enumerate + 112, 4); put32 (enumerate + 152, 0x5678);
+-- 
+2.47.3
+

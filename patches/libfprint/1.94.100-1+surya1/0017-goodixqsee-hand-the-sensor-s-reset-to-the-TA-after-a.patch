@@ -1,0 +1,122 @@
+From 6c6be7e7cb5eb05d53cf54a75b2a488993edb375 Mon Sep 17 00:00:00 2001
+From: pulpoff <pashkovsky@gmail.com>
+Date: Mon, 7 Dec 2026 03:16:02 +0100
+Subject: [PATCH 17/18] goodixqsee: hand the sensor's reset to the TA after a
+ power-up; identify waits until cancelled
+
+A sensor powered down at a release and up again at the next claim comes
+back with its power-on registers and its reset IRQ raised. The Milan TA
+rebuilds the chip configuration only when its IRQ command reads that
+reset (gf_hw_get_irq_type: "receive reset irq", OTP CRC check, chip
+reinit), the path the Android HAL relies on after GF_IOC_RESET. Armed
+without it, ENROLL and AUTHENTICATE ran on an unconfigured chip: a touch
+raised thousands of IRQs the TA read as mask 0 and nothing was captured
+(POCO X3 NFC, 2026-12-07).
+
+At an open that powers the sensor up again, enable the IRQ, take the
+reset edge and pass it to CMD 1016 until nothing more is pending. The
+TA answers mask 0x100 (RESET); this takes about 240 ms. No second INIT,
+no second TA load. On the POCO: three release/claim cycles each logged
+the reset taken, and an armed verify then stayed free of IRQs for 65 s.
+
+Identify no longer times out after 30 s: like every libfprint driver it
+runs until a finger or a cancel. The lock screen arms it for as long as
+it shows, and pam_fprintd keeps its own timeout. Enroll keeps its 120 s
+to the first touch and 60 s between touches.
+
+GOODIX_QSEE_REPOWER=plain skips the reset hand-off (for comparison).
+---
+ libfprint/drivers/goodixqsee/goodix-qsee.c | 56 ++++++++++++++++++++--
+ 1 file changed, 53 insertions(+), 3 deletions(-)
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.c b/libfprint/drivers/goodixqsee/goodix-qsee.c
+index 973cb26..77de957 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
+@@ -27,6 +27,7 @@
+ #define IRQ_FINGER_DOWN (1u << 1)
+ #define IRQ_FINGER_UP (1u << 2)
+ #define IRQ_IMAGE (1u << 7)
++#define IRQ_RESET (1u << 8)
+ #define IRQ_FRAME_DONE (1u << 10)
+ #define IRQ_MAX_DRAIN 12
+ 
+@@ -237,6 +238,45 @@ finish_authentication (FpiDeviceGoodixQsee *self, const guint8 *context,
+   return invoke_success (self, CMD_AUTHENTICATE_FINISH, payload, self->p->finish_len, error);
+ }
+ 
++/* The sensor was powered up again under a TA that is already initialised. The power-up leaves the
++ * chip with its power-on registers and its reset IRQ raised, and the Milan TA rebuilds the chip
++ * configuration only when its IRQ command reads that reset (gf_hw_get_irq_type: "receive reset
++ * irq", OTP CRC check, chip reinit), the path the Android HAL relies on after GF_IOC_RESET. Armed
++ * without it, ENROLL/AUTHENTICATE run on an unconfigured chip: a touch raises a stream of IRQs the
++ * TA reads as mask 0 and nothing is ever captured (POCO X3 NFC, 2026-12-07). So: enable the IRQ,
++ * take the reset edge and pass it to the TA until it has nothing more pending. */
++static gboolean
++handle_power_up (FpiDeviceGoodixQsee *self, GError **error)
++{
++  const struct goodix_qsee_profile *p = self->p;
++  g_autofree guint8 *irq = g_malloc0 (p->irq_len);
++  const gint64 start = g_get_monotonic_time ();
++  guint32 seen = 0, status = 0;
++  int events, drain;
++
++  if (goodix_qsee_sensor_enable_irq (&self->sensor))
++    { g_propagate_error (error, io_error ("enabling Goodix IRQ")); return FALSE; }
++  events = goodix_qsee_sensor_wait_irq (&self->sensor, 300);
++  if (events < 0)
++    { g_propagate_error (error, io_error ("waiting for the Goodix reset IRQ")); return FALSE; }
++  for (drain = 0; drain < IRQ_MAX_DRAIN; drain++)
++    {
++      struct goodix_qsee_irq_result event;
++      goodix_qsee_prepare_irq (p, irq);
++      if (!invoke (self, 1016, irq, p->irq_len, &status, error)) return FALSE;
++      goodix_qsee_parse_irq (p, irq, &event);
++      fp_dbg ("power-up IRQ %d (%d events): mask=0x%08x status=%u more=%d",
++              drain, events, event.mask, status, event.more_pending);
++      seen |= event.mask;
++      if (!event.more_pending) break;
++    }
++  /* edges raised while the TA reconfigured the chip are not finger events */
++  goodix_qsee_sensor_wait_irq (&self->sensor, 0);
++  fp_dbg ("power-up handled in %" G_GINT64_FORMAT " ms: %s", (g_get_monotonic_time () - start) / 1000,
++          (seen & IRQ_RESET) ? "TA took the sensor reset" : "no reset reported by the TA");
++  return TRUE;
++}
++
+ static struct interactive_result *
+ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+                    GCancellable *cancellable, GError **error)
+@@ -244,9 +284,11 @@ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+   const struct goodix_qsee_profile *p = self->p;
+   g_autofree guint8 *irq = g_malloc0 (p->irq_len);
+   struct interactive_result *result = NULL;
+-  /* Idle timeout: it restarts on every touch, so a long enroll never runs out mid-way */
+-  const gint64 idle = (enrolling ? 60 : 30) * G_TIME_SPAN_SECOND;
+-  gint64 deadline = g_get_monotonic_time () + (enrolling ? 120 : 30) * G_TIME_SPAN_SECOND;
++  /* Enroll: idle timeout, restarted on every touch, so a long enroll never runs out mid-way.
++   * Identify waits until a finger or a cancel, as every libfprint driver: the lock screen arms it
++   * for as long as it shows, and pam_fprintd keeps its own timeout. */
++  const gint64 idle = 60 * G_TIME_SPAN_SECOND;
++  gint64 deadline = enrolling ? g_get_monotonic_time () + 120 * G_TIME_SPAN_SECOND : G_MAXINT64;
+   gint last_completed = -1;
+   gboolean armed = FALSE;
+   guint32 status = 0;
+@@ -387,6 +429,14 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+                   return;
+                 }
+               self->sensor_up = TRUE;
++              if (g_strcmp0 (g_getenv ("GOODIX_QSEE_REPOWER"), "plain") != 0 &&
++                  !handle_power_up (self, &error))
++                {
++                  goodix_qsee_sensor_close (&self->sensor);
++                  self->sensor_up = FALSE;
++                  g_task_return_error (task, g_steal_pointer (&error));
++                  return;
++                }
+               /* No DETECT_SENSOR here: sent after INIT it leaves the Milan TA failing the next ENROLL
+                * with status 1005 (POCO X3 NFC, 2026-12-07). GOODIX_QSEE_REDETECT=1 sends it anyway. */
+               if (g_strcmp0 (g_getenv ("GOODIX_QSEE_REDETECT"), "1") == 0 &&
+-- 
+2.47.3
+

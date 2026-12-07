@@ -1,0 +1,68 @@
+From 8956d439d07ff26b050c513878d449f6d37e0703 Mon Sep 17 00:00:00 2001
+From: RedLicorice <giuseppe.dagostino@live.com>
+Date: Sat, 14 Nov 2026 21:31:26 +0100
+Subject: [PATCH 13/18] goodixqsee: send EXIT on close as the Android HAL does;
+ the TA stays loaded across opens and INIT piled up until it died
+
+---
+ libfprint/drivers/goodixqsee/goodix-qsee-profile.h |  1 +
+ libfprint/drivers/goodixqsee/goodix-qsee-proto.c   |  1 +
+ libfprint/drivers/goodixqsee/goodix-qsee.c         | 11 +++++++++++
+ 3 files changed, 13 insertions(+)
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-profile.h b/libfprint/drivers/goodixqsee/goodix-qsee-profile.h
+index 3477526..7ee5852 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-profile.h
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-profile.h
+@@ -41,6 +41,7 @@ struct goodix_qsee_profile
+   bool     finish_big_endian;
+ 
+   int      enroll_stages;
++  size_t   exit_len;     /* EXIT on close; 0: not sent */
+ };
+ 
+ #define GOODIX_QSEE_PROFILE_GFENU 1u
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-proto.c b/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
+index 326e36c..3e056c8 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
+@@ -49,6 +49,7 @@ const struct goodix_qsee_profile goodix_qsee_profile_milan = {
+   .finish_group = 108, .finish_finger = 112, .finish_big_endian = false,
+   /* goodixfp V00.04.05.01 asks for 26 samples: remaining reads 25 after the first */
+   .enroll_stages = 26,
++  .exit_len = 96,
+ };
+ 
+ const struct goodix_qsee_profile *
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.c b/libfprint/drivers/goodixqsee/goodix-qsee.c
+index b72368b..40ee099 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
+@@ -10,6 +10,7 @@
+ 
+ #define CMD_DETECT_SENSOR 1000u
+ #define CMD_INIT 1001u
++#define CMD_EXIT 1002u
+ #define CMD_INIT_FINISHED 1005u
+ #define CMD_PRE_ENROLL 1006u
+ #define CMD_ENROLL 1007u
+@@ -387,6 +388,16 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+       g_task_return_boolean (task, TRUE);
+       return;
+     case WORK_CLOSE:
++      /* The Android HAL (gf_hal_common_close) sends EXIT with a zeroed header-only payload before it lets the
++       * TA go.  qsee-app-loader keeps the TA loaded across fprintd sessions, so without EXIT every open ran
++       * INIT again on the same TA and its heap filled up until an image capture killed it. */
++      if (self->p->exit_len)
++        {
++          g_autofree guint8 *payload = g_malloc0 (self->p->exit_len);
++          g_autoptr(GError) exit_error = NULL;
++          if (!invoke_success (self, CMD_EXIT, payload, self->p->exit_len, &exit_error))
++            fp_warn ("Goodix EXIT failed: %s", exit_error->message);
++        }
+       goodix_qsee_qsee_close (&self->qsee);
+       goodix_qsee_sensor_close (&self->sensor);
+       g_task_return_boolean (task, TRUE);
+-- 
+2.47.3
+

@@ -1,0 +1,118 @@
+From 9149531901ee92dda72b999ed70e222ece4c0a83 Mon Sep 17 00:00:00 2001
+From: pulpoff <pashkovsky@gmail.com>
+Date: Mon, 7 Dec 2026 03:16:02 +0100
+Subject: [PATCH 16/18] goodixqsee: power the sensor down between claims; the
+ TA stays loaded and initialised
+
+Nothing may keep the sensor powered while no one enrols or verifies. Close
+/dev/goodix_fp at WORK_CLOSE (the kernel then disables its IRQ and supply)
+and power, reset and clock it again at the next open. The TA keeps its
+single load and INIT for the life of the process.
+
+DETECT_SENSOR is not sent after the re-power: sent after INIT it made the
+Milan TA fail the next ENROLL with status 1005 (POCO X3 NFC).
+
+Prototype knobs: GOODIX_QSEE_IDLE_POWER=on keeps the sensor powered as the
+Android HAL does; GOODIX_QSEE_REDETECT=1 sends DETECT_SENSOR after a re-power.
+---
+ libfprint/drivers/goodixqsee/goodix-qsee.c | 41 ++++++++++++++++++++--
+ libfprint/drivers/goodixqsee/goodix-qsee.h |  3 +-
+ 2 files changed, 41 insertions(+), 3 deletions(-)
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.c b/libfprint/drivers/goodixqsee/goodix-qsee.c
+index 9a919f4..973cb26 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
+@@ -373,7 +373,32 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+     case WORK_OPEN:
+       if (self->resident)
+         {
+-          /* The TA and the sensor are up since the first open: only the IRQs queued meanwhile go */
++          /* The TA is up since the first open. The sensor was powered down at the last close (see
++           * WORK_CLOSE): power, reset and clock it again. The TA keeps its INIT state, so there is no
++           * second INIT (that leaks its heap) and no second load (that wedges TZ). */
++          if (!self->sensor_up)
++            {
++              g_autofree guint8 *detect = g_malloc0 (520);
++              if (goodix_qsee_sensor_open (&self->sensor,
++                                           fpi_device_get_udev_data (FP_DEVICE (self),
++                                                                    FPI_DEVICE_UDEV_SUBTYPE_MISC)))
++                {
++                  g_task_return_error (task, io_error ("opening Goodix sensor"));
++                  return;
++                }
++              self->sensor_up = TRUE;
++              /* No DETECT_SENSOR here: sent after INIT it leaves the Milan TA failing the next ENROLL
++               * with status 1005 (POCO X3 NFC, 2026-12-07). GOODIX_QSEE_REDETECT=1 sends it anyway. */
++              if (g_strcmp0 (g_getenv ("GOODIX_QSEE_REDETECT"), "1") == 0 &&
++                  !invoke_success (self, CMD_DETECT_SENSOR, detect, 520, &error))
++                {
++                  goodix_qsee_sensor_close (&self->sensor);
++                  self->sensor_up = FALSE;
++                  g_task_return_error (task, g_steal_pointer (&error));
++                  return;
++                }
++            }
++          /* only the IRQs queued meanwhile go */
+           goodix_qsee_sensor_wait_irq (&self->sensor, 0);
+           g_task_return_boolean (task, TRUE);
+           return;
+@@ -391,6 +416,7 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+         { error = io_error ("opening Goodix sensor"); break; }
+       if (goodix_qsee_qsee_open (&self->qsee, self->ta_name))
+         { error = io_error ("opening Goodix TA"); break; }
++      self->sensor_up = TRUE;
+       if (!bring_up (self, &error)) break;
+       self->resident = TRUE;
+       g_task_return_boolean (task, TRUE);
+@@ -399,7 +425,16 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+       /* As the Android HAL, opened once and kept: the TA stays loaded and initialised and the sensor
+        * powered until the process ends (shut_down). A close that unloaded the TA made every claim a
+        * TA load, and about thirty loads in one boot wedged TZ (a hard lockup on SM7150, 2026-11-21);
+-       * reopening a TA without unloading it means a second INIT, which leaks its heap. */
++       * reopening a TA without unloading it means a second INIT, which leaks its heap.
++       * The SENSOR is another matter: nothing may keep it powered while no one enrols or verifies, so it
++       * goes down here (closing /dev/goodix_fp disables its IRQ and its supply) and comes back at the next
++       * open. GOODIX_QSEE_IDLE_POWER=on keeps it powered, as the Android HAL does. */
++      if (g_strcmp0 (g_getenv ("GOODIX_QSEE_IDLE_POWER"), "on") != 0 && self->sensor_up)
++        {
++          goodix_qsee_sensor_close (&self->sensor);
++          self->sensor_up = FALSE;
++          fp_dbg ("sensor powered down until the next open");
++        }
+       g_task_return_boolean (task, TRUE);
+       return;
+     case WORK_LIST:
+@@ -464,6 +499,7 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+     {
+       goodix_qsee_qsee_close (&self->qsee);
+       goodix_qsee_sensor_close (&self->sensor);
++      self->sensor_up = FALSE;
+     }
+   g_task_return_error (task, g_steal_pointer (&error));
+ }
+@@ -671,6 +707,7 @@ shut_down (FpiDeviceGoodixQsee *self)
+     }
+   goodix_qsee_qsee_close (&self->qsee);
+   goodix_qsee_sensor_close (&self->sensor);
++  self->sensor_up = FALSE;
+   self->resident = FALSE;
+ }
+ 
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.h b/libfprint/drivers/goodixqsee/goodix-qsee.h
+index 7627f53..e8448cd 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.h
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.h
+@@ -16,7 +16,8 @@ struct _FpiDeviceGoodixQsee
+   struct goodix_qsee_sensor sensor;
+   struct goodix_qsee_qsee qsee;
+   gchar *ta_name;
+-  gboolean resident;  /* TA loaded and INIT done, sensor powered: kept for the life of the process */
++  gboolean resident;  /* TA loaded and INIT done: kept for the life of the process */
++  gboolean sensor_up; /* /dev/goodix_fp open: sensor powered, clocked, netlink open */
+   guint profile;
+   const struct goodix_qsee_profile *p;
+   GoodixQseeTokenProvider token_provider;
+-- 
+2.47.3
+

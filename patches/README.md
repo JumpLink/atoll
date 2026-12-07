@@ -30,6 +30,8 @@ was checked against the build that made the shipped binaries; each README says h
 | [iio-sensor-proxy](iio-sensor-proxy/3.9-1+gts4lv3/) | 3.9-1+gts4lv3 | Debian iio-sensor-proxy 3.9-1 | Galaxy Tab S5e image, 0.1.4.3 | GPL-3 |
 | [iio-sensor-proxy](iio-sensor-proxy/3.9-1+vibeos1/) | 3.9-1+vibeos1 | Debian iio-sensor-proxy 3.9-1 | Galaxy Tab S5e image, 0.1.5 and later; POCO X3 NFC and Xiaomi Pad 5 images, 0.1.6 | GPL-3 |
 | [hexagonrpc](hexagonrpc/0.5.0-24-g40e5041/) | 0.5.0-24-g40e5041 | hexagonrpc 598b591 + upstream pull request #27 | POCO X3 NFC, Galaxy Tab S5e and Xiaomi Pad 5 device packages | GPL-3.0-or-later |
+| [libfprint](libfprint/1.94.100-1+surya1/) | 1:1.94.100-1+surya1 | libfprint 1.94.100 (80a4b5e) with Debian libfprint 1:1.94.10-1's packaging | not in an image yet (POCO X3 NFC fingerprint, `vibeos-fingerprint-qsee`) | LGPL-2.1-or-later |
+| [qsee-supplicant](qsee-supplicant/0.1.1-1+vibeos1/) | 0.1.1-1+vibeos1 | qsee-supplicant tag v0.1.1, its own Debian packaging | not in an image yet (POCO X3 NFC fingerprint, `vibeos-fingerprint-qsee`) | BSD-2-Clause |
 
 "System image" is the VibeOS system image (`vibeos-system`, 0.1.4.3 and later), which every device image is built
 on. A device image installs its own builds over the system image's where the table names one.
