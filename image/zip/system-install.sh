@@ -414,6 +414,7 @@ prepare)
 	fi
 	;;
 chunks)
+	LOOP=$(get loop)	# the root's (nested: prepare's), for die to let go
 	# "chunks COUNT BYTES" in the sums: COUNT parts of BYTES each (the last one the rest), deflated in the package,
 	# which is the updater's ZIP (its third argument: /sideload/package.zip in adb sideload); recovery's own unzip
 	# (ziptool) streams each one to its place. The package is read once, compressed: a recovery whose adb sideload
@@ -449,6 +450,7 @@ chunks)
 	pmsg "write path: $N parts unzipped from $ZIP to $WDEV at $WBASE (written $WHOW)"
 	;;
 write)
+	LOOP=$(get loop)	# (as in chunks)
 	# part PART: rootfs.img.PART, unzipped from the package straight to its place
 	set -- $(grep '^chunks ' $SUMS)
 	[ $# = 3 ] || die "no chunks line in the sums"

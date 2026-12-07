@@ -29,7 +29,9 @@ say() {
 	case "$OUTFD" in ''|*[!0-9]*) ;; *) echo "ui_print $*" > /proc/$PPID/fd/$OUTFD 2>/dev/null ;; esac
 	echo "$*" >&2
 }
-die() { echo "error=$(echo "$*" | tr '\n' ' ')" >> $P; echo "vibeos: $*" >&2; pmsg "error: $*"; mem_stop; vm_restore; loops_off; exit 1; }
+# die: the root's loop device (LOOP: open_root's, or install.sh's own from "loop" in the prop file) let go before
+# loops_off puts SELinux back; the POCO's nested root keeps one from prepare to finish, and a failed part left it
+die() { echo "error=$(echo "$*" | tr '\n' ' ')" >> $P; echo "vibeos: $*" >&2; pmsg "error: $*"; close_root; mem_stop; vm_restore; loops_off; exit 1; }
 get() { grep "^$1=" $P 2>/dev/null | tail -n 1 | cut -d= -f2-; }
 put() { echo "$1=$2" >> $P; }
 
