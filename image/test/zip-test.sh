@@ -59,7 +59,8 @@ W=$O/work/test
 ID=${ZT_ID:-}	# ZT_ID=NAME: a run beside others, with a chroot copy, a disk and a work folder of its own
 # ZT_REC=NAME (with ZT_ID): that chroot copy made from work/test/NAME, another LineageOS recovery's ramdisk
 # (nura/test/recovery-chroot.py), instead of the S10e's LineageOS 23 one (work/test/r): rpoco (LineageOS 22.2,
-# toybox 0.8.11: dd has no O_DIRECT) for EXPECT=old, r-s20-los24 (the S20 FE's own LineageOS 24, toybox 0.8.13)
+# toybox 0.8.11: dd has no O_DIRECT) for EXPECT=old, r-s20-los24 (the S20 FE's own LineageOS 24, toybox 0.8.13),
+# r-s5e-los22base (the Tab S5e's own LineageOS 22.2, recovery.img's 4-34 MiB; toybox 0.8.11)
 REC=${ZT_REC:-r}
 [ $REC = r ] || [ -n "$ID" ] || { echo "ZT_REC needs a ZT_ID of its own" >&2; exit 2; }
 R=$W/r${ID:+-$ID}
@@ -873,21 +874,27 @@ if [ -n "${FAGAIN:-}" ]; then
 		fi
 	fi
 fi
-# ---- the way back (the Tab S5e's one-zip, PRE fresh): the two dd lines of the copy it kept in recovery, run with
-# recovery's own dd in its chroot as INSTALL-s5e.txt has them run from adb shell, must put the table back byte for
-# byte as it was before session 1
+# ---- the way back (the Tab S5e's one-zip, PRE fresh): INSTALL-s5e.txt's GOING BACK, steps 2b to 4, as adb shell
+# runs them, with recovery's own toybox in its chroot: the copy read from the end of recovery (blockdev, dd, tr), its
+# sha256 checked, then its two dd lines, must put the table back byte for byte as it was before session 1
 if [ $TABLE = s5e ] && [ "${DRC:-}" = 0 ] && [ -s $F/gpt-stash.txt ]; then
 	L1=$(grep '^dd ' $F/gpt-stash.txt | sed -n 1p) L2=$(grep '^dd ' $F/gpt-stash.txt | sed -n 2p)
+	TB=$(($(psize $PREC) / 4096 - 128)) GB=$(stat -c %s $F/gpt-orig.bin)
 	if [ "$(grep -c '^dd ' $F/gpt-stash.txt)" = 2 ] && [ "$L1" = "dd if=/tmp/gpt-before.bin of=$L bs=512 count=34 conv=notrunc,fsync" ] &&
 		[ "$L2" = "dd if=/tmp/gpt-before.bin of=$L bs=512 skip=34 seek=$((DS - 33)) count=33 conv=notrunc,fsync" ]; then
-		sudo -n cp $F/gpt-stash.bin $R/tmp/gpt-before.bin
 		binds
-		sudo -n chroot $R /system/bin/sh -c "cd /tmp && $L1 && $L2" > $F/gpt-back.log 2>&1; GRC=$?
+		sudo -n chroot $R /system/bin/sh -c "cd /tmp && rm -f gpt-before.bin gpt-before.txt && R=/t/by-name/recovery &&
+			B=\$(( \$(blockdev --getsize64 \$R) / 4096 - 128 )) && echo B=\$B &&
+			dd if=\$R bs=4096 skip=\$B count=1 | tr -d '\\000' > gpt-before.txt && grep -q '^VIBEOS-GPT-BEFORE 1' gpt-before.txt &&
+			dd if=\$R of=gpt-before.bin bs=512 skip=\$(( (B + 1) * 8 )) count=$((GB / 512)) &&
+			[ \"\$(sha256sum < gpt-before.bin | cut -d' ' -f1)\" = \"\$(grep '^sha256 ' gpt-before.txt | cut -d' ' -f2)\" ] && echo sha-ok &&
+			$L1 && $L2" > $F/gpt-back.log 2>&1; GRC=$?
 		unbinds
 		sudo -n blockdev --flushbufs $L
 		{ dd if=$D bs=512 count=34 status=none; dd if=$D bs=512 skip=$((DS - 33)) count=33 status=none; } | cmp -s - $F/gpt-orig.bin &&
 			[ $GRC = 0 ] && [ "$($HOST $HSS show $D)" = "$SHOW0" ] && /usr/sbin/sfdisk --verify $D > $F/verify-back.txt 2>&1 &&
-			ok "the way back: the copy's two dd lines, with recovery's dd, put the table back byte for byte (userdata #$PUD again; sfdisk --verify)" ||
+			grep -qx "B=$TB" $F/gpt-back.log && grep -qx sha-ok $F/gpt-back.log &&
+			ok "the way back: the copy read from recovery's block $TB as INSTALL-s5e.txt says ($((GB / 512)) sectors, sha256 the same), its two dd lines put the table back byte for byte (userdata #$PUD again; sfdisk --verify)" ||
 			bad "the way back: rc $GRC, $(tr '\n' ' ' < $F/gpt-back.log) $(diff <(echo "$SHOW0") <($HOST $HSS show $D) | tr '\n' ' ')"
 	else
 		bad "the way back: the copy's dd lines are not the ones expected: '$L1' '$L2'"

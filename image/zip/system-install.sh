@@ -93,7 +93,11 @@ can() { case " $KINDS " in *" $1 "*) return 0 ;; esac; return 1; }
 # gpt_where: the place of that copy, GSP (partition) and GSA (4 KiB block): the POCO's 4 MiB into the partition the
 # root goes into (NAME, or $BY/userdata before the table changes), the Tab S5e's the last 512 KiB of recovery
 GPTDOC=
-case $DEVICE in surya|karna) GPTDOC=INSTALL-poco.txt ;; gts4lvwifi|gts4lv) GPTDOC=INSTALL-s5e.txt ;; esac
+# GPT_AGAIN (gpt-before.txt): how to start recovery again; the Tab S5e's "Reboot to recovery" starts Android's BOOT
+case $DEVICE in
+surya|karna) GPTDOC=INSTALL-poco.txt ;;
+gts4lvwifi|gts4lv) GPTDOC=INSTALL-s5e.txt GPT_AGAIN="Advanced, Power off, LineageOS recovery from the boot menu (Volume Down at power-on)" ;;
+esac
 gpt_where() {
 	case $DEVICE in
 	gts4lvwifi|gts4lv) GSP=$(part recovery) || die "no recovery partition"; guard "$GSP"; GSA=$(gpt_tail_at "$GSP") ;;

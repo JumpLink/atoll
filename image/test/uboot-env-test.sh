@@ -8,7 +8,9 @@
 #   poco  preboot maps the partition named linux and bootcmd is bootefi bootmgr; the ESP has EFI/BOOT/BOOTAA64.EFI
 #         and a loader.conf whose default entry boots /vmlinuz-mobian with root=LABEL=vibeos
 #   s5e   linux reads the Android image at 34 MiB of recovery, lineage_recovery the one at 4 MiB, both Android
-#         images in recovery.img; the rescue entry adds gts4lv.debug
+#         images in recovery.img; the rescue entry adds gts4lv.debug. The whole tablet's folder (full-device.sh s5e:
+#         boot/uboot.img too): uboot.img is recovery.img's first 4 MiB, and no menu entry starts Android (there is
+#         none), its entries numbered from 0 without a gap
 #   s20   (BOOT = boot/boot.img: an Android image whose kernel is the shim with U-Boot, whose ramdisk is a FIT) bootcmd
 #         and VibeOS's menu entry boot that FIT with r8s_args, which name the partition vibeos and carry no
 #         r8s.debug; "Rescue shell (USB)" boots it with r8s_args_rescue, which carry r8s.debug; the menu keeps
@@ -90,6 +92,14 @@ for D in "$@"; do
 				ok "$v: the Android image at $m MiB of recovery (img_off $o)" || bad "$v: img_off '$o', or no Android image at $m MiB"
 		done
 		has linux_rescue gts4lv.debug && ok "the rescue entry passes gts4lv.debug" || bad "linux_rescue: $(var linux_rescue)"
+		if [ -f "$D/boot/uboot.img" ]; then
+			[ "$(head -c 4194304 "$D/boot/recovery.img" | sha256sum)" = "$(sha256sum < "$D/boot/uboot.img")" ] &&
+				ok "uboot.img (for boot) is recovery.img's first 4 MiB" || bad "uboot.img is not recovery.img's first 4 MiB"
+			! grep -q -e '^android=' -e 'run android\b' "$E" && ok "no entry that starts Android" || bad "an Android entry: $(grep -e '^android=' -e 'run android' "$E" | head -n 2 | tr '\n' ' ')"
+			n=$(grep -c '^bootmenu_[0-9]*=' "$E")
+			[ "$(grep -o '^bootmenu_[0-9]*' "$E" | sed 's/bootmenu_//' | sort -n | tr '\n' ' ')" = "$(seq 0 $((n - 1)) | tr '\n' ' ')" ] &&
+				ok "the menu: $n entries, numbered 0-$((n - 1)): $(sed -n 's/^bootmenu_[0-9]*=\([^=]*\)=.*/\1/p' "$E" | tr '\n' ';')" || bad "the menu's numbers: $(grep -o '^bootmenu_[0-9]*' "$E" | tr '\n' ' ')"
+		fi
 		;;
 	s20)
 		env_of "$D/boot/boot.img" > "$E" || { bad "no environment in boot/boot.img"; continue; }

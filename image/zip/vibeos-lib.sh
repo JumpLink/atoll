@@ -165,7 +165,7 @@ gpt_save() {
 		echo "# gpt-before.bin: the protective MBR, the primary header and entries (sectors 0 to $((_pc - 1))), then the"
 		echo "# backup entries and header (sectors $_bpe to $_alt), in sectors of $_gs bytes. To put it back from"
 		echo "# LineageOS recovery: adb push gpt-before.bin /tmp/, then in adb shell the two dd lines below; then"
-		echo "# Advanced, Reboot to recovery, and Factory reset, Format data."
+		echo "# ${GPT_AGAIN:-Advanced, Reboot to recovery}, and Factory reset, Format data."
 		echo "disk $1"
 		echo "sector $_gs"
 		echo "primary 0 $_pc"
