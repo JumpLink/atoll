@@ -1,3 +1,20 @@
+vibeos (1:0.1.8+1) unstable; urgency=medium
+
+  * Home screen: an app that was already running when the language was
+    changed opens from its icon again, every app. Its window comes to the
+    front, as from Recents; the splash stayed over the screen for 15
+    seconds and the app never showed. The same for an app opened with a
+    key, from a tablet's taskbar, and for its window asking to be shown
+    right after it was opened.
+  * After a language change, a resident notification of the app in front
+    stays silent, as before the change, and Quick Settings no longer
+    counts an app with a window among the apps running in the background.
+  * Only gnome-shell-extension-vibeos, vibeos and vibeos-session are
+    published from this version, into the system component; everything
+    else stays 0.1.8's.
+
+ -- pulpoff <pashkovsky@gmail.com>  Mon, 07 Dec 2026 02:54:35 +0100
+
 vibeos (1:0.1.8) unstable; urgency=medium
 
   * The apps' own icons are VibeOS's. Browser, Calculator, Calendar,
