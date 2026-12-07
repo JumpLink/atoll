@@ -20,7 +20,7 @@ trees only where they are the 0.1.3-0.1.6 zips', never a 0.1.7/0.1.8 phone's, wh
 change. The ESP's free space comes out zeros: SRC's free clusters hold earlier kernels and initrds from how that
 ESP was made, and copying frees the old kernel's and initrd's; no file is touched by that. Needs dpkg-deb, mtools
 (mcopy, mdir), zstd, xz and depmod (kmod). Temporary files go to TMPDIR."""
-import hashlib, io, lzma, os, re, shutil, struct, subprocess, sys, tarfile, tempfile
+import gzip, hashlib, io, lzma, os, pwd, re, shutil, struct, subprocess, sys, tarfile, tempfile
 
 SRC, KDEB, VERSION, OUT = sys.argv[1:5]
 KVER = '7.2.15-surya'
@@ -62,6 +62,20 @@ try:
     vmlinuz = kfile['./boot/vmlinuz-' + KVER]
     if vmlinuz[:2] != b'MZ' or '' not in kmod:
         die('KDEB: no PE kernel image (EFI zboot) or no module folder entry')
+    # the kernel goes public: its banner's builder (KBUILD_BUILD_USER@KBUILD_BUILD_HOST) must not be this machine's
+    if vmlinuz[4:8] != b'zimg':
+        die('KDEB: the kernel is not an EFI zboot image')
+    zo, zs = struct.unpack_from('<II', vmlinuz, 8)
+    zc = vmlinuz[24:32].rstrip(b'\0').decode()
+    if zc not in ('zstd22', 'zstd', 'gzip'):
+        die('KDEB: the kernel is compressed with ' + zc)
+    kimg = run('zstd', '-dc', input=vmlinuz[zo:zo + zs]) if zc.startswith('zstd') else gzip.decompress(vmlinuz[zo:zo + zs])
+    by = re.findall(rb'Linux version [^ ]+ \(([^)@ ]+)@([^) ]+)\)', kimg)
+    me = {pwd.getpwuid(os.getuid()).pw_name, os.uname().nodename.split('.')[0]}
+    if not by or any(x.decode() in me for u, h in by for x in (u, h)):
+        die('KDEB: the kernel names this machine as its builder (%s): build it with KBUILD_BUILD_USER and '
+            'KBUILD_BUILD_HOST set' % ', '.join(sorted({(u + b'@' + h).decode() for u, h in by})))
+    log('kernel: %s, built by %s' % (KV, (by[0][0] + b'@' + by[0][1]).decode()))
     kdtb = {d: kfile['./usr/lib/linux-image-%s/qcom/%s' % (KVER, d)] for d in DTBS}
     kko = {r: b for r, (m, b) in kmod.items() if r.startswith('kernel/') and m.isfile()}
     kidx = {r: b for r, (m, b) in kmod.items() if '/' not in r and r.startswith('modules.') and m.isfile()}

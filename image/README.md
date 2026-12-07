@@ -267,9 +267,11 @@ repository. The release's zips carry the one from the LineageOS build named abov
   `debs/`, `boot/` (`esp.img`, `boot.img`, `dtbo.img`, `vbmeta.img`, `oldrecovery.sum`) and `SHA256SUMS`, which
   `full-device.sh` checks first. The release's POCO device zip holds the same files; `oldrecovery.sum` is the
   `oldrecovery` line of its `device-sums.txt`.
-- **A newer POCO kernel** (optional): a `linux-image-7.2.15-surya` `.deb` (`make bindeb-pkg LOCALVERSION=-surya`)
-  of the same release and module vermagic as the folder's kernel. `poco-kernel.py` puts it into a copy of the
-  folder (step 3).
+- **A newer POCO kernel** (optional): a `linux-image-7.2.15-surya` `.deb` of the same release and module vermagic
+  as the folder's kernel, built with `make bindeb-pkg LOCALVERSION=-surya`. Set `KBUILD_BUILD_USER` and
+  `KBUILD_BUILD_HOST` too (the 0.1.8 kernels say `user@vibe`). Otherwise the kernel's banner names your machine's
+  user and host, and `poco-kernel.py` refuses it. `poco-kernel.py` puts the kernel into a copy of the folder
+  (step 3).
 - **The overlays**: `zip/full/ov-018/all` goes into every one-zip of 0.1.8, and `zip/full/ov-018/s10e` into the
   S10e's. The tree `all` replaces two files of system-image packages, so `FULL_SYSDIVERT` must name both: Vibe's
   login entry, and vibeos-session's `90-vibeos-internal-storage.rules` with the rule that mounts an ext4 microSD
