@@ -435,7 +435,7 @@ only hardware shows (its `vibeos ... mem MiB` lines).
   (`test/gpt-s5e.py`).
 - **The Xiaomi Pad 5**: `ZT_ID=NAME ZT_REC=r-nabu-los221 HELD=1 test/zip-test.sh ZIP full fresh|existing -- nabu`:
   the same, in its own LineageOS 22.1 recovery (the vendor ramdisk of its `vendor_boot.img`, which
-  `nura/test/recovery-chroot.py` unpacks too), on a disk with its sda (`test/gpt-nabu.py`, 4096-byte sectors), both
+  `nura/test/recovery-chroot.py` unpacks too), on its sda and a disk with its other LUNs' partitions (`test/gpt-nabu.py`, 4096-byte sectors), both
   runs.
 - **The POCO**: `sudo unshare -m --propagation private bash test/zip-test-poco.sh ZIP full CASE`, with `POCO_LOS`
   naming a folder with LineageOS 22.2-20261102's `dtbo.img` and `vbmeta.img`. `CASE` is `stock`, `existing`,
@@ -662,10 +662,11 @@ zip's `recovery.img`, zeros up to its last 512 KiB and there the table from befo
 boot-recovery; then the way back runs the copy's two `dd` lines with recovery's `dd` and must give the table back
 byte for byte. `S5E_REC_BEFORE=FILE` starts with FILE (the dual-boot `recovery.img`) and an extent list in
 `recovery`, as on a tablet with the dual-boot install: its LineageOS region must not be written again.
-With DEVICE `nabu` the disk is the Xiaomi Pad 5's sda (`OUT/work/test/sda-nabu.img`, made by `test/gpt-nabu.py
-OUT`: its 31 partitions as read from a tablet, on 4096-byte sectors, with the other LUNs' boot and per-unit
-partitions in `cust`'s place) and getprop answers slot `_a` (`ZT_SLOT`: another, which the zip must refuse); PRE
-`fresh` or `existing` (the dual boot's `linux` behind userdata), with `HELD=1`: the first run must stop as "Step 1 of
+With DEVICE `nabu` the disk is the Xiaomi Pad 5's sda (`OUT/work/test/sda-nabu32.img`, made by `test/gpt-nabu.py
+SDA LUNS`: its 31 partitions and its table as read from a tablet, 32 entries on 4096-byte sectors with zeros between
+the backup's entries and header), the other LUNs' boot and per-unit partitions on a second disk
+(`OUT/work/test/luns-nabu.img`), and getprop answers slot `_a` (`ZT_SLOT`: another, which the zip must refuse); PRE
+`fresh` or `existing` (the dual boot's `linux` of 53 GiB behind userdata, as on that tablet), with `HELD=1`: the first run must stop as "Step 1 of
 2", without "ERROR" and with `again=1`. `boot_b` must be the zip's `boot_b.img`, zeros up to its last 512 KiB and
 there the table from before; every other partition (slot a's `boot`, `vendor_boot`, `dtbo`, `vbmeta`, misc) untouched;
 the last line on the screen the fastboot step; then the way back from `boot_b`, as on the Tab S5e.

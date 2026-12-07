@@ -32,8 +32,10 @@
 #            lines of that copy, run with recovery's dd, must put the table back byte for byte.
 #            S5E_REC_BEFORE=FILE: RECOVERY holds FILE first (the 0.1.8 dual-boot recovery.img), and an extent list in
 #            its last 512 KiB, as on a tablet with the dual-boot install: the LineageOS region must not be written
-#   nabu (with full): the Xiaomi Pad 5's sda instead (work/test/sda-nabu.img: test/gpt-nabu.py, 4096-byte sectors,
-#            its other LUNs' boot and per-unit partitions on the same disk), getprop answering nabu and slot _a (ZT_SLOT:
+#   nabu (with full): the Xiaomi Pad 5's sda instead (work/test/sda-nabu32.img: test/gpt-nabu.py, 4096-byte sectors,
+#            its table as a tablet's read on 2026-12-07: 32 entries, zeros between the backup's entries and header),
+#            and on a second disk (work/test/luns-nabu.img, the same script) its other LUNs' boot and per-unit
+#            partitions (harness numbers 101-114), getprop answering nabu and slot _a (ZT_SLOT:
 #            another); PRE fresh (LineageOS alone) or existing (a "linux" behind userdata: the dual boot), with HELD=1
 #            as its recovery keeps a map over the encrypted userdata (its first run must stop "Step 1 of 2", without
 #            "ERROR"). boot_b = the zip's boot_b.img, zeros up to its last 512 KiB, which hold the copy of the table from
@@ -75,7 +77,7 @@ ID=${ZT_ID:-}	# ZT_ID=NAME: a run beside others, with a chroot copy, a disk and 
 REC=${ZT_REC:-r}
 [ $REC = r ] || [ -n "$ID" ] || { echo "ZT_REC needs a ZT_ID of its own" >&2; exit 2; }
 R=$W/r${ID:+-$ID}
-D=$W/disk${ID:+-$ID}.img
+D=$W/disk${ID:+-$ID}.img D2=$W/disk2${ID:+-$ID}.img
 SYSZIP=$(realpath $1) DEVZIP=$2 PRE=$3; shift 3
 KEYS=
 while [ $# -gt 0 ] && [ "$1" != -- ]; do KEYS="$KEYS $1"; shift; done
@@ -96,6 +98,8 @@ fi
 # the table's partitions: efs, sec_efs and radio (EFSN), up_param, boot, recovery, misc, metadata, userdata, the one
 # PRE existing makes (PNEW); the name the installers give VibeOS's partition (PNAME; HOSTN: the GPT tool's option)
 GPTM=sda-real.img EFSN="3 7 16" PUP=5 PBOOT=14 PREC=15 PMISC=19 PMETA=29 PUD=31 PNEW=32 PNAME=linux HOSTN= TABLE=s10e
+# GPTM2: a second disk (its partitions harness numbers 101 on, NE); EXGIB: the size PRE existing gives VibeOS's
+GPTM2= NE= EXGIB=40
 BYN="3:efs 5:up_param 7:sec_efs 14:boot 15:recovery 16:radio 19:misc 29:omr 31:userdata"
 if [ $DEVICE = s20 ] || [ "${S20:-}" = 1 ]; then
 	GPTM=sda-real-s20.img EFSN="1 2 15" PUP=4 PBOOT=13 PREC=14 PMISC=19 PMETA=25 PUD=32 PNEW=33 PNAME=vibeos HOSTN="--name vibeos" TABLE=s20
@@ -113,25 +117,28 @@ if [ -n "$FULL" ] && [ $DEVICE = s5e ]; then
 fi
 if [ -n "$FULL" ] && [ $DEVICE = nabu ]; then
 	# never written (EFSN): slot a's boot, vendor_boot (LineageOS's recovery), dtbo, vbmeta; modemst1/2, fsg, fsc,
-	# persist, persistbak. PBOOT: boot_b, which the zip writes; PREC: vendor_boot_a, the recovery it runs in
-	GPTM=sda-nabu.img EFSN="30 32 34 36 38 39 40 41 42 43" PUP= PBOOT=31 PREC=32 PMISC=11 PMETA=19 PUD=45 PNEW=46 PNAME=linux TABLE=nabu
+	# persist, persistbak, all on the second disk (the tablet's other LUNs). PBOOT: boot_b, which the zip writes;
+	# PREC: vendor_boot_a, the recovery it runs in. PRE existing: a "linux" of 53 GiB, as the tablet's (2026-12-07)
+	GPTM=sda-nabu32.img GPTM2=luns-nabu.img EFSN="101 103 105 107 109 110 111 112 113 114" PUP= PBOOT=102 PREC=103 PMISC=11 PMETA=19 PUD=31 PNEW=32 PNAME=linux TABLE=nabu
 	BYN="1:switch 2:ssd 3:dbg 4:bk01 5:bk02 6:bk03 7:bk04 8:keystore 9:frp 10:countrycode 11:misc 12:vm-data 13:bk06
 		14:logfs 15:ffu 16:oops 17:devinfo 18:oem_misc1 19:metadata 20:bk08 21:splash 22:bk09 23:super 24:vbmeta_system_a
-		25:vbmeta_system_b 26:logdump 27:minidump 28:rawdump 29:cust 30:boot_a 31:boot_b 32:vendor_boot_a 33:vendor_boot_b
-		34:dtbo_a 35:dtbo_b 36:vbmeta_a 37:vbmeta_b 38:modemst1 39:modemst2 40:fsg 41:fsc 42:persist 43:persistbak
-		44:rescue 45:userdata"
-	NP=46 SSZ=4096 HSS= HOSTN=
+		25:vbmeta_system_b 26:logdump 27:minidump 28:rawdump 29:cust 30:rescue 31:userdata
+		101:boot_a 102:boot_b 103:vendor_boot_a 104:vendor_boot_b 105:dtbo_a 106:dtbo_b 107:vbmeta_a 108:vbmeta_b
+		109:modemst1 110:modemst2 111:fsg 112:fsc 113:persist 114:persistbak"
+	NP=32 NE=$(seq 101 114) EXGIB=53 SSZ=4096 HSS= HOSTN=
 	case $PRE in fresh|existing) ;; *) echo "the Xiaomi Pad 5's table: PRE fresh or existing" >&2; exit 2 ;; esac
 fi
 # the partition the one-zip keeps the table from before in (its last 512 KiB), its name, and the table's sectors
 # (the protective MBR, the primary header and entries; the backup entries and header)
 GPN= GPP= GT0= GT1=
-case $TABLE in s5e) GPN=recovery GPP=$PREC GT0=34 GT1=33 ;; nabu) GPN=boot_b GPP=$PBOOT GT0=6 GT1=5 ;; esac
+case $TABLE in s5e) GPN=recovery GPP=$PREC GT0=34 GT1=33 ;; nabu) GPN=boot_b GPP=$PBOOT GT0=3 GT1=5 ;; esac
+PNS="$(seq 1 $NP) $NE"	# every partition looked at, both disks'
 [ "$DEVZIP" = - ] || DEVZIP=$(realpath $DEVZIP)
 [ -z "${AGAIN:-}" ] || [ -z "${NEWDEV:-}" ] || { echo "AGAIN or NEWDEV, not both" >&2; exit 2; }
 [ -z "${NEWDEV:-}" ] || { NEWDEV=$(realpath $NEWDEV); [ "$DEVZIP" != - ] || { echo "NEWDEV needs a first device zip" >&2; exit 2; }; }
 HOST=${ZT_PART:-$W/s10e-part-x86static}	# ZT_PART: another static x86-64 build of src/s10e-part.c
 [ -s $W/$GPTM ] || { echo "no $W/$GPTM (test/gpt-model.py makes the S20's, test/gpt-s5e.py the Tab S5e's)" >&2; exit 2; }
+[ -z "$GPTM2" ] || [ -s $W/$GPTM2 ] || { echo "no $W/$GPTM2 (test/gpt-nabu.py makes it with $GPTM)" >&2; exit 2; }
 F=$W/t${ID:+-$ID}; rm -rf $F; mkdir -p $F
 if [ -n "$ID" ] && [ ! -d $R ]; then
 	sudo -n rsync -a --exclude='/sideload/*' --exclude='/tmp/*' $W/$REC/ $R.new/ &&
@@ -178,7 +185,7 @@ vmcheck() {	# LABEL ERRFILE: dirty pages capped before the parts, a flush after 
 	[ "$(vmv drop_caches)" = 3 ] || bad "$1: the caches were never dropped"
 	vmback $1
 }
-L= WATCH= HOLD=
+L= L2= WATCH= HOLD= HOLD2=
 VTD=vtdata$$ VTM=vtmeta$$ VTT=vibeostest$$ VTH=vtheld$$	# dm names of this run only
 inchroot() { sudo -n sh -c 'for p in /proc/[0-9]*; do case "$(readlink $p/root 2>/dev/null)" in '"$R"'|'"$R"'/*) echo ${p#/proc/} ;; esac; done'; }
 cleanup() {
@@ -194,20 +201,21 @@ cleanup() {
 	for d in $(sudo -n dmsetup ls 2>/dev/null | awk '/^vibeos[0-9]/{print $1}'); do
 		[ -n "$L" ] && sudo -n dmsetup deps -o devname $d 2>/dev/null | grep -q "(${L##*/}p" && sudo -n dmsetup remove $d
 	done
-	for l in $(sudo -n losetup -a 2>/dev/null | grep -F -e "($R/" -e "($F/" -e "(${L:-/none}p" | cut -d: -f1); do sudo -n losetup -d $l 2>/dev/null; done
+	for l in $(sudo -n losetup -a 2>/dev/null | grep -F -e "($R/" -e "($F/" -e "(${L:-/none}p" -e "(${L2:-/none}p" | cut -d: -f1); do sudo -n losetup -d $l 2>/dev/null; done
 	unbinds
 	[ -d $F ] && mountpoint -q $R/tmp && sudo -n cp $R/tmp/vibeos.prop $F/ 2>/dev/null
 	mountpoint -q $R/tmp && sudo -n umount $R/tmp
 	[ -n "$L" ] && sudo -n losetup -d $L
+	[ -n "$L2" ] && sudo -n losetup -d $L2
 	sudo -n chown -R $(id -u):$(id -g) $R/tmp $R/t 2>/dev/null
-	rm -f $D $R/sideload/sys.zip $R/sideload/dev.zip $R/sideload/dev2.zip
+	rm -f $D $D2 $R/sideload/sys.zip $R/sideload/dev.zip $R/sideload/dev2.zip
 }
 trap cleanup EXIT
 echo "==== $(basename $SYSZIP) + $(basename $DEVZIP) pre=$PRE keys=[$KEYS ] device=$DEVICE"
-rm -f $D; cp --sparse=always $W/$GPTM $D
+rm -f $D $D2; cp --sparse=always $W/$GPTM $D; [ -z "$GPTM2" ] || cp --sparse=always $W/$GPTM2 $D2
 case $PRE in
 fresh) ;;
-existing|nested) $HOST $HOSTN apply $D 40 | tail -n1 | sed 's/^/  pre: /' ;;
+existing|nested) $HOST $HOSTN apply $D $EXGIB | tail -n1 | sed 's/^/  pre: /' ;;
 wholed) $HOST $HOSTN whole $D | tail -n1 | sed 's/^/  pre: /' ;;
 esac
 # the table as it was before session 1 (the protective MBR, the primary header and entries, the backup entries and
@@ -216,8 +224,14 @@ DS=$(($(stat -c %s $D) / SSZ))
 [ -z "$GPN" ] || { dd if=$D bs=$SSZ count=$GT0 status=none; dd if=$D bs=$SSZ skip=$((DS - GT1)) count=$GT1 status=none; } > $F/gpt-orig.bin
 L=$(sudo -n losetup -f --show -P --sector-size $SSZ $D) || exit 1
 case $L in /dev/loop[0-9]*) ;; *) echo "losetup gave $L" >&2; exit 1 ;; esac
+if [ -n "$GPTM2" ]; then
+	L2=$(sudo -n losetup -f --show -P --sector-size $SSZ $D2) || exit 1
+	case $L2 in /dev/loop[0-9]*) ;; *) echo "losetup gave $L2" >&2; exit 1 ;; esac
+fi
 sudo -n udevadm settle; sleep 1
-p() { echo ${L}p$1; }
+# p N: partition N's device (N 101 on: the second disk's N - 100); vtn N: its node's name in vtblk
+p() { if [ $1 -gt 100 ]; then echo ${L2}p$(($1 - 100)); else echo ${L}p$1; fi; }
+vtn() { basename $(p $1); }
 psize() { echo $(($(cat /sys/class/block/$(basename $(p $1))/size) * 512)); }
 if [ $PRE = nested ]; then
 	printf 'label: gpt\nstart=2048, size=122880, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=esp\nstart=124928, size=2621440, type=B921B045-1DF0-41C3-AF44-4C6F280D3FAE, name=root\n' |
@@ -250,7 +264,7 @@ if [ -n "$PUP" ]; then
 fi
 sumof() { sudo -n dd if=$1 bs=1M count=${2:-8} status=none | sha256sum | cut -d' ' -f1; }
 declare -A BEFORE
-for n in $(seq 1 $NP); do [ -b $(p $n) ] && BEFORE[$n]=$(sumof $(p $n)); done
+for n in $PNS; do [ -b $(p $n) ] && BEFORE[$n]=$(sumof $(p $n)); done
 # (the halves on a 4 KiB boundary: a disk of 4096-byte sectors refuses any other, as the Xiaomi Pad 5's userdata does)
 dm2() { local n=$(sudo -n blockdev --getsz $2) h; h=$((n / 2 / 8 * 8)); printf '0 %s linear %s 0\n%s %s linear %s %s\n' $h $2 $h $((n - h)) $2 $h | sudo -n dmsetup create $1; }
 UDN=$PUD; [ $PRE = wholed ] && UDN=
@@ -293,23 +307,30 @@ vtblk() {
 	local n mm old
 	old=$(ls -l $R/tmp/vtblk 2>/dev/null | awk '/^b/{print $NF, $5, $6}')
 	sudo -n rm -rf $R/tmp/vtblk; sudo -n mkdir -p $R/tmp/vtblk
-	for n in $(seq 1 $NP); do
+	for n in $PNS; do
 		[ -b $(p $n) ] || continue
 		mm=$(stat -L -c '%t %T' $(p $n))
-		sudo -n mknod $R/tmp/vtblk/${L##*/}p$n b $((0x${mm% *})) $((0x${mm#* })) || exit 1
+		sudo -n mknod $R/tmp/vtblk/$(vtn $n) b $((0x${mm% *})) $((0x${mm#* })) || exit 1
 	done
 	[ -z "$old" ] || [ "$old" = "$(ls -l $R/tmp/vtblk | awk '/^b/{print $NF, $5, $6}')" ] ||
 		echo "  (harness: the partitions' numbers changed: their nodes made again)"
 }
 vtblk
-for n in $BYN; do ln -sfn /tmp/vtblk/${L##*/}p${n%%:*} $R/t/by-name/${n#*:}; done
+for n in $BYN; do ln -sfn /tmp/vtblk/$(vtn ${n%%:*}) $R/t/by-name/${n#*:}; done
 # Recovery always has partitions in use, so nothing re-reads the table during its session (BLKRRPART fails with
 # EBUSY): vibeos-part edits the kernel's table in place with BLKPG, and every other partition keeps its node. The
 # host's udev re-reads a disk whose writer closed it, which gives every partition a new minor in the middle of a zip
 # (the S10e's new partition, 2026-11-24: "cannot format userdata" on a node from before). A reader on partition 1 for
 # each session keeps it from doing that, as recovery's mounts do; the checks from the host let go of it first
-hold() { sudo -n sh -c "exec sleep infinity < $(p 1)" & HOLD=$!; sleep 1; }
-unhold() { [ -z "$HOLD" ] || { kill $HOLD 2>/dev/null; wait $HOLD 2>/dev/null; HOLD=; }; }
+hold() {
+	sudo -n sh -c "exec sleep infinity < $(p 1)" & HOLD=$!
+	[ -z "$L2" ] || { sudo -n sh -c "exec sleep infinity < $(p 101)" & HOLD2=$!; }
+	sleep 1
+}
+unhold() {
+	[ -z "$HOLD" ] || { kill $HOLD 2>/dev/null; wait $HOLD 2>/dev/null; HOLD=; }
+	[ -z "$HOLD2" ] || { kill $HOLD2 2>/dev/null; wait $HOLD2 2>/dev/null; HOLD2=; }
+}
 hold
 # a second recovery session (AGAIN, NEWDEV), as after a restart: the device zip's dm map over userdata (the Tab
 # S5e's root, opened by its extents, which the zip leaves in place) is gone, and ueventd links the same partitions
@@ -322,8 +343,9 @@ new_session() {
 	done
 	sudo -n sh -c "rm -rf $R/t/by-name/*"
 	for n in $( { for x in $BYN; do echo ${x%%:*}; done; $HOST $HSS show $D | awk -v n=$PNAME '$6==n{print $1}'; } | sort -nu); do
-		nm=$($HOST $HSS show $D | awk -v n=$n '$1==n{print $6}')
-		[ -z "$nm" ] || ln -sfn /tmp/vtblk/${L##*/}p$n $R/t/by-name/$nm
+		if [ $n -gt 100 ]; then nm=$(for x in $BYN; do [ ${x%%:*} = $n ] && echo ${x#*:}; done)	# (the second disk: as named)
+		else nm=$($HOST $HSS show $D | awk -v n=$n '$1==n{print $6}'); fi
+		[ -z "$nm" ] || ln -sfn /tmp/vtblk/$(vtn $n) $R/t/by-name/$nm
 	done
 	echo "  (harness: by-name in the new session: $(ls $R/t/by-name | tr '\n' ' '))"
 }
@@ -410,7 +432,7 @@ run() {	# ZIP LABEL
 	return $RC
 }
 # partitions changed since BEFORE but userdata and metadata (the harness makes their file systems after it)
-changed() { local n ch=; for n in $(seq 1 $NP); do [ -n "${BEFORE[$n]:-}" ] || continue
+changed() { local n ch=; for n in $PNS; do [ -n "${BEFORE[$n]:-}" ] || continue
 	case $n in $PUD|$PMETA) continue ;; esac; [ "$(sumof $(p $n))" = "${BEFORE[$n]}" ] || ch="$ch $n"; done; echo "$ch"; }
 SHOW0=$($HOST $HSS show $D)
 if [ -n "${PREDEV:-}" ]; then
@@ -633,7 +655,7 @@ s5e_full() {
 			bad "the LineageOS region (blocks 1024-8704) written although it was the same" ||
 			ok "the LineageOS region, the same before, not written: $(sed -n 's/^ui_print *//p' $F/system.screen | grep 'Linux to recovery' | sed 's/^ *//')"
 	fi
-	ch=; for n in $(seq 1 $NP); do
+	ch=; for n in $PNS; do
 		[ -n "${BEFORE[$n]:-}" ] || continue
 		case $n in $PBOOT|$PREC|$PMISC|$PMETA|$PUD|$PNEW) continue ;; esac
 		[ "$(sumof $(p $n))" = "${BEFORE[$n]}" ] || ch="$ch $n"
@@ -667,7 +689,7 @@ nabu_full() {
 	RP=$(p $PBOOT) RS=$(psize $PBOOT); TB=$((RS / 4096 - 128))
 	same $RP boot_b.img $BB && [ -z "$(sudo -n head -c $((RS - 524288)) $RP | tail -c +$((BB + 1)) | tr -d '\000' | head -c 1)" ] &&
 		ok "boot_b = the zip's boot_b.img ($BB bytes), zeros up to its last 512 KiB" || bad "boot_b"
-	ch=; for n in $(seq 1 $NP); do
+	ch=; for n in $PNS; do
 		[ -n "${BEFORE[$n]:-}" ] || continue
 		case $n in $PBOOT|$PMETA|$PUD|$PNEW) continue ;; esac
 		[ "$(sumof $(p $n))" = "${BEFORE[$n]}" ] || ch="$ch $n"
@@ -714,7 +736,7 @@ if [ "$DRC" = 0 ]; then
 			same $(p $PBOOT) uboot.img 4194304 && [ -z "$(sudo -n tail -c +$((4194304 + 1)) $(p $PBOOT) | tr -d '\000' | head -c 1)" ] &&
 				ok "boot = U-Boot (4 MiB), the rest zeros" || bad "boot"
 			[ "$(sumof $(p $PREC))" = "${BEFORE[$PREC]}" ] && ok "recovery (LineageOS recovery) untouched" || bad "recovery changed"
-			ch=; for n in $(seq 1 $NP); do
+			ch=; for n in $PNS; do
 				[ -n "${BEFORE[$n]:-}" ] || continue
 				case $n in $PBOOT|$PUP|$PMETA|$PUD|$PNEW) continue ;; esac
 				[ "$(sumof $(p $n))" = "${BEFORE[$n]}" ] || ch="$ch $n"
@@ -732,7 +754,7 @@ if [ "$DRC" = 0 ]; then
 			same $(p $PBOOT) boot.img $BB && [ -z "$(sudo -n tail -c +$((BB + 1)) $(p $PBOOT) | tr -d '\000' | head -c 1)" ] &&
 				ok "boot = the zip's boot.img ($BB bytes), the rest zeros" || bad "boot"
 			[ "$(sumof $(p $PREC))" = "${BEFORE[$PREC]}" ] && ok "recovery (LineageOS Recovery) untouched" || bad "recovery changed"
-			ch=; for n in $(seq 1 $NP); do
+			ch=; for n in $PNS; do
 				[ -n "${BEFORE[$n]:-}" ] || continue
 				case $n in $PBOOT|$PUP|$PMETA|$PUD|$PNEW) continue ;; esac
 				[ "$(sumof $(p $n))" = "${BEFORE[$n]}" ] || ch="$ch $n"
