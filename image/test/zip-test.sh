@@ -185,7 +185,7 @@ vmcheck() {	# LABEL ERRFILE: dirty pages capped before the parts, a flush after 
 	[ "$(vmv drop_caches)" = 3 ] || bad "$1: the caches were never dropped"
 	vmback $1
 }
-L= L2= WATCH= HOLD= HOLD2=
+L= LD2= WATCH= HOLD= HOLD2=	# (LD2: the second disk's loop device; L1 and L2 are the way back's dd lines)
 VTD=vtdata$$ VTM=vtmeta$$ VTT=vibeostest$$ VTH=vtheld$$	# dm names of this run only
 inchroot() { sudo -n sh -c 'for p in /proc/[0-9]*; do case "$(readlink $p/root 2>/dev/null)" in '"$R"'|'"$R"'/*) echo ${p#/proc/} ;; esac; done'; }
 cleanup() {
@@ -201,12 +201,12 @@ cleanup() {
 	for d in $(sudo -n dmsetup ls 2>/dev/null | awk '/^vibeos[0-9]/{print $1}'); do
 		[ -n "$L" ] && sudo -n dmsetup deps -o devname $d 2>/dev/null | grep -q "(${L##*/}p" && sudo -n dmsetup remove $d
 	done
-	for l in $(sudo -n losetup -a 2>/dev/null | grep -F -e "($R/" -e "($F/" -e "(${L:-/none}p" -e "(${L2:-/none}p" | cut -d: -f1); do sudo -n losetup -d $l 2>/dev/null; done
+	for l in $(sudo -n losetup -a 2>/dev/null | grep -F -e "($R/" -e "($F/" -e "(${L:-/none}p" -e "(${LD2:-/none}p" | cut -d: -f1); do sudo -n losetup -d $l 2>/dev/null; done
 	unbinds
 	[ -d $F ] && mountpoint -q $R/tmp && sudo -n cp $R/tmp/vibeos.prop $F/ 2>/dev/null
 	mountpoint -q $R/tmp && sudo -n umount $R/tmp
 	[ -n "$L" ] && sudo -n losetup -d $L
-	[ -n "$L2" ] && sudo -n losetup -d $L2
+	[ -n "$LD2" ] && sudo -n losetup -d $LD2
 	sudo -n chown -R $(id -u):$(id -g) $R/tmp $R/t 2>/dev/null
 	rm -f $D $D2 $R/sideload/sys.zip $R/sideload/dev.zip $R/sideload/dev2.zip
 }
@@ -225,12 +225,12 @@ DS=$(($(stat -c %s $D) / SSZ))
 L=$(sudo -n losetup -f --show -P --sector-size $SSZ $D) || exit 1
 case $L in /dev/loop[0-9]*) ;; *) echo "losetup gave $L" >&2; exit 1 ;; esac
 if [ -n "$GPTM2" ]; then
-	L2=$(sudo -n losetup -f --show -P --sector-size $SSZ $D2) || exit 1
-	case $L2 in /dev/loop[0-9]*) ;; *) echo "losetup gave $L2" >&2; exit 1 ;; esac
+	LD2=$(sudo -n losetup -f --show -P --sector-size $SSZ $D2) || exit 1
+	case $LD2 in /dev/loop[0-9]*) ;; *) echo "losetup gave $LD2" >&2; exit 1 ;; esac
 fi
 sudo -n udevadm settle; sleep 1
 # p N: partition N's device (N 101 on: the second disk's N - 100); vtn N: its node's name in vtblk
-p() { if [ $1 -gt 100 ]; then echo ${L2}p$(($1 - 100)); else echo ${L}p$1; fi; }
+p() { if [ $1 -gt 100 ]; then echo ${LD2}p$(($1 - 100)); else echo ${L}p$1; fi; }
 vtn() { basename $(p $1); }
 psize() { echo $(($(cat /sys/class/block/$(basename $(p $1))/size) * 512)); }
 if [ $PRE = nested ]; then
@@ -324,7 +324,7 @@ for n in $BYN; do ln -sfn /tmp/vtblk/$(vtn ${n%%:*}) $R/t/by-name/${n#*:}; done
 # each session keeps it from doing that, as recovery's mounts do; the checks from the host let go of it first
 hold() {
 	sudo -n sh -c "exec sleep infinity < $(p 1)" & HOLD=$!
-	[ -z "$L2" ] || { sudo -n sh -c "exec sleep infinity < $(p 101)" & HOLD2=$!; }
+	[ -z "$LD2" ] || { sudo -n sh -c "exec sleep infinity < $(p 101)" & HOLD2=$!; }
 	sleep 1
 }
 unhold() {
