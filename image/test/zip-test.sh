@@ -183,7 +183,7 @@ VTD=vtdata$$ VTM=vtmeta$$ VTT=vibeostest$$ VTH=vtheld$$	# dm names of this run o
 inchroot() { sudo -n sh -c 'for p in /proc/[0-9]*; do case "$(readlink $p/root 2>/dev/null)" in '"$R"'|'"$R"'/*) echo ${p#/proc/} ;; esac; done'; }
 cleanup() {
 	set +e
-	unhold
+	[ -z "$HOLD" ] || unhold	# (unhold is defined once the disk is held)
 	[ -n "$WATCH" ] && kill $WATCH 2>/dev/null
 	for k in $(inchroot); do sudo -n kill -9 $k 2>/dev/null; done
 	sleep 1
@@ -233,7 +233,8 @@ if [ -n "${S5E_REC_BEFORE:-}" ]; then
 	echo "  (harness: recovery holds $(basename $S5E_REC_BEFORE) and an extent list, as after the dual-boot install)"
 fi
 sudo -n dd if=/dev/zero of=$(p $PMISC) bs=1M count=1 status=none	# misc: no bootloader message (recovery cleared it)
-for n in $EFSN; do sudo -n dd if=/dev/urandom of=$(p $n) bs=1M count=1 status=none; done	# efs sec_efs radio
+# efs sec_efs radio ...: 1 MiB of random data, or the whole partition where it is smaller (the Xiaomi Pad 5's vbmeta, fsc)
+for n in $EFSN; do sudo -n dd if=/dev/urandom of=$(p $n) bs=4096 count=$(( $(psize $n) < 1048576 ? $(psize $n) / 4096 : 256 )) status=none; done
 # up_param (not on the Tab S5e): a copy of an S10e's (UP_PARAM_IMG), or a stand-in tar with the three pictures the
 # device zip replaces
 UPB=$F/up_param-before.img UPA=$F/up_param-after.img	# (this run's: ZT_ID runs side by side)
@@ -250,7 +251,8 @@ fi
 sumof() { sudo -n dd if=$1 bs=1M count=${2:-8} status=none | sha256sum | cut -d' ' -f1; }
 declare -A BEFORE
 for n in $(seq 1 $NP); do [ -b $(p $n) ] && BEFORE[$n]=$(sumof $(p $n)); done
-dm2() { local n=$(sudo -n blockdev --getsz $2) h; h=$((n / 2)); printf '0 %s linear %s 0\n%s %s linear %s %s\n' $h $2 $h $((n - h)) $2 $h | sudo -n dmsetup create $1; }
+# (the halves on a 4 KiB boundary: a disk of 4096-byte sectors refuses any other, as the Xiaomi Pad 5's userdata does)
+dm2() { local n=$(sudo -n blockdev --getsz $2) h; h=$((n / 2 / 8 * 8)); printf '0 %s linear %s 0\n%s %s linear %s %s\n' $h $2 $h $((n - h)) $2 $h | sudo -n dmsetup create $1; }
 UDN=$PUD; [ $PRE = wholed ] && UDN=
 if [ -n "$UDN" ]; then
 	# Android's data: ext4 here (the S10e's is f2fs; the Tab S5e's ext4, which its image file needs)
