@@ -1,0 +1,88 @@
+#!/bin/sh
+# ta-import [--force]: the fingerprint sensor's trusted apps (TAs) from this phone's own modem partition into
+# /usr/lib/firmware/updates, where the kernel's QSEECOM TEE driver finds them by name (no "/" in a TA's name, so
+# the firmware root): the sensor's TA, named by the Goodix sensor node (firmware_name, "goodixfp" on the POCO X3
+# NFC), and cmnlib, the common library the secure world loads before it. Each one is a .mdt and its .bNN segments.
+#
+# vibeos-qsee-ta-import.service runs it at every start, before fprintd: on a POCO X3 (xiaomi,surya or
+# xiaomi,karna) with the Goodix sensor node it copies the files that are missing or changed, and with everything
+# in place it does not even mount. Anywhere else it does nothing. The TAs are Xiaomi's and Goodix's, never in a
+# package: each phone takes its own copy, from its own modem partition, which is mounted read-only (vfat, ro,
+# nosuid, nodev, noexec) in a mount namespace of its own and unmounted again. A POCO built with the FPC sensor
+# instead has the same node, so it gets the copy too; libfprint asks the TA for the sensor at fprintd's start
+# (DETECT_SENSOR), and with no Goodix sensor answering fprintd lists no device.
+#
+# --force: copy again even when every file is in place (a phone whose modem partition was written since).
+# The sums of what it copied: /var/lib/vibeos-fingerprint-qsee/ta.sha256.
+set -eu
+umask 022
+FW=${QSEE_TA_FIRMWARE_DIR:-/usr/lib/firmware/updates}
+STATE=${QSEE_TA_STATE_DIR:-/var/lib/vibeos-fingerprint-qsee}
+SYS=${QSEE_TA_SYSFS:-/sys}
+DT=${QSEE_TA_DT_COMPATIBLE:-/proc/device-tree/compatible}
+PART=${QSEE_TA_MODEM:-/dev/disk/by-partlabel/modem}
+log() { echo "vibeos-qsee-ta-import: $*"; }
+fail() { echo "vibeos-qsee-ta-import: $*" >&2; exit 1; }
+force=
+case ${1:-} in --force) force=1 ;; '') ;; *) echo "usage: ${0##*/} [--force]" >&2; exit 2 ;; esac
+
+# ---- a POCO X3 with the Goodix sensor node, or nothing to do
+[ -r "$DT" ] && tr '\0' '\n' < "$DT" | grep -qxE 'xiaomi,(surya|karna)' || { log "not a POCO X3: nothing to do"; exit 0; }
+M=$SYS/class/misc/goodix_fp
+[ -e "$M" ] || { log "no Goodix sensor node: nothing to do"; exit 0; }
+TA=
+for f in "$M/firmware_name" "$M/device/firmware_name" "$(readlink -f "$M")/../firmware_name"; do
+	[ -r "$f" ] && TA=$(tr -d ' \n\0' < "$f") && [ -n "$TA" ] && break
+done
+[ -n "$TA" ] || { log "the Goodix sensor node names no TA: nothing to do"; exit 0; }
+printf '%s\n' "$TA" | grep -qxE '[a-z0-9_]{1,32}' || fail "the sensor node's TA name is not a plain firmware name"
+
+# ---- everything in place (the files the last copy recorded, byte for byte), or copy
+SUMS=$STATE/ta.sha256
+if [ -z "$force" ] && [ -s "$SUMS" ] && grep -q " $TA\.mdt\$" "$SUMS" && grep -q ' cmnlib\.mdt$' "$SUMS" &&
+	(cd "$FW" 2>/dev/null && sha256sum -c --quiet --status "$SUMS"); then
+	log "$TA and cmnlib in place"
+	exit 0
+fi
+
+# ---- the copy, in a mount namespace of its own (the unit has one; by hand, unshare makes one)
+if [ -z "${QSEE_TA_PRIVATE_MOUNTS:-}" ] && [ "$(readlink /proc/self/ns/mnt)" = "$(readlink /proc/1/ns/mnt 2>/dev/null)" ]; then
+	command -v unshare > /dev/null || fail "no unshare: not mounting the modem partition in the system's namespace"
+	QSEE_TA_PRIVATE_MOUNTS=1 exec unshare --mount --propagation private "$0" "$@"
+fi
+i=0
+while [ ! -b "$PART" ] && [ $i -lt 20 ]; do sleep 0.5; i=$((i+1)); done
+[ -b "$PART" ] || fail "no modem partition ($PART)"
+t=$(blkid -p -o value -s TYPE "$PART" 2>/dev/null) || t=
+[ "$t" = vfat ] || fail "the modem partition is not vfat (${t:-unknown}): not mounting it"
+R=${RUNTIME_DIRECTORY:-}
+[ -n "$R" ] || { R=$(mktemp -d /run/vibeos-qsee-ta-import.XXXXXX); trap 'rmdir "$R/modem" "$R" 2>/dev/null || true' EXIT; }
+MP=$R/modem
+mkdir -p "$MP"
+mount -t vfat -o ro,nosuid,nodev,noexec "$PART" "$MP"
+grep -q " $MP vfat ro," /proc/self/mounts || { umount "$MP" 2>/dev/null; fail "the modem partition is not mounted read-only"; }
+IMG=$MP/image
+copy() {	# NAME: NAME.mdt and NAME.bNN, case as the partition has it; written under their lower-case names
+	n=0
+	for s in "$IMG"/*; do
+		b=$(basename "$s" | tr 'A-Z' 'a-z')
+		case $b in "$1".mdt|"$1".b[0-9][0-9]) ;; *) continue ;; esac
+		[ -f "$s" ] || continue
+		cp "$s" "$FW/.$b.new"
+		cmp -s "$s" "$FW/.$b.new" || { rm -f "$FW/.$b.new"; return 1; }
+		chmod 0644 "$FW/.$b.new"
+		mv -f "$FW/.$b.new" "$FW/$b"
+		(cd "$FW" && sha256sum "$b") >> "$SUMS.new"
+		n=$((n+1))
+	done
+	[ -f "$FW/$1.mdt" ] && [ $n -ge 2 ]
+}
+mkdir -p "$FW" "$STATE"
+: > "$SUMS.new"
+ok=1
+copy cmnlib || ok=
+[ -z "$ok" ] || copy "$TA" || ok=
+umount "$MP"
+[ -n "$ok" ] || { rm -f "$SUMS.new"; fail "the modem partition has no complete $TA and cmnlib (image/NAME.mdt and NAME.bNN)"; }
+mv -f "$SUMS.new" "$SUMS"
+log "$TA ($(grep -c " $TA\." "$SUMS") files) and cmnlib ($(grep -c ' cmnlib\.' "$SUMS") files) copied to $FW"
