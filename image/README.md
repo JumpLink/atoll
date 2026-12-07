@@ -139,6 +139,15 @@ the device's own builds of what Debian lacks among them), `FULL_BOOT` (`recovery
 `keep_power=0`, the keyboard's FPGA bitstream service) and `FULL_DCONF="local gdm"`: the package ships dconf keyfiles
 but runs no `dconf update`, so `full-device.sh` compiles the databases from its keyfiles and the overlay's.
 INSTALL-s5e.txt's GOING BACK gives the restore.
+`full-device.sh s5e` also puts VibeOS's logo where Debian's red swirl was from power-on until Plymouth, as Plymouth's
+own picture (`splash/vibeos/s5e/boot.png`), so the three stages show one picture: `s5e/boot-logo.py` replaces U-Boot's
+built-in BMP (242x300, which U-Boot drew in the top right corner over Samsung's picture, since it is built without
+`CONFIG_VIDEO_LOGO_GTS4LV` and does not clear the panel) in place, in its 73874 bytes, with an RLE8 BMP of the panel's
+width and its rows from 4 down, which U-Boot then draws over the whole panel but its top 4 rows, colours on a palette
+of 256; and the initramfs's `/splash.bgra.gz` (the frame `s5e/init` writes to `/dev/fb0`) with that picture as BGRA.
+Nothing else of `recovery.img` changes: proved as `recovery-whole.sh` proves its swaps, and the panel as U-Boot leaves
+it worked out by a copy of U-Boot's BMP decoder and by Pillow's. The U-Boot's source is not in this repository, so it
+is a swap, not a build.
 
 On the Xiaomi Pad 5 (A/B, virtual A/B, its recovery in `vendor_boot_a`) userdata becomes `linux` as on the Tab S5e
 (an earlier `linux` behind it, the dual-boot install's, goes too) and Android goes. The zip runs only in slot a's

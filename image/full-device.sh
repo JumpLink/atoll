@@ -7,7 +7,8 @@
 #   FULL_DEBS     (the Tab S5e, the Xiaomi Pad 5) the release device folder's debs/: FULL_DEB and the device's own
 #                 builds and picks beside it (libcamera, hexagonrpcd, ...), every one into debs/
 #   FULL_BOOT     a folder with the boot pieces: uboot.img (S10e) or boot.img (S20 FE), s10e-logo, boot-logo/*.jpg;
-#                 the Tab S5e's: recovery.img and uboot.img (s5e/recovery-whole.sh) and keepmisc, no logos; the
+#                 the Tab S5e's: recovery.img and uboot.img (s5e/recovery-whole.sh) and keepmisc, no logos (its
+#                 U-Boot logo and the initramfs's first frame become VibeOS's here: s5e/boot-logo.py); the
 #                 Xiaomi Pad 5's: boot_b.img (the release's, slot b's boot image), no logos
 #   FULL_DCONF    optional: dconf databases (space-separated names, such as "local gdm") compiled from their keyfile
 #                 folders in the payload (/etc/dconf/db/NAME.d: the package's and the overlay's) to /etc/dconf/db/NAME,
@@ -310,6 +311,12 @@ if [ -n "${GNSS_DEBS:-}" ]; then
 	cp "$1" "$W/debs/"
 fi
 for f in $BF; do cp "$BOOTD/$f" "$W/boot/"; done
+if [ $DEV = s5e ]; then
+	# the picture from power-on until Plymouth: VibeOS's logo (Plymouth's own picture of the panel) in U-Boot and in
+	# the initramfs's first frame, not Debian's red swirl; nothing else of recovery.img changes
+	python3 -I "$T/s5e/boot-logo.py" "$W/boot/recovery.img" "$T/splash/vibeos/s5e/boot.png" "$W/logo"
+	cp "$W/logo/recovery.img" "$W/logo/uboot.img" "$W/boot/"
+fi
 if [ $DEV != s5e ] && [ $DEV != nabu ]; then
 	mkdir "$W/boot/boot-logo"
 	cp "$BOOTD"/boot-logo/logo.jpg "$BOOTD"/boot-logo/svb_orange.jpg "$BOOTD"/boot-logo/booting_warning.jpg "$W/boot/boot-logo/"
