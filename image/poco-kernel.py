@@ -17,8 +17,10 @@ KDEB: a linux-image-7.2.15-surya .deb (make bindeb-pkg LOCALVERSION=-surya) with
 vermagic as SRC's, and every module SRC has (it may have more). The new modules' modes are KDEB's (SRC's package
 had them group-writable). The package's dtb/replaces is kept: an upgrade from the archive changes the ESP's device
 trees only where they are the 0.1.3-0.1.6 zips', never a 0.1.7/0.1.8 phone's, whose ESP kernel this package does not
-change. Needs dpkg-deb, mtools (mcopy, mdir), zstd, xz and depmod (kmod). Temporary files go to TMPDIR."""
-import hashlib, io, lzma, os, re, shutil, subprocess, sys, tarfile, tempfile
+change. The ESP's free space comes out zeros: SRC's free clusters hold earlier kernels and initrds from how that
+ESP was made, and copying frees the old kernel's and initrd's; no file is touched by that. Needs dpkg-deb, mtools
+(mcopy, mdir), zstd, xz and depmod (kmod). Temporary files go to TMPDIR."""
+import hashlib, io, lzma, os, re, shutil, struct, subprocess, sys, tarfile, tempfile
 
 SRC, KDEB, VERSION, OUT = sys.argv[1:5]
 KVER = '7.2.15-surya'
@@ -56,6 +58,7 @@ try:
             kmod[rel] = (m, kt.extractfile(m).read() if m.isfile() else None)
         elif m.isfile():
             kfile[n] = kt.extractfile(m).read()
+    EPOCH = max(m.mtime for m, b in kmod.values())	# KDEB's build: the new files' time stamps
     vmlinuz = kfile['./boot/vmlinuz-' + KVER]
     if vmlinuz[:2] != b'MZ' or '' not in kmod:
         die('KDEB: no PE kernel image (EFI zboot) or no module folder entry')
@@ -72,9 +75,9 @@ try:
     # ---- the package: SRC's, rebuilt with dpkg-deb (proved on SRC's first)
     def unpack_deb(deb, d):
         subprocess.run(['dpkg-deb', '-R', deb, d], check=True)
-    def build_deb(d, out):
+    def build_deb(d, out):	# reproducible: every time stamp KDEB's build time at the latest (SOURCE_DATE_EPOCH)
         subprocess.run(['dpkg-deb', '--root-owner-group', '-Zxz', '-z6', '--build', d, out], check=True,
-                       capture_output=True)
+                       capture_output=True, env=dict(os.environ, SOURCE_DATE_EPOCH=str(EPOCH)))
     def deb_list(deb):
         """(name, mode, type, size, link, sha) of each entry, and the control fields"""
         t = tarfile.open(fileobj=io.BytesIO(run('dpkg-deb', '--fsys-tarfile', deb)))
@@ -322,6 +325,34 @@ try:
         shutil.rmtree(t)
         return out
     ESP = SRC + '/boot/esp.img'
+    def fat_free(img, zero=False):
+        """the clusters of a FAT16/32 image its FAT marks free but that hold other bytes than zeros (zero: zeroes
+        them); the FAT and every file stay as they are"""
+        with open(img, 'r+b' if zero else 'rb') as f:
+            bs = f.read(512)
+            bps, spc = struct.unpack_from('<HB', bs, 11)
+            res, nf, rootent, tot16 = struct.unpack_from('<HBHH', bs, 14)
+            fsz = struct.unpack_from('<H', bs, 22)[0] or struct.unpack_from('<I', bs, 36)[0]
+            tot = tot16 or struct.unpack_from('<I', bs, 32)[0]
+            data = res + nf * fsz + (rootent * 32 + bps - 1) // bps
+            ncl = (tot - data) // spc
+            if ncl < 4085:
+                die(img + ': FAT12')
+            w, mask = (2, 0xFFFF) if ncl < 65525 else (4, 0x0FFFFFFF)
+            f.seek(res * bps)
+            fat = f.read(fsz * bps)
+            csz = spc * bps
+            dirty = []
+            for c in range(2, ncl + 2):
+                if int.from_bytes(fat[c * w:c * w + w], 'little') & mask == 0:
+                    at = (data + (c - 2) * spc) * bps
+                    f.seek(at)
+                    if any(f.read(csz)):
+                        dirty.append(c)
+                        if zero:
+                            f.seek(at)
+                            f.write(bytes(csz))
+            return dirty
     def esp_read(img, p):
         f = W + '/esp-read'
         run('mcopy', '-n', '-o', '-i', img, '::' + p, f)
@@ -374,10 +405,19 @@ try:
     before = run('mdir', '-/', '-a', '-b', '-i', NE, '::')
     for d_ in DTBS:
         open(W + '/' + d_, 'wb').write(kdtb[d_])
-    run('mcopy', '-o', '-i', NE, W + '/vmlinuz', '::vmlinuz-mobian')
-    run('mcopy', '-o', '-i', NE, W + '/initrd.new', '::initrd-mobian')
+    for f in ['vmlinuz', 'initrd.new'] + list(DTBS):	# their time in the ESP: KDEB's build (mcopy -m)
+        os.utime(W + '/' + f, (EPOCH, EPOCH))
+    utc = dict(os.environ, TZ='UTC0')	# FAT keeps local time: the same bytes on any machine
+    run('mcopy', '-m', '-o', '-i', NE, W + '/vmlinuz', '::vmlinuz-mobian', env=utc)
+    run('mcopy', '-m', '-o', '-i', NE, W + '/initrd.new', '::initrd-mobian', env=utc)
     for d_ in DTBS:
-        run('mcopy', '-o', '-i', NE, W + '/' + d_, '::dtb/qcom/' + d_)
+        run('mcopy', '-m', '-o', '-i', NE, W + '/' + d_, '::dtb/qcom/' + d_, env=utc)
+    # free clusters: zeros. SRC's hold earlier kernels, initrds and device trees from how its ESP was made, and the
+    # copy above frees the old kernel's and initrd's too; none of it is a file, and the zip is smaller without it
+    sz = len(fat_free(ESP))
+    nz = len(fat_free(NE, zero=True))
+    if fat_free(NE):
+        die('esp.img: free clusters not zeros after zeroing (bug)')
     after = run('mdir', '-/', '-a', '-b', '-i', NE, '::')
     if sorted(before.split()) != sorted(after.split()):
         die('esp.img: other names after the copy')
@@ -388,8 +428,9 @@ try:
     for p in before.decode().split():
         if p not in changed and not p.endswith('/') and esp_read(NE, p[3:]) != esp_read(ESP, p[3:]):
             die('esp.img: ' + p + ' changed')
-    log('esp.img: vmlinuz-mobian (%s), initrd-mobian (%s), dtb/qcom/*.dtb KDEB\'s, read back; the loader as it was' % (
-        sha(vmlinuz)[:16], sha(nird)[:16]))
+    log('esp.img: vmlinuz-mobian (%s), initrd-mobian (%s), dtb/qcom/*.dtb KDEB\'s, read back; the loader as it was; '
+        'its free space zeros (%d clusters zeroed: %d with what SRC\'s free space held, the rest the old kernel\'s '
+        'and initrd\'s)' % (sha(vmlinuz)[:16], sha(nird)[:16], nz, sz))
 
     # ---- the rest as it is, the sums
     for f in sorted(os.listdir(SRC + '/debs')):
