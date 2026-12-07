@@ -1,0 +1,205 @@
+From 81d05d0ff6aa39bd06b43ca463944df2db482f38 Mon Sep 17 00:00:00 2001
+From: pulpoff <pashkovsky@gmail.com>
+Date: Mon, 7 Dec 2026 03:16:02 +0100
+Subject: [PATCH 18/18] goodixqsee: ask the TA for the sensor at probe; no
+ device where no Goodix sensor answers
+
+The POCO X3 NFC is built with a Goodix or an FPC side sensor on the same
+reset and interrupt pins; the kernel and the device tree cannot tell
+them apart, and the SPI bus belongs to TrustZone. Only the TA can: load
+it at probe, power the sensor and send DETECT_SENSOR. Without an answer
+the probe fails with NOT_SUPPORTED and fprintd lists no device; with
+one the TA stays loaded (the one load of the process), the sensor goes
+down, and the first open powers it up again for INIT and INIT_FINISHED.
+
+The probe runs in the worker thread: the TA load and the sensor power-up
+take about a second. GOODIX_QSEE_PROBE_DETECT=0 skips it (the TA is
+then loaded and asked at the first open, as before).
+---
+ libfprint/drivers/goodixqsee/goodix-qsee.c | 87 +++++++++++++++++++---
+ libfprint/drivers/goodixqsee/goodix-qsee.h |  1 +
+ 2 files changed, 77 insertions(+), 11 deletions(-)
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.c b/libfprint/drivers/goodixqsee/goodix-qsee.c
+index 77de957..62b78e0 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
+@@ -31,7 +31,7 @@
+ #define IRQ_FRAME_DONE (1u << 10)
+ #define IRQ_MAX_DRAIN 12
+ 
+-enum worker_operation { WORK_OPEN, WORK_CLOSE, WORK_LIST, WORK_DELETE,
++enum worker_operation { WORK_PROBE, WORK_OPEN, WORK_CLOSE, WORK_LIST, WORK_DELETE,
+                         WORK_ENROLL, WORK_IDENTIFY, WORK_CLEAR };
+ 
+ struct worker_data {
+@@ -138,7 +138,7 @@ read_ta_name (FpDevice *device, GError **error)
+ }
+ 
+ static gboolean
+-bring_up (FpiDeviceGoodixQsee *self, GError **error)
++bring_up (FpiDeviceGoodixQsee *self, gboolean detect, GError **error)
+ {
+   const struct goodix_qsee_profile *p = self->p;
+   const struct { guint32 command; gsize size; } sequence[] = {
+@@ -148,7 +148,7 @@ bring_up (FpiDeviceGoodixQsee *self, GError **error)
+   g_autofree guint8 *payload = g_malloc0 (5500);
+   guint i, n = p->get_dev_info ? G_N_ELEMENTS (sequence) : G_N_ELEMENTS (sequence) - 1;
+ 
+-  for (i = 0; i < n; i++)
++  for (i = detect ? 0 : 1; i < n; i++)
+     {
+       memset (payload, 0, sequence[i].size);
+       if (!invoke_success (self, sequence[i].command, payload,
+@@ -412,7 +412,53 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+   if (g_task_return_error_if_cancelled (task)) return;
+   switch (work->operation)
+     {
++    case WORK_PROBE:
++      /* The POCO X3 NFC is built with a Goodix or an FPC sensor on the same pins, and only the TA can tell
++       * them apart: load it, power the sensor and ask (DETECT_SENSOR). No answer, no device, so fprintd lists
++       * none on an FPC board. With an answer the TA stays loaded, the one load of this process, and the
++       * sensor goes down until the first open, which powers it up again for INIT. */
++      if (goodix_qsee_sensor_open (&self->sensor,
++                                   fpi_device_get_udev_data (FP_DEVICE (self),
++                                                            FPI_DEVICE_UDEV_SUBTYPE_MISC)))
++        { error = io_error ("opening Goodix sensor"); break; }
++      if (goodix_qsee_qsee_open (&self->qsee, self->ta_name))
++        { error = io_error ("opening Goodix TA"); goodix_qsee_sensor_close (&self->sensor); break; }
++      {
++        g_autofree guint8 *detect = g_malloc0 (520);
++        if (!invoke_success (self, CMD_DETECT_SENSOR, detect, 520, &error))
++          {
++            fp_info ("no Goodix sensor answers the %s TA: %s", self->ta_name, error->message);
++            g_clear_error (&error);
++            error = fpi_device_error_new (FP_DEVICE_ERROR_NOT_SUPPORTED);
++            goodix_qsee_qsee_close (&self->qsee);
++            goodix_qsee_sensor_close (&self->sensor);
++            break;
++          }
++      }
++      goodix_qsee_sensor_close (&self->sensor);
++      self->detected = TRUE;
++      g_task_return_boolean (task, TRUE);
++      return;
+     case WORK_OPEN:
++      if (!self->resident && self->detected)
++        {
++          /* the first open after a probe that found the sensor: power up, INIT (DETECT was the probe's) */
++          if (goodix_qsee_sensor_open (&self->sensor,
++                                       fpi_device_get_udev_data (FP_DEVICE (self),
++                                                                FPI_DEVICE_UDEV_SUBTYPE_MISC)))
++            { g_task_return_error (task, io_error ("opening Goodix sensor")); return; }
++          self->sensor_up = TRUE;
++          if (!bring_up (self, FALSE, &error))
++            {
++              goodix_qsee_sensor_close (&self->sensor);
++              self->sensor_up = FALSE;
++              g_task_return_error (task, g_steal_pointer (&error));
++              return;
++            }
++          self->resident = TRUE;
++          g_task_return_boolean (task, TRUE);
++          return;
++        }
+       if (self->resident)
+         {
+           /* The TA is up since the first open. The sensor was powered down at the last close (see
+@@ -467,7 +513,7 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+       if (goodix_qsee_qsee_open (&self->qsee, self->ta_name))
+         { error = io_error ("opening Goodix TA"); break; }
+       self->sensor_up = TRUE;
+-      if (!bring_up (self, &error)) break;
++      if (!bring_up (self, TRUE, &error)) break;
+       self->resident = TRUE;
+       g_task_return_boolean (task, TRUE);
+       return;
+@@ -559,7 +605,7 @@ start_worker (FpiDeviceGoodixQsee *self, enum worker_operation operation,
+               guint32 group, guint32 finger, GAsyncReadyCallback callback)
+ {
+   g_autoptr(GTask) task = g_task_new (self,
+-      operation == WORK_OPEN || operation == WORK_CLOSE ? NULL :
++      operation == WORK_PROBE || operation == WORK_OPEN || operation == WORK_CLOSE ? NULL :
+       fpi_device_get_cancellable (FP_DEVICE (self)), callback, NULL);
+   struct worker_data *work = g_new0 (struct worker_data, 1);
+   work->operation = operation; work->group_id = group; work->finger_id = finger;
+@@ -712,12 +758,28 @@ goodix_cancel (FpDevice *device)
+   (void) device;
+ }
+ 
++static void
++probe_done_ok (FpiDeviceGoodixQsee *self)
++{
++  g_autofree gchar *device_id = g_strdup_printf ("profile-%u:%s", self->profile, self->ta_name);
++  fpi_device_probe_complete (FP_DEVICE (self), device_id, NULL, NULL);
++}
++
++static void
++probe_done (GObject *object, GAsyncResult *async_result, gpointer unused)
++{
++  g_autoptr(GError) error = NULL;
++  (void) unused;
++  if (!g_task_propagate_boolean (G_TASK (async_result), &error))
++    { fpi_device_probe_complete (FP_DEVICE (object), NULL, NULL, g_steal_pointer (&error)); return; }
++  probe_done_ok (FPI_DEVICE_GOODIXQSEE (object));
++}
++
+ static void
+ goodix_probe (FpDevice *device)
+ {
+   FpiDeviceGoodixQsee *self = FPI_DEVICE_GOODIXQSEE (device);
+   g_autoptr(GError) error = NULL;
+-  g_autofree gchar *device_id = NULL;
+ 
+   self->profile = fpi_device_get_driver_data (device);
+   self->p = goodix_qsee_profile_get (self->profile);
+@@ -727,9 +789,11 @@ goodix_probe (FpDevice *device)
+       return; }
+   fpi_device_set_nr_enroll_stages (device, self->p->enroll_stages);
+   self->ta_name = read_ta_name (device, &error);
+-  if (self->ta_name)
+-    device_id = g_strdup_printf ("profile-%u:%s", self->profile, self->ta_name);
+-  fpi_device_probe_complete (device, device_id, NULL, g_steal_pointer (&error));
++  if (!self->ta_name)
++    { fpi_device_probe_complete (device, NULL, NULL, g_steal_pointer (&error)); return; }
++  if (self->detected || g_strcmp0 (g_getenv ("GOODIX_QSEE_PROBE_DETECT"), "0") == 0)
++    { probe_done_ok (self); return; }
++  start_worker (self, WORK_PROBE, 0, 0, probe_done);
+ }
+ 
+ static void
+@@ -746,9 +810,9 @@ fpi_device_goodixqsee_init (FpiDeviceGoodixQsee *self)
+ static void
+ shut_down (FpiDeviceGoodixQsee *self)
+ {
+-  if (!self->resident)
++  if (!self->resident && !self->detected)
+     return;
+-  if (self->p->exit_len)
++  if (self->resident && self->p->exit_len)
+     {
+       g_autofree guint8 *payload = g_malloc0 (self->p->exit_len);
+       g_autoptr(GError) exit_error = NULL;
+@@ -759,6 +823,7 @@ shut_down (FpiDeviceGoodixQsee *self)
+   goodix_qsee_sensor_close (&self->sensor);
+   self->sensor_up = FALSE;
+   self->resident = FALSE;
++  self->detected = FALSE;
+ }
+ 
+ static void
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.h b/libfprint/drivers/goodixqsee/goodix-qsee.h
+index e8448cd..c464789 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.h
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.h
+@@ -18,6 +18,7 @@ struct _FpiDeviceGoodixQsee
+   gchar *ta_name;
+   gboolean resident;  /* TA loaded and INIT done: kept for the life of the process */
+   gboolean sensor_up; /* /dev/goodix_fp open: sensor powered, clocked, netlink open */
++  gboolean detected;  /* TA loaded at probe and DETECT_SENSOR answered: INIT comes at the first open */
+   guint profile;
+   const struct goodix_qsee_profile *p;
+   GoodixQseeTokenProvider token_provider;
+-- 
+2.47.3
+

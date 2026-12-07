@@ -28,7 +28,8 @@ the phone ran before this package, change only CI files and the README. `qsee-su
 
 ## Shipped in
 
-Not in an image or the archive yet (built for VibeOS 0.1.9 on the POCO X3 NFC, with `vibeos-fingerprint-qsee`).
+The archive's system component from VibeOS 1:0.1.8+2, with `vibeos-fingerprint-qsee` (the POCO X3 NFC's fingerprint
+sensor). Not in an image yet.
 
 ## Licence
 

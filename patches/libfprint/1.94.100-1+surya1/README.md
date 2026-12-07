@@ -1,5 +1,9 @@
 # libfprint 1:1.94.100-1+surya1
 
+Replaced by [+surya2](../1.94.100-1+surya2/) before it shipped: with 0018, the first open after fprintd's start sent
+INIT to a sensor powered up again with no reset handed to the TA, so the first claim after each start saw no finger
+IRQ. +surya2's 0019 brings the TA up at the probe instead.
+
 libfprint for the POCO X3 NFC's Goodix side sensor: upstream libfprint 1.94.100 with Debian's 1:1.94.10-1 packaging
 and eighteen patches, which add the `goodixqsee` driver (a match-on-chip sensor driven through a QSEECOM trusted app,
 "TA", in TrustZone: the kernel's Goodix node `/dev/goodix_fp` powers it and raises its interrupt, the TA does

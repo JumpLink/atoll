@@ -1,0 +1,68 @@
+From 0c562bb6783158ab901030dc0a7a6b3aca362702 Mon Sep 17 00:00:00 2001
+From: RedLicorice <giuseppe.dagostino@live.com>
+Date: Sat, 14 Nov 2026 14:55:20 +0100
+Subject: [PATCH 12/18] goodixqsee: Milan enroll takes 26 samples; idle timeout
+ per touch; report a stage only when the TA takes a sample
+
+---
+ libfprint/drivers/goodixqsee/goodix-qsee-proto.c |  3 ++-
+ libfprint/drivers/goodixqsee/goodix-qsee.c       | 14 ++++++++++++--
+ 2 files changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-proto.c b/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
+index c1bccef..326e36c 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
+@@ -47,7 +47,8 @@ const struct goodix_qsee_profile goodix_qsee_profile_milan = {
+   .irq_clear8 = 0x4fd4c, .irq_clear64 = 0x4fd69, .irq_drain_on_arm2 = true,
+   .finish_len = 120, .finish_operation = 100, .finish_mask = 104,
+   .finish_group = 108, .finish_finger = 112, .finish_big_endian = false,
+-  .enroll_stages = 20,
++  /* goodixfp V00.04.05.01 asks for 26 samples: remaining reads 25 after the first */
++  .enroll_stages = 26,
+ };
+ 
+ const struct goodix_qsee_profile *
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.c b/libfprint/drivers/goodixqsee/goodix-qsee.c
+index c31d8f1..b72368b 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
+@@ -243,7 +243,10 @@ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+   const struct goodix_qsee_profile *p = self->p;
+   g_autofree guint8 *irq = g_malloc0 (p->irq_len);
+   struct interactive_result *result = NULL;
++  /* Idle timeout: it restarts on every touch, so a long enroll never runs out mid-way */
++  const gint64 idle = (enrolling ? 60 : 30) * G_TIME_SPAN_SECOND;
+   gint64 deadline = g_get_monotonic_time () + (enrolling ? 120 : 30) * G_TIME_SPAN_SECOND;
++  gint last_completed = -1;
+   gboolean armed = FALSE;
+   guint32 status = 0;
+ 
+@@ -296,6 +299,8 @@ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+                   event.group_id, event.finger_id, event.samples_remaining,
+                   event.more_pending);
+           if (!event.mask && !event.more_pending) break;
++          if (event.mask)
++            deadline = MAX (deadline, g_get_monotonic_time () + idle);
+           if (event.mask & IRQ_FINGER_DOWN)
+             queue_progress (self, FP_FINGER_STATUS_PRESENT, -1, NULL);
+           if (event.mask & IRQ_FINGER_UP)
+@@ -306,8 +311,13 @@ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+               gint completed = CLAMP (p->enroll_stages -
+                                       (gint) event.samples_remaining,
+                                       0, p->enroll_stages);
+-              queue_progress (self, FP_FINGER_STATUS_PRESENT, completed,
+-                              retry_for_status (event.status));
++              GError *retry = retry_for_status (event.status);
++              /* fprintd turns every report into "stage passed": report a stage
++               * only when the TA took a sample, otherwise only the retry */
++              if (retry || completed != last_completed)
++                queue_progress (self, FP_FINGER_STATUS_PRESENT,
++                                retry ? -1 : completed, retry);
++              if (!retry) last_completed = completed;
+               if (!event.samples_remaining && event.finger_id)
+                 {
+                   guint8 save[GOODIX_QSEE_SMALL_MAX];
+-- 
+2.47.3
+

@@ -23,7 +23,7 @@
 set -eu
 umask 022
 OUT=${1:?usage: build-deb.sh OUTDIR}
-VERSION=${VERSION:-1:0.1.9~fp1}
+VERSION=${VERSION:-1:0.1.8+2}
 MAINTAINER="pulpoff <pashkovsky@gmail.com>"
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
@@ -76,7 +76,7 @@ cat > "$R/DEBIAN/control" <<-EOF
 	Maintainer: $MAINTAINER
 	Section: admin
 	Priority: optional
-	Depends: fprintd, libpam-fprintd, libfprint-2-2 (>= 1:1.94.100-1+surya1), qsee-supplicant (>= 0.1.1-1+vibeos1), mount, util-linux
+	Depends: fprintd, libpam-fprintd, libfprint-2-2 (>= 1:1.94.100-1+surya2), qsee-supplicant (>= 0.1.1-1+vibeos1), mount, util-linux
 	Homepage: https://vibeos.top
 	Description: fingerprint sensor behind a QSEECOM trusted app (POCO X3 NFC)
 	 fprintd as one process per boot (each process loads the sensor's trusted app

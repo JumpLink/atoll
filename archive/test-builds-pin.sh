@@ -214,9 +214,10 @@ want "+surya3 not held, without the pin: Debian's newer 1.24.2-3 (why the pin)" 
 # vibeos-archive-keyring's vibeos-builds.pref takes it at its next release
 PREF=$here/../tools/vibeos-fingerprint-qsee/vibeos-fingerprint-qsee.pref
 LIBS="libfprint-2-2"
-FPV=1:1.94.100-1+surya1
+FPV=1:1.94.100-1+surya2
+FPV1=1:1.94.100-1+surya1
 repo fp-debian 1:1.94.10-1 1:1.94.100-2
-repo fp-vibeos "$FPV"
+repo fp-vibeos "$FPV1" "$FPV"
 printf 'deb [trusted=yes] file:%s ./\ndeb [trusted=yes] file:%s ./\n' "$t/repo-fp-debian" "$t/repo-fp-vibeos" > "$t/sources.list"
 root fp-lists install "$FPV" pin
 APT_CONFIG=$t/root-fp-lists/apt.conf apt-get -q update > "$t/update-fp.log" 2>&1 || { cat "$t/update-fp.log"; exit 1; }
@@ -228,8 +229,10 @@ root fp-debian install 1:1.94.10-1 pin
 want "Debian's 1:1.94.10-1 installed: $FPV" "$(upgrade fp-debian)" "libfprint-2-2 $FPV;"
 root fp-debian-newer install 1:1.94.100-2 pin
 want "Debian's newer 1:1.94.100-2 installed: back to $FPV" "$(upgrade fp-debian-newer)" "libfprint-2-2 $FPV;"
-root fp-surya1 install "$FPV" pin
-want "$FPV installed: nothing" "$(upgrade fp-surya1)" ""
+root fp-surya2 install "$FPV" pin
+want "$FPV installed: nothing" "$(upgrade fp-surya2)" ""
+root fp-surya1 install "$FPV1" pin
+want "the first build, $FPV1, installed: $FPV" "$(upgrade fp-surya1)" "libfprint-2-2 $FPV;"
 # until then the keyring's vibeos-unhold-builds does not know it: a hold on it stays (a device zip must not put one
 # there: vibeos-device-setup's hold rule, from 0.1.9 and the POCO one-zip r6)
 root fp-held hold "$FPV"
