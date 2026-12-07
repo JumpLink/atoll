@@ -806,6 +806,8 @@ fi
 # ---- the way back (a one-zip): the two dd lines of the gpt-before.txt it kept, run with recovery's own dd in its
 # chroot as INSTALL-poco.txt has them run from adb shell, must put sda's table back byte for byte as it was before
 # session 1. (The LUN's loop device may have another number after the restarts: the lines go to the one it has now)
+# WBACK: it came to its verdict (an error in a word of the block, or no copy read, would leave it without one)
+WBACK=
 if [ -n "$FULL" ] && [ "${DRC:-}" = 0 ] && [ -s $F/gpt-stash.txt ]; then
 	L1=$(grep '^dd ' $F/gpt-stash.txt | sed -n 1p) L2=$(grep '^dd ' $F/gpt-stash.txt | sed -n 2p)
 	if [ "$(grep -c '^dd ' $F/gpt-stash.txt)" = 2 ] && [ "$L1" = "dd if=/tmp/gpt-before.bin of=$LA0 bs=4096 count=$GPC conv=notrunc,fsync" ] &&
@@ -821,10 +823,12 @@ if [ -n "$FULL" ] && [ "${DRC:-}" = 0 ] && [ -s $F/gpt-stash.txt ]; then
 			[ $GRC = 0 ] && cmp -s $F/table-before.txt $F/table-back.txt && sfdisk --verify $LA > $F/verify-back.txt 2>&1 &&
 			ok "the way back: gpt-before.txt's two dd lines, with recovery's dd, put sda's table back byte for byte ($(grep -c '^sda' $F/table-back.txt) partitions; sfdisk --verify)" ||
 			bad "the way back: rc $GRC, $(tr '\n' ' ' < $F/gpt-back.log) $(diff $F/table-before.txt $F/table-back.txt | tr '\n' ' ')"
+		WBACK=1
 	else
-		bad "the way back: gpt-before.txt's dd lines are not the ones expected: '$L1' '$L2'"
+		bad "the way back: gpt-before.txt's dd lines are not the ones expected: '$L1' '$L2'"; WBACK=1
 	fi
 fi
+[ -z "$FULL" ] || [ "${DRC:-}" != 0 ] || [ -n "$WBACK" ] || bad "the way back did not come to a verdict (no copy of the table read, or an error in the harness)"
 echo "  (session by-name at the end: $BYN)"
 echo "== $FAILS failures"
 [ $FAILS = 0 ]
