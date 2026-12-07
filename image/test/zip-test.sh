@@ -1000,7 +1000,9 @@ fi
 # ---- the way back (the Tab S5e's one-zip, PRE fresh; the Xiaomi Pad 5's): INSTALL-s5e.txt's GOING BACK, steps 2b to
 # 4 (INSTALL-nabu.txt's alike, from boot_b), as adb shell runs them, with recovery's own toybox in its chroot: the copy
 # read from the end of recovery (boot_b) (blockdev, dd, tr), its sha256 checked, then its two dd lines, must put the
-# table back byte for byte as it was before session 1
+# table back byte for byte as it was before session 1. WBACK: it came to its verdict (an error in a word of the block
+# would leave it without one, silently)
+WBACK=
 if [ -n "$GPN" ] && [ "${DRC:-}" = 0 ] && [ -s $F/gpt-stash.txt ]; then
 	L1=$(grep '^dd ' $F/gpt-stash.txt | sed -n 1p) L2=$(grep '^dd ' $F/gpt-stash.txt | sed -n 2p)
 	TB=$(($(psize $GPP) / 4096 - 128)) GB=$(stat -c %s $F/gpt-orig.bin)
@@ -1023,9 +1025,11 @@ if [ -n "$GPN" ] && [ "${DRC:-}" = 0 ] && [ -s $F/gpt-stash.txt ]; then
 			grep -qx "B=$TB" $F/gpt-back.log && grep -qx sha-ok $F/gpt-back.log &&
 			ok "the way back: the copy read from $GPN's block $TB as INSTALL-$DEVICE.txt says ($((GB / SSZ)) sectors, sha256 the same), its two dd lines put the table back byte for byte (userdata #$PUD again; sfdisk --verify)" ||
 			bad "the way back: rc $GRC, $(tr '\n' ' ' < $F/gpt-back.log) $(diff <(echo "$SHOW0") <($HOST $HSS show $D) | tr '\n' ' ')"
+		WBACK=1
 	else
-		bad "the way back: the copy's dd lines are not the ones expected: '$L1' '$L2'"
+		bad "the way back: the copy's dd lines are not the ones expected: '$L1' '$L2'"; WBACK=1
 	fi
 fi
+[ -z "$GPN" ] || [ "${DRC:-}" != 0 ] || [ -n "$WBACK" ] || bad "the way back did not come to a verdict (no copy of the table read, or an error in the harness)"
 echo "== $FAILS failures"
 [ $FAILS = 0 ]
