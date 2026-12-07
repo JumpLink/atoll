@@ -73,8 +73,9 @@ Rules-Requires-Root: no
 Homepage: https://github.com/pulpoff/vibeos
 
 Package: vibeos
-# 1:0.1.8+1 publishes the extension, vibeos and vibeos-session alone (the launcher after a language change):
-# what they need that is not rebuilt stays 0.1.8's, so it is named at 1:0.1.8
+# 1:0.1.8+N publishes only what it changes and the packages that pin those with "=" (+1: the extension, vibeos and
+# vibeos-session; +2: those and vibeos-settings and vibeos-launcher): what they need that is not rebuilt stays 0.1.8's,
+# so it is named at 1:0.1.8
 Architecture: all
 Section: metapackages
 Depends: gnome-shell-extension-vibeos (= ${source:Version}),
@@ -129,8 +130,9 @@ Description: GNOME-based system for touch devices (metapackage)
  helpers, and recommends the session and the apps.
 
 Package: gnome-shell-extension-vibeos
-# 1:0.1.8+1 publishes the extension, vibeos and vibeos-session alone (the launcher after a language change):
-# what they need that is not rebuilt stays 0.1.8's, so it is named at 1:0.1.8
+# 1:0.1.8+N publishes only what it changes and the packages that pin those with "=" (+1: the extension, vibeos and
+# vibeos-session; +2: those and vibeos-settings and vibeos-launcher): what they need that is not rebuilt stays 0.1.8's,
+# so it is named at 1:0.1.8
 Architecture: all
 Depends: gnome-shell (>= 51~),
          gnome-shell (<< 52~),
@@ -516,6 +518,7 @@ Description: web browser for VibeOS
  WebKitGTK 6.
 
 Package: vibeos-settings
+# 1:0.1.8+2 publishes vibeos-settings without vibeos-daemons, which stays 0.1.8's: named at 1:0.1.8
 Architecture: any
 Conflicts: gnome-control-center
 # sshd_config.d/50-vibeos.conf: PerSourcePenalties came with OpenSSH 9.8, and an older sshd would refuse to start
@@ -525,7 +528,7 @@ Provides: gnome-control-center (= 1:99),
 Depends: python3,
          python3-gi,
          gir1.2-glib-2.0,
-         vibeos-daemons (>= ${binary:Version}),
+         vibeos-daemons (>= 1:0.1.8),
          ${shlibs:Depends},
          ${misc:Depends},
 Recommends: accountsservice,
