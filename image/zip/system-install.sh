@@ -73,7 +73,7 @@ AUTO= PNAME=linux
 case $DEVICE in
 beyond0lte|beyond0) KINDS="existing new whole" ;;
 surya|karna)        KINDS="nested"; AUTO=1; DIO_CACHED=1 ;;	# no questions (owner, 2026-11-23): see choose. LineageOS 22.2's recovery: dio
-gts4lvwifi|gts4lv)  KINDS="image" ;;
+gts4lvwifi|gts4lv)  KINDS="image"; DIO_CACHED=1 ;;	# LineageOS 22.2's recovery: dio
 r8s|r8sxx)          KINDS="existing whole"; PNAME=vibeos ;;
 *)                  KINDS="existing nested new image whole" ;;
 esac

@@ -213,8 +213,8 @@ A checklist for adding a device to `build-zips.sh full`; the Galaxy S10e and S20
 6. **Recovery's memory**: recovery has no swap and nothing it may kill, so running out of memory panics the kernel
    in the middle of the write. Writing the root through the page cache did that on an S10e (5.5 GB), flushed after
    every part or not; the parts now go from the package to the device with O_DIRECT (`write N`; cached, with the
-   dirty pages capped and dropped after each part, only on the POCO in its LineageOS 22.2 recovery, whose dd has no
-   O_DIRECT; the S10e's and S20 FE's zips stop in such a recovery). The S10e's adb
+   dirty pages capped and dropped after each part, only on the POCO and the Tab S5e in their LineageOS 22.2
+   recoveries, whose dd has no O_DIRECT; the S10e's and S20 FE's zips stop in such a recovery). The S10e's adb
    sideload also keeps every byte it serves in memory (`minadbd` grew to 4.5 GB), so the whole zip, compressed, has
    to fit in memory beside everything else: keep it deflated, and small. The root's device
    must take O_DIRECT in whole 4 KiB blocks at 4 KiB offsets (a partition, or a root at a 4 KiB-aligned place in
@@ -383,6 +383,7 @@ from 0.8.12: LineageOS 23's recovery has it, and 22.2's (0.8.11) does not.
 | Galaxy S10e | LineageOS 23 or newer | 23.2 | stops at its first step, nothing changed |
 | Galaxy S20 FE | LineageOS 23 or newer | 24.0 | stops at its first step, nothing changed |
 | POCO X3 NFC | LineageOS 22.2-20261102 (its dtbo and vbmeta too), or newer | not yet (sandbox: 22.2) | writes through the page cache (22.2 is its own) |
+| Galaxy Tab S5e Wi-Fi | LineageOS 22.2 or newer (the zip puts 22.2-20261021's in RECOVERY) | not yet (sandbox: 22.2) | writes through the page cache (22.2 is its own) |
 
 The S10e's and S20 FE's check step (`device-install.sh check`, the one-zip's first) probes first, read only: one
 4 KiB read of BOOT with `iflag=direct` into `/dev/null` (`dio_check` in `vibeos-lib.sh`; never `oflag=direct` on
@@ -391,13 +392,14 @@ old for this zip: use a LineageOS 23 or newer recovery. Nothing was changed." Th
 phones proved; they have no other. Before this check, LineageOS 22.2's recovery let them re-partition the phone and
 then fail at the first part.
 
-The POCO's own recovery is 22.2 (`DIO_CACHED=1` in its `install.sh` and `dinstall.sh`). There the root's parts and
-the ESP go through the partition's page cache: written out with `fsync` (the storage's write cache too), the dirty
+The POCO's and the Tab S5e's own recoveries are 22.2 (`DIO_CACHED=1` in their `install.sh` and `dinstall.sh`). There
+the root's parts and the POCO's ESP (the Tab S5e's RECOVERY, and the copy of the partition table at its end) go
+through the partition's page cache: written out with `fsync` (the storage's write cache too), the dirty
 pages capped at 64 MiB from `prepare` on, the partition's pages dropped (`blockdev --flushbufs`) before each read
 back, so the read back comes from the storage, and every clean cache dropped after each part. The memory log's
 write path line says "written cached: this recovery's dd has no O_DIRECT". The sandbox shows a part's 1 GiB going
-through the cache and dropped again after it; what that costs a 6 GB POCO's recovery only hardware shows (its
-`vibeos ... mem MiB` lines).
+through the cache and dropped again after it; what that costs a 6 GB POCO's or a Tab S5e's (4 or 6 GB) recovery
+only hardware shows (its `vibeos ... mem MiB` lines).
 
 ### 5. Tests
 
@@ -407,6 +409,9 @@ through the cache and dropped again after it; what that costs a 6 GB POCO's reco
   ZT_REC=rpoco EXPECT=old` runs `fresh` in a LineageOS 22.2 recovery (the POCO's ramdisk; its dd has no O_DIRECT):
   the zip must stop at its check with nothing changed. `ZT_REC=r-s20-los24` runs a case in the S20 FE's own
   LineageOS 24 recovery (`nura/test/recovery-chroot.py` unpacks a recovery.img; an lz4 ramdisk needs `lz4`).
+- **The Tab S5e**: `ZT_ID=NAME ZT_REC=r-s5e-los22base test/zip-test.sh ZIP full fresh -- s5e`: the same, in the Tab
+  S5e's own LineageOS 22.2 recovery (recovery.img's 4-34 MiB), on a disk with the SM-T720's partition table
+  (`test/gpt-s5e.py`).
 - **The POCO**: `sudo unshare -m --propagation private bash test/zip-test-poco.sh ZIP full CASE`, with `POCO_LOS`
   naming a folder with LineageOS 22.2-20261102's `dtbo.img` and `vbmeta.img`. `CASE` is `stock`, `existing`,
   `again`, `rc3`, `abort` or `refused`.
@@ -432,8 +437,9 @@ So the zips work like this:
   more).
 - The parts are deflated, so the zip is a fraction of the root's size, and the root's free space costs nothing.
 - Each part goes straight from the package into the root's partition: recovery's `unzip -p` into `dd` with
-  O_DIRECT, so nothing is held in the page cache and no loop device is used. Only the POCO in its LineageOS 22.2
-  recovery, whose toybox `dd` has no `direct` flag, writes through the page cache instead, with `fsync`.
+  O_DIRECT, so nothing is held in the page cache and no loop device is used. Only the POCO and the Tab S5e in their
+  LineageOS 22.2 recoveries, whose toybox `dd` has no `direct` flag, write through the page cache instead, with
+  `fsync`.
 - Each part is read back the same way against its sum (without O_DIRECT: after `blockdev --flushbufs` has dropped
   the device's cached pages, so it is read from the storage).
 - After each part, the clean page cache is dropped. Dirty pages are capped from the start.

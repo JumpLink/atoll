@@ -29,8 +29,8 @@ ROOT=$T-mnt
 case $DEV in
 s10e) KINDS=part ;;		# U-Boot boots the partition named linux
 poco) KINDS=nested; DIO_CACHED=1 ;;	# U-Boot (in BOOT) boots the GPT inside the partition named linux. LineageOS 22.2's recovery: dio
-s5e)  KINDS=image		# the initramfs maps the image file in Android's data by its extents, or boots the
-      [ "$(get full)" != 1 ] || KINDS=part ;;	# partition named linux (the whole tablet: the one-zip install)
+s5e)  KINDS=image; DIO_CACHED=1	# LineageOS 22.2's recovery: dio. The initramfs maps the image file in Android's data by
+      [ "$(get full)" != 1 ] || KINDS=part ;;	# its extents, or boots the partition named linux (the whole tablet: the one-zip install)
 s20)  KINDS=part ;;		# the initramfs (in the kernel U-Boot starts from BOOT) boots the partition named vibeos
 esac
 # the power-on logo (s10e-logo: up_param's logo.jpg and the two unlocked-bootloader warnings from boot-logo/, every
@@ -86,7 +86,8 @@ check)
 	guard $b
 	case $DEV in s10e|s5e) BP=uboot ;; s20|poco) BP=boot ;; *) die "no one-zip install for $DEV" ;; esac
 	# this recovery's dd with O_DIRECT (dio_check): one 4 KiB read of BOOT. Without it the S10e and the S20 FE stop
-	# here (they need LineageOS 23's recovery or newer); the POCO, whose own is LineageOS 22.2's, writes cached
+	# here (they need LineageOS 23's recovery or newer); the POCO and the Tab S5e, whose own recoveries are
+	# LineageOS 22.2's, write cached
 	dio_check $b || :
 	if [ $DEV = poco ]; then
 		# The POCO's U-Boot sits in LineageOS 22.2 20261102's boot image, whose DTB ABL overlays with the dtbo
@@ -342,9 +343,9 @@ boot)
 			# 512 KiB), each compared and written only where it differs, read back as a whole; then the copy of the
 			# partition table in those last 512 KiB, read back. keepmisc last: "boot-recovery" in misc until the
 			# restart, so that the first boot takes RECOVERY's path, the one the dual-boot install proved
-			rsum() {	# DEV AT COUNT: sha256 of COUNT 4 KiB blocks at block AT (a device read with O_DIRECT)
-				_rf=skip_bytes,count_bytes; [ ! -b "$1" ] || _rf=$_rf,direct
-				dd if="$1" bs=1048576 iflag=$_rf skip=$(($2 * 4096)) count=$(($3 * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1
+			rsum() {	# DEV AT COUNT: sha256 of COUNT 4 KiB blocks at block AT (a device: dio, or its cache dropped first)
+				dio "$1"; [ -n "$DIO" ] || [ ! -b "$1" ] || blockdev --flushbufs "$1" 2>/dev/null
+				dd if="$1" bs=1048576 iflag=skip_bytes,count_bytes$DIO skip=$(($2 * 4096)) count=$(($3 * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1
 			}
 			b=$(part boot) || die "no boot partition"
 			guard $b
@@ -372,7 +373,7 @@ boot)
 				w="$w $a-$((a + c))"
 			done
 			c=$((TA - RN))
-			zr() { [ -z "$(dd if=$r bs=1048576 iflag=skip_bytes,count_bytes,direct skip=$((RN * 4096)) count=$((c * 4096)) 2>/dev/null | tr -d '\000' | head -c 1)" ]; }
+			zr() { [ "$(rsum $r $RN $c)" = "$(dd if=/dev/zero bs=4096 count=$c 2>/dev/null | sha256sum | cut -d' ' -f1)" ]; }	# (a dd that fails is not zeros)
 			if [ $c -gt 0 ] && ! zr; then
 				dd if=/dev/zero of=$r bs=4096 seek=$RN count=$c conv=notrunc,fsync 2>/dev/null || die "cannot clear recovery"
 				w="$w $RN-$TA(zeros)"
