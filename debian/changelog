@@ -1,3 +1,16 @@
+vibeos (1:0.1.8+3) unstable; urgency=medium
+
+  * A phone's USB link to a computer (the USB network a computer reaches
+    it over) no longer shows as Ethernet: no Ethernet tile, no LAN icon in
+    the status bar, and Settings' Ethernet page does not take it for an
+    adapter. The Ethernet switch never takes that link down. A USB
+    Ethernet adapter (a hub's) shows as before.
+  * Only gnome-shell-extension-vibeos, vibeos, vibeos-session and
+    vibeos-settings are published from this version, into the system
+    component; vibeos-launcher stays 1:0.1.8+2's, everything else 0.1.8's.
+
+ -- pulpoff <pashkovsky@gmail.com>  Tue, 08 Dec 2026 00:09:31 +0100
+
 vibeos (1:0.1.8+2) unstable; urgency=medium
 
   * Fingerprint unlock on the POCO X3 NFC: Settings, Lock screen,
