@@ -27,6 +27,9 @@
 #             LineageOS recovery with metadata encryption keeps after /data is unmounted: the first session must
 #             stop with "restart into recovery and install ... again", and a second one (the restart drops the
 #             map) must install
+#   EXPECT=old (environment, with ZT_REC: a recovery whose dd has no O_DIRECT, LineageOS 22.2's) the one-zip must
+#             stop at its first step, before anything changes: "This recovery is too old for this zip: use a
+#             LineageOS 23 or newer recovery. Nothing was changed.", the vm settings and every partition as they were
 #   FAGAIN=1  (environment) then a second session with the same zip over the VibeOS the first one installed, after
 #             a file in /home/user and a NetworkManager connection went into its root: it must install again, without
 #             a question, into the same partition (the table as the first left it), and both files must be gone
@@ -45,6 +48,11 @@ T=$(cd "$(dirname "$0")/.." && pwd)
 O=${VIBEOS_OUT:?set VIBEOS_OUT (image/local.conf): the directory builds, work files and logs go to}
 W=$O/work/test
 ID=${ZT_ID:-}	# ZT_ID=NAME: a run beside others, with a chroot copy, a disk and a work folder of its own
+# ZT_REC=NAME (with ZT_ID): that chroot copy made from work/test/NAME, another LineageOS recovery's ramdisk
+# (nura/test/recovery-chroot.py), instead of the S10e's LineageOS 23 one (work/test/r): rpoco (LineageOS 22.2,
+# toybox 0.8.11: dd has no O_DIRECT) for EXPECT=old, r-s20-los24 (the S20 FE's own LineageOS 24, toybox 0.8.13)
+REC=${ZT_REC:-r}
+[ $REC = r ] || [ -n "$ID" ] || { echo "ZT_REC needs a ZT_ID of its own" >&2; exit 2; }
 R=$W/r${ID:+-$ID}
 D=$W/disk${ID:+-$ID}.img
 SYSZIP=$(realpath $1) DEVZIP=$2 PRE=$3; shift 3
@@ -79,7 +87,12 @@ fi
 HOST=${ZT_PART:-$W/s10e-part-x86static}	# ZT_PART: another static x86-64 build of src/s10e-part.c
 [ -s $W/$GPTM ] || { echo "no $W/$GPTM (test/gpt-model.py makes the S20's)" >&2; exit 2; }
 F=$W/t${ID:+-$ID}; rm -rf $F; mkdir -p $F
-[ -z "$ID" ] || [ -d $R ] || { sudo -n rsync -a --exclude='/sideload/*' --exclude='/tmp/*' $W/r/ $R.new/ && sudo -n mv $R.new $R; } || exit 1
+if [ -n "$ID" ] && [ ! -d $R ]; then
+	sudo -n rsync -a --exclude='/sideload/*' --exclude='/tmp/*' $W/$REC/ $R.new/ &&
+		{ [ $REC = r ] || echo $REC | sudo -n tee $R.new/.zt-rec > /dev/null; } && sudo -n mv $R.new $R || exit 1
+fi
+# (.zt-rec: the chroot a ZT_REC copy came from)
+[ "$(sudo -n cat $R/.zt-rec 2>/dev/null || echo r)" = $REC ] || { echo "$R was not made from $REC: another ZT_ID" >&2; exit 2; }
 FAILS=0
 ok() { echo "  ok: $*"; }
 bad() { echo "  FAIL: $*"; FAILS=$((FAILS + 1)); }
@@ -377,8 +390,28 @@ if [ -n "${HELD:-}" ]; then
 	restart held
 	echo "---- the same zip after the restart"
 fi
+[ "${EXPECT:-}" != old ] || UD0=$(sumof $(p $PUD))
 run sys.zip system; SRC=$?
 echo "  prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
+if [ "${EXPECT:-}" = old ]; then
+	OLDMSG="This recovery is too old for this zip: use a LineageOS 23 or newer recovery. Nothing was changed."
+	sudo -n chroot $R /system/bin/dd if=/dev/null of=/dev/null count=0 iflag=direct 2>&1 | grep -q 'bad iflag' &&
+		ok "this recovery's own dd has no O_DIRECT ($(sudo -n chroot $R /system/bin/toybox --version 2>/dev/null | grep -v linker))" ||
+		bad "this recovery's dd takes iflag=direct: not an old recovery"
+	[ $SRC != 0 ] && [ "$(grep '^error=' $R/tmp/vibeos.prop | tail -n 1)" = "error=$OLDMSG" ] && ok "stopped: $OLDMSG" ||
+		bad "not stopped as too old (exit $SRC): $(grep '^error=' $R/tmp/vibeos.prop)"
+	sed -n 's/^ui_print \?//p' $F/system.screen | grep -qF "$OLDMSG" && ok "the screen says so" || bad "the screen does not say it"
+	! grep -q -E '^(mode|kind|name|full)=' $R/tmp/vibeos.prop && ok "it stopped at the check, before choosing anything" || bad "it went past the check"
+	[ "$(vmv dirty_ratio) $(vmv dirty_background_ratio) $(vmv min_free_kbytes)" = "20 5 9193" ] && [ ! -e $R/tmp/vibeos-vm.saved ] &&
+		ok "vm settings never touched" || bad "vm settings: $(vmv dirty_ratio) $(vmv dirty_background_ratio) $(vmv min_free_kbytes)"
+	for k in $(inchroot); do bad "left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
+	unbinds
+	sudo -n blockdev --flushbufs $L
+	ch=$(changed); [ -z "$ch" ] && [ "$($HOST show $D)" = "$SHOW0" ] && ok "the table and every partition as they were" || bad "changed: table or$ch"
+	[ "$(sumof $(p $PUD))" = "$UD0" ] && ok "userdata as it was" || bad "userdata changed"
+	echo "== $FAILS failures"
+	exit $((FAILS > 0))
+fi
 [ $SRC != 0 ] || vmcheck system $F/system.err
 if [ -n "$FULL" ]; then
 	grep -q -E 'Volume Up/Down|Power: choose' $F/system.screen && bad "a question on the screen" || ok "no question asked"

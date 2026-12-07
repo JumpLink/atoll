@@ -72,7 +72,7 @@ DEVICE=$(getprop ro.product.device); [ -n "$DEVICE" ] || DEVICE=$(getprop ro.bui
 AUTO= PNAME=linux
 case $DEVICE in
 beyond0lte|beyond0) KINDS="existing new whole" ;;
-surya|karna)        KINDS="nested"; AUTO=1 ;;	# no questions (owner, 2026-11-23): see choose
+surya|karna)        KINDS="nested"; AUTO=1; DIO_CACHED=1 ;;	# no questions (owner, 2026-11-23): see choose. LineageOS 22.2's recovery: dio
 gts4lvwifi|gts4lv)  KINDS="image" ;;
 r8s|r8sxx)          KINDS="existing whole"; PNAME=vibeos ;;
 *)                  KINDS="existing nested new image whole" ;;
@@ -432,7 +432,7 @@ chunks)
 		# a file in Android's data (encrypted): through its page cache, dropped after each part
 		rm -f $IMG && fallocate -l $RB $IMG || die "cannot make $IMG ($RB bytes)"
 		WDEV=$IMG WBASE=0 OFL= ;;
-	part) WDEV=$(readlink $T-root) WBASE=0 OFL=$(dio "$(readlink $T-root)") ;;
+	part) WDEV=$(readlink $T-root) WBASE=0; dio "$WDEV"; OFL=$DIO ;;
 	nested)
 		# the root inside the partition's own GPT: at its place in the partition, not through the root's loop device
 		# (that would write through the partition's page cache again)
@@ -440,12 +440,12 @@ chunks)
 		[ -b "$WDEV" ] || die "no partition for the root"
 		set -- $(nested "$WDEV")
 		[ $# = 3 ] || die "no root inside $WDEV"
-		WBASE=$(expr $2 \* $1) OFL=$(dio "$WDEV") ;;
+		WBASE=$(expr $2 \* $1); dio "$WDEV"; OFL=$DIO ;;
 	*) die "no root to write to" ;;
 	esac
 	[ -b "$WDEV" ] || [ -f "$WDEV" ] || die "no device for the root (${WDEV:-none})"
 	put wdev "$WDEV"; put wbase $WBASE; put ofl "$OFL"
-	# a partition, O_DIRECT where recovery's dd has it (dio); without: cached, and its cache dropped before each read back
+	# a partition: O_DIRECT; without it (dio: the POCO's recovery) cached, and its cache dropped before each read back
 	if [ -n "$OFL" ]; then WHOW=O_DIRECT; elif [ -b "$WDEV" ]; then WHOW="cached: this recovery's dd has no O_DIRECT"; else WHOW=cached; fi
 	pmsg "write path: $N parts unzipped from $ZIP to $WDEV at $WBASE (written $WHOW)"
 	;;

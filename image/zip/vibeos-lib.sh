@@ -180,9 +180,9 @@ gpt_stash() {
 		dd if=$GPTB.bin bs=4096 conv=sync >> $T-gst 2>/dev/null || return 1
 	_gn=$(($(stat -c %s $T-gst) / 4096))
 	dd if=$T-gst of="$1" bs=4096 seek=$GPT_AT conv=notrunc,fsync 2>/dev/null || return 1
-	_gd=$(dio "$1")	# (dio: below)
-	[ -n "$_gd" ] || blockdev --flushbufs "$1" 2>/dev/null
-	[ "$(dd if="$1" bs=1048576 iflag=skip_bytes,count_bytes$_gd skip=$((GPT_AT * 4096)) count=$((_gn * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1)" = \
+	dio "$1"	# (below)
+	[ -n "$DIO" ] || blockdev --flushbufs "$1" 2>/dev/null
+	[ "$(dd if="$1" bs=1048576 iflag=skip_bytes,count_bytes$DIO skip=$((GPT_AT * 4096)) count=$((_gn * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1)" = \
 		"$(sha256sum < $T-gst | cut -d' ' -f1)" ]
 }
 # gpt_to_esp DEV OFFSET BYTES: $GPTB.bin and .txt into the FAT file system (the ESP) at byte OFFSET of DEV, BYTES
@@ -469,13 +469,34 @@ devsync() {
 	done
 	return 0
 }
-# dio DEV: ",direct" (for dd's iflag= and oflag=) where this recovery's dd reads the block device DEV with O_DIRECT,
-# else nothing. toybox has the flag from 0.8.12 (LineageOS 23's and 24's recoveries: the S10e's, the S20 FE's);
-# LineageOS 22.2's (the POCO's, toybox 0.8.11) says "bad iflag=direct" and copies nothing. Without it a write goes
-# through DEV's page cache and out with fsync, and blockdev --flushbufs (BLKFLSBUF: DEV's clean pages dropped)
-# comes before each read back, so that reads the storage too. 1 MiB reads: toybox gives a buffer that size
-# page-aligned, as O_DIRECT needs (a 4 KiB one it does not)
-dio() { [ -b "$1" ] && dd if="$1" of=/dev/null bs=1048576 iflag=count_bytes,direct count=4096 2>/dev/null && echo ,direct; return 0; }
+# O_DIRECT. toybox's dd has iflag/oflag=direct from 0.8.12: LineageOS 23's recovery (the S10e's, 0.8.12) and 24's
+# (the S20 FE's, 0.8.13) have it; LineageOS 22.2's (the POCO's, the Tab S5e's: 0.8.11) says "bad iflag=direct" and
+# copies nothing. Only a device whose own recovery is 22.2 (DIO_CACHED=1, set by install.sh: the POCO) writes
+# without it: through the device's page cache, out with fsync, and blockdev --flushbufs (BLKFLSBUF: the device's
+# clean pages dropped) before each read back, so that reads the storage too. Every other device's install stops at
+# its first step, before anything changes (dio_check). The probe is one 4 KiB read of a block device with O_DIRECT,
+# into /dev/null (never oflag=direct on /dev/null, which a kernel may refuse with EINVAL); 1 MiB reads: toybox
+# gives a buffer that size page-aligned, as O_DIRECT needs (a 4 KiB one it does not)
+DIO_CACHED= DIO=
+dio_read() { dd if="$1" of=/dev/null bs=1048576 iflag=count_bytes,direct count=4096 2> $T-dio.err; }
+# dio_check DEV: the probe, read only, on DEV (a block device the install has to read anyway: BOOT). 0 when this
+# recovery's dd reads with O_DIRECT; 1 when it does not and the device writes without (DIO_CACHED); else the install
+# stops here, with nothing changed
+dio_check() {
+	dio_read "$1" && return 0
+	pmsg "dd with O_DIRECT on $1: $(lastlines $T-dio.err)"
+	[ "$DIO_CACHED" = 1 ] && return 1
+	grep -q 'bad iflag' $T-dio.err && die "This recovery is too old for this zip: use a LineageOS 23 or newer recovery. Nothing was changed."
+	die "this recovery's dd cannot read $1 with O_DIRECT ($(lastlines $T-dio.err)). Nothing was changed"
+}
+# dio DEV: DIO=",direct" (for dd's iflag= and oflag=) where recovery's dd reads the block device DEV with O_DIRECT;
+# DIO empty for a file, or (DIO_CACHED) where it cannot. Any other device's install stopped at dio_check already
+dio() {
+	DIO=
+	[ -b "$1" ] || return 0
+	if dio_read "$1"; then DIO=,direct; return 0; fi
+	[ "$DIO_CACHED" = 1 ] || die "this recovery's dd cannot read $1 with O_DIRECT ($(lastlines $T-dio.err)), as this zip writes"
+}
 # check DEV WHAT SUMS: the first BYTES of DEV (a device: read past every cache, with O_DIRECT where recovery's dd
 # has it) against WHAT's sum
 check() {
@@ -485,7 +506,8 @@ check() {
 	devsync "$1"
 	blockdev --flushbufs "$1" 2>/dev/null
 	if [ -b "$1" ] && [ "$(expr $4 % 4096)" = 0 ]; then
-		_cs=$(dd if="$1" bs=1048576 iflag=count_bytes$(dio "$1") count=$4 2>/dev/null | sha256sum | cut -d' ' -f1)
+		dio "$1"
+		_cs=$(dd if="$1" bs=1048576 iflag=count_bytes$DIO count=$4 2>/dev/null | sha256sum | cut -d' ' -f1)
 	else
 		_cs=$(head -c $4 "$1" | sha256sum | cut -d' ' -f1)
 	fi

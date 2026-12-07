@@ -26,7 +26,7 @@ SUMS=$T-dsums.txt
 ROOT=$T-mnt
 case $DEV in
 s10e) KINDS=part ;;		# U-Boot boots the partition named linux
-poco) KINDS=nested ;;		# U-Boot (in BOOT) boots the GPT inside the partition named linux
+poco) KINDS=nested; DIO_CACHED=1 ;;	# U-Boot (in BOOT) boots the GPT inside the partition named linux. LineageOS 22.2's recovery: dio
 s5e)  KINDS=image ;;		# the initramfs maps the image file in Android's data by its extents
 s20)  KINDS=part ;;		# the initramfs (in the kernel U-Boot starts from BOOT) boots the partition named vibeos
 esac
@@ -82,6 +82,9 @@ check)
 	b=$(part boot) || die "no boot partition. Nothing was changed"
 	guard $b
 	case $DEV in s10e) BP=uboot ;; s20|poco) BP=boot ;; *) die "no one-zip install for $DEV" ;; esac
+	# this recovery's dd with O_DIRECT (dio_check): one 4 KiB read of BOOT. Without it the S10e and the S20 FE stop
+	# here (they need LineageOS 23's recovery or newer); the POCO, whose own is LineageOS 22.2's, writes cached
+	dio_check $b || :
 	if [ $DEV = poco ]; then
 		# The POCO's U-Boot sits in LineageOS 22.2 20261102's boot image, whose DTB ABL overlays with the dtbo
 		# partition, under vbmeta: a one-zip install writes neither (they stay LineageOS's), so they must already be
@@ -243,9 +246,10 @@ boot)
 		EB=$(grep '^esp ' $SUMS | cut -d' ' -f2)
 		[ "$(expr \( $3 - $2 + 1 \) \* 4096 \>= $EB)" = 1 ] || die "the ESP inside $NAME is smaller than the zip's"
 		say "  kernel and boot loader (the ESP inside '$NAME')"
-		# as the system's parts: O_DIRECT both ways where recovery's dd has it (dio), else through the page cache and
-		# read back once the partition's cache is dropped; out of the storage's write cache either way (fsync)
-		EO=$(expr $2 \* 4096) ED=$(dio $d)
+		# as the system's parts: O_DIRECT both ways where recovery's dd has it (dio), else (the POCO's recovery) through
+		# the page cache and read back once the partition's cache is dropped; out of the storage's write cache either
+		# way (fsync)
+		EO=$(expr $2 \* 4096); dio $d; ED=$DIO
 		dd if=$T-esp.img of=$d bs=1048576 oflag=seek_bytes$ED seek=$EO conv=notrunc,fsync 2> $T-dd.err ||
 			die "cannot write the ESP: $(lastlines $T-dd.err)"
 		[ -n "$ED" ] || blockdev --flushbufs $d 2>/dev/null
