@@ -308,11 +308,16 @@ DEV_DIR=$O/full-poco ./build-zips.sh full poco         # -> $O/full/vibeos-0.1.8
 
 `full-device.sh` refuses an output folder that exists, and `build-zips.sh` a zip that exists: move the old one aside
 first. `full-device.sh` refuses, in what it adds, names no image may carry (`FORBID`) and this machine's home
-paths. `poco-kernel.py` swaps the kernel and nothing else. The modules and device trees
-in `vibeos-device-poco` (given the version you name) and in `payload.tar` are replaced, and so are the kernel,
-device trees and the modules inside the initrd in `boot/esp.img`. Each step is first proved on the release's
-folder itself, by rebuilding with its own kernel and getting its own bytes back. The kernel's modules are
-`vibeos-device-poco`'s on the POCO, not a kernel package's.
+paths.
+
+`poco-kernel.py` swaps the kernel and nothing else:
+- the modules and device trees in `vibeos-device-poco` (given the version you name) and in `payload.tar`;
+- the kernel, device trees and the initrd's modules in `boot/esp.img`, whose free clusters it also zeroes. The
+  release's ESP still held earlier kernels there.
+
+Each step is first proved on the release's folder itself: rebuilt with its own kernel, the folder gives its own
+bytes back. Two runs give the same bytes. On the POCO the kernel's modules belong to `vibeos-device-poco`, not to a
+kernel package.
 
 ### 4. What comes out
 
