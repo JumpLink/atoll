@@ -35,7 +35,9 @@ deps = [dependency('gtk4', version: '>= 4.14'), dependency('vibeos-1'),
         # goa-identity-service the way GOA does (gcr's secret exchange)
         dependency('libsoup-3.0'), dependency('gcr-4'),
         # the pattern dialog checks the current password the way the lock screen does
-        cc.find_library('pam'), cc.find_library('m', required: false)]
+        cc.find_library('pam'), cc.find_library('m', required: false),
+        # Fingerprint asks polkit for fprintd's enrolment action, and answers it for a PIN just set (ns-fpauth.c)
+        dependency('polkit-gobject-1'), dependency('polkit-agent-1')]
 # the lists scroll the way the launcher's drawer does (VibeOS's libspongy), where it is installed
 spongy = dependency('spongy-gtk-1', required: false)
 if spongy.found()
@@ -85,6 +87,9 @@ avatar = static_library('avatar', 'src/ns-avatar.c', dependencies: [gio, pixbuf]
 dots = static_library('dots', 'src/ns-dots.c', dependencies: gio)
 # the PIN pad's fingers, each its own: the app's and the tests'
 touches = static_library('touches', 'src/ns-touches.c', dependencies: gio)
+# Fingerprint: Android's rules for the enrolment and the names (the app's and the tests'), and fprintd's D-Bus API
+fpmodel = static_library('fpmodel', 'src/ns-fpmodel.c', dependencies: [gio, cc.find_library('m', required: false)])
+fprint = static_library('fprint', 'src/ns-fprint.c', dependencies: gio)
 
 # the sounds to pick from, their names and the defaults (vibeos-sounds, sounds/lib in the source): Sound's pickers
 sounds_inc = include_directories('../../sounds/lib')
@@ -95,10 +100,10 @@ executable('vibeos-settings',
   'src/main.c', 'src/ns-ui.c', 'src/ns-pages.c', 'src/ns-parallax.c', 'src/ns-net.c', 'src/ns-bt.c',
   'src/ns-sound.c', 'src/ns-apps.c', 'src/ns-shell.c', 'src/ns-pattern.c', 'src/ns-privacy.c', 'src/ns-system.c',
   'src/ns-displays.c', 'src/ns-caps.c', 'src/ns-charge.c', 'src/ns-accounts.c', 'src/ns-accounts-net.c',
-  'src/ns-perms.c', 'src/ns-buttons.c', 'src/ns-ssh.c',
+  'src/ns-perms.c', 'src/ns-buttons.c', 'src/ns-ssh.c', 'src/ns-fingerprint.c', 'src/ns-fpauth.c',
   resources,
   link_with: [monitors, motor, mobile_modes, ip, wired, fonts, languages, power_hold, preview, lockstep, dots, touches,
-              sounds, avatar],
+              sounds, avatar, fpmodel, fprint],
   include_directories: sounds_inc,
   dependencies: deps,
   install: true)
@@ -146,6 +151,8 @@ test('avatar', find_program('sh'),
 test('dots', executable('test-dots', 'tests/test-dots.c', link_with: dots, dependencies: gio))
 # the PIN pad's fingers: a second one landing before the first lifts is never lost
 test('touches', executable('test-touches', 'tests/test-touches.c', link_with: touches, dependencies: gio))
+# Fingerprint's rules: the finger a new one takes, the stages and the ring, fprintd's statuses, the names
+test('fpmodel', executable('test-fpmodel', 'tests/test-fpmodel.c', link_with: fpmodel, dependencies: gio))
 i18n.merge_file(input: 'data/vibeos.Settings.desktop.in', output: 'vibeos.Settings.desktop', type: 'desktop',
                 po_dir: 'po', install: true, install_dir: get_option('datadir') / 'applications')
 install_data('data/vibeos.Settings.svg', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')

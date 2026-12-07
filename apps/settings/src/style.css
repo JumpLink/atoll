@@ -246,6 +246,51 @@ window.ns-window button.ns-wide {
   margin: 16dp 16dp 24dp 16dp;
 }
 
+/* Fingerprint's setup pages, as Android's glif layout: the icon and the header at the start, the line under it, the
+ * page's own part, the buttons at the foot (the way out at the start, the way on at the end) */
+.ns-glif {
+  margin: 8dp 24dp 8dp 24dp;
+}
+
+.ns-glif-header {
+  font-size: 28sp;
+  font-weight: 400;
+  color: @vibeos_on_surface;
+  margin-top: 8dp;
+}
+
+.ns-glif-message {
+  font-size: 16sp;
+  color: @vibeos_on_surface_variant;
+}
+
+.ns-glif-section {
+  font-size: 14sp;
+  font-weight: 500;
+  color: @vibeos_primary;
+  margin-top: 16dp;
+}
+
+.ns-glif-item {
+  font-size: 14sp;
+  color: @vibeos_on_surface_variant;
+}
+
+.ns-glif-help {
+  font-size: 14sp;
+  color: @vibeos_error;
+  min-height: 40sp;
+}
+
+.ns-glif-error {
+  font-size: 14sp;
+  color: @vibeos_error;
+}
+
+.ns-glif-buttons {
+  margin: 8dp 16dp 24dp 16dp;
+}
+
 /* an account's provider icon over its page, with what the page is for or who the account is */
 .ns-account-head {
   padding: 8dp 32dp 16dp 32dp;
