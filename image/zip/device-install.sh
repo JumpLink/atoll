@@ -86,11 +86,11 @@ check)
 		# The POCO's U-Boot sits in LineageOS 22.2 20261102's boot image, whose DTB ABL overlays with the dtbo
 		# partition, under vbmeta: a one-zip install writes neither (they stay LineageOS's), so they must already be
 		# that build's. Read only
-		for p in dtbo vbmeta; do
-			b=$(part $p) || die "no $p partition. Nothing was changed"
+		for p in dtbo vbmeta; do	# (pb: b stays the boot partition, whose size is checked below)
+			pb=$(part $p) || die "no $p partition. Nothing was changed"
 			set -- $(grep "^$p " $SUMS)
 			[ $# = 3 ] || die "no sum for $p"
-			[ $(($(blocks4k $b) * 4096)) -ge $2 ] && [ "$(head -c $2 $b | sha256sum | cut -d' ' -f1)" = "$3" ] ||
+			[ $(($(blocks4k $pb) * 4096)) -ge $2 ] && [ "$(head -c $2 $pb | sha256sum | cut -d' ' -f1)" = "$3" ] ||
 				die "the $p partition is not LineageOS 22.2-20261102's, which VibeOS's boot loader needs. First flash that LineageOS build's dtbo.img, vbmeta.img and recovery with fastboot, as INSTALL-poco.txt says under LINEAGEOS 22.2-20261102 FIRST. Nothing was changed"
 		done
 		say "  dtbo and vbmeta are LineageOS 22.2-20261102's, as VibeOS's boot loader needs"
