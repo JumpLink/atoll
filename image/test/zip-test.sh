@@ -882,6 +882,9 @@ if [ $TABLE = s5e ] && [ "${DRC:-}" = 0 ] && [ -s $F/gpt-stash.txt ]; then
 	TB=$(($(psize $PREC) / 4096 - 128)) GB=$(stat -c %s $F/gpt-orig.bin)
 	if [ "$(grep -c '^dd ' $F/gpt-stash.txt)" = 2 ] && [ "$L1" = "dd if=/tmp/gpt-before.bin of=$L bs=512 count=34 conv=notrunc,fsync" ] &&
 		[ "$L2" = "dd if=/tmp/gpt-before.bin of=$L bs=512 skip=34 seek=$((DS - 33)) count=33 conv=notrunc,fsync" ]; then
+		# the host's checks let go of the disk (unhold), and its re-read gave every partition a new minor: the
+		# nodes made again and the disk held, as at a session's start
+		vtblk; hold
 		binds
 		sudo -n chroot $R /system/bin/sh -c "cd /tmp && rm -f gpt-before.bin gpt-before.txt && R=/t/by-name/recovery &&
 			B=\$(( \$(blockdev --getsize64 \$R) / 4096 - 128 )) && echo B=\$B &&
@@ -889,7 +892,7 @@ if [ $TABLE = s5e ] && [ "${DRC:-}" = 0 ] && [ -s $F/gpt-stash.txt ]; then
 			dd if=\$R of=gpt-before.bin bs=512 skip=\$(( (B + 1) * 8 )) count=$((GB / 512)) &&
 			[ \"\$(sha256sum < gpt-before.bin | cut -d' ' -f1)\" = \"\$(grep '^sha256 ' gpt-before.txt | cut -d' ' -f2)\" ] && echo sha-ok &&
 			$L1 && $L2" > $F/gpt-back.log 2>&1; GRC=$?
-		unbinds
+		unbinds; unhold
 		sudo -n blockdev --flushbufs $L
 		{ dd if=$D bs=512 count=34 status=none; dd if=$D bs=512 skip=$((DS - 33)) count=33 status=none; } | cmp -s - $F/gpt-orig.bin &&
 			[ $GRC = 0 ] && [ "$($HOST $HSS show $D)" = "$SHOW0" ] && /usr/sbin/sfdisk --verify $D > $F/verify-back.txt 2>&1 &&
