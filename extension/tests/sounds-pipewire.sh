@@ -35,6 +35,10 @@ trap cleanup EXIT
 mkdir -p "$t/ext/sounds" "$t/ext/ui" "$t/config/wireplumber/wireplumber.conf.d" "$t/state" "$t/cache" "$t/home"
 mkdir -m 700 "$t/run"
 cp "$src/sounds.js" "$src/flagfile.js" "$src/locksound.js" "$src/readysound.js" "$src/notifysound.js" "$t/ext/"
+# appwindows.js (notifysound.js's sameApp) with its GNOME Shell imports as stand-ins: sameApp uses neither
+sed -E -e "s#'gi://(Meta|Shell)'#'./gi-\1.js'#" "$src/appwindows.js" > "$t/ext/appwindows.js"
+printf "export default {};\n" > "$t/ext/gi-Meta.js"
+printf "export default {};\n" > "$t/ext/gi-Shell.js"
 cp "$src/sounds/key-tap.oga" "$t/ext/sounds/"
 # a tablet's lock sound, vibeos-sounds' own file
 cp "$src/../sounds/ui/Lock.ogg" "$t/ext/ui/"

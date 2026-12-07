@@ -9,6 +9,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "${t:?}"' EXIT
 cp "$src/notifysound.js" "$src/sounds.js" "$src/flagfile.js" "$t/"
+# appwindows.js (notifysound.js's sameApp) with its GNOME Shell imports as stand-ins: sameApp uses neither
+sed -E -e "s#'gi://(Meta|Shell)'#'./gi-\1.js'#" "$src/appwindows.js" > "$t/appwindows.js"
+printf "export default {};\n" > "$t/gi-Meta.js"
+printf "export default {};\n" > "$t/gi-Shell.js"
 cp "$here/notify-sound-check.js" "$t/"
 mkdir -p "$t/schemas" "$t/run"
 cp "$src/../vibeos-launcher/data/vibeos.Shell.gschema.xml" "$t/schemas/"

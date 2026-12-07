@@ -10,6 +10,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "${t:?}"' EXIT
 cp "$src/locksound.js" "$src/readysound.js" "$src/notifysound.js" "$src/sounds.js" "$src/flagfile.js" "$t/"
+# appwindows.js (notifysound.js's sameApp) with its GNOME Shell imports as stand-ins: sameApp uses neither
+sed -E -e "s#'gi://(Meta|Shell)'#'./gi-\1.js'#" "$src/appwindows.js" > "$t/appwindows.js"
+printf "export default {};\n" > "$t/gi-Meta.js"
+printf "export default {};\n" > "$t/gi-Shell.js"
 cp "$here/lock-sound-check.js" "$t/"
 # units.js with GNOME Shell's two modules it imports as stand-ins: deviceIsTablet() is given its monitors
 sed -E -e "s#'resource:///org/gnome/shell/ui/main.js'#'./main.js'#" \
