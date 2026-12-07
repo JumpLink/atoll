@@ -90,7 +90,17 @@ whose DTB the phone's ABL overlays with the `dtbo` partition under `vbmeta`; the
 in the zip, the images are not), and the device part writes the ESP inside `linux` and U-Boot to `boot`. Its device
 folder comes from `full-device.sh poco OUT` with `FULL_SRC` (the release's POCO device folder as published, checked
 against its `SHA256SUMS`) and an overlay appended to that `payload.tar`, which may hold no path the payload or the
-package has (there are no diversions on this path).
+package has (there are no diversions of the device package on this path).
+
+The way back to Android on the POCO needs its own partition table again, and its maker's firmware is not known to put
+one back. So before `auto` changes anything, `gpt_save` (`zip/vibeos-lib.sh`) keeps the table as it is: the
+protective MBR, the primary header and entries and the backup entries and header, exactly those sectors (at the
+POCO's 4 KiB sectors LBA 0-5 and the last 5; "LBA 0-33" would take in the first partitions), in `gpt-before.bin`,
+and in `gpt-before.txt` the disk, the sector size, the LBAs, the sha256 and the two `dd` lines that put it back from
+recovery's adb shell. It goes 4 MiB into what becomes `linux` (read back; a run after a restart finds it there, and
+it outlives the inner GPT, the cleared first and last MiB and the ESP at 8 MiB), to
+`/var/lib/vibeos/install/gpt-before.{bin,txt}` on the root and to `vibeos/` in the ESP. INSTALL-poco.txt's GOING
+BACK gives the restore.
 
 The device folder such a zip is built from (`DEV_DIR`) comes from `full-device.sh DEVICE OUT`: the release's device
 package as the archive has it (`FULL_DEB`, not built again), the GNSS packages (`GNSS_DEBS`), the boot pieces
@@ -105,6 +115,23 @@ too goes to `.vibeos-deb`. Paths of the package the zip must not have (`FULL_REM
 the power menu's restart into Android, on an S10e with no Android left) are left out of `payload.tar` and listed in
 `/etc/vibeos/zip-remove.list`: their diversion renames, so the package's copy lands at `PATH.vibeos-deb` and `PATH`
 stays absent.
+
+`FULL_OVERLAY` may name several trees (space-separated, no path in two; merged, nothing in them writable but by its
+owner): the 0.1.8 zips add the repository's `zip/full/ov-018/all` and, on the S10e, `zip/full/ov-018/s10e`.
+`FULL_SYSDIVERT` names overlay paths that replace a file of a package the system image has installed, with
+`FULL_ROOTFS` (the release's `rootfs.img`): the package's own copy, checked against dpkg's md5 of it, goes to
+`/etc/vibeos/zip-divert/PATH`, out of PATH's directory (systemd's xdg-autostart generator starts every file in
+`/etc/xdg/autostart`, a `.vibeos-deb` one too), and the list's line "PATH /etc/vibeos/zip-divert/PATH" diverts the
+package's later copies there. The 0.1.8 zips divert Vibe's `vibeos.Agent-login.desktop` this way: their entry starts
+Vibe at login only while Announce calls is on, in the background (`--background`), so its introduction comes when it
+is first opened from the apps, not at the first start; the 0.1.9 vibeos-vibe, which does that itself, has to remove
+the diversion in its preinst. The S10e's `ov-018/s10e` makes a restart that names no reboot mode start BOOT (U-Boot,
+VibeOS) instead of RECOVERY, which its device tree's "normal" mode means (the recovery magic, from when U-Boot was in
+RECOVERY): `/run/systemd/reboot-param` names `android` from the boot on (tmpfiles.d), and the system-shutdown hook
+`vibeos-reboot-boot` names it again where nothing does (the power menu's Restart removes the file through logind's
+`SetRebootParameter("")`). No `payload.tar` may have an entry group or others can write but those the published
+package has itself: the installer's toybox tar gives a directory that is there already the archive's mode, and an
+overlay tree checked out 775 made the 2026-12-06 S10e's and S20's `/`, `/etc` and `/usr` 775.
 
 What the installers never write: `efs`, `sec_efs`, `cpefs`, `radio`, `modem`, `persist`, `modemst1`, `modemst2`,
 `fsg`, `fsc` (`NEVER` in `zip/vibeos-lib.sh`), nor any partition but the root's, the boot partitions the device zip

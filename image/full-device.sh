@@ -10,10 +10,20 @@
 #                 /etc/vibeos/zip-divert.list, and vibeos-zip-divert (zip/full/, ordered before the first boot's
 #                 vibeos-device-setup) gives it a local dpkg diversion: the overlay's copy stays, the package's goes
 #                 beside it as PATH.vibeos-deb (see that script)
+#   FULL_SYSDIVERT optional: overlay paths that replace a file a package of the system image owns (space-separated),
+#                 such as Vibe's login autostart entry in the 0.1.8 zips. FULL_ROOTFS, the release's rootfs.img, has
+#                 the package's own copy (checked against dpkg's md5 for it): it goes to /etc/vibeos/zip-divert/PATH
+#                 (out of PATH's directory: systemd's xdg-autostart generator starts every file in
+#                 /etc/xdg/autostart, a PATH.vibeos-deb too), and "PATH /etc/vibeos/zip-divert/PATH" into
+#                 /etc/vibeos/zip-divert.list, so vibeos-zip-divert gives PATH a local diversion there (no rename) at
+#                 the first boot: the package's upgrades write that copy, the overlay's stays, and dpkg --verify finds
+#                 the package's copy where the diversion says
 #   FULL_REMOVE   optional: paths of the package the zip leaves out (space-separated), such as /etc/vibeos/android
 #                 where Android is gone: not in payload.tar, and listed in /etc/vibeos/zip-remove.list, which
 #                 vibeos-zip-divert diverts with a rename, so the setup's dpkg -i puts the package's copy at
 #                 PATH.vibeos-deb and PATH stays absent
+# FULL_OVERLAY may name several trees (space-separated; no path in two of them), merged, none of it writable but by
+# its owner.
 # payload.tar: the package's files, then the overlay's, owned by root. Every file of debs/, the overlay and boot/ is
 # checked for the names no image may have (FORBID) and for this machine's home paths.
 # The POCO X3 NFC (DEVICE poco) instead starts from the release's own POCO device folder as published:
@@ -21,7 +31,8 @@
 #                 package and the device's own builds of what Debian lacks; boot/: esp.img, boot.img (U-Boot),
 #                 dtbo.img, vbmeta.img, oldrecovery.sum), checked against its SHA256SUMS and copied as it is
 #   FULL_OVERLAY  optional: appended to payload.tar. No path in it may be in payload.tar or in the device package
-#                 (no diversions here), so the first boot's dpkg -i replaces nothing of it
+#                 (no diversions of the device package here), so the first boot's dpkg -i replaces nothing of it
+#   FULL_SYSDIVERT, FULL_ROOTFS as above (vibeos-zip-divert and its list appended to payload.tar too)
 set -eu
 umask 022
 DEV=${1:?s10e|s20} OUT=${2:?OUT}
@@ -29,6 +40,72 @@ T=$(cd "$(dirname "$0")" && pwd)
 [ ! -f "$T/local.conf" ] || . "$T/local.conf"
 FORBID="gsm2sip waydroid ${FORBID_EXTRA:-}"
 case $DEV in s10e) BP=uboot.img ;; s20) BP=boot.img ;; poco) BP= ;; *) echo "DEVICE: s10e, s20 or poco" >&2; exit 1 ;; esac
+# merge_ov: the FULL_OVERLAY trees into one, $W/ov (OV then names it)
+merge_ov() {
+	[ -n "$OV" ] || return 0
+	mkdir "$W/ov"; : > "$W/ov-all.txt"
+	for o in $OV; do
+		[ -d "$o" ] || { echo "no $o" >&2; exit 1; }
+		(cd "$o" && find . ! -type d) >> "$W/ov-all.txt"
+		(cd "$o" && tar -cf - .) | (cd "$W/ov" && tar -xpf -)
+	done
+	if LC_ALL=C sort "$W/ov-all.txt" | uniq -d | grep .; then echo "overlay paths in more than one FULL_OVERLAY tree (above)" >&2; exit 1; fi
+	chmod -R go-w "$W/ov"
+	OV=$W/ov
+}
+# sysdivert DIR: each FULL_SYSDIVERT path's original from FULL_ROOTFS as DIR/etc/vibeos/zip-divert/PATH (its mode as
+# there), "PATH /etc/vibeos/zip-divert/PATH" added to $W/divert.txt
+sysdivert() {
+	[ -n "${FULL_SYSDIVERT:-}" ] || return 0
+	RI=${FULL_ROOTFS:?FULL_ROOTFS: rootfs.img of the release, for FULL_SYSDIVERT}
+	DFS=$(command -v debugfs || echo /sbin/debugfs)
+	"$DFS" -R "cat /var/lib/dpkg/status" "$RI" 2> /dev/null > "$W/status"
+	mkdir "$W/info"; "$DFS" -R "rdump /var/lib/dpkg/info $W/info" "$RI" 2> /dev/null
+	[ -s "$W/status" ] && [ -d "$W/info/info" ] || { echo "$RI: no dpkg status or info" >&2; exit 1; }
+	for p in $FULL_SYSDIVERT; do
+		[ -n "$OV" ] && [ -f "$OV$p" ] && [ ! -L "$OV$p" ] || { echo "FULL_SYSDIVERT: $p is not a plain file of the overlay" >&2; exit 1; }
+		to=/etc/vibeos/zip-divert$p
+		[ ! -e "$OV$to" ] && [ ! -e "$1$to" ] || { echo "FULL_SYSDIVERT: $to is there already" >&2; exit 1; }
+		set -- "$1" $(cd "$W/info/info" && grep -lxF "$p" *.list)
+		[ $# = 2 ] || { echo "FULL_SYSDIVERT: $p is not one package's in $RI" >&2; exit 1; }
+		pk=${2%.list}; pk=${pk%%:*}
+		# dpkg's md5 of it: a conffile's in the status, any other file's in the package's md5sums
+		m=$(awk -v k="$pk" -v p="$p" '/^Package: / { q = ($2 == k) } q && $1 == p && NF == 2 { print $2 }' "$W/status")
+		[ -n "$m" ] || m=$(awk -v p="${p#/}" '$2 == p { print $1 }' "$W/info/info/$pk.md5sums" 2> /dev/null)
+		[ -n "$m" ] || { echo "FULL_SYSDIVERT: no md5 of $p for $pk" >&2; exit 1; }
+		"$DFS" -R "cat $p" "$RI" 2> /dev/null > "$W/orig"
+		[ "$(md5sum < "$W/orig" | cut -d' ' -f1)" = "$m" ] || { echo "FULL_SYSDIVERT: $p in $RI is not $pk's own copy" >&2; exit 1; }
+		! cmp -s "$W/orig" "$OV$p" || { echo "FULL_SYSDIVERT: the overlay's $p is $pk's own" >&2; exit 1; }
+		md=$("$DFS" -R "stat $p" "$RI" 2> /dev/null | sed -n 's/.*Mode: *0*\([0-7]\{3,4\}\) .*/\1/p')
+		[ -n "$md" ] || { echo "FULL_SYSDIVERT: no mode of $p" >&2; exit 1; }
+		install -D -m "$md" "$W/orig" "$1$to"
+		echo "$p $to" >> "$W/divert.txt"
+		echo "diverted from the system image's $pk (its copy kept as $to): $p"
+	done
+	LC_ALL=C sort -u -o "$W/divert.txt" "$W/divert.txt"
+	rm -rf "${W:?}/info" "${W:?}/status" "${W:?}/orig"
+}
+# writable: the entries of the tar listing on stdin that group or others may write, as "MODE PATH"
+writable() { awk '$1 !~ /^l/ && (substr($1, 6, 1) == "w" || substr($1, 9, 1) == "w") { print $1, $6 }' | LC_ALL=C sort; }
+# modes_ok TAR ALLOWED: nothing in TAR writable by group or others but what ALLOWED (from writable) lists: the
+# published package's own entries, as dpkg installs them anyway. The installer's toybox tar gives a directory that
+# is there already the archive's mode: an overlay tree checked out 775 made the S10e's and S20's /, /etc and /usr
+# 775 (the 0.1.8 zips of 2026-12-06)
+modes_ok() {
+	if tar -tvf "$1" | writable | LC_ALL=C comm -23 - "$2" | grep .; then
+		echo "$1: entries writable by group or others (above)" >&2; exit 1
+	fi
+	[ ! -s "$2" ] || echo "writable by group or others, as the published package has them: $(wc -l < "$2") entries"
+}
+# zip_divert DIR: vibeos-zip-divert, its unit and lists into DIR
+zip_divert() {
+	[ ! -s "$W/divert.txt" ] || install -D -m 644 "$W/divert.txt" "$1/etc/vibeos/zip-divert.list"
+	[ ! -s "$W/remove.txt" ] || install -D -m 644 "$W/remove.txt" "$1/etc/vibeos/zip-remove.list"
+	install -D -m 755 "$T/zip/full/vibeos-zip-divert" "$1/usr/local/sbin/vibeos-zip-divert"
+	install -D -m 644 "$T/zip/full/vibeos-zip-divert.service" "$1/etc/systemd/system/vibeos-zip-divert.service"
+	mkdir -p "$1/etc/systemd/system/vibeos-device-setup.service.wants"
+	ln -s /etc/systemd/system/vibeos-zip-divert.service "$1/etc/systemd/system/vibeos-device-setup.service.wants/vibeos-zip-divert.service"
+}
 if [ $DEV = poco ]; then
 	SRC=${FULL_SRC:?FULL_SRC: the POCO device folder of the release}
 	OV=${FULL_OVERLAY:-}
@@ -43,8 +120,10 @@ if [ $DEV = poco ]; then
 	trap 'rm -rf "${W:?}"' EXIT
 	mkdir "$W/o"
 	cp -r "$SRC/debs" "$SRC/boot" "$W/o/"; cp "$SRC/payload.tar" "$W/o/payload.tar"
+	merge_ov
+	tar -tf "$W/o/payload.tar" | sed -e 's|/$||' | LC_ALL=C sort -u > "$W/pl.txt"
+	dpkg-deb --fsys-tarfile "$DEB" | tar -tf - | sed -e 's|/$||' | LC_ALL=C sort -u > "$W/deb.txt"
 	if [ -n "$OV" ]; then
-		[ -d "$OV" ] || { echo "no $OV" >&2; exit 1; }
 		(cd "$OV" && find . ! -type d | LC_ALL=C sort) > "$W/ov.txt"
 		[ -s "$W/ov.txt" ] || { echo "$OV is empty" >&2; exit 1; }
 		! grep -q "[^A-Za-z0-9_./+@:= -]" "$W/ov.txt" || { echo "an overlay path has odd characters" >&2; exit 1; }
@@ -52,8 +131,6 @@ if [ $DEV = poco ]; then
 			case $t in etc|usr|var|opt|root) [ -d "$OV/$t" ] && [ ! -L "$OV/$t" ] || { echo "overlay: /$t is not a directory" >&2; exit 1; } ;;
 			*) echo "overlay: /$t at the top (only etc usr var opt root)" >&2; exit 1 ;; esac
 		done
-		tar -tf "$W/o/payload.tar" | sed -e 's|/$||' | LC_ALL=C sort -u > "$W/pl.txt"
-		dpkg-deb --fsys-tarfile "$DEB" | tar -tf - | sed -e 's|/$||' | LC_ALL=C sort -u > "$W/deb.txt"
 		if LC_ALL=C comm -12 "$W/ov.txt" "$W/pl.txt" | grep . || LC_ALL=C comm -12 "$W/ov.txt" "$W/deb.txt" | grep .; then
 			echo "overlay paths the payload or the package has already (above)" >&2; exit 1
 		fi
@@ -64,6 +141,20 @@ if [ $DEV = poco ]; then
 		(cd "$OV" && tar --owner=0 --group=0 --numeric-owner -rf "$W/o/payload.tar" $(cat "$W/ov.txt"))
 		echo "overlay: $(wc -l < "$W/ov.txt") paths appended to payload.tar: $(tr '\n' ' ' < "$W/ov.txt")"
 	fi
+	: > "$W/divert.txt"; : > "$W/remove.txt"
+	mkdir "$W/sd"
+	sysdivert "$W/sd"
+	if [ -s "$W/divert.txt" ]; then
+		zip_divert "$W/sd"
+		(cd "$W/sd" && find . ! -type d | LC_ALL=C sort) > "$W/sd.txt"
+		if LC_ALL=C comm -12 "$W/sd.txt" "$W/pl.txt" | grep . || LC_ALL=C comm -12 "$W/sd.txt" "$W/deb.txt" | grep .; then
+			echo "vibeos-zip-divert's paths the payload or the package has already (above)" >&2; exit 1
+		fi
+		(cd "$W/sd" && tar --owner=0 --group=0 --numeric-owner -rf "$W/o/payload.tar" $(cat "$W/sd.txt"))
+		echo "appended to payload.tar: $(tr '\n' ' ' < "$W/sd.txt")"
+	fi
+	tar -tvf "$SRC/payload.tar" | writable > "$W/allowed.txt"
+	modes_ok "$W/o/payload.tar" "$W/allowed.txt"
 	mkdir -p "$OUT"
 	mv "$W/o/debs" "$W/o/boot" "$W/o/payload.tar" "$OUT/"
 	chmod -R a+rX "$OUT"
@@ -104,8 +195,8 @@ for r in $RM; do
 	rm -f "${X:?}$r"; echo "$r" >> "$W/remove.txt"
 done
 LC_ALL=C sort -u -o "$W/remove.txt" "$W/remove.txt"
+merge_ov
 if [ -n "$OV" ]; then
-	[ -d "$OV" ] || { echo "no $OV" >&2; exit 1; }
 	(cd "$OV" && find . ! -type d | sed 's|^\.||' | LC_ALL=C sort) > "$W/ov-files.txt"
 	! grep -q "[^A-Za-z0-9_./+@:= -]" "$W/ov-files.txt" || { echo "an overlay path has odd characters" >&2; exit 1; }
 	for t in $(cd "$OV" && ls -A); do
@@ -119,13 +210,9 @@ if [ -n "$OV" ]; then
 	echo "overlay: $(wc -l < "$W/ov-files.txt") paths, $(($(wc -l < "$W/ov-files.txt") - $(wc -l < "$W/divert.txt"))) the package does not have"
 fi
 [ ! -s "$W/remove.txt" ] || echo "left out (diverted with a rename): $(tr '\n' ' ' < "$W/remove.txt")"
+sysdivert "$X"
 if [ -s "$W/divert.txt" ] || [ -s "$W/remove.txt" ]; then
-	[ ! -s "$W/divert.txt" ] || install -D -m 644 "$W/divert.txt" "$X/etc/vibeos/zip-divert.list"
-	[ ! -s "$W/remove.txt" ] || install -D -m 644 "$W/remove.txt" "$X/etc/vibeos/zip-remove.list"
-	install -D -m 755 "$T/zip/full/vibeos-zip-divert" "$X/usr/local/sbin/vibeos-zip-divert"
-	install -D -m 644 "$T/zip/full/vibeos-zip-divert.service" "$X/etc/systemd/system/vibeos-zip-divert.service"
-	mkdir -p "$X/etc/systemd/system/vibeos-device-setup.service.wants"
-	ln -s /etc/systemd/system/vibeos-zip-divert.service "$X/etc/systemd/system/vibeos-device-setup.service.wants/vibeos-zip-divert.service"
+	zip_divert "$X"
 fi
 for t in $(cd "$X" && ls -A); do
 	case $t in boot|etc|usr|var|opt|root) [ -d "$X/$t" ] && [ ! -L "$X/$t" ] || { echo "payload: /$t is not a directory" >&2; exit 1; } ;;
@@ -137,6 +224,8 @@ for u in $(ls /home); do
 	! grep -rIlF -e "/home/$u/" -e "/media/$u/" "$X" | grep . || { echo "this machine's /home/$u or /media/$u in these files" >&2; exit 1; }
 done
 (cd "$X" && tar --owner=0 --group=0 --numeric-owner --sort=name -cf "$W/payload.tar" .)
+dpkg-deb --fsys-tarfile "$DEB" | tar -tvf - | writable > "$W/allowed.txt"
+modes_ok "$W/payload.tar" "$W/allowed.txt"
 mkdir -p "$OUT"
 mv "$W/debs" "$W/payload.tar" "$W/boot" "$OUT/"
 chmod -R a+rX "$OUT"

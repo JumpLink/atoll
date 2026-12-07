@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Vibe
+Comment=Vibe at the session's start only while Announce calls is on, and then with no window; its introduction comes when it is first opened from the apps (the 0.1.8 one-zip's: vibeos-vibe's own entry is diverted to /etc/vibeos/zip-divert/etc/xdg/autostart)
+Exec=sh -c "if gsettings get vibeos.Dictate announce-calls | grep -qx true; then exec vibeos-vibe --background; fi"
+Icon=vibeos.Agent
+Terminal=false
+NoDisplay=true

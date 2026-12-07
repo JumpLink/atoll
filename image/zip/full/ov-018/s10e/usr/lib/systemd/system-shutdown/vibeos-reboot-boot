@@ -1,0 +1,12 @@
+#!/bin/sh
+# vibeos-reboot-boot (the Galaxy S10e's one-zip install): a restart that names no reboot mode comes back to VibeOS.
+# The S10e's device tree gives the kernel's "normal" reboot mode, a restart with no parameter, recovery's magic
+# (0x12345674), made for when U-Boot was in RECOVERY. On this install U-Boot is in BOOT and RECOVERY holds LineageOS
+# recovery, so such a restart would start the recovery. systemd-shutdown runs this just before the restart, which then
+# takes its parameter from /run/systemd/reboot-param: with none there (a plain systemctl reboot, or the power menu's
+# Restart, whose logind SetRebootParameter("") removes the file) it gets "android", the device tree's mode-android
+# (0x12345670), S-Boot's normal boot: BOOT, U-Boot, VibeOS. A mode named (systemctl reboot recovery, or download) stays.
+[ "${1:-}" = reboot ] || exit 0
+P=/run/systemd/reboot-param
+[ -n "$(cat $P 2> /dev/null)" ] || echo android > $P
+exit 0
