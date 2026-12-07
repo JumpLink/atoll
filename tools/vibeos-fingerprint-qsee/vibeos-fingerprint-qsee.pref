@@ -1,0 +1,8 @@
+# libfprint 1.94.100-1+suryaN (patches/libfprint: the goodixqsee driver for the POCO X3 NFC's Goodix side sensor):
+# Debian's libfprint has no such driver, so its newer versions do not replace VibeOS's build, and a phone that took
+# one goes back to VibeOS's at its next upgrade (1001: over 1000, apt goes down to it). It comes with
+# vibeos-fingerprint-qsee, so only a phone that has the sensor's stack has it; vibeos-archive-keyring's
+# vibeos-builds.pref takes it at its next release, and this file goes then.
+Package: libfprint-2-2 libfprint-2-dev gir1.2-fprint-2.0 libfprint-2-tests
+Pin: version /\+surya[0-9]+$/
+Pin-Priority: 1001

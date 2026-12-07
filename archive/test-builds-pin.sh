@@ -210,6 +210,9 @@ want "+surya3 not held, without the pin: Debian's newer 1.24.2-3 (why the pin)" 
 	"gir1.2-modemmanager-1.0 1.24.2-3;libmm-glib0 1.24.2-3;modemmanager 1.24.2-3;"
 
 # ---- libfprint (+suryaN): Debian's 1:1.94.10-1 and a later 1:1.94.100-2 without the goodixqsee driver ---------------
+# Its stanza comes with vibeos-fingerprint-qsee (only a phone with the sensor's stack has it) until
+# vibeos-archive-keyring's vibeos-builds.pref takes it at its next release
+PREF=$here/../tools/vibeos-fingerprint-qsee/vibeos-fingerprint-qsee.pref
 LIBS="libfprint-2-2"
 FPV=1:1.94.100-1+surya1
 repo fp-debian 1:1.94.10-1 1:1.94.100-2
@@ -227,9 +230,12 @@ root fp-debian-newer install 1:1.94.100-2 pin
 want "Debian's newer 1:1.94.100-2 installed: back to $FPV" "$(upgrade fp-debian-newer)" "libfprint-2-2 $FPV;"
 root fp-surya1 install "$FPV" pin
 want "$FPV installed: nothing" "$(upgrade fp-surya1)" ""
-root fp-held hold "$FPV" pin
+# until then the keyring's vibeos-unhold-builds does not know it: a hold on it stays (a device zip must not put one
+# there: vibeos-device-setup's hold rule, from 0.1.9 and the POCO one-zip r6)
+root fp-held hold "$FPV"
+cp "$here/vibeos-builds.pref" "$t/root-fp-held/prefs/vibeos-builds.pref"
 unhold fp-held
-want "$FPV held (a device zip's debs/): unheld" "$(marks fp-held)" "unhold libfprint-2-2;"
+want "$FPV held, the keyring's vibeos-builds.pref: apt-mark not called" "$(marks fp-held)" ""
 root fp-nopin install "$FPV"
 want "$FPV, without the pin: Debian's newer 1:1.94.100-2 (why the pin)" "$(upgrade fp-nopin)" "libfprint-2-2 1:1.94.100-2;"
 

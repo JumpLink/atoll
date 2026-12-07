@@ -18,9 +18,3 @@ Pin-Priority: 1001
 Package: modemmanager libmm-glib0 gir1.2-modemmanager-1.0
 Pin: version /\+surya[0-9]+(~t[0-9]+)?$/
 Pin-Priority: 1001
-
-# libfprint 1.94.100-1+suryaN (patches/libfprint: the goodixqsee driver for the POCO X3 NFC's Goodix side sensor):
-# Debian's libfprint has no such driver, so its newer versions do not replace VibeOS's build
-Package: libfprint-2-2 libfprint-2-dev gir1.2-fprint-2.0 libfprint-2-tests
-Pin: version /\+surya[0-9]+$/
-Pin-Priority: 1001

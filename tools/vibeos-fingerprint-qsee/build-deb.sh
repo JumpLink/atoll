@@ -9,6 +9,8 @@
 #                                     /dev/goodix_fp and the TEE devices in its device list and
 #                                     GOODIX_QSEE_IDLE_POWER=off (the sensor powered only while a claim holds it)
 #   /usr/lib/udev/rules.d/60-vibeos-qsee.rules   /dev/tee*, /dev/teepriv* and /dev/goodix_fp: 0600 root:root, final
+#   /etc/apt/preferences.d/vibeos-fingerprint-qsee.pref   libfprint's +suryaN over Debian's (a conffile), until
+#                                     vibeos-archive-keyring's vibeos-builds.pref takes it at its next release
 #   /usr/lib/systemd/system/vibeos-qsee-ta-import.service, /usr/libexec/vibeos-fingerprint-qsee/ta-import
 #                                     at every start, before fprintd: the TAs from the phone's own modem partition
 #                                     (read-only) into /usr/lib/firmware/updates when they are not there; on a POCO
@@ -32,6 +34,7 @@ install -D -m 0644 "$here/fprintd.conf" "$R/usr/lib/systemd/system/fprintd.servi
 install -D -m 0644 "$here/60-vibeos-qsee.rules" "$R/usr/lib/udev/rules.d/60-vibeos-qsee.rules"
 install -D -m 0644 "$here/vibeos-qsee-ta-import.service" "$R/usr/lib/systemd/system/vibeos-qsee-ta-import.service"
 install -D -m 0755 "$here/ta-import" "$R/usr/libexec/vibeos-fingerprint-qsee/ta-import"
+install -D -m 0644 "$here/vibeos-fingerprint-qsee.pref" "$R/etc/apt/preferences.d/vibeos-fingerprint-qsee.pref"
 sh -n "$R/usr/libexec/vibeos-fingerprint-qsee/ta-import"
 D=$R/usr/share/doc/vibeos-fingerprint-qsee
 install -d "$D"
@@ -137,9 +140,10 @@ cat > "$R/DEBIAN/postrm" <<-'EOF'
 	fi
 	exit 0
 	EOF
+echo /etc/apt/preferences.d/vibeos-fingerprint-qsee.pref > "$R/DEBIAN/conffiles"
 chmod 0755 "$R/DEBIAN/postinst" "$R/DEBIAN/postrm"
 sh -n "$R/DEBIAN/postinst"; sh -n "$R/DEBIAN/postrm"
-(cd "$R" && find . -path ./DEBIAN -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort | xargs -r -d '\n' md5sum) > "$R/DEBIAN/md5sums"
+(cd "$R" && find . -path ./DEBIAN -prune -o -path ./etc -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort | xargs -r -d '\n' md5sum) > "$R/DEBIAN/md5sums"
 VF=${VERSION#*:}
 dpkg-deb --root-owner-group -Zxz -b "$R" "$OUT/vibeos-fingerprint-qsee_${VF}_all.deb" > /dev/null
 echo "$OUT/vibeos-fingerprint-qsee_${VF}_all.deb"
