@@ -1,3 +1,30 @@
+vibeos (1:0.1.8+2) unstable; urgency=medium
+
+  * Fingerprint unlock on the POCO X3 NFC: Settings, Lock screen,
+    Fingerprint adds up to five fingerprints the way Android does (the PIN
+    or pattern first, then touches on the sensor in the power key), and
+    renames and deletes them. The lock screen unlocks with a recognised
+    finger; after five misses it waits 30 seconds, as Android does. The
+    sensor is claimed only while the lock screen or Settings waits for a
+    finger.
+  * A phone without a fingerprint sensor shows nothing new: the Fingerprint
+    row appears only once a sensor is found.
+  * GNOME's own fingerprint login is off, so only the lock screen and
+    Settings use the sensor.
+  * The POCO X3 NFC's sensor comes with packages of its own in the system
+    component: libfprint 1.94.100 with the goodixqsee driver,
+    qsee-supplicant, and vibeos-fingerprint-qsee (fprintd's setup, the
+    trusted apps copied from the phone's own modem partition, and apt's pin
+    that keeps this libfprint), used with Debian's fprintd and
+    libpam-fprintd. The system update keeps them current where they are
+    installed and installs them nowhere else; a POCO X3 NFC gets them from
+    its install zip.
+  * Only gnome-shell-extension-vibeos, vibeos, vibeos-session,
+    vibeos-settings and vibeos-launcher are published from this version,
+    into the system component; everything else stays 0.1.8's.
+
+ -- pulpoff <pashkovsky@gmail.com>  Mon, 07 Dec 2026 19:49:56 +0100
+
 vibeos (1:0.1.8+1) unstable; urgency=medium
 
   * Home screen: an app that was already running when the language was
