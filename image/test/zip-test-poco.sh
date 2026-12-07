@@ -223,7 +223,7 @@ sumof() { head -c ${2:-8388608} $1 | sha256sum | cut -d' ' -f1; }
 MI=3
 bcb_put() {
 	{ printf boot-recovery; head -c 51 /dev/zero; printf 'recovery\n'; head -c 759 /dev/zero; } |
-		dd of=$(pa $MI) bs=832 count=1 conv=notrunc,fsync status=none || { echo "harness: misc not written" >&2; exit 1; }
+		dd of=$(pa $MI) bs=832 count=1 iflag=fullblock conv=notrunc,fsync status=none || { echo "harness: misc not written" >&2; exit 1; }
 }
 bcb_put
 [ "$(head -c 13 $(pa $MI))" = boot-recovery ] && [ "$(head -c 832 $(pa $MI) | tr -d '\000')" = "boot-recoveryrecovery" ] ||
