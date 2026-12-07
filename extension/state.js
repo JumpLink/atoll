@@ -36,6 +36,21 @@ const PPD_PATH = '/net/hadess/PowerProfiles';
 const TORCH_FUNCTIONS = ['torch', 'flash'];
 const TORCH_SHARE = 0.25;
 
+// A USB gadget's network device (usb0/usb1 to a PC: the phone's USB-debugging link) is never an Ethernet adapter,
+// managed or not: Mobian's 90-nm-gadget-managed.rules has NetworkManager manage every gadget, and a phone without a
+// conf of its own that leaves usb0/usb1 alone (the POCO) gets its link to a PC managed. The kernel marks every u_ether
+// function's device (NCM, RNDIS, ECM, EEM, the legacy g_ether) DEVTYPE=gadget, whatever driver name NetworkManager
+// reports for it (g_ether, or the S20 FE's configfs-gadget.g1). One client, made the first time, that listens to no
+// uevents.
+let netUdev = null;
+function isGadget(device) {
+    const iface = device.get_iface();
+    if (!iface)
+        return false;
+    netUdev ??= new GUdev.Client();
+    return netUdev.query_by_subsystem_and_name('net', iface)?.get_devtype() === 'gadget';
+}
+
 // the torch LED as {name, level}, or null for a phone without one
 function findTorch() {
     const leds = new GUdev.Client({subsystems: ['leds']}).query_by_subsystem('leds');
@@ -146,9 +161,9 @@ export const SystemState = GObject.registerClass({
         this.wifi = {available: false, enabled: false, connected: false, level: 0, name: ''};
         this.mobile = {present: false, level: 0, operator: '', tech: '', dataConnected: false, dataEnabled: false,
             dataType: ''};
-        // a USB Ethernet adapter (a hub's): present while NetworkManager manages one; enabled while its connection is
-        // up or coming up, connected once it is up; default: the phone's data goes over it; on: the switch
-        // (setEthernet)
+        // a USB Ethernet adapter (a hub's; never the USB gadget's link to a PC): present while NetworkManager manages
+        // one; enabled while its connection is up or coming up, connected once it is up; default: the phone's data
+        // goes over it; on: the switch (setEthernet)
         this.ethernet = {on: true, present: false, enabled: false, connected: false, default: false, name: ''};
         // a VPN (NetworkManager's plugins, WireGuard) that is connected
         this.vpn = {connected: false};
@@ -233,12 +248,13 @@ export const SystemState = GObject.registerClass({
             this);
         this._syncAccessPoint();
 
-        // USB Ethernet: a managed Ethernet device (not a veth or a bridge's, which are their own types; the gadget's
-        // usb0/usb1 to a PC are unmanaged, vibeos-usb-net.nm.conf). The one up, else the first.
+        // USB Ethernet: a managed Ethernet device (not a veth or a bridge's, which are their own types, and never a
+        // USB gadget's link to a PC, managed or not: isGadget). The one up, else the first.
         for (const d of this._ethDevices ?? [])
             d.disconnectObject(this);
         // the adapter can come up unmanaged and be managed a moment later: each is watched, the managed ones count
-        this._ethDevices = this._client.get_devices().filter(d => d.get_device_type() === NM.DeviceType.ETHERNET);
+        this._ethDevices = this._client.get_devices().filter(d => d.get_device_type() === NM.DeviceType.ETHERNET &&
+            !isGadget(d));
         for (const d of this._ethDevices) {
             d.connectObject(
                 'state-changed', () => this._syncNetwork(),
@@ -414,8 +430,8 @@ export const SystemState = GObject.registerClass({
             present: !!eth,
             enabled: !!eth && UP.includes(eth.state),
             connected: eth?.state === NM.DeviceState.ACTIVATED,
-            default: !!primary && (primary.get_connection_type() === '802-3-ethernet' ||
-                primary.get_devices().some(d => eths.includes(d))),
+            // only an adapter's connection: a gadget's (802-3-ethernet as well) never makes the LAN the default
+            default: !!primary && primary.get_devices().some(d => eths.includes(d)),
             name: eth?.active_connection?.get_id() ?? '',
         };
         this.vpn = {

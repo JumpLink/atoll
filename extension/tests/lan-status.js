@@ -6,6 +6,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
 
+import {devtypes} from './gi-GUdev.js';
 import NM from './gi-NM.js';
 import {Color, font, fontName, setSource, Type} from './palette.js';
 import {_TILES, QSPanel} from './qs.js';
@@ -49,9 +50,10 @@ class Fake {
 }
 let paths = 0;
 class FakeDevice extends Fake {
-    constructor({type = NM.DeviceType.ETHERNET, managed = true, state = NM.DeviceState.UNAVAILABLE, udi = ''} = {}) {
+    constructor({type = NM.DeviceType.ETHERNET, managed = true, state = NM.DeviceState.UNAVAILABLE, udi = '',
+        iface = ''} = {}) {
         super();
-        Object.assign(this, {type, managed, state, udi, active_connection: null, current_capabilities: 0,
+        Object.assign(this, {type, managed, state, udi, iface, active_connection: null, current_capabilities: 0,
             dbusPath: `/org/freedesktop/NetworkManager/Devices/${++paths}`});
         this.path = this.dbusPath;
     }
@@ -67,6 +69,10 @@ class FakeDevice extends Fake {
 
     get_managed() {
         return this.managed;
+    }
+
+    get_iface() {
+        return this.iface;
     }
 
     disconnect_async() {
@@ -88,7 +94,8 @@ function as(cls, d) {
 as(NM.DeviceWifi, wifi);
 const modem = as(NM.DeviceModem, new FakeDevice({type: NM.DeviceType.MODEM, state: NM.DeviceState.ACTIVATED,
     udi: 'test-modem'}));
-const gadget = new FakeDevice({managed: false});            // usb0 to a PC: unmanaged (vibeos-usb-net.nm.conf)
+const gadget = new FakeDevice({managed: false, iface: 'usb0'}); // usb0 to a PC: unmanaged (a device's NM conf)
+devtypes.set('usb0', 'gadget');
 const veth = new FakeDevice({type: NM.DeviceType.VETH});
 const lan = new FakeDevice();
 
@@ -138,6 +145,29 @@ function newState() {
 let s = newState();
 check(s.ethernet.on && shellSettings.get_boolean('ethernet-enabled'), 'a fresh install: Ethernet on');
 check(!s.ethernet.present, 'no Ethernet: an unmanaged gadget port and a veth do not count');
+
+// a gadget port NetworkManager manages and addresses (Mobian's 90-nm-gadget-managed.rules; the POCO's link to a PC,
+// its connection 802-3-ethernet and maybe the primary one): DEVTYPE=gadget, never Ethernet, and the switch never
+// touches it
+const managedGadget = new FakeDevice({state: NM.DeviceState.ACTIVATED, iface: 'usb1'});
+devtypes.set('usb1', 'gadget');
+const usbLink = active('802-3-ethernet', NM.ActiveConnectionState.ACTIVATED, [managedGadget]);
+managedGadget.active_connection = usbLink;
+client.devices.push(managedGadget);
+client.acs = [usbLink];
+client.primary_connection = usbLink;
+s._syncDevices();
+check(!s.ethernet.present && !s.ethernet.connected && !s.ethernet.default && !ethTile().present(s),
+    'a managed gadget port, connected and the primary connection: not Ethernet, no tile, not the default network');
+s.setEthernet(false);
+check(!managedGadget.calls.includes('disconnect') && !(managedGadget.path in client.autoconnect),
+    'the switch off: the gadget port left alone (no Disconnect, its Autoconnect untouched)');
+s.setEthernet(true);
+check(!(managedGadget.path in client.autoconnect) && client.calls.length === 0, 'on again: the gadget port left alone');
+client.devices = client.devices.filter(d => d !== managedGadget);
+client.acs = [];
+client.primary_connection = null;
+s._syncDevices();
 
 client.devices.push(lan);
 s._syncDevices();

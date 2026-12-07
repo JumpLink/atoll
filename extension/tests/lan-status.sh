@@ -1,6 +1,7 @@
 #!/bin/sh
 # lan-status.sh SOURCE_DIR [SHOTS_DIR]: the LAN and the VPN in the status bar and the quick settings. state.js's
-# ethernet and vpn on a stand-in NetworkManager client (managed Ethernet only, a VPN only once connected, the
+# ethernet and vpn on a stand-in NetworkManager client (managed Ethernet only, never a USB gadget's link to a PC even
+# when it is managed, a VPN only once connected, the
 # Ethernet switch, off kept across a replug and a restart in vibeos.Shell's ethernet-enabled); statusbar.js's system icons drawn with cairo into PNGs (SHOTS_DIR, else the test's own) on the
 # S10e's, the S20 FE's and a tablet's bars: the order, Wi-Fi left out beside a LAN that is the default network, and
 # nothing past the S20's punch hole or into the clock and notification icons, the rest a dot; qs.js's Ethernet tile
@@ -67,7 +68,7 @@ grep -q 'export function paintIconData' "$t/m/icons.js" ||
 	{ echo "lan-status.sh: icons.js's painters were cut" >&2; exit 1; }
 
 # gi stand-ins: any class or enum the modules ask for, a GObject class of its own (they subclass some at load)
-for m in Clutter Cogl GnomeBluetooth GnomeDesktop GUdev Gvc Meta Shell St; do
+for m in Clutter Cogl GnomeBluetooth GnomeDesktop Gvc Meta Shell St; do
 	cat > "$t/m/gi-$m.js" <<EOF
 import {stub} from './stub.js';
 export default stub('$m');
@@ -91,6 +92,33 @@ export function stub(ns) {
         },
     });
 }
+EOF
+# GUdev: a client that knows a net device's DEVTYPE from the test's table (devtypes) and no other device
+cat > "$t/m/gi-GUdev.js" <<'EOF'
+export const devtypes = new Map();
+class Device {
+    constructor(devtype) {
+        this._devtype = devtype;
+    }
+
+    get_devtype() {
+        return this._devtype;
+    }
+}
+class Client {
+    query_by_subsystem() {
+        return [];
+    }
+
+    query_by_subsystem_and_name(subsystem, name) {
+        return subsystem === 'net' && devtypes.has(name) ? new Device(devtypes.get(name)) : null;
+    }
+
+    connectObject() {}
+
+    disconnectObject() {}
+}
+export default {Client, Device};
 EOF
 # NetworkManager: the enums state.js reads (libnm's values) and its device classes, for instanceof
 cat > "$t/m/gi-NM.js" <<'EOF'
