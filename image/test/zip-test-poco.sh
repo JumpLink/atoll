@@ -39,7 +39,10 @@
 # the partition table from before it (sda's primary GPT and backup, the way back) must be kept 4 MiB into "linux",
 # in the root (/var/lib/vibeos/install) and in the ESP (vibeos/), each byte for byte as the harness read it before;
 # and the two dd lines of its gpt-before.txt, run last with recovery's own dd in its chroot, must put sda's table
-# back as it was (sfdisk --verify)
+# back as it was (sfdisk --verify). misc holds recovery's bootloader message from each session's start ("boot-recovery",
+# as LineageOS's recovery writes it when it starts; the rest of misc random): a one-zip that ran to its end must leave
+# its command, status and recovery fields (misc's first 832 bytes) zeros, as its last step before the restart, and
+# the rest of misc as it was; one that stopped, misc as it was
 #   CASE  stock     userdata becomes "linux" (whole), as in the system zip's stock
 #         existing  userdata (Android's data) and an earlier VibeOS's "linux" of 40 GiB behind it: both go, "linux"
 #                   is userdata's to the end (whole); the copy kept is of the table with both
@@ -214,6 +217,18 @@ sync; blockdev --flushbufs $LA; blockdev --flushbufs $LE
 # entries and header (the last 5 blocks, the zeros between them too), which it must keep for the way back
 [ -z "$FULL" ] || { dd if=$LA bs=4096 count=$GPC status=none; dd if=$LA bs=4096 skip=$GBE count=$GBC status=none; } > $F/gpt-orig.bin
 sumof() { head -c ${2:-8388608} $1 | sha256sum | cut -d' ' -f1; }
+# misc as LineageOS's recovery leaves it from its start: "boot-recovery" in the bootloader message's command (32
+# bytes), its status (32) empty, "recovery\n" in its recovery field (768); its stage, reserved and the rest of misc
+# as they were (here random). Each session starts so (start_session)
+MI=3
+bcb_put() {
+	{ printf boot-recovery; head -c 51 /dev/zero; printf 'recovery\n'; head -c 759 /dev/zero; } |
+		dd of=$(pa $MI) bs=832 count=1 conv=notrunc,fsync status=none || { echo "harness: misc not written" >&2; exit 1; }
+}
+bcb_put
+[ "$(head -c 13 $(pa $MI))" = boot-recovery ] && [ "$(head -c 832 $(pa $MI) | tr -d '\000')" = "boot-recoveryrecovery" ] ||
+	{ echo "harness: misc does not hold recovery's message" >&2; exit 1; }
+MI0=$( { head -c 832 /dev/zero; tail -c +833 $(pa $MI); } | head -c 8388608 | sha256sum | cut -d' ' -f1)	# misc, its message cleared
 declare -A BEFORE
 for x in $SDA; do n=${x%%:*}; case $n in $UD|$MD) continue ;; esac; BEFORE[a$n]=$(sumof $(pa $n)); done
 BEFORE[rc]=$(sumof $(pa $RC) 134217728)
@@ -236,11 +251,11 @@ EOF
 # a device zip's updater-script (or a one-zip's): no device check, no restart at the end
 redirect_script() {
 	sed -i -e 's#^assert(.*#assert("x" == "x" ||#' \
-		-e 's#^run_program("/system/bin/setprop", "sys.powerctl", "reboot");$#run_program("/system/bin/echo", "TEST: here recovery would restart");#' $1
+		-e 's#^\( *\)run_program("/system/bin/setprop", "sys.powerctl", "reboot");$#\1run_program("/system/bin/echo", "TEST: here recovery would restart");#' $1
 	grep -q '^assert("x" == "x" ||' $1 && ! grep -q setprop $1 || { echo "updater-script not redirected" >&2; exit 1; }
 }
 # (the key: the zip and the harness's redirections, v2 with pmsg's)
-TZ=$W/poco-zips-$(echo "$SYSZIP $(stat -c '%s %Y' $SYSZIP) v2${FULL:+ full}" | md5sum | cut -c1-8)
+TZ=$W/poco-zips-$(echo "$SYSZIP $(stat -c '%s %Y' $SYSZIP) v3${FULL:+ full}" | md5sum | cut -c1-8)
 TD=$W/poco-zips-dev-$(echo "$DEVZIP $(stat -c '%s %Y' $DEVZIP) v2" | md5sum | cut -c1-8)
 mkdir -p $TZ	# (TD: devcopy makes it)
 exec 9> $TZ.lock; flock 9
@@ -336,6 +351,7 @@ chmod 755 $R/t/bin/*
 dm2() { local n=$(blockdev --getsz $2) h; h=$((n / 16 * 8)); printf '0 %s linear %s 0\n%s %s linear %s %s\n' $h $2 $h $((n - h)) $2 $h | dmsetup create $1; }
 # ---- a recovery session: by-name as ueventd made it at boot, /data and /metadata mounted, a fresh /tmp
 start_session() {
+	bcb_put		# LineageOS's recovery, starting
 	rm -rf $R/t/by-name/*
 	for l in $LA $LE; do
 		sfdisk -d $l | sed -n 's|^\(/dev/[^ ]*\) :.*name="\([^"]*\)".*|\1 \2|p' | while read d n; do ln -sfn $d $R/t/by-name/$n; done
@@ -626,11 +642,23 @@ else
 	[ $CASE != again ] || { cmp -s $F/table-mid.txt $F/table-after.txt && ok "second run: sda table unchanged" || bad "second run changed the table"; }
 fi
 sfdisk --verify $LA > $F/verify.txt 2>&1 && ok "sda GPT verifies (primary and backup)" || bad "sfdisk --verify: $(tr '\n' ' ' < $F/verify.txt)"
+# a one-zip that ran to its end: its last step cleared recovery's message in misc, nothing else of misc
+MC=; [ -z "$FULL" ] || [ "${DRC:-}" != 0 ] || MC=1
+if [ -n "$MC" ]; then
+	[ "$(head -c 832 $(pa $MI) | tr -d '\000' | wc -c)" = 0 ] && [ "$(sumof $(pa $MI))" = "$MI0" ] &&
+		ok "misc: recovery's bootloader message (command, status, recovery) cleared, the rest of misc as it was" ||
+		bad "misc: command '$(head -c 32 $(pa $MI) | tr -d '\000')', the first 832 bytes $(head -c 832 $(pa $MI) | tr -d '\000' | wc -c) not zero, the rest $([ "$(sumof $(pa $MI))" = "$MI0" ] && echo 'as it was' || echo changed)"
+	# (the updater's own last line, "script succeeded", left out)
+	screen $D1 | grep -v '^script succeeded' | tail -n 2 | head -n 1 | grep -q "^  misc: recovery's bootloader message cleared, so the restart starts VibeOS$" &&
+		screen $D1 | grep -v '^script succeeded' | tail -n 1 | grep -q 'Restarting\.$' && grep -q '^TEST: here recovery would restart' $F/$D1.screen &&
+		ok "the one-zip's last step: misc cleared, then the restart" || bad "the end of the screen: $(screen $D1 | tail -n 3 | tr '\n' ';')"
+fi
 F0=$FAILS
 for x in $SDA; do n=${x%%:*}; case $n in $UD|$MD|$LX) continue ;; esac
+	[ -n "$MC" ] && [ $n = $MI ] && continue
 	[ "$(sumof $(pa $n))" = "${BEFORE[a$n]}" ] || bad "sda$n ($(echo $x | cut -d: -f2)) changed"; done
 [ "$(sumof $(pa $RC) 134217728)" = "${BEFORE[rc]}" ] || bad "recovery changed"
-[ $FAILS = $F0 ] && ok "sda1-15 untouched (persist, misc, recovery, super among them; metadata below)"
+[ $FAILS = $F0 ] && ok "sda1-15 untouched (persist, $([ -n "$MC" ] && echo 'misc behind its message' || echo 'misc, its boot-recovery still there'), recovery, super among them; metadata below)"
 e2fsck -fn $(pa $MD) > /dev/null 2>&1 && ok "metadata: still a clean ext4 (mounted and unmounted, as recovery does)" || bad "metadata"
 if [ $PRE = existing ] && [ -z "$FULL" ]; then
 	mkdir -p $X/m && mount -o ro $(pa $UD) $X/m && { [ "$(cat $X/m/android-marker)" = android ] && ok "userdata: Android's data still there" ||

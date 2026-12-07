@@ -251,7 +251,16 @@ run_program("/system/bin/setprop", "sys.powerctl", "reboot");' ;;
 	# the POCO: dtbo and vbmeta stay LineageOS's (dinstall.sh check finds them that build's; boot leaves them),
 	# so the zip carries only their sums, not the images
 	poco) BOOTFILES=$(printf '%s\n' "$BOOTFILES" | grep -v -e '"dtbo.img"' -e '"vbmeta.img"')
-		BOOTF="esp.img boot.img" ;;
+		BOOTF="esp.img boot.img"
+		# its restart: misc says "boot-recovery" from the recovery's start, and the POCO's ABL then starts the
+		# recovery partition (LineageOS's) again. dinstall.sh bcb clears it first; where it cannot, no restart:
+		# Reboot system now, recovery's own way out, clears it
+		DONE='if run_program("/system/bin/sh", "/tmp/vibeos-dinstall.sh", "bcb") != 0 then
+    ui_print("misc still asks for the recovery (" + file_getprop("/tmp/vibeos.prop", "error") + "): choose Reboot system now, which clears that and starts VibeOS.");
+else
+    ui_print("Power on starts VibeOS; Volume Up + Power starts LineageOS recovery. Restarting.");
+    run_program("/system/bin/setprop", "sys.powerctl", "reboot");
+endif;' ;;
 	esac
 	script "$Z/full/updater-script.in" "$SV"
 	write_parts

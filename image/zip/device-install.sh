@@ -16,6 +16,8 @@
 #            each read back against the zip's sums; unmounted and checked again
 #   (updater-script then unpacks the boot pieces to /tmp)
 #   boot     the device's boot pieces, each read back (see the device's part below)
+#   bcb      (the POCO's one-zip, its last step, right before it restarts the phone) misc's bootloader message
+#            cleared, so that the restart starts VibeOS and not the recovery again (see below)
 #
 # Writes nothing to efs, sec_efs, cpefs, radio, modem or persist, and prints no IMEI, serial, MAC or BD address.
 ACTION=${1:-}
@@ -345,6 +347,29 @@ boot)
 	esac
 	sync
 	;;
-*) die "usage: install.sh check|find|install|boot" ;;
+bcb)
+	# LineageOS's recovery writes "boot-recovery" into misc's bootloader message when it starts (so that a restart
+	# in the middle of an install comes back to it) and clears it only when it is left through its own menu. The
+	# one-zip restarts the phone itself, and the POCO's ABL starts the recovery partition, LineageOS's, while misc
+	# says boot-recovery: the recovery came back instead of VibeOS (a POCO, 2026-12-07). So the message's command,
+	# status and recovery fields, misc's first 832 bytes (32 + 32 + 768), are zeroed as recovery's own clear does,
+	# and read back from the storage; its stage and reserved fields and the rest of misc stay as they are (checked).
+	# On a failure the zip does not restart: Reboot system now, recovery's own way out, clears the message itself
+	[ $DEV = poco ] || die "bcb: only the POCO's one-zip clears misc"
+	m=$(part misc) || die "no misc partition"
+	guard $m
+	MR=$(dd if=$m bs=4096 count=1 2>/dev/null | tail -c +833 | sha256sum | cut -d' ' -f1)
+	if [ "$(dd if=$m bs=832 count=1 2>/dev/null | tr -d '\000' | wc -c)" = 0 ]; then
+		say "  misc: no bootloader message"
+	else
+		dd if=/dev/zero of=$m bs=832 count=1 conv=notrunc,fsync 2> $T-dd.err || die "cannot clear misc's bootloader message: $(lastlines $T-dd.err)"
+		blockdev --flushbufs $m 2>/dev/null
+		[ "$(dd if=$m bs=832 count=1 2>/dev/null | tr -d '\000' | wc -c)" = 0 ] || die "misc's bootloader message did not clear"
+		say "  misc: recovery's bootloader message cleared, so the restart starts VibeOS"
+	fi
+	[ "$(dd if=$m bs=4096 count=1 2>/dev/null | tail -c +833 | sha256sum | cut -d' ' -f1)" = "$MR" ] ||
+		die "misc changed behind its bootloader message"
+	;;
+*) die "usage: install.sh check|find|install|boot|bcb" ;;
 esac
 exit 0
