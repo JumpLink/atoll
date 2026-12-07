@@ -7,10 +7,12 @@
 #      nothing may be removed; otherwise nothing is installed and the files the zip unpacked keep working as they are
 #   2. dpkg -i, all at once; service starts from maintainer scripts held back (policy-rc.d)
 #   3. the system packages a device replaces are held, so an upgrade from the Debian archive keeps the device's
-#      builds; the device package itself is not (its kernel updates come with it), nor a VibeOS build of a system
-#      package (a version with +vibeosN), which the VibeOS archive updates, nor the fingerprint stack (the POCO's:
-#      libfprint-2-2 +suryaN, qsee-supplicant, vibeos-fingerprint-qsee, fprintd, libpam-fprintd), which follows the
-#      archives, VibeOS's and Debian's: a hold an earlier setup left on any of them goes
+#      builds. Not held, and a hold an earlier setup left on them goes: the device package (its kernel updates come
+#      with it); a VibeOS build of a system package (a version with +vibeosN) and VibeOS's own packages (epoch 1,
+#      versions 0.1.x: 1:0.1.*), which the VibeOS archive updates; the fingerprint stack (the POCO's: libfprint-2-2
+#      +suryaN, qsee-supplicant, vibeos-fingerprint-qsee, fprintd, libpam-fprintd), which follows the archives,
+#      VibeOS's and Debian's; and what a one-zip lists in /etc/vibeos/zip-nohold.list (the Debian packages it adds
+#      because the system image lacks them), which follow Debian's
 #   4. one reboot, so the units its maintainer script enabled start
 # /var/lib/vibeos/device/result says "ok" or "failed: why"; the log is /var/log/vibeos-device-setup.log. The debs
 # move to /var/lib/vibeos/device/installed after a clean install and stay otherwise, to retry:
@@ -36,9 +38,9 @@ run() {
 		ALL="$ALL $p"
 		case $p=$v in
 		vibeos-device-*) ;;
-		*+vibeos[0-9]*) FREE="$FREE $p" ;;
+		*+vibeos[0-9]*|*=1:0.1.*) FREE="$FREE $p" ;;
 		libfprint-2-2=*+surya[0-9]*|qsee-supplicant=*|vibeos-fingerprint-qsee=*|fprintd=*|libpam-fprintd=*) FREE="$FREE $p" ;;
-		*) HOLD="$HOLD $p" ;;
+		*) if grep -qxF "$p" /etc/vibeos/zip-nohold.list 2>/dev/null; then FREE="$FREE $p"; else HOLD="$HOLD $p"; fi ;;
 		esac
 		log "  $p $v"
 	done
@@ -71,7 +73,7 @@ run() {
 	[ -z "$HOLD" ] || apt-mark hold $HOLD > /dev/null || log "could not hold:$HOLD"
 	[ -z "$FREE" ] || apt-mark unhold $FREE > /dev/null || log "could not unhold:$FREE"
 	mkdir -p $D/installed && mv ./*.deb $D/installed/
-	log "installed:$ALL${HOLD:+ (held:$HOLD)}${FREE:+ (not held, VibeOS's builds and the fingerprint stack:$FREE)}"
+	log "installed:$ALL${HOLD:+ (held:$HOLD)}${FREE:+ (not held:$FREE)}"
 	echo ok > $D/result
 	sync
 	[ -n "${NOREBOOT:-}" ] || { log "rebooting once"; systemctl --no-block reboot; }
