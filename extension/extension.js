@@ -17,6 +17,7 @@ import {Desktop, isDesktopSession} from './dock.js';
 import {DisplayChangeOnPanel} from './displaychange.js';
 import {HighContrast} from './contrast.js';
 import {EndMark} from './endmark.js';
+import {FingerprintUnlock} from './fingerprint.js';
 import {FrameLog} from './framelog.js';
 import {syncGtkCss} from './gtkcss.js';
 import {HeadsUp} from './headsup.js';
@@ -44,6 +45,7 @@ import {Rotation} from './rotation.js';
 import {OwnerSecret} from './secret.js';
 import {Service} from './service.js';
 import {Shade} from './shade.js';
+import {SideFps} from './sidefps.js';
 import {LOCK_DEADLINE_S, StartCover, endSession} from './startcover.js';
 import {destroySounds, sounds} from './sounds.js';
 import {SystemState} from './state.js';
@@ -329,6 +331,9 @@ export default class VibeosExtension extends Extension {
         this._power.setDisplays(this._hold);
         // ... and the rotation, which watches no turn of the phone with it off
         this._rotation.setPower(this._power);
+        // ... and the fingerprint sensor, held only while the lock screen is up with the screen on
+        this._fingerprint = new FingerprintUnlock({keyguard: this._keyguard, power: this._power});
+        this._keyguard.fingerprint = this._fingerprint;
         // ... and while it is off, the volume keys do nothing (an app that took them still gets them: a call)
         this._volume.screenOff = () => this._power && !this._power.interactive;
         // the apps a double press of the power key and the side button open (Settings > System > Gestures), or the
@@ -336,6 +341,8 @@ export default class VibeosExtension extends Extension {
         this._keyLaunch = new KeyLaunch({service: this._service, keyguard: this._keyguard, power: this._power,
             shade: this._shade});
         this._power.doublePress = this._keyLaunch;
+        // ... and a short press while an app sets a fingerprint up on the sensor in the key: Android's toast instead
+        this._sideFps = new SideFps({service: this._service, power: this._power});
         // a tablet's lock and unlock sounds, LineageOS's (locksound.js): from after the lock the session starts in, as
         // the sleep or the unlock starts
         this._lockSounds = new LockSounds({keyguard: this._keyguard, power: this._power, sounds: sounds(),
@@ -495,6 +502,12 @@ export default class VibeosExtension extends Extension {
         this._keyLaunch = null;
         this._modalWatch?.destroy();
         this._modalWatch = null;
+        if (this._keyguard)
+            this._keyguard.fingerprint = null;
+        this._fingerprint?.destroy();
+        this._fingerprint = null;
+        this._sideFps?.destroy();
+        this._sideFps = null;
         this._power?.destroy();
         this._power = null;
         this._destroyBluetooth();

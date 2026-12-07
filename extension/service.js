@@ -106,6 +106,15 @@ const IFACE = `<node>
          unlocked again, back in the app. The bouncer leaving without it (back, a swipe down, the screen going off)
          answers false, and the phone stays locked. With no secret (swipe), true at once; while the phone is locked,
          or another app's confirmation waits, false. app_id: the caller's desktop file id, for the journal. -->
+    <!-- A fingerprint sensor in the power key (the POCO X3's) is touched with the key, and a press of the key would
+         turn the screen off under the finger. So while an app sets a fingerprint up, as Android does while it enrols
+         one (SideFpsEventHandler), a short press of the key with a window of app_id (the caller's GApplication id) in
+         front turns nothing off and shows Android's "To end setup, turn off screen" with Turn off (sidefps.js).
+         enrolling = false ends it, and so does the caller leaving the bus. -->
+    <method name="FingerprintEnrolling">
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="b" name="enrolling" direction="in"/>
+    </method>
     <method name="ConfirmOwner">
       <arg type="s" name="app_id" direction="in"/>
       <arg type="b" name="confirmed" direction="out"/>
@@ -126,6 +135,8 @@ export class Service {
         setExpectWindow(app => this._launch.expect(app));
         this.external = null;           // tvhome.js's ExternalHome, while there is one
         this._volumeKeys = new Map();   // app id -> {sender, watch}: who took the volume keys
+        this._enrolling = new Map();    // app id -> {sender, watch}: who sets a fingerprint up (FingerprintEnrolling)
+        this.enrollingChanged = null;   // sidefps.js's: called when that changes
         this._confirming = false;       // an app's ConfirmOwner waits for the bouncer
         this._overlap = 0;
         this._power = null;
@@ -409,6 +420,40 @@ export class Service {
         this._volumeKeys.delete(appId);
     }
 
+    FingerprintEnrollingAsync([appId, enrolling], invocation) {
+        this._enrollingEnded(appId, false);
+        if (enrolling) {
+            const sender = invocation.get_sender();
+            const watch = Gio.bus_watch_name_on_connection(invocation.get_connection(), sender,
+                Gio.BusNameWatcherFlags.NONE, null, () => this._enrollingEnded(appId));
+            this._enrolling.set(appId, {sender, watch});
+        }
+        console.log(`vibeos: ${appId} ${enrolling ? 'sets a fingerprint up' : 'is done setting a fingerprint up'}`);
+        invocation.return_value(null);
+        this.enrollingChanged?.();
+    }
+
+    _enrollingEnded(appId, tell = true) {
+        const app = this._enrolling.get(appId);
+        if (!app)
+            return;
+        Gio.bus_unwatch_name(app.watch);
+        this._enrolling.delete(appId);
+        if (tell)
+            this.enrollingChanged?.();
+    }
+
+    // the app id of the window in front, as an app gives it (its GApplication id), or null
+    _focusAppId() {
+        return Shell.WindowTracker.get_default().focus_app?.get_id().replace(/\.desktop$/, '') ?? null;
+    }
+
+    // sidefps.js: whether the app in front sets a fingerprint up
+    get fingerprintEnrolling() {
+        const appId = this._focusAppId();
+        return !!appId && this._enrolling.has(appId);
+    }
+
     // volume.js: whether the app in front took the volume keys; if so, a function that hands it one (+1 or -1)
     volumeKeysTaker() {
         const app = Shell.WindowTracker.get_default().focus_app;
@@ -457,6 +502,9 @@ export class Service {
         this._nav.destroy();
         for (const appId of [...this._volumeKeys.keys()])
             this._giveVolumeKeysBack(appId);
+        for (const appId of [...this._enrolling.keys()])
+            this._enrollingEnded(appId, false);
+        this.enrollingChanged = null;
         if (this._powerId)
             this._power.disconnect(this._powerId);
         this._powerId = 0;

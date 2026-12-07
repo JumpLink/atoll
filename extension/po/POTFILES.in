@@ -2,6 +2,7 @@
 authflow.js
 authprompt.js
 bouncer.js
+fingerprint.js
 keyboard/keyboard.js
 keyguard.js
 l10n.js
@@ -14,6 +15,7 @@ powermenu.js
 qs.js
 recents.js
 rotatebutton.js
+sidefps.js
 state.js
 tileedit.js
 volume.js

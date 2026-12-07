@@ -64,6 +64,15 @@ if gjs.found() and dbus_run_session.found() and glib_compile_schemas.found()
   test('lock-sound', find_program('tests/lock-sound.sh'), args: [meson.current_source_dir()], timeout: 120)
 endif
 
+# fingerprint unlock (fingerprint.js) on a stand-in keyguard and power against a stand-in fprintd on the test's own bus:
+# the device held only while the lock screen is up with the screen on, fprintd's cancel (VerifyStop's verify-no-match)
+# never counted, the 5 / 20 lockouts, the PIN after a restart, a lockdown and 72 h (tests/fingerprint-unlock.sh); needs
+# gjs and a D-Bus daemon
+if gjs.found() and dbus_run_session.found()
+  test('fingerprint-unlock', find_program('tests/fingerprint-unlock.sh'), args: [meson.current_source_dir()],
+    timeout: 120)
+endif
+
 # units.js's device class kept across Display size steps made while the shell runs: a phone at 150 % (720 dp) stays a
 # phone, and its shade's layout a phone's, until the next start (tests/scale-class.sh); needs gjs
 if gjs.found()

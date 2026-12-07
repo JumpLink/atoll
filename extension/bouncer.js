@@ -66,12 +66,24 @@ export const Strings = {
         wrong: N_('Wrong PIN. Try again.'),
         tooMany: N_('Too many attempts with incorrect PIN'),
         restart: N_('PIN is required after device restarts'),
+        // with a fingerprint set up (fingerprint.js): the prompt while it can unlock, a finger not recognized, and
+        // why the PIN is needed when it cannot
+        promptFingerprint: N_('Unlock with PIN or fingerprint'),
+        tryAgain: N_('Try again or enter PIN'),
+        lockout: N_('PIN is required after too many attempts'),
+        lockdown: N_('PIN is required after lockdown'),
+        timeout: N_('Added security required. PIN not used for a while.'),
     },
     pattern: {
         prompt: N_('Draw pattern'),
         wrong: N_('Wrong pattern. Try again.'),
         tooMany: N_('Too many attempts with incorrect pattern'),
         restart: N_('Pattern is required after device restarts'),
+        promptFingerprint: N_('Unlock with pattern or fingerprint'),
+        tryAgain: N_('Try again or draw pattern'),
+        lockout: N_('Pattern is required after too many attempts'),
+        lockdown: N_('Pattern is required after lockdown'),
+        timeout: N_('Added security required. Pattern not used for a while.'),
     },
     // an admin prompt's only (PasswordView): the lock screen's secret is a PIN or a pattern
     password: {
@@ -734,6 +746,11 @@ export const PinView = GObject.registerClass({
     // a wrong PIN, too short or checked: the dots clear, the keys shake
     wrong() {
         this.reset(true);
+        this.shake();
+    }
+
+    // the keys shake, what was entered stays (a fingerprint not recognized)
+    shake() {
         this._shakeOrder.forEach((key, i) => {
             key.shake?.stop();
             key.shake = animate(key, {from: 0, to: 717, duration: 717 + 33 * i, interpolator: LINEAR,

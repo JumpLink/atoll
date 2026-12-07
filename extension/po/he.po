@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-05 04:14+0100\n"
+"POT-Creation-Date: 2026-12-07 04:57+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -15,6 +15,28 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n==2 ? 1 : 2);\n"
 
+# android: Settings lockpassword_confirm_your_pin_header
+#. android: Settings lockpassword_confirm_your_pin_header, lockpassword_confirm_your_pin_generic
+#: authflow.js
+msgid "Enter your device PIN"
+msgstr "צריך להזין את קוד האימות של המכשיר"
+
+# android: Settings lockpassword_confirm_your_pin_generic
+#: authflow.js
+msgid "Your PIN verifies it's you"
+msgstr "קוד האימות משמש כדי לאמת את הזהות שלך"
+
+# android: Settings lockpassword_confirm_your_pattern_header
+#. android: Settings lockpassword_confirm_your_pattern_header, lockpassword_confirm_your_pattern_generic
+#: authflow.js
+msgid "Enter your device pattern"
+msgstr "צריך להזין את קו פתיחת הנעילה של המכשיר"
+
+# android: Settings lockpassword_confirm_your_pattern_generic
+#: authflow.js
+msgid "Your pattern verifies it's you"
+msgstr "קו פתיחת הנעילה משמש לאימות הזהות שלך"
+
 #. PAM could not run: no attempt counted
 #: authflow.js keyguard.js
 msgid "Could not check"
@@ -23,6 +45,21 @@ msgstr "לא ניתן היה לבדוק"
 #: authflow.js keyguard.js
 msgid "Try again"
 msgstr "יש לנסות שוב"
+
+#. TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN"
+#: authprompt.js
+msgid "Use the PIN you had before Swipe."
+msgstr "יש להשתמש בקוד האימות שהיה לפני ההחלקה."
+
+#. TRANSLATORS: as above, under "Draw pattern"
+#: authprompt.js
+msgid "Use the pattern you had before Swipe."
+msgstr "יש להשתמש בקו פתיחת הנעילה שהיה לפני ההחלקה."
+
+#. TRANSLATORS: as above, under "Enter password", where the phone does not know which it was
+#: authprompt.js
+msgid "Use the PIN or password you had before Swipe."
+msgstr "יש להשתמש בקוד האימות או בסיסמה שהיו לפני ההחלקה."
 
 # android: SystemUI usb_device_dialog_cancel_button (several translations, short)
 #. Cancel, under the keys
@@ -50,6 +87,33 @@ msgstr "הקלדת קוד אימות שגוי יותר מדי פעמים"
 msgid "PIN is required after device restarts"
 msgstr "נדרש קוד אימות אחרי שהמכשיר מופעל מחדש"
 
+# android: Keyguard kg_unlock_with_pin_or_fp
+#. with a fingerprint set up (fingerprint.js): the prompt while it can unlock, a finger not recognized, and
+#. why the PIN is needed when it cannot
+#: bouncer.js
+msgid "Unlock with PIN or fingerprint"
+msgstr "פתיחה בקוד אימות או טביעת אצבע"
+
+# android: Keyguard kg_bio_try_again_or_pin
+#: bouncer.js
+msgid "Try again or enter PIN"
+msgstr "יש לנסות שוב או להזין קוד אימות"
+
+# android: Keyguard kg_bio_too_many_attempts_pin
+#: bouncer.js
+msgid "PIN is required after too many attempts"
+msgstr "אחרי יותר מדי ניסיונות נדרש קוד אימות"
+
+# android: Keyguard kg_prompt_after_user_lockdown_pin
+#: bouncer.js
+msgid "PIN is required after lockdown"
+msgstr "נדרש קוד אימות לאחר הפעלת 'ללא 'ביטול נעילה בטביעת אצבע''"
+
+# android: Keyguard kg_prompt_pin_auth_timeout
+#: bouncer.js
+msgid "Added security required. PIN not used for a while."
+msgstr "נדרשת אבטחה מוגברת. לא השתמשת בקוד אימות זמן מה."
+
 # android: Keyguard keyguard_enter_pattern (short)
 #: bouncer.js
 msgid "Draw pattern"
@@ -70,6 +134,43 @@ msgstr "ציירת קו פתיחת נעילה שגוי יותר מדי פעמי�
 msgid "Pattern is required after device restarts"
 msgstr "נדרש קו ביטול נעילה אחרי שהמכשיר מופעל מחדש"
 
+# android: Keyguard kg_unlock_with_pattern_or_fp
+#: bouncer.js
+msgid "Unlock with pattern or fingerprint"
+msgstr "פתיחה בקו ביטול נעילה או טביעת אצבע"
+
+# android: Keyguard kg_bio_try_again_or_pattern
+#: bouncer.js
+msgid "Try again or draw pattern"
+msgstr "יש לנסות שוב או לצייר קו ביטול נעילה"
+
+# android: Keyguard kg_bio_too_many_attempts_pattern
+#: bouncer.js
+msgid "Pattern is required after too many attempts"
+msgstr "אחרי יותר מדי ניסיונות נדרש קו ביטול נעילה"
+
+# android: Keyguard kg_prompt_after_user_lockdown_pattern
+#: bouncer.js
+msgid "Pattern is required after lockdown"
+msgstr "נדרש קו ביטול נעילה לאחר הפעלת 'ללא 'ביטול נעילה בטביעת אצבע''"
+
+# android: Keyguard kg_prompt_pattern_auth_timeout
+#: bouncer.js
+msgid "Added security required. Pattern not used for a while."
+msgstr "נדרשת אבטחה מוגברת. לא השתמשת בקו ביטול נעילה זמן מה."
+
+#: bouncer.js
+msgid "Enter password"
+msgstr "יש להזין סיסמה"
+
+#: bouncer.js
+msgid "Wrong password. Try again."
+msgstr "סיסמה שגויה. יש לנסות שוב."
+
+#: bouncer.js
+msgid "Too many attempts with incorrect password"
+msgstr "הקלדת סיסמה שגויה יותר מדי פעמים"
+
 # android: Keyguard kg_too_many_failed_attempts_countdown
 #: bouncer.js
 #, javascript-format
@@ -78,6 +179,19 @@ msgid_plural "Try again in %d seconds."
 msgstr[0] "אפשר לנסות שוב בעוד שנייה אחת."
 msgstr[1] "אפשר לנסות שוב בעוד %d שניות."
 msgstr[2] "אפשר לנסות שוב בעוד %d שניות."
+
+# android: Framework fingerprint_acquired_partial (several translations)
+#. android: Framework fingerprint_acquired_too_fast
+#. android: Framework fingerprint_acquired_partial
+#: fingerprint.js
+msgid "Press firmly on the sensor"
+msgstr "צריך ללחוץ לחיצה חזקה על החיישן"
+
+# android: Framework fingerprint_acquired_insufficient
+#. android: Framework fingerprint_acquired_insufficient
+#: fingerprint.js
+msgid "Fingerprint not recognized. Try again."
+msgstr "טביעת האצבע לא זוהתה. אפשר לנסות שוב."
 
 # android: SystemUI keyboard_key_esc (short)
 #: keyboard/keyboard.js
@@ -117,6 +231,22 @@ msgstr "אין כרטיס SIM"
 #: keyguard.js
 msgid "Charged"
 msgstr "הסוללה טעונה"
+
+# android: Keyguard kg_wrong_input_try_fp_suggestion
+#: keyguard.js
+msgid "Or unlock with fingerprint"
+msgstr "אפשר לבטל נעילה באמצעות טביעת אצבע"
+
+# android: Framework fingerprint_error_lockout
+#. android: Framework fingerprint_error_lockout
+#: keyguard.js
+msgid "Too many attempts. Use screen lock instead."
+msgstr "בוצעו יותר מדי ניסיונות. יש להשתמש בנעילת המסך במקום זאת."
+
+# android: Keyguard kg_fp_not_recognized
+#: keyguard.js
+msgid "Fingerprint not recognized"
+msgstr "טביעת האצבע לא זוהתה"
 
 #. TRANSLATORS: an app that failed to start; %s is its name
 #: launch.js
@@ -224,33 +354,6 @@ msgstr "הגדרות של התראות"
 #: notifications.js
 msgid "No notifications"
 msgstr "אין התראות"
-
-#. TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN"
-#: authprompt.js
-msgid "Use the PIN you had before Swipe."
-msgstr "יש להשתמש בקוד האימות שהיה לפני ההחלקה."
-
-#. TRANSLATORS: as above, under "Draw pattern"
-#: authprompt.js
-msgid "Use the pattern you had before Swipe."
-msgstr "יש להשתמש בקו פתיחת הנעילה שהיה לפני ההחלקה."
-
-#. TRANSLATORS: as above, under "Enter password", where the phone does not know which it was
-#: authprompt.js
-msgid "Use the PIN or password you had before Swipe."
-msgstr "יש להשתמש בקוד האימות או בסיסמה שהיו לפני ההחלקה."
-
-#: bouncer.js
-msgid "Enter password"
-msgstr "יש להזין סיסמה"
-
-#: bouncer.js
-msgid "Wrong password. Try again."
-msgstr "סיסמה שגויה. יש לנסות שוב."
-
-#: bouncer.js
-msgid "Too many attempts with incorrect password"
-msgstr "הקלדת סיסמה שגויה יותר מדי פעמים"
 
 #. TRANSLATORS: an admin prompt that asks for another account's password
 #: pairdialog.js
@@ -587,6 +690,18 @@ msgstr "ניקוי"
 #: rotatebutton.js
 msgid "Rotate screen"
 msgstr "סיבוב המסך"
+
+# android: Framework fp_power_button_enrollment_title
+#. android: Framework fp_power_button_enrollment_title
+#: sidefps.js
+msgid "To end setup, turn off screen"
+msgstr "לסיום ההגדרה, יש לכבות את המסך"
+
+# android: Framework fp_power_button_enrollment_button_text
+#. android: Framework fp_power_button_enrollment_button_text
+#: sidefps.js
+msgid "Turn off"
+msgstr "כיבוי"
 
 # android: Keyguard keyguard_plugged_in_charging_slowly
 #. TRANSLATORS: the lock screen's charging line; %s is the battery's level ("75%")

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-shell\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-05 04:14+0100\n"
+"POT-Creation-Date: 2026-12-07 04:57+0100\n"
 "PO-Revision-Date: 2026-11-24 19:46+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: French\n"
@@ -15,6 +15,28 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+# android: Settings lockpassword_confirm_your_pin_header
+#. android: Settings lockpassword_confirm_your_pin_header, lockpassword_confirm_your_pin_generic
+#: authflow.js
+msgid "Enter your device PIN"
+msgstr "Saisissez le code de votre appareil"
+
+# android: Settings lockpassword_confirm_your_pin_generic
+#: authflow.js
+msgid "Your PIN verifies it's you"
+msgstr "Votre code confirme votre identité"
+
+# android: Settings lockpassword_confirm_your_pattern_header
+#. android: Settings lockpassword_confirm_your_pattern_header, lockpassword_confirm_your_pattern_generic
+#: authflow.js
+msgid "Enter your device pattern"
+msgstr "Saisissez le schéma de votre appareil"
+
+# android: Settings lockpassword_confirm_your_pattern_generic
+#: authflow.js
+msgid "Your pattern verifies it's you"
+msgstr "Votre schéma confirme votre identité"
+
 #. PAM could not run: no attempt counted
 #: authflow.js keyguard.js
 msgid "Could not check"
@@ -23,6 +45,21 @@ msgstr "Impossible de vérifier"
 #: authflow.js keyguard.js
 msgid "Try again"
 msgstr "Réessayez"
+
+#. TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN"
+#: authprompt.js
+msgid "Use the PIN you had before Swipe."
+msgstr "Utilisez le code que vous aviez avant le balayage."
+
+#. TRANSLATORS: as above, under "Draw pattern"
+#: authprompt.js
+msgid "Use the pattern you had before Swipe."
+msgstr "Utilisez le schéma que vous aviez avant le balayage."
+
+#. TRANSLATORS: as above, under "Enter password", where the phone does not know which it was
+#: authprompt.js
+msgid "Use the PIN or password you had before Swipe."
+msgstr "Utilisez le code ou le mot de passe que vous aviez avant le balayage."
 
 # android: SettingsLib bluetooth_pairing_decline
 #. Cancel, under the keys
@@ -47,6 +84,33 @@ msgstr "Trop de tentatives avec un code incorrect"
 msgid "PIN is required after device restarts"
 msgstr "Code requis après redémarrage de l'appareil"
 
+# android: Keyguard kg_unlock_with_pin_or_fp
+#. with a fingerprint set up (fingerprint.js): the prompt while it can unlock, a finger not recognized, and
+#. why the PIN is needed when it cannot
+#: bouncer.js
+msgid "Unlock with PIN or fingerprint"
+msgstr "Déverrouillez avec votre code ou empreinte"
+
+# android: Keyguard kg_bio_try_again_or_pin
+#: bouncer.js
+msgid "Try again or enter PIN"
+msgstr "Réessayez ou saisissez votre code"
+
+# android: Keyguard kg_bio_too_many_attempts_pin
+#: bouncer.js
+msgid "PIN is required after too many attempts"
+msgstr "Code requis après trop de tentatives"
+
+# android: Keyguard kg_prompt_after_user_lockdown_pin
+#: bouncer.js
+msgid "PIN is required after lockdown"
+msgstr "Code requis après un blocage"
+
+# android: Keyguard kg_prompt_pin_auth_timeout
+#: bouncer.js
+msgid "Added security required. PIN not used for a while."
+msgstr "Code inutilisé depuis un moment. Renforcez la sécurité."
+
 #: bouncer.js
 msgid "Draw pattern"
 msgstr "Dessinez votre schéma"
@@ -63,12 +127,62 @@ msgstr "Trop de tentatives avec un schéma incorrect"
 msgid "Pattern is required after device restarts"
 msgstr "Schéma requis après redémarrage de l'appareil"
 
+# android: Keyguard kg_unlock_with_pattern_or_fp
+#: bouncer.js
+msgid "Unlock with pattern or fingerprint"
+msgstr "Déverrouillez avec votre schéma ou empreinte"
+
+# android: Keyguard kg_bio_try_again_or_pattern
+#: bouncer.js
+msgid "Try again or draw pattern"
+msgstr "Réessayez ou dessinez votre schéma"
+
+# android: Keyguard kg_bio_too_many_attempts_pattern
+#: bouncer.js
+msgid "Pattern is required after too many attempts"
+msgstr "Schéma requis après trop de tentatives"
+
+# android: Keyguard kg_prompt_after_user_lockdown_pattern
+#: bouncer.js
+msgid "Pattern is required after lockdown"
+msgstr "Schéma requis après un blocage"
+
+# android: Keyguard kg_prompt_pattern_auth_timeout
+#: bouncer.js
+msgid "Added security required. Pattern not used for a while."
+msgstr "Schéma inutilisé depuis un moment. Renforcez la sécurité."
+
+#: bouncer.js
+msgid "Enter password"
+msgstr "Saisissez votre mot de passe"
+
+#: bouncer.js
+msgid "Wrong password. Try again."
+msgstr "Mot de passe incorrect. Réessayez."
+
+#: bouncer.js
+msgid "Too many attempts with incorrect password"
+msgstr "Trop de tentatives avec un mot de passe incorrect"
+
 #: bouncer.js
 #, javascript-format
 msgid "Try again in %d second."
 msgid_plural "Try again in %d seconds."
 msgstr[0] "Réessayez dans %d seconde."
 msgstr[1] "Réessayez dans %d secondes."
+
+# android: Framework fingerprint_acquired_partial
+#. android: Framework fingerprint_acquired_too_fast
+#. android: Framework fingerprint_acquired_partial
+#: fingerprint.js
+msgid "Press firmly on the sensor"
+msgstr "Appuyez fermement sur le lecteur"
+
+# android: Framework fingerprint_acquired_insufficient
+#. android: Framework fingerprint_acquired_insufficient
+#: fingerprint.js
+msgid "Fingerprint not recognized. Try again."
+msgstr "Empreinte digitale non reconnue. Réessayez."
 
 #: keyboard/keyboard.js
 msgctxt "extra key"
@@ -103,6 +217,22 @@ msgstr "Aucune SIM"
 #: keyguard.js
 msgid "Charged"
 msgstr "Chargé"
+
+# android: Keyguard kg_wrong_input_try_fp_suggestion
+#: keyguard.js
+msgid "Or unlock with fingerprint"
+msgstr "Ou déverrouillez avec votre empreinte digitale"
+
+# android: Framework fingerprint_error_lockout
+#. android: Framework fingerprint_error_lockout
+#: keyguard.js
+msgid "Too many attempts. Use screen lock instead."
+msgstr "Trop de tentatives. Utilisez plutôt le verrouillage de l'écran."
+
+# android: Framework fingerprint_error_not_match (several translations)
+#: keyguard.js
+msgid "Fingerprint not recognized"
+msgstr "Empreinte digitale non reconnue"
 
 #. TRANSLATORS: an app that failed to start; %s is its name
 #: launch.js
@@ -198,33 +328,6 @@ msgstr "Paramètres de notification"
 #: notifications.js
 msgid "No notifications"
 msgstr "Aucune notification"
-
-#. TRANSLATORS: an admin prompt (a package from a file, ...) with the screen lock on Swipe, under "Enter PIN"
-#: authprompt.js
-msgid "Use the PIN you had before Swipe."
-msgstr "Utilisez le code que vous aviez avant le balayage."
-
-#. TRANSLATORS: as above, under "Draw pattern"
-#: authprompt.js
-msgid "Use the pattern you had before Swipe."
-msgstr "Utilisez le schéma que vous aviez avant le balayage."
-
-#. TRANSLATORS: as above, under "Enter password", where the phone does not know which it was
-#: authprompt.js
-msgid "Use the PIN or password you had before Swipe."
-msgstr "Utilisez le code ou le mot de passe que vous aviez avant le balayage."
-
-#: bouncer.js
-msgid "Enter password"
-msgstr "Saisissez votre mot de passe"
-
-#: bouncer.js
-msgid "Wrong password. Try again."
-msgstr "Mot de passe incorrect. Réessayez."
-
-#: bouncer.js
-msgid "Too many attempts with incorrect password"
-msgstr "Trop de tentatives avec un mot de passe incorrect"
 
 #. TRANSLATORS: an admin prompt that asks for another account's password
 #: pairdialog.js
@@ -545,6 +648,18 @@ msgstr "Effacer"
 #: rotatebutton.js
 msgid "Rotate screen"
 msgstr "Faire pivoter l'écran"
+
+# android: Framework fp_power_button_enrollment_title
+#. android: Framework fp_power_button_enrollment_title
+#: sidefps.js
+msgid "To end setup, turn off screen"
+msgstr "Éteignez l'écran pour finir la config."
+
+# android: Framework fp_power_button_enrollment_button_text
+#. android: Framework fp_power_button_enrollment_button_text
+#: sidefps.js
+msgid "Turn off"
+msgstr "Éteindre"
 
 #. TRANSLATORS: the lock screen's charging line; %s is the battery's level ("75%")
 #: state.js

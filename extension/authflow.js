@@ -19,11 +19,25 @@
 // with a prompt up puts it away until then. Cancel, the back gesture and Escape dismiss it.
 import GLib from 'gi://GLib';
 
-import {_} from './l10n.js';
+import {_, N_} from './l10n.js';
 import {MIN_AUTO_CONFIRM} from './secret.js';
 
 // a secret shorter than this is no attempt (the lock screen's rule: 3 characters or fewer)
 const MIN_ATTEMPT = 4;
+
+// Android's own words where Android has a screen of its own for the step, in place of polkit's message: adding or
+// deleting a fingerprint (fprintd's enroll action, which Settings' Fingerprint asks for before its first page) asks as
+// Android's Settings confirms the screen lock before Fingerprint (ConfirmLockPassword, ConfirmLockPattern: their header
+// and their details), not with fprintd's "Authentication is required to enroll ...". Every other action keeps polkit's
+// message, and so does this one with Swipe, whose prompt says first which secret it wants.
+const ANDROID_WORDS = {
+    'net.reactivated.fprint.device.enroll': {
+        // android: Settings lockpassword_confirm_your_pin_header, lockpassword_confirm_your_pin_generic
+        pin: [N_('Enter your device PIN'), N_("Your PIN verifies it's you")],
+        // android: Settings lockpassword_confirm_your_pattern_header, lockpassword_confirm_your_pattern_generic
+        pattern: [N_('Enter your device pattern'), N_("Your pattern verifies it's you")],
+    },
+};
 
 export class AuthFlow {
     // secret: the OwnerSecret (secret.js); keyguard: {showing, connect('changed', fn) -> id, disconnect(id)};
@@ -64,8 +78,10 @@ export class AuthFlow {
         // with Swipe the password the phone had before it, in its form as root keeps it
         const swipe = !this._secret.secure;
         const kind = swipe ? this._secret.formBeforeSwipe : this._secret.kind;
-        this._request = {actionId, message, cookie, mode, kind, swipe, view: null, session: null, ids: [],
-            asked: false, answer: null, responded: false, checking: false, countdownId: 0};
+        const words = !swipe && mode === 'prompt' ? ANDROID_WORDS[actionId]?.[kind] : null;
+        this._request = {actionId, message: words ? _(words[1]) : message, header: words ? _(words[0]) : null, cookie,
+            mode, kind, swipe, view: null, session: null, ids: [], asked: false, answer: null, responded: false,
+            checking: false, countdownId: 0};
         console.log(`vibeos: polkit asks for ${actionId}: ${mode === 'prompt'
             ? `the ${kind}${swipe ? ' from before Swipe' : ''}` : `another account (${userNames})`}`);
         if (mode === 'prompt')
@@ -125,7 +141,13 @@ export class AuthFlow {
         return r.kind === 'pin' && !r.swipe && length >= MIN_AUTO_CONFIRM ? length : 0;
     }
 
-    // under the prompt: polkit's message, and with Swipe first which secret it is ("the PIN you had before Swipe")
+    // the prompt: "Enter PIN", "Draw pattern", or Android's own header for the action (ANDROID_WORDS)
+    _header(r) {
+        return r.header ?? r.view.strings.prompt;
+    }
+
+    // under the prompt: polkit's message (or Android's for the action), and with Swipe first which secret it is ("the
+    // PIN you had before Swipe")
     _below(r) {
         return r.swipe ? `${r.view.strings.beforeSwipe} ${r.message}` : r.message;
     }
@@ -139,7 +161,7 @@ export class AuthFlow {
             this._startCountdown();
             return;
         }
-        r.view.setMessage(r.view.strings.prompt, this._below(r));
+        r.view.setMessage(this._header(r), this._below(r));
         r.view.setEnabled(true);
     }
 
@@ -155,7 +177,7 @@ export class AuthFlow {
             }
             if (left <= 0) {
                 r.countdownId = 0;
-                r.view.setMessage(r.view.strings.prompt, this._below(r));
+                r.view.setMessage(this._header(r), this._below(r));
                 r.view.setEnabled(true);
                 return GLib.SOURCE_REMOVE;
             }
@@ -229,7 +251,7 @@ export class AuthFlow {
         const r = this._request;
         log(`vibeos: polkit's helper says: ${text}`);
         if (r?.view?.showing && text)
-            r.view.setMessage(r.view.strings.prompt, text);
+            r.view.setMessage(this._header(r), text);
     }
 
     _completed(gained) {
@@ -287,7 +309,7 @@ export class AuthFlow {
             return;
         if (secret === null) {
             if (!this._secret.lockedOut && !r.checking)
-                r.view.setMessage(r.view.strings.prompt, this._below(r));
+                r.view.setMessage(this._header(r), this._below(r));
             return;
         }
         if (this._secret.lockedOut || r.checking) {
