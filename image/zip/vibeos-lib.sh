@@ -120,6 +120,9 @@ u32() { set -- $(od -An -tu4 -j "$2" -N 4 "$1" 2>/dev/null); echo "${1:-}"; }
 # disk of 4 KiB sectors the first partitions begin at LBA 6): the protective MBR, the primary header and its entries
 # (LBA 0 up to the entries' end), then the backup entries and header, in $GPTB.bin, and in $GPTB.txt the disk, the
 # sector size, where each half goes, its sha256 and the two dd lines that put it back from recovery's adb shell.
+# The backup half is everything from the backup's entries up to its header, as it is: a disk may leave sectors
+# between them (the POCO's: 32 entries, one 4 KiB sector, right after the last usable sector, then 3 sectors of
+# zeros, then the header), so it is not always as long as the primary's entries and header.
 # gpt_stash PART puts both, as one 4 KiB text block and the table, 4 MiB into PART (the partition the root's goes
 # into, before the table changes; that place survives the GPT the POCO's "linux" gets, its cleared first and last
 # MiB and the ESP at 8 MiB) and reads them back; gpt_unstash PART takes them out again (a later run, after a restart)
@@ -142,9 +145,13 @@ gpt_save() {
 	dd if="$1" bs=$_gs skip=$_alt count=1 of=$T-gb 2>/dev/null
 	[ "$(head -c 8 $T-gb)" = "EFI PART" ] && [ "$(u32 $T-gb 24)" = "$_alt" ] && [ "$(u32 $T-gb 76)" = 0 ] ||
 		{ echo "vibeos: gpt_save: no backup GPT header at LBA $_alt of $1" >&2; return 1; }
-	_bpe=$(u32 $T-gb 72)
+	_bpe=$(u32 $T-gb 72) _lu=$(u32 $T-gh 48)
 	_bc=$((_alt - _bpe + 1))
-	[ $_bc = $((_pc - 1)) ] || { echo "vibeos: gpt_save: the backup GPT ($_bc sectors) does not match the primary" >&2; return 1; }
+	# the backup's entries: as many and as large as the primary's, behind the last usable sector, in front of its
+	# header, with at most 64 sectors more between them
+	[ "$(u32 $T-gh 52)" = 0 ] && [ "$(u32 $T-gb 28)" = 0 ] && [ "$(u32 $T-gb 80)" = "$_n" ] && [ "$(u32 $T-gb 84)" = "$_es" ] &&
+		[ "$_bpe" -gt "$_lu" ] && [ $_bc -ge $((_pc - 1)) ] && [ $_bc -le $((_pc - 1 + 64)) ] ||
+		{ echo "vibeos: gpt_save: the backup GPT of $1 (entries at LBA $_bpe, header at $_alt, last usable $_lu) does not match the primary" >&2; return 1; }
 	{ dd if="$1" bs=$_gs count=$_pc 2>/dev/null; dd if="$1" bs=$_gs skip=$_bpe count=$_bc 2>/dev/null; } > $GPTB.bin
 	_gb=$(((_pc + _bc) * _gs))
 	[ "$(stat -c %s $GPTB.bin)" = $_gb ] || { echo "vibeos: gpt_save: could not read the table of $1" >&2; return 1; }

@@ -5,7 +5,9 @@
 # each zip run by its own update-binary and updater-script, on two fake UFS LUNs shaped like a POCO's (sparse files,
 # loop devices with 4096-byte sectors, every partition at the phone's own blocks):
 #   sda  ssd persist misc keystore frp minidump cust recovery vbmeta_system metadata cache exaid gsort ffu super
-#        userdata (userdata last, to the last usable LBA)
+#        userdata (userdata last, to the last usable LBA), its table as a real POCO's (test/gpt-poco.py): 32 entries
+#        in one sector at LBA 2, then 3 sectors of zeros; the backup's entries right behind the last usable sector,
+#        3 sectors of zeros, its header in the last
 #   sde  vbmeta dtbo boot
 # getprop answers ro.product.device=surya. /data (ext4 here; f2fs on the phone) and /metadata are mounted from dm
 # devices over their partitions, as recovery has them. The installers must read no key on a POCO.
@@ -146,10 +148,16 @@ table_in() {	# SPEC: an sfdisk script
 	done
 }
 truncate -s $((30119936 * 4096)) $DA; truncate -s $((39003 * 4096)) $DE
-table_in "$SDA" | sfdisk -q --sector-size 4096 $DA > /dev/null 2>&1 || { echo "sfdisk sda failed" >&2; exit 1; }
+python3 -I $T/test/gpt-poco.py $DA || { echo "gpt-poco.py sda failed" >&2; exit 1; }
 table_in "$SDE" | sfdisk -q --sector-size 4096 $DE > /dev/null 2>&1 || { echo "sfdisk sde failed" >&2; exit 1; }
 LAST=$(sfdisk --sector-size 4096 -d $DA | sed -n 's/^last-lba: *//p')
 [ "$LAST" = 30119930 ] && [ "$(sfdisk --sector-size 4096 -d $DA | grep -c 'name=')" = 16 ] || { echo "sda: last usable $LAST, not the POCO's" >&2; exit 1; }
+# sda's table where a real POCO has it: the primary (MBR, header, entries) in blocks 0-2, the backup's entries and
+# header in 30119931-30119935 (the 3 between them zeros), as gpt_save must keep them
+gptf() { od -An -tu4 -j $(($2 * 4096 + $3)) -N 4 $1 | tr -d ' '; }	# DISK BLOCK OFFSET: a 32-bit field
+GPC=$((2 + ($(gptf $DA 1 80) * $(gptf $DA 1 84) + 4095) / 4096)) GALT=$(gptf $DA 1 32)
+GBE=$(gptf $DA $GALT 72); GBC=$((GALT - GBE + 1))
+[ "$GPC $GBE $GBC $GALT" = "3 30119931 5 30119935" ] || { echo "sda: table at 0-$GPC and $GBE+$GBC, not the POCO's" >&2; exit 1; }
 [ $PRE = existing ] && { $F/vibeos-part-x86 --sector-size 4096 apply $DA 40 | tail -n1 | sed 's/^/  pre: /'; }
 attach() {
 	LA=$(losetup -f --show -P --sector-size 4096 $DA) && LE=$(losetup -f --show -P --sector-size 4096 $DE) || exit 1
@@ -161,6 +169,8 @@ LA0=$LA	# (the loop device the sessions start with: a one-zip's gpt-before.txt n
 echo "  (disks: sda $LA, sde $LE)"
 U0=$(sfdisk -d $LA | sed -n "s|^$(pa $UD) : start= *\([0-9]*\), size= *\([0-9]*\).*|\1 \2|p")
 case $PRE:$U0 in existing:2640408\ *|*:"2640408 27479523") ;; *) echo "sda: userdata at $U0, not the POCO's blocks" >&2; exit 1 ;; esac
+[ $PRE != existing ] || [ "$(sfdisk -d $LA | sed -n "s|^$(pa 17) : start= *\([0-9]*\), size= *\([0-9]*\).*name=\"linux\".*|\1 \2|p")" = "19633920 10486011" ] ||
+	{ echo "sda: no linux at 19633920-30119930 (a real POCO's, 2026-12-07)" >&2; exit 1; }
 for x in $SDA; do n=${x%%:*}; case $n in $UD|$MD) continue ;; esac; dd if=/dev/urandom of=$(pa $n) bs=1M count=4 status=none 2>/dev/null; done
 for x in $SDE; do dd if=/dev/urandom of=$(pe ${x%%:*}) bs=1M status=none 2>/dev/null; done
 X=$F/x; mkdir -p $X
@@ -200,9 +210,9 @@ if [ -n "$FULL" ]; then
 	dd if=/dev/zero of=$(pe 1) bs=4096 count=16 status=none; dd if=$LOS/vbmeta.img of=$(pe 1) conv=notrunc,fsync status=none
 fi
 sync; blockdev --flushbufs $LA; blockdev --flushbufs $LE
-# a one-zip: sda's table as it is now, the protective MBR, primary header and entries (blocks 0-5) and the backup
-# entries and header (the last 5 blocks), which it must keep for the way back
-[ -z "$FULL" ] || { dd if=$LA bs=4096 count=6 status=none; dd if=$LA bs=4096 skip=$((30119936 - 5)) count=5 status=none; } > $F/gpt-orig.bin
+# a one-zip: sda's table as it is now, the protective MBR, primary header and entries (blocks 0-2) and the backup
+# entries and header (the last 5 blocks, the zeros between them too), which it must keep for the way back
+[ -z "$FULL" ] || { dd if=$LA bs=4096 count=$GPC status=none; dd if=$LA bs=4096 skip=$GBE count=$GBC status=none; } > $F/gpt-orig.bin
 sumof() { head -c ${2:-8388608} $1 | sha256sum | cut -d' ' -f1; }
 declare -A BEFORE
 for x in $SDA; do n=${x%%:*}; case $n in $UD|$MD) continue ;; esac; BEFORE[a$n]=$(sumof $(pa $n)); done
@@ -730,9 +740,9 @@ if [ -n "$NL" ]; then
 		dd if=$(pa $LX) bs=4096 skip=1024 count=1 status=none | tr -d '\000' > $F/gpt-stash.txt
 		dd if=$(pa $LX) bs=4096 skip=1025 count=$((GB / 4096)) status=none > $F/gpt-stash.bin
 		[ "$(head -n 1 $F/gpt-stash.txt)" = "VIBEOS-GPT-BEFORE 1" ] && [ "$(tail -n 1 $F/gpt-stash.txt)" = END ] &&
-			[ "$(grep -E '^(disk|sector|primary|backup|bytes|sha256) ' $F/gpt-stash.txt | tr '\n' ';')" = "disk $LA0;sector 4096;primary 0 6;backup 30119931 5;bytes $GB;sha256 $GH;" ] &&
+			[ "$(grep -E '^(disk|sector|primary|backup|bytes|sha256) ' $F/gpt-stash.txt | tr '\n' ';')" = "disk $LA0;sector 4096;primary 0 $GPC;backup $GBE $GBC;bytes $GB;sha256 $GH;" ] &&
 			cmp -s $F/gpt-stash.bin $F/gpt-orig.bin &&
-			ok "4 MiB into linux: sda's table from before (blocks 0-5 and 30119931-30119935, $GB bytes, sha256 $(echo $GH | cut -c1-16)...) and its txt" ||
+			ok "4 MiB into linux: sda's table from before (blocks 0-$((GPC - 1)) and $GBE-$GALT, $GB bytes, sha256 $(echo $GH | cut -c1-16)...) and its txt" ||
 			bad "4 MiB into linux: $(grep -v '^#' $F/gpt-stash.txt | head -n 8 | tr '\n' ';')"
 		cmp -s <(dbg "cat /var/lib/vibeos/install/gpt-before.bin") $F/gpt-orig.bin && cmp -s <(dbg "cat /var/lib/vibeos/install/gpt-before.txt") $F/gpt-stash.txt &&
 			[ "$(rmode /var/lib/vibeos/install/gpt-before.bin)" = 644 ] && ok "in the root: /var/lib/vibeos/install/gpt-before.bin and .txt, the same" ||
@@ -770,8 +780,8 @@ fi
 # session 1. (The LUN's loop device may have another number after the restarts: the lines go to the one it has now)
 if [ -n "$FULL" ] && [ "${DRC:-}" = 0 ] && [ -s $F/gpt-stash.txt ]; then
 	L1=$(grep '^dd ' $F/gpt-stash.txt | sed -n 1p) L2=$(grep '^dd ' $F/gpt-stash.txt | sed -n 2p)
-	if [ "$(grep -c '^dd ' $F/gpt-stash.txt)" = 2 ] && [ "$L1" = "dd if=/tmp/gpt-before.bin of=$LA0 bs=4096 count=6 conv=notrunc,fsync" ] &&
-		[ "$L2" = "dd if=/tmp/gpt-before.bin of=$LA0 bs=4096 skip=6 seek=30119931 count=5 conv=notrunc,fsync" ]; then
+	if [ "$(grep -c '^dd ' $F/gpt-stash.txt)" = 2 ] && [ "$L1" = "dd if=/tmp/gpt-before.bin of=$LA0 bs=4096 count=$GPC conv=notrunc,fsync" ] &&
+		[ "$L2" = "dd if=/tmp/gpt-before.bin of=$LA0 bs=4096 skip=$GPC seek=$GBE count=$GBC conv=notrunc,fsync" ]; then
 		GRC=1
 		mount -t tmpfs -o size=16m,mode=1777 tmpfs $R/tmp && cp $F/gpt-stash.bin $R/tmp/gpt-before.bin &&
 			for m in proc sys dev; do mount --bind /$m $R/$m && mount --make-rslave $R/$m || break; done &&
@@ -779,7 +789,7 @@ if [ -n "$FULL" ] && [ "${DRC:-}" = 0 ] && [ -s $F/gpt-stash.txt ]; then
 		for m in dev sys proc tmp; do mountpoint -q $R/$m && umount $R/$m; done
 		blockdev --flushbufs $LA; detach; attach
 		table > $F/table-back.txt
-		{ dd if=$LA bs=4096 count=6 status=none; dd if=$LA bs=4096 skip=$((30119936 - 5)) count=5 status=none; } | cmp -s - $F/gpt-orig.bin &&
+		{ dd if=$LA bs=4096 count=$GPC status=none; dd if=$LA bs=4096 skip=$GBE count=$GBC status=none; } | cmp -s - $F/gpt-orig.bin &&
 			[ $GRC = 0 ] && cmp -s $F/table-before.txt $F/table-back.txt && sfdisk --verify $LA > $F/verify-back.txt 2>&1 &&
 			ok "the way back: gpt-before.txt's two dd lines, with recovery's dd, put sda's table back byte for byte ($(grep -c '^sda' $F/table-back.txt) partitions; sfdisk --verify)" ||
 			bad "the way back: rc $GRC, $(tr '\n' ' ' < $F/gpt-back.log) $(diff $F/table-before.txt $F/table-back.txt | tr '\n' ' ')"
