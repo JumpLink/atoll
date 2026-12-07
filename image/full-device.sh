@@ -37,9 +37,16 @@
 #   FULL_SYSDIVERT, FULL_ROOTFS as above (vibeos-zip-divert and its list appended to payload.tar too)
 # With FULL_ROOTFS (set it whenever there is an overlay) no overlay path may be a file of the system image's packages
 # unless FULL_SYSDIVERT names it.
+# FULL_ROOTFS is needed in any case, for the payload's directories: the installer's toybox tar gives a directory that
+# is there already the archive's mode, where dpkg leaves it as it is. Each directory of the payload the system image
+# has gets the image's mode (from the device package as published: the Xiaomi Pad 5's made /etc/systemd, /etc/udev,
+# /usr/local and 26 more 775), and then no directory of payload.tar may be writable by group or others where the
+# image's is not (dirs_ok). The POCO's payload.tar is the release's as it is: it is only checked.
 set -eu
 umask 022
-DEV=${1:?s10e|s20} OUT=${2:?OUT}
+DEV=${1:?s10e|s20|poco} OUT=${2:?OUT}
+RI=${FULL_ROOTFS:?FULL_ROOTFS: the release's rootfs.img (the payload's directories take its modes)}
+[ -s "$RI" ] || { echo "no $RI" >&2; exit 1; }
 T=$(cd "$(dirname "$0")" && pwd)
 [ ! -f "$T/local.conf" ] || . "$T/local.conf"
 FORBID="gsm2sip waydroid ${FORBID_EXTRA:-}"
@@ -110,6 +117,40 @@ modes_ok() {
 	fi
 	[ ! -s "$2" ] || echo "writable by group or others, as the published package has them: $(wc -l < "$2") entries"
 }
+# image_dirs LIST: of the paths in LIST (one per line, from /), those the system image (RI) has as directories, as
+# "MODE PATH", MODE in 4 octal digits (0755, 1777, 2755)
+image_dirs() {
+	sed 's/.*/stat "&"/' "$1" > "$W/idirs.cmd"
+	"$(command -v debugfs || echo /sbin/debugfs)" -f "$W/idirs.cmd" "$RI" 2> /dev/null | awk '
+		/^debugfs: stat "/ { p = substr($0, 16); sub(/"$/, "", p); next }
+		p != "" && / Type: directory / && match($0, /Mode: +[0-7]+/) {
+			m = substr($0, RSTART, RLENGTH); sub(/^Mode: +0*/, "", m); while (length(m) < 4) m = "0" m
+			print m, p; p = "" }'
+}
+# image_modes DIR: each directory of the tree DIR the system image has gets the image's mode (setgid and sticky bits
+# as there too: chmod with a leading 0 clears them on a directory)
+image_modes() {
+	(cd "$1" && find . -type d | sed -e 's|^\.||' -e 's|^$|/|') | LC_ALL=C sort > "$W/tdirs.txt"
+	image_dirs "$W/tdirs.txt" > "$W/tdirs-image.txt"
+	_n=0
+	while read -r _m _p; do
+		[ "$(stat -c %04a "$1$_p")" = "$_m" ] || { chmod "0$_m" "$1$_p"; _n=$((_n + 1)); }
+	done < "$W/tdirs-image.txt"
+	echo "directories the system image has: $(wc -l < "$W/tdirs-image.txt"), $_n of them given its mode"
+}
+# dirs_ok TAR: no directory of TAR writable by group or others where the system image's is not
+dirs_ok() {
+	tar -tvf "$1" | awk '$1 ~ /^d/ && (substr($1, 6, 1) == "w" || substr($1, 9, 1) == "w") {
+		p = $6; sub(/^\./, "", p); sub(/\/$/, "", p); if (p == "") p = "/"; print p, $1 }' | LC_ALL=C sort > "$W/wdirs.txt"
+	[ -s "$W/wdirs.txt" ] || return 0
+	cut -d' ' -f1 "$W/wdirs.txt" > "$W/wdirs-p.txt"
+	if image_dirs "$W/wdirs-p.txt" | awk 'NR == FNR { t[$1] = $2; next }
+		{ g = substr($1, 3, 1); o = substr($1, 4, 1); pm = t[$2]
+		  if ((substr(pm, 6, 1) == "w" && g !~ /[2367]/) || (substr(pm, 9, 1) == "w" && o !~ /[2367]/)) print pm, "(the image: " $1 ")", $2 }' \
+		"$W/wdirs.txt" - | grep .; then
+		echo "$1: directories writable by group or others where the system image's are not (above)" >&2; exit 1
+	fi
+}
 # zip_divert DIR: vibeos-zip-divert, its unit and lists into DIR
 zip_divert() {
 	[ ! -s "$W/divert.txt" ] || install -D -m 644 "$W/divert.txt" "$1/etc/vibeos/zip-divert.list"
@@ -174,6 +215,7 @@ if [ $DEV = poco ]; then
 	fi
 	tar -tvf "$SRC/payload.tar" | writable > "$W/allowed.txt"
 	modes_ok "$W/o/payload.tar" "$W/allowed.txt"
+	dirs_ok "$W/o/payload.tar"
 	mkdir -p "$OUT"
 	mv "$W/o/debs" "$W/o/boot" "$W/o/payload.tar" "$OUT/"
 	chmod -R a+rX "$OUT"
@@ -242,9 +284,11 @@ if for w in $FORBID; do find "$X" "$W/boot" -iname "*$w*"; done | grep .; then e
 for u in $(ls /home); do
 	! grep -rIlF -e "/home/$u/" -e "/media/$u/" "$X" | grep . || { echo "this machine's /home/$u or /media/$u in these files" >&2; exit 1; }
 done
+image_modes "$X"
 (cd "$X" && tar --owner=0 --group=0 --numeric-owner --sort=name -cf "$W/payload.tar" .)
 dpkg-deb --fsys-tarfile "$DEB" | tar -tvf - | writable > "$W/allowed.txt"
 modes_ok "$W/payload.tar" "$W/allowed.txt"
+dirs_ok "$W/payload.tar"
 mkdir -p "$OUT"
 mv "$W/debs" "$W/payload.tar" "$W/boot" "$OUT/"
 chmod -R a+rX "$OUT"
