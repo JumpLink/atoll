@@ -224,10 +224,12 @@ recovery stays on the phone, so you can install again or go back to Android. The
 - the Samsung Galaxy S20 FE, Exynos (`r8s`), from LineageOS 23 or newer recovery
 - the POCO X3 NFC (`surya`, `karna`), from LineageOS 22.2-20261102's recovery (its INSTALL text says how), or newer
 - the Samsung Galaxy Tab S5e Wi-Fi (`gts4lvwifi`), from LineageOS 22.2 or newer recovery
+- the Xiaomi Pad 5 (`nabu`), from LineageOS's recovery in slot a. It writes VibeOS's kernel to slot b and ends in
+  fastboot mode: the install is finished only once you run `fastboot set_active b`, then `fastboot reboot`
 
 The S10e and S20 FE zips check the recovery first. In an older one (LineageOS 22.2 has no direct I/O in its `dd`)
-they stop and change nothing. The POCO's and the Tab S5e's own recoveries are 22.2: there their zips write through
-the page cache and read each part back from the storage.
+they stop and change nothing. The POCO's and the Tab S5e's own recoveries are 22.2, the Xiaomi Pad 5's 22.1: there
+their zips write through the page cache and read each part back from the storage.
 
 **To install**, download the zip, `SHA256SUMS` and the phone's `INSTALL-DEVICE.txt` from
 [vibeos.top/releases](https://vibeos.top/releases). The INSTALL text says what is erased, what is kept, and the way

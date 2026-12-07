@@ -75,6 +75,11 @@ beyond0lte|beyond0) KINDS="existing new whole" ;;
 surya|karna)        KINDS="nested"; AUTO=1; DIO_CACHED=1 ;;	# no questions (owner, 2026-11-23): see choose. LineageOS 22.2's recovery: dio
 gts4lvwifi|gts4lv)  KINDS="image"; DIO_CACHED=1 ;;	# LineageOS 22.2's recovery: dio
 r8s|r8sxx)          KINDS="existing whole"; PNAME=vibeos ;;
+# the Xiaomi Pad 5: its initramfs (in boot_b) boots the partition named linux; LineageOS 22.1's recovery: dio. Never
+# written besides the per-unit ones: persistbak, and slot a (its boot and vendor_boot are LineageOS's recovery),
+# vendor_boot_b, dtbo, vbmeta, super
+nabu)               KINDS="existing whole"; DIO_CACHED=1
+                    NEVER="$NEVER persistbak boot_a vendor_boot_a dtbo_a vbmeta_a vbmeta_system_a vendor_boot_b dtbo_b vbmeta_b vbmeta_system_b super" ;;
 *)                  KINDS="existing nested new image whole" ;;
 esac
 # the GPT tool's --name only where the name is not its own default (every call as before elsewhere)
@@ -88,21 +93,32 @@ S20READY=/tmp/vibeos-ready-s20
 S20WAIT=
 case $DEVICE in r8s|r8sxx) grep -qx device=s20 $S20READY 2>/dev/null || S20WAIT=1 ;; esac
 can() { case " $KINDS " in *" $1 "*) return 0 ;; esac; return 1; }
-# A one-zip install that keeps the partition table from before it, for the way back (gpt_save): the POCO's and the
-# Tab S5e's, whose makers' firmware is not known to put it back. GPTDOC: the zip's INSTALL file that says how.
-# gpt_where: the place of that copy, GSP (partition) and GSA (4 KiB block): the POCO's 4 MiB into the partition the
-# root goes into (NAME, or $BY/userdata before the table changes), the Tab S5e's the last 512 KiB of recovery
+# A one-zip install that keeps the partition table from before it, for the way back (gpt_save): the POCO's, the
+# Tab S5e's and the Xiaomi Pad 5's, whose makers' firmware is not known to put it back. GPTDOC: the zip's INSTALL file
+# that says how. gpt_where: the place of that copy, GSP (partition) and GSA (4 KiB block): the POCO's 4 MiB into the
+# partition the root goes into (NAME, or $BY/userdata before the table changes), the Tab S5e's the last 512 KiB of
+# recovery, the Xiaomi Pad 5's the last 512 KiB of boot_b (slot b's boot, which the zip writes)
 GPTDOC=
 # GPT_AGAIN (gpt-before.txt): how to start recovery again; the Tab S5e's "Reboot to recovery" starts Android's BOOT
 case $DEVICE in
 surya|karna) GPTDOC=INSTALL-poco.txt ;;
 gts4lvwifi|gts4lv) GPTDOC=INSTALL-s5e.txt GPT_AGAIN="Advanced, Power off, LineageOS recovery from the boot menu (Volume Down at power-on)" ;;
+nabu) GPTDOC=INSTALL-nabu.txt ;;
 esac
 gpt_where() {
 	case $DEVICE in
 	gts4lvwifi|gts4lv) GSP=$(part recovery) || die "no recovery partition"; guard "$GSP"; GSA=$(gpt_tail_at "$GSP") ;;
+	nabu) GSP=$(part boot_b) || die "no boot_b partition"; guard "$GSP"; GSA=$(gpt_tail_at "$GSP") ;;
 	*) GSP=$1 GSA=$GPT_AT ;;
 	esac
+}
+# again2 WHY: the Xiaomi Pad 5's first run of the one-zip ends here by design: its recovery keeps a map over
+# Android's encrypted data, which goes only with a restart, and the partition table is written. Its message comes
+# without "ERROR" (again=1: see build-zips.sh), and the second run finishes the install in the partition linux
+again2() {
+	put again 1
+	pmsg "prepare: stop for the restart: $1"
+	die "Step 1 of 2 is done (not an error): the partition table is written. Now restart into recovery and install this zip again: tap Advanced, then Reboot to recovery; then Apply update, Apply from ADB, and sideload the same zip. The second run installs VibeOS."
 }
 ESP_MIB=480	# the POCO's ESP, as its k22 image has it (blocks 2048-124927 of 4 KiB): the device zip writes esp.img there
 VP=$T-part
@@ -209,9 +225,9 @@ auto)
 	[ -n "$BY" ] || die "no partitions by name (no userdata, linux or recovery)"
 	[ -s $SUMS ] && [ -n "$RB" ] || die "the zip's sums are missing"
 	case $DEVICE in
-	beyond0lte|beyond0|r8s|r8sxx|gts4lvwifi|gts4lv) FK=part ;;
+	beyond0lte|beyond0|r8s|r8sxx|gts4lvwifi|gts4lv|nabu) FK=part ;;
 	surya|karna) FK=nested ;;
-	*) die "the one-zip install is for the Galaxy S10e, the Galaxy S20 FE, the Galaxy Tab S5e and the POCO X3 NFC, not ${DEVICE:-this device}. Nothing was changed" ;;
+	*) die "the one-zip install is for the Galaxy S10e, the Galaxy S20 FE, the Galaxy Tab S5e, the POCO X3 NFC and the Xiaomi Pad 5, not ${DEVICE:-this device}. Nothing was changed" ;;
 	esac
 	say " "
 	say "VibeOS for: $DEVICE. It takes the whole phone."
@@ -241,7 +257,7 @@ auto)
 			# the copy of the partition table the first run kept (inside it; the Tab S5e's in recovery), if it is there
 			rm -f $GPTB.bin $GPTB.txt
 			gpt_where "$(part $EX)"
-			GSN="'$EX'"; [ "$GSP" = "$(part $EX)" ] || GSN="the end of recovery"
+			GSN="'$EX'"; [ "$GSP" = "$(part $EX)" ] || case $DEVICE in nabu) GSN="the end of boot_b" ;; *) GSN="the end of recovery" ;; esac
 			if gpt_unstash "$GSP" $GSA; then
 				say "The partition table from before VibeOS is still kept in $GSN (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...)."
 				pmsg "auto: partition table from before found in $GSN: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
@@ -385,6 +401,7 @@ prepare)
 		fi
 		OUT=$($VP $NAMEOPT whole $DISK 2> $T-part.err)
 		RC=$?
+		[ $RC = 3 ] && [ "$(get full)" = 1 ] && [ $DEVICE = nabu ] && again2 "$(cat $T-part.err)"
 		[ $RC = 3 ] && [ -n "$AUTO" ] && die "$(cat $T-part.err). userdata is \"linux\" in the table now: restart into recovery and install again"
 		[ $RC = 3 ] && [ "$(get full)" = 1 ] && die "$(cat $T-part.err). \"$PNAME\" reaches to the end of the storage in the table now: restart into recovery and install this zip again"
 		[ $RC = 3 ] && die "$(cat $T-part.err). userdata is \"$PNAME\" in the table now: restart into recovery, install again and choose the existing partition"
@@ -428,6 +445,7 @@ prepare)
 		# new partition is userdata's, still under it, and nothing could check or mount the root there. The table is
 		# written; after a restart the map is gone (there is no userdata any more) and the existing partition is chosen
 		HELD=$(holders "$RDEV")
+		[ -z "$HELD" ] || [ "$(get full)" != 1 ] || [ $DEVICE != nabu ] || again2 "Android's data is still mapped over $RDEV ($HELD)"
 		[ -z "$HELD" ] || die "Android's data is still mapped over $RDEV ($HELD): recovery keeps that map after /data is unmounted, and the root cannot be checked under it. The partition table is written: restart into recovery$( { [ -n "$AUTO" ] || [ "$(get full)" = 1 ]; } && echo ' and install again' || echo ', install again and choose the existing partition')"
 		wipe_ends "$RDEV"
 		ln -sf $RDEV $T-root || die "cannot link $RDEV"

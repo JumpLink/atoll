@@ -4,7 +4,7 @@
 #           VERSION is the one the image says (/etc/vibeos/system-image)
 #   DEVICE  OUT/DEVICE/vibeos-device-DEVICE-VERSION.zip: payload.tar, debs/, the boot pieces + the device installer;
 #           VERSION is the device package's (build-device.sh: the system image's), less a "+N" rebuild suffix
-#   full DEVICE (s10e, s20, poco, s5e)  OUT/full/vibeos-VERSION-DEVICE.zip (FULL_DIR: another folder): both in one zip, the
+#   full DEVICE (s10e, s20, poco, s5e, nabu)  OUT/full/vibeos-VERSION-DEVICE.zip (FULL_DIR: another folder): both in one zip, the
 #           one-zip install for a new user (owner, 2026-12-06): no question, VibeOS on the whole phone (the system
 #           part's auto), then the device's files and boot pieces, then a restart. VERSION is the system image's,
 #           and the device package's must be the same release
@@ -15,8 +15,8 @@ umask 022	# the modes stored in the zip, whoever builds it (the 0.1.3 zips were 
 WHAT=${1:?system|s10e|poco|s5e|s20|full DEVICE}
 FDEV=
 if [ "$WHAT" = full ]; then
-	FDEV=${2:?full DEVICE: s10e, s20, poco or s5e}
-	case $FDEV in s10e|s20|poco|s5e) ;; *) echo "full: s10e, s20, poco or s5e, not $FDEV" >&2; exit 1 ;; esac
+	FDEV=${2:?full DEVICE: s10e, s20, poco, s5e or nabu}
+	case $FDEV in s10e|s20|poco|s5e|nabu) ;; *) echo "full: s10e, s20, poco, s5e or nabu, not $FDEV" >&2; exit 1 ;; esac
 fi
 T=$(cd "$(dirname "$0")" && pwd)
 [ ! -f "$T/local.conf" ] || . "$T/local.conf"	# this machine's settings (local.conf.example)
@@ -211,6 +211,16 @@ package_extract_dir("boot-logo", "/tmp/vibeos-boot-logo");'
 		DONE='ui_print("Power on starts VibeOS; Volume Down at the logo: the boot menu (LineageOS Recovery). Restarting.");
 run_program("/system/bin/setprop", "sys.powerctl", "reboot");'
 		BOOTF="boot.img s10e-logo boot-logo" ;;
+	nabu)
+		# (a one-zip install only) slot b's boot: the boot image ABL starts there (header v0: the kernel, its DTB and
+		# VibeOS's initramfs, which boots the partition named linux); slot a stays LineageOS's, its recovery with it
+		NAME="Xiaomi Pad 5" CODES=nabu
+		ASSERT='getprop("ro.product.device") == "nabu" || getprop("ro.build.product") == "nabu"'
+		cp "$D/boot/boot_b.img" "$W/"
+		sum boot_b "$W/boot_b.img" >> "$W/device-sums.txt"
+		TOOLS=
+		BOOTFILES='package_extract_file("boot_b.img", "/tmp/vibeos-boot_b.img") || abort("ERROR: could not unpack the boot image");'
+		BOOTF="boot_b.img" ;;
 	esac
 }
 # script TEMPLATE VERSION: the updater-script from TEMPLATE, its @NAME@ ... @VERSION@ filled in
@@ -266,6 +276,12 @@ endif;' ;;
 	# BOOT and RECOVERY both start U-Boot (uboot.img: recovery.img's first 4 MiB), which starts Linux from RECOVERY;
 	# keepmisc holds "boot-recovery" until the restart, so that the first boot takes RECOVERY's path, the dual-boot
 	# install's
+	# the Xiaomi Pad 5: slot a, LineageOS's, stays the active one (the zip runs in its recovery and writes no slot
+	# attributes), so the zip ends in fastboot, where the user makes slot b, VibeOS's, the active one. Its recovery
+	# shows the newest line: the last one says what to do. The sleep leaves it on the screen before the restart
+	nabu) DONE='ui_print("Almost done. The tablet now restarts into fastboot. On the computer run: fastboot set_active b, then fastboot reboot");
+run_program("/system/bin/sleep", "15");
+run_program("/system/bin/setprop", "sys.powerctl", "reboot,bootloader");' ;;
 	s5e) [ -s "$D/boot/uboot.img" ] && [ "$(head -c 4194304 "$D/boot/recovery.img" | sha256sum)" = "$(sha256sum < "$D/boot/uboot.img")" ] ||
 			{ echo "full s5e: no $D/boot/uboot.img that is recovery.img's first 4 MiB (full-device.sh s5e)" >&2; exit 1; }
 		cp "$D/boot/uboot.img" "$W/"; sum uboot "$W/uboot.img" >> "$W/device-sums.txt"
@@ -277,6 +293,29 @@ run_program("/system/bin/setprop", "sys.powerctl", "reboot");'
 		BOOTF="recovery.img uboot.img keepmisc" ;;
 	esac
 	script "$Z/full/updater-script.in" "$SV"
+	# the Xiaomi Pad 5's first run stops by design where its recovery keeps its map over Android's data (prepare
+	# leaves again=1): that message, not an error, goes to the screen without "ERROR: ". Its end is not "Done": the
+	# step in fastboot is left (DONE)
+	[ $FDEV != nabu ] || python3 -I - "$W/META-INF/com/google/android/updater-script" <<'PYEOF'
+import sys
+p = sys.argv[1]; s = open(p).read()
+a = """if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "prepare") != 0 then
+    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
+endif;
+"""
+b = """if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "prepare") != 0 then
+    if file_getprop("/tmp/vibeos.prop", "again") == "1" then
+        abort(file_getprop("/tmp/vibeos.prop", "error"));
+    endif;
+    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
+endif;
+"""
+assert s.count(a) == 1
+s = s.replace(a, b)
+a = 'ui_print("Done. Login: user, password 147147.");\n'
+assert s.count(a) == 1
+open(p, 'w').write(s.replace(a, 'ui_print("VibeOS is written. Login: user, password 147147.");\n'))
+PYEOF
 	write_parts
 	FO=${FULL_DIR:-$O/full}; mkdir -p "$FO"
 	OUTZ=$FO/vibeos-$SV-$FDEV.zip

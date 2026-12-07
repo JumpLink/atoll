@@ -137,4 +137,10 @@ fullroot() {
 		done
 		[ -z "$(rtype /etc/vibeos/android)" ] && ok "no /etc/vibeos/android (no Android to restart into)" || bad "/etc/vibeos/android is in the root"
 	fi
+	if [ "$dev" = nabu ]; then
+		# the whole tablet: no restart into LineageOS (slot a has no data left), neither the power menu's nor the app's
+		[ -z "$(rtype /etc/vibeos/android)" ] && ok "no /etc/vibeos/android (no Android to restart into)" || bad "/etc/vibeos/android is in the root"
+		[ -z "$(rtype /usr/share/applications/top.vibeos.BootAndroid.desktop)" ] && ok "no Android app (top.vibeos.BootAndroid.desktop)" ||
+			bad "the Android app's entry is in the root"
+	fi
 }

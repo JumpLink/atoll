@@ -4,10 +4,11 @@
 # debs/, payload.tar, boot/, SHA256SUMS.
 #   FULL_DEB      the archive's vibeos-device-DEVICE .deb (its version is the release's)
 #   GNSS_DEBS     optional: a folder with vibeos-gnss_*.deb and vibeos-gnss-box-DEVICE_*.deb (the 0.1.6 zips'), into debs/
-#   FULL_DEBS     (the Tab S5e) the release device folder's debs/: FULL_DEB and the device's own builds and picks
-#                 beside it (libcamera, hexagonrpcd, ...), every one into debs/
+#   FULL_DEBS     (the Tab S5e, the Xiaomi Pad 5) the release device folder's debs/: FULL_DEB and the device's own
+#                 builds and picks beside it (libcamera, hexagonrpcd, ...), every one into debs/
 #   FULL_BOOT     a folder with the boot pieces: uboot.img (S10e) or boot.img (S20 FE), s10e-logo, boot-logo/*.jpg;
-#                 the Tab S5e's: recovery.img and uboot.img (s5e/recovery-whole.sh) and keepmisc, no logos
+#                 the Tab S5e's: recovery.img and uboot.img (s5e/recovery-whole.sh) and keepmisc, no logos; the
+#                 Xiaomi Pad 5's: boot_b.img (the release's, slot b's boot image), no logos
 #   FULL_DCONF    optional: dconf databases (space-separated names, such as "local gdm") compiled from their keyfile
 #                 folders in the payload (/etc/dconf/db/NAME.d: the package's and the overlay's) to /etc/dconf/db/NAME,
 #                 as dconf update would on the device (the Tab S5e: the package ships keyfiles but runs no dconf
@@ -57,13 +58,13 @@
 # image's is not (dirs_ok). The POCO's payload.tar is the release's as it is: it is only checked.
 set -eu
 umask 022
-DEV=${1:?s10e|s20|s5e|poco} OUT=${2:?OUT}
+DEV=${1:?s10e|s20|s5e|poco|nabu} OUT=${2:?OUT}
 RI=${FULL_ROOTFS:?FULL_ROOTFS: the release's rootfs.img (the payload's directories take its modes)}
 [ -s "$RI" ] || { echo "no $RI" >&2; exit 1; }
 T=$(cd "$(dirname "$0")" && pwd)
 [ ! -f "$T/local.conf" ] || . "$T/local.conf"
 FORBID="gsm2sip waydroid ${FORBID_EXTRA:-}"
-case $DEV in s10e) BP=uboot.img ;; s20) BP=boot.img ;; s5e|poco) BP= ;; *) echo "DEVICE: s10e, s20, s5e or poco" >&2; exit 1 ;; esac
+case $DEV in s10e) BP=uboot.img ;; s20) BP=boot.img ;; nabu) BP=boot_b.img ;; s5e|poco) BP= ;; *) echo "DEVICE: s10e, s20, s5e, poco or nabu" >&2; exit 1 ;; esac
 # merge_ov: the FULL_OVERLAY trees into one, $W/ov (OV then names it)
 merge_ov() {
 	[ -n "$OV" ] || return 0
@@ -282,6 +283,15 @@ if [ $DEV = s5e ]; then
 		{ echo "$BOOTD/recovery.img: not 4 KiB blocks that leave the recovery partition's last 512 KiB" >&2; exit 1; }
 	DD=${FULL_DEBS:?FULL_DEBS: debs/ of the release device folder}
 	cmp -s "$DEB" "$DD/$(basename "$DEB")" || { echo "FULL_DEBS: no copy of $(basename "$DEB") there" >&2; exit 1; }
+elif [ $DEV = nabu ]; then
+	# slot b's boot image, which must leave boot_b's (128 MiB) last 512 KiB free, for the copy of the partition table
+	BF=$BP
+	[ -s "$BOOTD/$BP" ] || { echo "no $BOOTD/$BP" >&2; exit 1; }
+	[ $(stat -c %s "$BOOTD/$BP") -le $((134217728 - 524288)) ] && [ $(($(stat -c %s "$BOOTD/$BP") % 4096)) = 0 ] ||
+		{ echo "$BOOTD/$BP: not 4 KiB blocks that leave boot_b's last 512 KiB" >&2; exit 1; }
+	[ "$(head -c 8 "$BOOTD/$BP")" = ANDROID! ] || { echo "$BOOTD/$BP is no Android boot image" >&2; exit 1; }
+	DD=${FULL_DEBS:?FULL_DEBS: debs/ of the release device folder}
+	cmp -s "$DEB" "$DD/$(basename "$DEB")" || { echo "FULL_DEBS: no copy of $(basename "$DEB") there" >&2; exit 1; }
 else
 	BF="$BP s10e-logo"
 	for f in "$BOOTD/$BP" "$BOOTD/s10e-logo" "$BOOTD/boot-logo/logo.jpg" "$BOOTD/boot-logo/svb_orange.jpg" "$BOOTD/boot-logo/booting_warning.jpg"; do
@@ -300,7 +310,7 @@ if [ -n "${GNSS_DEBS:-}" ]; then
 	cp "$1" "$W/debs/"
 fi
 for f in $BF; do cp "$BOOTD/$f" "$W/boot/"; done
-if [ $DEV != s5e ]; then
+if [ $DEV != s5e ] && [ $DEV != nabu ]; then
 	mkdir "$W/boot/boot-logo"
 	cp "$BOOTD"/boot-logo/logo.jpg "$BOOTD"/boot-logo/svb_orange.jpg "$BOOTD"/boot-logo/booting_warning.jpg "$W/boot/boot-logo/"
 fi

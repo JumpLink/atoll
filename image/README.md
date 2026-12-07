@@ -9,7 +9,7 @@ same session, with `adb sideload`.
 | `build-base.sh` | the base image the system image starts from: Debian sid and Mobian staging with `mmdebstrap` (`base/`: the package list, the apt pin) |
 | `build-chroot.sh`, `build-mutter.sh`, `build-mobile.sh`, `mutter-patches-marker.sh` | an arm64 build chroot; mutter 51.0-3+gp1 in it (`MUTTER`); GNOME Shell mobile in `/opt/gnome-mobile` (`MOBILE`); the list of mutter patches each mutter build installs (`share/vibeos/mutter-patches`) |
 | `build-system.sh` | the system image (root file system): Debian sid, GNOME Shell mobile, VibeOS's packages, the first-boot units |
-| `build-zips.sh` | the zips: `system`, or a device (`s10e`, `s5e`, `poco`, `s20`) from what `build-device.sh` made, or `full s10e`/`full s20`/`full poco`/`full s5e`: both in one zip (see "The one-zip install" and "How to build the one-zip installers") |
+| `build-zips.sh` | the zips: `system`, or a device (`s10e`, `s5e`, `poco`, `s20`) from what `build-device.sh` made, or `full s10e`/`full s20`/`full poco`/`full s5e`/`full nabu`: both in one zip (see "The one-zip install" and "How to build the one-zip installers") |
 | `full-device.sh` | the device folder of a one-zip install, from the device package as the archive published it, the GNSS packages, the boot pieces and an overlay (see "The one-zip install") |
 | `poco-kernel.py` | the POCO X3 NFC's device folder with another build of its kernel: the modules and device trees in its device package and payload, the kernel, device trees and initrd modules in its ESP (see "How to build the one-zip installers") |
 | `build-device.sh` | the device half of our four devices (S10e, POCO X3 NFC, Tab S5e, S20 FE): device package, payload, boot images |
@@ -68,7 +68,7 @@ same session, with `adb sideload`.
    `vibeos-device-setup` installs the device's packages offline, before GDM, and restarts once. Login: `user`,
    password `147147`.
 
-### The one-zip install (Galaxy S10e, Galaxy S20 FE, POCO X3 NFC, Galaxy Tab S5e)
+### The one-zip install (Galaxy S10e, Galaxy S20 FE, POCO X3 NFC, Galaxy Tab S5e, Xiaomi Pad 5)
 
 `build-zips.sh full s10e` (or `s20`, `poco`, `s5e`) puts the system zip and that phone's device zip into one,
 `vibeos-VERSION-DEVICE.zip`, for a new user: it asks nothing and takes the whole phone. One updater-script
@@ -139,6 +139,25 @@ the device's own builds of what Debian lacks among them), `FULL_BOOT` (`recovery
 `keep_power=0`, the keyboard's FPGA bitstream service) and `FULL_DCONF="local gdm"`: the package ships dconf keyfiles
 but runs no `dconf update`, so `full-device.sh` compiles the databases from its keyfiles and the overlay's.
 INSTALL-s5e.txt's GOING BACK gives the restore.
+
+On the Xiaomi Pad 5 (A/B, virtual A/B, its recovery in `vendor_boot_a`) userdata becomes `linux` as on the Tab S5e
+(an earlier `linux` behind it, the dual-boot install's, goes too) and Android goes. The zip runs only in slot a's
+LineageOS recovery (`ro.boot.slot_suffix`), and only with no virtual A/B update waiting to merge
+(`/metadata/ota/snapshots` empty: its COW data lives in userdata). It writes `boot_b`: the release's `boot_b.img`
+(header v0: the kernel, its DTB and VibeOS's initramfs, which boots the partition named `linux`), zeros up to the
+last 512 KiB, each read back, and there the copy of the partition table (`gpt_tail_at`, as the Tab S5e's in
+`recovery`). It writes neither slot a (`boot_a`, `vendor_boot_a` with the recovery, `dtbo_a`, `vbmeta_a`: on its
+never-written list with `persistbak`, `super` and slot b's other images) nor the slot attributes: switching slots
+also switches the UFS boot LUN, beside the bootloader, and is not tried from recovery. The zip ends in fastboot mode
+(`reboot,bootloader`) with "Almost done. The tablet now restarts into fastboot. On the computer run: fastboot
+set_active b, then fastboot reboot" as its last line; ABL's `set_active b` is the step proven on the tablet. Its
+recovery always keeps a dm-default-key map over the encrypted userdata (metadata encryption), so on a tablet with
+Android's data the first run stops by design once the table is written: `prepare` leaves `again=1`, and the
+updater-script shows "Step 1 of 2 is done (not an error)", with "tap Advanced, then Reboot to recovery", without
+"ERROR". The second run takes `existing`. The device folder comes from `full-device.sh nabu OUT` with `FULL_DEBS`
+(the release folder's `debs/`: hexagonrpcd, qrtr, rmtfs, tqftpserv, qbootctl among them) and `FULL_BOOT` (`boot_b.img`);
+`FULL_REMOVE` takes out the restart into LineageOS (`/etc/vibeos/android`, the Android app's entry), which has no
+data left. INSTALL-nabu.txt's GOING BACK gives the restore.
 
 The device folder such a zip is built from (`DEV_DIR`) comes from `full-device.sh DEVICE OUT`: the release's device
 package as the archive has it (`FULL_DEB`, not built again), the GNSS packages (`GNSS_DEBS`), the boot pieces
@@ -384,6 +403,7 @@ from 0.8.12: LineageOS 23's recovery has it, and 22.2's (0.8.11) does not.
 | Galaxy S20 FE | LineageOS 23 or newer | 24.0 | stops at its first step, nothing changed |
 | POCO X3 NFC | LineageOS 22.2-20261102 (its dtbo and vbmeta too), or newer | not yet (sandbox: 22.2) | writes through the page cache (22.2 is its own) |
 | Galaxy Tab S5e Wi-Fi | LineageOS 22.2 or newer (the zip puts 22.2-20261021's in RECOVERY) | not yet (sandbox: 22.2) | writes through the page cache (22.2 is its own) |
+| Xiaomi Pad 5 | LineageOS's, in slot a (`vendor_boot_a`) | not yet (sandbox: its 22.1) | writes through the page cache (22.1 is its own) |
 
 The S10e's and S20 FE's check step (`device-install.sh check`, the one-zip's first) probes first, read only: one
 4 KiB read of BOOT with `iflag=direct` into `/dev/null` (`dio_check` in `vibeos-lib.sh`; never `oflag=direct` on
@@ -392,7 +412,8 @@ old for this zip: use a LineageOS 23 or newer recovery. Nothing was changed." Th
 phones proved; they have no other. Before this check, LineageOS 22.2's recovery let them re-partition the phone and
 then fail at the first part.
 
-The POCO's and the Tab S5e's own recoveries are 22.2 (`DIO_CACHED=1` in their `install.sh` and `dinstall.sh`). There
+The POCO's and the Tab S5e's own recoveries are 22.2, the Xiaomi Pad 5's 22.1 (`DIO_CACHED=1` in their `install.sh`
+and `dinstall.sh`). There
 the root's parts and the POCO's ESP (the Tab S5e's RECOVERY, and the copy of the partition table at its end) go
 through the partition's page cache: written out with `fsync` (the storage's write cache too), the dirty
 pages capped at 64 MiB from `prepare` on, the partition's pages dropped (`blockdev --flushbufs`) before each read
@@ -412,6 +433,10 @@ only hardware shows (its `vibeos ... mem MiB` lines).
 - **The Tab S5e**: `ZT_ID=NAME ZT_REC=r-s5e-los22base test/zip-test.sh ZIP full fresh -- s5e`: the same, in the Tab
   S5e's own LineageOS 22.2 recovery (recovery.img's 4-34 MiB), on a disk with the SM-T720's partition table
   (`test/gpt-s5e.py`).
+- **The Xiaomi Pad 5**: `ZT_ID=NAME ZT_REC=r-nabu-los221 HELD=1 test/zip-test.sh ZIP full fresh|existing -- nabu`:
+  the same, in its own LineageOS 22.1 recovery (the vendor ramdisk of its `vendor_boot.img`, which
+  `nura/test/recovery-chroot.py` unpacks too), on a disk with its sda (`test/gpt-nabu.py`, 4096-byte sectors), both
+  runs.
 - **The POCO**: `sudo unshare -m --propagation private bash test/zip-test-poco.sh ZIP full CASE`, with `POCO_LOS`
   naming a folder with LineageOS 22.2-20261102's `dtbo.img` and `vbmeta.img`. `CASE` is `stock`, `existing`,
   `again`, `rc3`, `abort` or `refused`.
@@ -623,7 +648,7 @@ newer device zip alone over the system the first session installed, as on a phon
 `/home/user` and a NetworkManager connection planted in between must stay as they were, and the root's payload, its
 debs and the boot pieces must be the new zip's.
 
-`test/zip-test.sh FULLZIP full PRE -- s10e|s20|s5e` runs a one-zip install (`build-zips.sh full`) the same way, with no
+`test/zip-test.sh FULLZIP full PRE -- s10e|s20|s5e|nabu` runs a one-zip install (`build-zips.sh full`) the same way, with no
 keys: no question may show, the partition must be the only one of its name and end at the disk's last usable block,
 `boot` must be the zip's boot piece (U-Boot on the S10e) with the rest zeros, and `recovery` and every other
 partition but userdata, up_param and the harness's metadata must be untouched. `HELD=1` keeps a dm map over userdata
@@ -637,6 +662,13 @@ zip's `recovery.img`, zeros up to its last 512 KiB and there the table from befo
 boot-recovery; then the way back runs the copy's two `dd` lines with recovery's `dd` and must give the table back
 byte for byte. `S5E_REC_BEFORE=FILE` starts with FILE (the dual-boot `recovery.img`) and an extent list in
 `recovery`, as on a tablet with the dual-boot install: its LineageOS region must not be written again.
+With DEVICE `nabu` the disk is the Xiaomi Pad 5's sda (`OUT/work/test/sda-nabu.img`, made by `test/gpt-nabu.py
+OUT`: its 31 partitions as read from a tablet, on 4096-byte sectors, with the other LUNs' boot and per-unit
+partitions in `cust`'s place) and getprop answers slot `_a` (`ZT_SLOT`: another, which the zip must refuse); PRE
+`fresh` or `existing` (the dual boot's `linux` behind userdata), with `HELD=1`: the first run must stop as "Step 1 of
+2", without "ERROR" and with `again=1`. `boot_b` must be the zip's `boot_b.img`, zeros up to its last 512 KiB and
+there the table from before; every other partition (slot a's `boot`, `vendor_boot`, `dtbo`, `vbmeta`, misc) untouched;
+the last line on the screen the fastboot step; then the way back from `boot_b`, as on the Tab S5e.
 `test/init-test.sh` runs the S5e's `/init` with a partition `linux` too (`linux`: it must check and boot it and leave
 no dual-boot marker; `nofs`: no ext4 there, it must stay and touch nothing).
 
