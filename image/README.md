@@ -99,6 +99,15 @@ of its kernel (7.2.15-surya) into a copy of that folder where the release carrie
 `vibeos-device-poco` (a new version) and `payload.tar`, the ESP's kernel, device trees and initrd modules. The
 package's `dtb/replaces` stays as it was, so an archive upgrade never puts the new device trees on an older ESP
 kernel.
+`full-device.sh poco` also gives that U-Boot VibeOS's logo for the one it draws at power-on (Debian's red swirl,
+built in): `poco/uboot-logo.py` replaces the 200x200 8-bit BMP in `u-boot.bin` in place with Plymouth's own picture
+(`splash/vibeos/poco/boot.png`) where U-Boot draws it, its colours on a palette of 256, nothing else of `u-boot.bin`
+changed, and packs it with `mkrecovery.py` into the release's `boot.img` again (which the unchanged `u-boot.bin` must
+give back byte for byte first). The U-Boot's source is not in this repository, so it is a swap, not a build.
+LineageOS's recovery keeps "boot-recovery" in `misc` from its start until it is left through its menu, and the POCO's
+ABL starts the recovery partition while `misc` says so: the one-zip, which restarts the phone itself, clears the
+bootloader message's command, status and recovery fields (`dinstall.sh bcb`, `misc`'s first 832 bytes, read back)
+as its last step; where that fails it does not restart, and the user's "Reboot system now" clears them.
 
 The way back to Android on the POCO needs its own partition table again, and its maker's firmware is not known to put
 one back. So before `auto` changes anything, `gpt_save` (`zip/vibeos-lib.sh`) keeps the table as it is: the

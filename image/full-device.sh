@@ -29,7 +29,9 @@
 # The POCO X3 NFC (DEVICE poco) instead starts from the release's own POCO device folder as published:
 #   FULL_SRC      that folder (payload.tar: the package's files, modules, firmware, sensor registry; debs/: the
 #                 package and the device's own builds of what Debian lacks; boot/: esp.img, boot.img (U-Boot),
-#                 dtbo.img, vbmeta.img, oldrecovery.sum), checked against its SHA256SUMS and copied as it is
+#                 dtbo.img, vbmeta.img, oldrecovery.sum), checked against its SHA256SUMS and copied as it is, but
+#                 for boot.img's U-Boot logo: VibeOS's instead of Debian's swirl (poco/uboot-logo.py, with POCO_AVB:
+#                 the folder with avbtool.py)
 #   FULL_OVERLAY  optional: appended to payload.tar. No path in it may be in payload.tar or in the device package
 #                 (no diversions of the device package here), so the first boot's dpkg -i replaces nothing of it
 #   FULL_SYSDIVERT, FULL_ROOTFS as above (vibeos-zip-divert and its list appended to payload.tar too)
@@ -131,6 +133,12 @@ if [ $DEV = poco ]; then
 	trap 'rm -rf "${W:?}"' EXIT
 	mkdir "$W/o"
 	cp -r "$SRC/debs" "$SRC/boot" "$W/o/"; cp "$SRC/payload.tar" "$W/o/payload.tar"
+	# the logo U-Boot shows at power-on: VibeOS's (Plymouth's own picture where it draws), not Debian's red swirl;
+	# nothing else of u-boot.bin changes, packed again as mkrecovery.py made the release's boot.img
+	mkdir "$W/logo"
+	python3 -I "$T/poco/uboot-logo.py" "$W/o/boot/boot.img" "$T/splash/vibeos/poco/boot.png" "$W/logo/boot.img" \
+		"${POCO_AVB:?POCO_AVB: the folder with avbtool.py}/avbtool.py"
+	cp "$W/logo/boot.img" "$W/o/boot/boot.img"
 	merge_ov
 	tar -tf "$W/o/payload.tar" | sed -e 's|/$||' | LC_ALL=C sort -u > "$W/pl.txt"
 	dpkg-deb --fsys-tarfile "$DEB" | tar -tf - | sed -e 's|/$||' | LC_ALL=C sort -u > "$W/deb.txt"
