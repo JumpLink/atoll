@@ -398,7 +398,8 @@ if [ "${EXPECT:-}" = old ]; then
 	sudo -n chroot $R /system/bin/dd if=/dev/null of=/dev/null count=0 iflag=direct 2>&1 | grep -q 'bad iflag' &&
 		ok "this recovery's own dd has no O_DIRECT ($(sudo -n chroot $R /system/bin/toybox --version 2>/dev/null | grep -v linker))" ||
 		bad "this recovery's dd takes iflag=direct: not an old recovery"
-	[ $SRC != 0 ] && [ "$(grep '^error=' $R/tmp/vibeos.prop | tail -n 1)" = "error=$OLDMSG" ] && ok "stopped: $OLDMSG" ||
+	# (die ends the line with the space its echo's newline became)
+	[ $SRC != 0 ] && [ "$(grep '^error=' $R/tmp/vibeos.prop | tail -n 1 | sed 's/ *$//')" = "error=$OLDMSG" ] && ok "stopped: $OLDMSG" ||
 		bad "not stopped as too old (exit $SRC): $(grep '^error=' $R/tmp/vibeos.prop)"
 	sed -n 's/^ui_print \?//p' $F/system.screen | grep -qF "$OLDMSG" && ok "the screen says so" || bad "the screen does not say it"
 	! grep -q -E '^(mode|kind|name|full)=' $R/tmp/vibeos.prop && ok "it stopped at the check, before choosing anything" || bad "it went past the check"
