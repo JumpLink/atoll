@@ -33,6 +33,8 @@
 #   FULL_OVERLAY  optional: appended to payload.tar. No path in it may be in payload.tar or in the device package
 #                 (no diversions of the device package here), so the first boot's dpkg -i replaces nothing of it
 #   FULL_SYSDIVERT, FULL_ROOTFS as above (vibeos-zip-divert and its list appended to payload.tar too)
+# With FULL_ROOTFS (set it whenever there is an overlay) no overlay path may be a file of the system image's packages
+# unless FULL_SYSDIVERT names it.
 set -eu
 umask 022
 DEV=${1:?s10e|s20} OUT=${2:?OUT}
@@ -56,13 +58,22 @@ merge_ov() {
 # sysdivert DIR: each FULL_SYSDIVERT path's original from FULL_ROOTFS as DIR/etc/vibeos/zip-divert/PATH (its mode as
 # there), "PATH /etc/vibeos/zip-divert/PATH" added to $W/divert.txt
 sysdivert() {
-	[ -n "${FULL_SYSDIVERT:-}" ] || return 0
+	[ -n "${FULL_SYSDIVERT:-}${FULL_ROOTFS:-}" ] || return 0
 	RI=${FULL_ROOTFS:?FULL_ROOTFS: rootfs.img of the release, for FULL_SYSDIVERT}
 	DFS=$(command -v debugfs || echo /sbin/debugfs)
 	"$DFS" -R "cat /var/lib/dpkg/status" "$RI" 2> /dev/null > "$W/status"
 	mkdir "$W/info"; "$DFS" -R "rdump /var/lib/dpkg/info $W/info" "$RI" 2> /dev/null
 	[ -s "$W/status" ] && [ -d "$W/info/info" ] || { echo "$RI: no dpkg status or info" >&2; exit 1; }
-	for p in $FULL_SYSDIVERT; do
+	# no overlay path a package of the system image owns but through FULL_SYSDIVERT: the payload's copy would be
+	# taken for a changed file of that package (dpkg --verify), and the package's next upgrade would put its own back
+	if [ -n "$OV" ]; then
+		(cd "$OV" && find . ! -type d | sed 's|^\.||') > "$W/ovp.txt"
+		(cd "$W/info/info" && awk 'NR == FNR { o[$0]; next } ($0 in o) { f = FILENAME; sub(/\.list$/, "", f); print $0, f }' "$W/ovp.txt" *.list) |
+			while read -r p pk; do case " ${FULL_SYSDIVERT:-} " in *" $p "*) ;; *) echo "$p ($pk)" ;; esac; done > "$W/owned.txt"
+		[ ! -s "$W/owned.txt" ] || { cat "$W/owned.txt" >&2; echo "overlay paths of the system image's packages, not in FULL_SYSDIVERT (above)" >&2; exit 1; }
+		rm -f "$W/ovp.txt" "$W/owned.txt"
+	fi
+	for p in ${FULL_SYSDIVERT:-}; do
 		[ -n "$OV" ] && [ -f "$OV$p" ] && [ ! -L "$OV$p" ] || { echo "FULL_SYSDIVERT: $p is not a plain file of the overlay" >&2; exit 1; }
 		to=/etc/vibeos/zip-divert$p
 		[ ! -e "$OV$to" ] && [ ! -e "$1$to" ] || { echo "FULL_SYSDIVERT: $to is there already" >&2; exit 1; }
