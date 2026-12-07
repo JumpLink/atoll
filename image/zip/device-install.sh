@@ -164,6 +164,13 @@ install)
 	done
 	[ $n = $(ls $D/debs | wc -l) ] || fail "the packages copied are not the zip's ($n in its sums)"
 	echo "device=$DEV" > $ROOT/etc/vibeos/device || fail "cannot write /etc/vibeos/device"
+	# the POCO: the partition table from before VibeOS (system part's auto), for the way back
+	GI=$ROOT/var/lib/vibeos/install
+	if [ $DEV = poco ] && gpt_check; then
+		mkdir -p $GI && cp $GPTB.bin $GI/gpt-before.bin && cp $GPTB.txt $GI/gpt-before.txt &&
+			chmod 644 $GI/gpt-before.bin $GI/gpt-before.txt || fail "cannot write /var/lib/vibeos/install/gpt-before.*"
+		say "  the partition table from before VibeOS: /var/lib/vibeos/install/gpt-before.bin"
+	fi
 	sync
 	umount -D $ROOT || die "cannot unmount the system"
 	fsck_root $RDEV
@@ -178,6 +185,10 @@ install)
 		[ "$(sha256sum < $D/debs/$f | cut -d' ' -f1)" = "$(grep "^deb $f " $SUMS | cut -d' ' -f3)" ] ||
 			{ umount -D $ROOT; die "$f did not reach the storage"; }
 	done
+	if [ $DEV = poco ] && gpt_check; then
+		cmp -s $GPTB.bin $GI/gpt-before.bin && cmp -s $GPTB.txt $GI/gpt-before.txt ||
+			{ umount -D $ROOT; die "the partition table's copy did not reach the storage"; }
+	fi
 	umount -D $ROOT || die "cannot unmount the system"
 	pmsg "device install: $nv device files and $n packages read back right"
 	# recovery's /tmp is memory (no swap): what this step unpacked there goes, before the boot pieces come (the
@@ -239,6 +250,15 @@ boot)
 		[ "$(dd if=$d bs=1048576 iflag=skip_bytes,count_bytes,direct skip=$EO count=$EB 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$(grep '^esp ' $SUMS | cut -d' ' -f3)" ] ||
 			die "the ESP was not written correctly"
 		rm -f "${T:?}-esp.img"	# 480 MiB of recovery's memory
+		# the partition table from before VibeOS into the ESP too (vibeos/gpt-before.*): one more copy, never a
+		# reason to fail (the root and "linux" itself have it)
+		if gpt_check; then
+			if gpt_to_esp $d $EO $EB; then
+				say "  the partition table from before VibeOS: also in the ESP, vibeos/"
+			else
+				say "  (the partition table's copy did not go into the ESP: $(tr '\n' ' ' < $T-espm.err 2>/dev/null))"
+			fi
+		fi
 		# put_img NAME PART WHAT: the zip's NAME image at the start of partition PART, the rest of it zeros, read
 		# back; nothing written when the partition holds exactly that already
 		put_img() {

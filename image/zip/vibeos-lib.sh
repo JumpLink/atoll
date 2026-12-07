@@ -113,6 +113,102 @@ menu() {
 
 # u32 DEV OFFSET: the little-endian 32-bit number at OFFSET (bytes, below 2 GiB) of DEV
 u32() { set -- $(od -An -tu4 -j "$2" -N 4 "$1" 2>/dev/null); echo "${1:-}"; }
+# The partition table as it was before a whole-phone install changed it (the POCO X3 NFC's way back: its maker's
+# firmware is not known to put it back). gpt_save DISK keeps exactly the GPT's own structures, not LBA 0-33 (on a
+# disk of 4 KiB sectors the first partitions begin at LBA 6): the protective MBR, the primary header and its entries
+# (LBA 0 up to the entries' end), then the backup entries and header, in $GPTB.bin, and in $GPTB.txt the disk, the
+# sector size, where each half goes, its sha256 and the two dd lines that put it back from recovery's adb shell.
+# gpt_stash PART puts both, as one 4 KiB text block and the table, 4 MiB into PART (the partition the root's goes
+# into, before the table changes; that place survives the GPT the POCO's "linux" gets, its cleared first and last
+# MiB and the ESP at 8 MiB) and reads them back; gpt_unstash PART takes them out again (a later run, after a restart)
+GPTB=$T-gpt-before
+GPT_AT=1024	# 4 KiB blocks: 4 MiB
+gpt_save() {
+	rm -f $GPTB.bin $GPTB.txt
+	_gs=
+	for _ss in 4096 512; do
+		[ "$(dd if="$1" bs=$_ss skip=1 count=1 2>/dev/null | head -c 8)" = "EFI PART" ] && { _gs=$_ss; break; }
+	done
+	[ -n "$_gs" ] || { echo "vibeos: gpt_save: no GPT on $1" >&2; return 1; }
+	dd if="$1" bs=$_gs skip=1 count=1 of=$T-gh 2>/dev/null
+	_alt=$(u32 $T-gh 32) _pe=$(u32 $T-gh 72) _n=$(u32 $T-gh 80) _es=$(u32 $T-gh 84)
+	# 64-bit LBAs whose high halves are 0; one header at LBA 1, its entries behind it
+	[ "$(u32 $T-gh 24)" = 1 ] && [ "$(u32 $T-gh 28)" = 0 ] && [ "$(u32 $T-gh 36)" = 0 ] && [ "$(u32 $T-gh 76)" = 0 ] &&
+		[ "$_pe" = 2 ] && [ "$_n" -gt 0 ] && [ "$_n" -le 1024 ] && [ "$_es" -ge 128 ] && [ "$_es" -le 1024 ] ||
+		{ echo "vibeos: gpt_save: a primary GPT header on $1 this cannot read" >&2; return 1; }
+	_pc=$((2 + (_n * _es + _gs - 1) / _gs))
+	dd if="$1" bs=$_gs skip=$_alt count=1 of=$T-gb 2>/dev/null
+	[ "$(head -c 8 $T-gb)" = "EFI PART" ] && [ "$(u32 $T-gb 24)" = "$_alt" ] && [ "$(u32 $T-gb 76)" = 0 ] ||
+		{ echo "vibeos: gpt_save: no backup GPT header at LBA $_alt of $1" >&2; return 1; }
+	_bpe=$(u32 $T-gb 72)
+	_bc=$((_alt - _bpe + 1))
+	[ $_bc = $((_pc - 1)) ] || { echo "vibeos: gpt_save: the backup GPT ($_bc sectors) does not match the primary" >&2; return 1; }
+	{ dd if="$1" bs=$_gs count=$_pc 2>/dev/null; dd if="$1" bs=$_gs skip=$_bpe count=$_bc 2>/dev/null; } > $GPTB.bin
+	_gb=$(((_pc + _bc) * _gs))
+	[ "$(stat -c %s $GPTB.bin)" = $_gb ] || { echo "vibeos: gpt_save: could not read the table of $1" >&2; return 1; }
+	_gh=$(sha256sum < $GPTB.bin | cut -d' ' -f1)
+	{
+		echo "VIBEOS-GPT-BEFORE 1"
+		echo "# The partition table of $1 before VibeOS's install changed it ($(date -u +%Y-%m-%d))."
+		echo "# gpt-before.bin: the protective MBR, the primary header and entries (sectors 0 to $((_pc - 1))), then the"
+		echo "# backup entries and header (sectors $_bpe to $_alt), in sectors of $_gs bytes. To put it back from"
+		echo "# LineageOS recovery: adb push gpt-before.bin /tmp/, then in adb shell the two dd lines below; then"
+		echo "# Advanced, Reboot to recovery, and Factory reset, Format data."
+		echo "disk $1"
+		echo "sector $_gs"
+		echo "primary 0 $_pc"
+		echo "backup $_bpe $_bc"
+		echo "bytes $_gb"
+		echo "sha256 $_gh"
+		echo "dd if=/tmp/gpt-before.bin of=$1 bs=$_gs count=$_pc conv=notrunc,fsync"
+		echo "dd if=/tmp/gpt-before.bin of=$1 bs=$_gs skip=$_pc seek=$_bpe count=$_bc conv=notrunc,fsync"
+		echo END
+	} > $GPTB.txt
+	[ $(stat -c %s $GPTB.txt) -lt 4096 ] || return 1
+}
+# gpt_check: $GPTB.bin is what $GPTB.txt says (its size and sha256)
+gpt_check() {
+	[ -s $GPTB.bin ] && [ -s $GPTB.txt ] || return 1
+	[ "$(stat -c %s $GPTB.bin)" = "$(sed -n 's/^bytes //p' $GPTB.txt)" ] &&
+		[ "$(sha256sum < $GPTB.bin | cut -d' ' -f1)" = "$(sed -n 's/^sha256 //p' $GPTB.txt)" ]
+}
+gpt_stash() {
+	gpt_check || return 1
+	dd if=/dev/zero of=$T-gst bs=4096 count=1 2>/dev/null && dd if=$GPTB.txt of=$T-gst conv=notrunc 2>/dev/null &&
+		dd if=$GPTB.bin bs=4096 conv=sync >> $T-gst 2>/dev/null || return 1
+	_gn=$(($(stat -c %s $T-gst) / 4096))
+	dd if=$T-gst of="$1" bs=4096 seek=$GPT_AT conv=notrunc,fsync 2>/dev/null || return 1
+	[ "$(dd if="$1" bs=1048576 iflag=skip_bytes,count_bytes,direct skip=$((GPT_AT * 4096)) count=$((_gn * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1)" = \
+		"$(sha256sum < $T-gst | cut -d' ' -f1)" ]
+}
+# gpt_to_esp DEV OFFSET BYTES: $GPTB.bin and .txt into the FAT file system (the ESP) at byte OFFSET of DEV, BYTES
+# long, as vibeos/gpt-before.bin and .txt, read back after a remount; 0 when they got there
+gpt_to_esp() {
+	_el= _r=1
+	loops_on
+	if _el=$(newloop) && losetup -o $2 -S $3 $_el "$1" && mkdir -p $T-espm && mount -t vfat $_el $T-espm 2> $T-espm.err; then
+		# toybox umount frees the loop device unless -D
+		mkdir -p $T-espm/vibeos && cp $GPTB.bin $T-espm/vibeos/gpt-before.bin && cp $GPTB.txt $T-espm/vibeos/gpt-before.txt
+		umount -D $T-espm
+		mount -t vfat -o ro $_el $T-espm 2>> $T-espm.err && cmp -s $GPTB.bin $T-espm/vibeos/gpt-before.bin &&
+			cmp -s $GPTB.txt $T-espm/vibeos/gpt-before.txt && _r=0
+		umount -D $T-espm 2> /dev/null
+	fi
+	[ -z "$_el" ] || losetup -d $_el 2> /dev/null
+	devsync "$1"
+	loops_off
+	return $_r
+}
+gpt_unstash() {
+	rm -f $GPTB.bin $GPTB.txt
+	dd if="$1" bs=4096 skip=$GPT_AT count=1 2>/dev/null | tr -d '\000' > $T-gsh
+	[ "$(head -n 1 $T-gsh)" = "VIBEOS-GPT-BEFORE 1" ] && grep -qx END $T-gsh || return 1
+	sed -n '1,/^END$/p' $T-gsh > $GPTB.txt
+	_gb=$(sed -n 's/^bytes //p' $GPTB.txt)
+	[ -n "$_gb" ] && [ "$_gb" -gt 0 ] && [ "$_gb" -le 1048576 ] || return 1
+	dd if="$1" bs=4096 iflag=skip_bytes,count_bytes skip=$(((GPT_AT + 1) * 4096)) count=$_gb of=$GPTB.bin 2>/dev/null
+	gpt_check || { rm -f $GPTB.bin $GPTB.txt; return 1; }
+}
 # nested DEV: "SS FIRST LAST" (sector size, first and last sector) of the Linux root partition in the GPT that DEV
 # itself carries, or nothing. The root: the first entry of type Linux root (arm64) or Linux file system.
 nested() {

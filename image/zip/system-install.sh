@@ -205,6 +205,12 @@ auto)
 		DISK=$(disk_of $BY/userdata)
 		$VP $NAMEOPT plan-whole $DISK > $T-whole.txt 2> $T-whole.err || die "VibeOS cannot take this phone's userdata: $(cat $T-whole.err | tr '\n' ' '). Nothing was changed"
 		printf 'mode=whole\nkind=%s\nname=%s\nfull=1\n' $FK $PNAME >> $P
+		if [ $FK = nested ]; then
+			# the POCO: its partition table as it is now, kept for the way back (see gpt_save)
+			gpt_save $DISK 2> $T-gpt.err || die "cannot read this phone's partition table to keep a copy of it: $(cat $T-gpt.err). Nothing was changed"
+			say "The partition table as it is now is kept (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...), for the way back: INSTALL-poco.txt, GOING BACK."
+			pmsg "auto: partition table of $DISK saved: $(grep -E '^(sector|primary|backup|bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
+		fi
 		if grep -q ', over userdata$' $T-whole.txt; then
 			# an earlier VibeOS partition right in front of Android's data (a phone where VibeOS came first)
 			say "The VibeOS partition '$EX' in front of Android's data grows over it, to the end of the storage."
@@ -215,6 +221,16 @@ auto)
 		say "Android, its apps and ALL data on the internal storage are ERASED."
 	elif [ -n "$EX" ]; then
 		[ $EX = $PNAME ] || die "a partition named '$EX' is there: this phone boots only one named '$PNAME'. Nothing was changed"
+		if [ $FK = nested ]; then
+			# the copy of the partition table the first run kept inside it, if it is there
+			rm -f $GPTB.bin $GPTB.txt
+			if gpt_unstash "$(part $EX)"; then
+				say "The partition table from before VibeOS is still kept in '$EX' (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...)."
+				pmsg "auto: partition table from before found in $EX: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
+			else
+				say "(No copy of a partition table from before VibeOS in '$EX'.)"
+			fi
+		fi
 		if [ $FK = nested ] && [ $EXK = part ]; then
 			# the POCO's "linux" with no GPT of its own yet (the table was written, a restart came before the rest)
 			fits $(expr $EXB - 536870912) || die "the partition $EX has room for $(expr $EXB / 1048576) MiB, the system needs $(expr $RB / 1048576) MiB and the boot partition 480. Nothing was changed"
@@ -339,6 +355,13 @@ prepare)
 	whole)
 		DISK=$(disk_of $BY/userdata)
 		unmount_android
+		if [ "$(get full)" = 1 ] && [ "$(get kind)" = nested ]; then
+			# the POCO: the copy of its partition table auto made goes 4 MiB into what becomes "linux" (userdata, or
+			# the VibeOS partition in front of it), where a run after a restart finds it again; read back
+			if grep -q ', over userdata$' $T-whole.txt; then GP=$(part $(get name)); else GP=$BY/userdata; fi
+			gpt_stash "$GP" || die "cannot keep the copy of the partition table in $GP. The partition table was not changed"
+			pmsg "prepare: the partition table's copy is 4 MiB into $GP"
+		fi
 		OUT=$($VP $NAMEOPT whole $DISK 2> $T-part.err)
 		RC=$?
 		[ $RC = 3 ] && [ -n "$AUTO" ] && die "$(cat $T-part.err). userdata is \"linux\" in the table now: restart into recovery and install again"
