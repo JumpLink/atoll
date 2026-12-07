@@ -35,7 +35,9 @@
 #   FULL_ADD_DEBS optional: a folder of .debs for debs/ beside the release's, which the first boot's dpkg -i takes
 #                 with them (the fingerprint stack and the Debian packages it needs that the system image lacks):
 #                 checked against its SHA256SUMS, which lists every one; no package the release's debs/ has, none
-#                 twice, no path in two debs, no forbidden name in their files
+#                 twice, no path in two debs, no forbidden name in their files. Its file nohold (optional, in its
+#                 SHA256SUMS) names those of them that are Debian's own, added because the system image lacks them:
+#                 they go to /etc/vibeos/zip-nohold.list in payload.tar, and vibeos-device-setup holds none of them
 #   FULL_OVERLAY  optional: appended to payload.tar. No path in it may be in payload.tar or in the device package
 #                 (no diversions of the device package here), so the first boot's dpkg -i replaces nothing of it
 #   FULL_SYSDIVERT, FULL_ROOTFS as above (vibeos-zip-divert and its list appended to payload.tar too)
@@ -194,6 +196,19 @@ if [ $DEV = poco ]; then
 		echo "debs/: $# added from FULL_ADD_DEBS: $(for f; do basename "$f"; done | tr '\n' ' ')"
 		for f in "$W"/o/debs/*.deb; do dpkg-deb -c "$f" | awk '$1 !~ /^d/ { n = $6; sub(/^\./, "", n); print n }'; done | LC_ALL=C sort | uniq -d > "$W/shared.txt"
 		[ ! -s "$W/shared.txt" ] || { echo "paths in more than one deb: $(head -n 3 "$W/shared.txt" | tr '\n' ' ')" >&2; exit 1; }
+		if [ -e "$AD/nohold" ]; then
+			grep -qx "[0-9a-f]\{64\}  nohold" "$AD/SHA256SUMS" || { echo "$AD/nohold is not in its SHA256SUMS" >&2; exit 1; }
+			grep -v '^#' "$AD/nohold" | grep . | LC_ALL=C sort -u > "$W/nohold.txt"
+			[ -s "$W/nohold.txt" ] || { echo "$AD/nohold names nothing" >&2; exit 1; }
+			if LC_ALL=C comm -23 "$W/nohold.txt" "$W/addpk.txt" | grep .; then echo "$AD/nohold: not packages of FULL_ADD_DEBS (above)" >&2; exit 1; fi
+			! tar -tf "$W/o/payload.tar" | grep -qx '\./etc/vibeos/zip-nohold\.list\|etc/vibeos/zip-nohold\.list' || { echo "payload.tar has a zip-nohold.list already" >&2; exit 1; }
+			mkdir -p "$W/nh/etc/vibeos"
+			{ echo "# vibeos-device-setup holds none of these: Debian's packages this one-zip added because the system image lacks them"
+			  cat "$W/nohold.txt"; } > "$W/nh/etc/vibeos/zip-nohold.list"
+			chmod 644 "$W/nh/etc/vibeos/zip-nohold.list"
+			(cd "$W/nh" && tar --owner=0 --group=0 --numeric-owner -rf "$W/o/payload.tar" ./etc/vibeos/zip-nohold.list)
+			echo "/etc/vibeos/zip-nohold.list appended to payload.tar (never held): $(tr '\n' ' ' < "$W/nohold.txt")"
+		fi
 	fi
 	# the logo U-Boot shows at power-on: VibeOS's (Plymouth's own picture where it draws), not Debian's red swirl;
 	# nothing else of u-boot.bin changes, packed again as mkrecovery.py made the release's boot.img
