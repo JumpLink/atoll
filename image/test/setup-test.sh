@@ -243,13 +243,14 @@ dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${db:Status-Abbrev} ${Package} ${
 ls "$M/boot" > "$W/boot-after-payload.txt"
 for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; mount --make-rslave "$M/$m"; done
 # a one-zip install's diversions (full-device.sh: vibeos-zip-divert.service, ordered before vibeos-device-setup): run
-# first, as the boot does. The zip's copies of the listed paths must stay, the package's go beside them
+# first, as the boot does. The zip's copies of the listed paths must stay, the package's go beside them (PATH.vibeos-deb)
+# or, where a line names a second path (a file of a package the system image has installed already), there
 ZD=
 if { [ -s "$M/etc/vibeos/zip-divert.list" ] || [ -s "$M/etc/vibeos/zip-remove.list" ]; } && [ -x "$M/usr/local/sbin/vibeos-zip-divert" ]; then
 	ZD=1
 	: > "$W/zipdivert-before.txt"; : > "$W/zipremove.txt"
 	[ ! -s "$M/etc/vibeos/zip-divert.list" ] ||
-		while IFS= read -r x; do echo "$(sha256sum < "$M$x" | cut -d' ' -f1) $x"; done < "$M/etc/vibeos/zip-divert.list" > "$W/zipdivert-before.txt"
+		while read -r x to; do case $x in /*) echo "$(sha256sum < "$M$x" | cut -d' ' -f1) $x${to:+ $to}" ;; esac; done < "$M/etc/vibeos/zip-divert.list" > "$W/zipdivert-before.txt"
 	[ ! -s "$M/etc/vibeos/zip-remove.list" ] || cp "$M/etc/vibeos/zip-remove.list" "$W/zipremove.txt"
 	n=0; while IFS= read -r x; do [ ! -e "$M$x" ] || { bad "$x (left out) is in the payload"; n=1; }; done < "$W/zipremove.txt"
 	[ $n = 0 ] && [ -s "$W/zipremove.txt" ] && ok "left out of the payload: $(tr '\n' ' ' < "$W/zipremove.txt")"
@@ -303,11 +304,23 @@ cmp -s "$W/boot-after-payload.txt" "$W/boot-after.txt" && ok "/boot as the paylo
 [ -z "$(ls -A "$M/var/lib/vibeos/device/debs")" ] && ok "debs moved to installed/" || bad "debs left in debs/"
 if [ -n "$ZD" ]; then
 	n=0 PD=$(ls "$D"/debs/vibeos-device-*.deb); PK=$(dpkg-deb -f "$PD" Package)
-	while read -r h x; do
+	VP=
+	while read -r h x to; do
 		[ "$(sha256sum < "$M$x" | cut -d' ' -f1)" = "$h" ] || { bad "$x: not the zip's copy after the setup"; n=1; }
-		[ "$(sha256sum < "$M$x.vibeos-deb" 2>/dev/null | cut -d' ' -f1)" = "$(dpkg-deb --fsys-tarfile "$PD" | tar -xOf - ".$x" | sha256sum | cut -d' ' -f1)" ] ||
-			{ bad "$x.vibeos-deb: not the package's copy"; n=1; }
-		chroot "$M" dpkg-divert --list "$x" | grep -qF "local diversion of $x to $x.vibeos-deb" || { bad "$x: no local diversion"; n=1; }
+		if [ -n "$to" ]; then
+			# a file of a package of the system image: that package's own copy in TO (dpkg's md5), the package verifies
+			chroot "$M" dpkg-divert --list "$x" | grep -qF "local diversion of $x to $to" || { bad "$x: no local diversion to $to"; n=1; }
+			# (its package from dpkg's lists: dpkg -S names the diversion too)
+			pk=$(cd "$M/var/lib/dpkg/info" && grep -lxF "$x" *.list 2>/dev/null | head -n 1); pk=${pk%.list}
+			m=$(dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${Conffiles}\n' "$pk" 2>/dev/null | awk -v p="$x" '$1 == p && NF == 2 { print $2 }')
+			[ -n "$m" ] || m=$(awk -v p="${x#/}" '$2 == p { print $1; exit }' "$M/var/lib/dpkg/info/$pk.md5sums" 2>/dev/null)
+			[ -n "$pk" ] && [ -n "$m" ] && [ "$(md5sum < "$M$to" 2>/dev/null | cut -d' ' -f1)" = "$m" ] || { bad "$to: not ${pk:-its package}'s own $x"; n=1; }
+			[ -z "$pk" ] || VP="$VP $pk"
+		else
+			[ "$(sha256sum < "$M$x.vibeos-deb" 2>/dev/null | cut -d' ' -f1)" = "$(dpkg-deb --fsys-tarfile "$PD" | tar -xOf - ".$x" | sha256sum | cut -d' ' -f1)" ] ||
+				{ bad "$x.vibeos-deb: not the package's copy"; n=1; }
+			chroot "$M" dpkg-divert --list "$x" | grep -qF "local diversion of $x to $x.vibeos-deb" || { bad "$x: no local diversion"; n=1; }
+		fi
 	done < "$W/zipdivert-before.txt"
 	while IFS= read -r x; do
 		[ ! -e "$M$x" ] && [ ! -L "$M$x" ] || { bad "$x: there after the setup (should be left out)"; n=1; }
@@ -315,8 +328,10 @@ if [ -n "$ZD" ]; then
 			{ bad "$x.vibeos-deb: not the package's copy"; n=1; }
 		chroot "$M" dpkg-divert --list "$x" | grep -qF "local diversion of $x to $x.vibeos-deb" || { bad "$x: no local diversion"; n=1; }
 	done < "$W/zipremove.txt"
-	chroot "$M" dpkg --verify "$PK" > "$W/verify.txt" 2>&1 && [ ! -s "$W/verify.txt" ] || { bad "dpkg --verify $PK: $(head -n 3 "$W/verify.txt" | tr '\n' ' ')"; n=1; }
-	[ $n = 0 ] && ok "the zip's copies kept ($(cut -d' ' -f2 "$W/zipdivert-before.txt" | tr '\n' ' ')), left out ($(tr '\n' ' ' < "$W/zipremove.txt")); the package's copies as .vibeos-deb, dpkg --verify $PK clean"
+	for k in $PK $VP; do
+		chroot "$M" dpkg --verify "$k" > "$W/verify.txt" 2>&1 && [ ! -s "$W/verify.txt" ] || { bad "dpkg --verify $k: $(head -n 3 "$W/verify.txt" | tr '\n' ' ')"; n=1; }
+	done
+	[ $n = 0 ] && ok "the zip's copies kept ($(cut -d' ' -f2 "$W/zipdivert-before.txt" | tr '\n' ' ')), left out ($(tr '\n' ' ' < "$W/zipremove.txt")); the packages' copies where the lists say, dpkg --verify$(for k in $PK $VP; do printf ' %s' $k; done) clean"
 fi
 # the regulatory database these kernels accept: wireless-regdb's upstream-signed copy, chosen by hand
 RL=$(readlink "$M/etc/alternatives/regulatory.db" || true)

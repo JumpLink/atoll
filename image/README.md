@@ -364,9 +364,20 @@ is written and say to restart and install again, and a second one must install. 
 more over the VibeOS it installed: no question, the same table and boot, and a file in `/home/user` and a
 NetworkManager connection planted in between must be gone.
 
+Both harnesses share `test/zip-test-full.sh`. With a zip that streams its parts from the package (`unzip -p` into
+`dd`, since 2026-12-07), `memcheck` reads the memory log the installer leaves in recovery's `/tmp`
+(`vibeos-mem.log`): the write path line (O_DIRECT for a partition), every part read back right after it was
+written, the finish's files read back from the root, the log stopped as often as it started, and no file of half a
+part's size left in `/tmp`. After a one-zip's payload, `fullroot` checks the root as a whole: every path of
+`zip-divert.list` holds the zip's copy and its second path the package's own (dpkg's md5), nothing of
+`zip-remove.list` is there, the system's directories are 755 as in the image (an overlay tree checked out 775 once
+made `/`, `/etc` and `/usr` 775), Vibe's login entry starts it only in the background, and the S10e has its restart
+fix. The test copies write the installer's pmsg lines to `/t/pmsg0`: in the chroot, `/dev` is the host's.
+
 `test/setup-test.sh` runs `vibeos-zip-divert` first when the payload has a `zip-divert.list`, as the boot does, and
 checks afterwards that every listed path still holds the overlay's copy, that the package's copy is beside it as
-`.vibeos-deb` under a local diversion, and that `dpkg --verify` of the device package is clean.
+`.vibeos-deb` under a local diversion (or, where the line names a second path, the system package's own copy there,
+with dpkg's md5), and that `dpkg --verify` of the device package, and of each such system package, is clean.
 
 `test/efs-import-test.sh ROOTIMG` runs the S20 FE package's `r8s-efs-import` (the phone's own modem NV data and Wi-Fi
 MAC, read from its EFS partition) in setup-test's installed root, against made-up EFS images: no EFS, one whose md5
@@ -382,6 +393,14 @@ POCO's partition layout: `stock` (userdata becomes `linux`), `existing` (an earl
 the device zip `NEWDEV` alone, the planted files kept, its loader entry in the ESP). It checks that no key is read, the
 tables and the GPT inside `linux`, that only `linux`, `boot`, `dtbo` and `vbmeta` change, and the root and the boot
 pieces byte for byte. One case at a time.
+
+`test/zip-test-poco.sh ZIP full CASE` runs the POCO's one-zip alone, with `POCO_LOS` naming a folder with LineageOS
+22.2-20261102's `dtbo.img` and `vbmeta.img` (the release's `poco/boot`): `stock`, `existing` (Android's userdata and
+an earlier `linux` behind it both go), `again`, `rc3`, `abort` (its unzip of part 1 cut short) and `refused` (dtbo
+of another build: the zip refuses before it changes anything). No question; dtbo, vbmeta and recovery untouched;
+U-Boot in boot; the ESP's files byte for byte plus `vibeos/gpt-before.bin` and `.txt`; the partition table from
+before kept in `linux`, in the root and in the ESP, each byte for byte; and at the end the two `dd` lines of
+`gpt-before.txt`, run with recovery's own dd, must put the table back as it was (`sfdisk --verify`).
 
 It also models the SELinux of a real LineageOS recovery, which the chroot does not have. There the recovery domain
 is permissive but the kernel's is enforcing, so a loop device fails every read and write: its worker thread may not

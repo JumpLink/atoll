@@ -30,9 +30,14 @@
 #   FAGAIN=1  (environment) then a second session with the same zip over the VibeOS the first one installed, after
 #             a file in /home/user and a NetworkManager connection went into its root: it must install again, without
 #             a question, into the same partition (the table as the first left it), and both files must be gone
+#   A one-zip's root is checked further (zip-test-full.sh fullroot): its divert and remove lists, the system's
+#   directories 755 as in the image, Vibe's login entry, and on the S10e the restart fix. For a zip from 2026-12-07
+#   on (the parts streamed by recovery's unzip, read back one by one) its memory log is checked too (memcheck)
 # The test zips differ from the real ones in: vibeos-part (an x86-64 static build of the same source: qemu-user does
-# not pass BLKPG_RESIZE_PARTITION), one line of vibeos-lib.sh (BY: the loop device's by-name links), and in the
-# device zip's updater-script the device check and the final setprop. Touches only work/test and its loop/dm devices.
+# not pass BLKPG_RESIZE_PARTITION), lines of vibeos-lib.sh (BY: the loop device's by-name links; SEF: no SELinux
+# switch; pmsg: /t/pmsg0, not /dev/pmsg0, which in this chroot is the host's /dev, where it would be made as a file),
+# and in the device zip's updater-script the device check and the final setprop. Touches only work/test and its
+# loop/dm devices.
 set -u
 export PATH=$PATH:/usr/sbin:/sbin
 T=$(cd "$(dirname "$0")/.." && pwd)
@@ -78,6 +83,8 @@ F=$W/t${ID:+-$ID}; rm -rf $F; mkdir -p $F
 FAILS=0
 ok() { echo "  ok: $*"; }
 bad() { echo "  FAIL: $*"; FAILS=$((FAILS + 1)); }
+SUDO="sudo -n"
+. "$T/test/zip-test-full.sh"
 # The chroot's binds of /proc, /sys and /dev are made slaves at once: they see the host's mounts, and nothing mounted
 # or unmounted in or on them reaches the host. As shared peers of the host's /dev, a bind left behind by a busy umount
 # made the next run's bind of /dev land on the host's /dev too (2026-12-06: seven copies stacked there hid /dev/pts,
@@ -100,12 +107,13 @@ vmback() {	# LABEL: the vm settings as recovery had them, and their saved copy g
 		bad "$1: vm settings now: dirty_ratio $(vmv dirty_ratio), dirty_background_ratio $(vmv dirty_background_ratio), min_free_kbytes $(vmv min_free_kbytes)$([ -e $R/tmp/vibeos-vm.saved ] && echo ', saved copy left')"
 }
 vmcheck() {	# LABEL ERRFILE: dirty pages capped before the parts, a flush after each, the settings put back after
+	memcheck $1 $SYSZIP $R/tmp
 	unzip -p $R/sideload/sys.zip install.sh 2>/dev/null | grep -q '^flush)' || return 0	# a zip from before 2026-12-06
 	local n=$(unzip -p $R/sideload/sys.zip vibeos-sums.txt | awk '$1 == "chunks" {print $2}') f
 	grep -q '^vibeos: vm: .*-> dirty_background_bytes=16777216 dirty_bytes=67108864 min_free_kbytes=65536$' $2 &&
 		ok "$1: dirty pages capped before the parts (16 / 64 MiB, min_free_kbytes 65536)" || bad "$1: no vm settings before the parts"
 	f=$(grep -c '^vibeos: flushed after part [0-9]*:' $2)
-	[ "$f" = "$n" ] && ok "$1: after each of the $n parts its loop device let go, the root's pages dropped" || bad "$1: $f flushes for $n parts"
+	[ "$f" = "$n" ] && ok "$1: after each of the $n parts the root's pages dropped (and, before 2026-12-07, its loop device let go)" || bad "$1: $f flushes for $n parts"
 	grep '^vibeos: flushed after ' $2 | sed 's/^vibeos: /    /'	# (the desk's meminfo, not recovery's)
 	! grep -q 'vibeos: flush: \|vibeos: vm: cannot' $2 || bad "$1: $(grep -m1 'vibeos: flush: \|vibeos: vm: cannot' $2)"
 	[ "$(vmv drop_caches)" = 3 ] || bad "$1: the caches were never dropped"
@@ -275,7 +283,9 @@ p=sys.argv[1]; s=open(p).read()
 a='\t\t[ -e "$b/$n" ] && { BY=$b; break 2; }\n\tdone\ndone\n'
 assert s.count(a)==1; s=s.replace(a,a+'BY=/t/by-name\n')
 a='SEF=/sys/fs/selinux/enforce\n'	# never the host's SELinux switch (zip-test-poco.sh models recovery's)
-assert s.count(a)<=1; s=s.replace(a,'SEF=/t/no-selinux\n'); open(p,'w').write(s)	# none: a zip from before the switch
+assert s.count(a)<=1; s=s.replace(a,'SEF=/t/no-selinux\n')	# none: a zip from before the switch
+a='\techo "$_pl" > /dev/pmsg0 2>/dev/null\n'	# the memory log's copy for after a panic: not into the host's /dev
+assert s.count(a)<=1; s=s.replace(a,'\techo "$_pl" > /t/pmsg0 2>/dev/null\n'); open(p,'w').write(s)	# none: a zip from before it
 EOF
 }
 # a device zip's updater-script (or a one-zip install's): no device check, no restart at the end
@@ -433,8 +443,13 @@ if [ -n "$FULL" ]; then
 		ok "one $PNAME, up to the disk's last usable block ($UE): the whole storage" || bad "$PNAME ends at '$PE', the disk at '$UE'"
 fi
 grep -i -E '([0-9a-f]{2}:){5}[0-9a-f]{2}|imei|serial' $F/*.screen && bad "an identifier on the screen" || ok "no identifiers on the screen"
-# the root, as the device would see it
+# the root, as the device would see it (RD), and its files for fullroot (zip-test-full.sh)
 RD=
+rstat() { sudo -n debugfs -R "stat $1" $RD 2>/dev/null; }
+rcat() { sudo -n debugfs -R "cat $1" $RD 2>/dev/null; }
+rmode() { rstat "$1" | sed -n 's/.*Mode: *0*\([0-7][0-7]*\) .*/\1/p' | head -n 1; }
+rtype() { rstat "$1" | sed -n 's/.*Type: *\([a-z][a-z]*\) .*/\1/p' | head -n 1; }
+rinfo() { sudo -n debugfs -R "rdump /var/lib/dpkg/info $1" $RD 2>/dev/null; sudo -n chown -R $(id -u):$(id -g) $1; }
 case $KIND in
 part) RD=$(p $(echo "$SHOW" | awk -v n=$PNAME '$6==n{print $1}')) ;;
 nested) RD=$(sudo -n losetup -f --show -o $((124928 * 4096)) --sizelimit $((2621440 * 4096)) $(p 32)) ;;
@@ -466,6 +481,11 @@ if [ -n "$RD" ]; then
 		[ $miss = 0 ] && ok "payload unpacked (20 of its $NP files looked up)" || bad "$miss payload files missing"
 		sudo -n debugfs -R "stat /lib" $RD 2>/dev/null | grep -q 'Type: symlink' && ok "/lib is still the usr/lib symlink" || bad "/lib is no symlink any more"
 		[ "$(sudo -n debugfs -R "cat /etc/vibeos/device" $RD 2>/dev/null)" = "device=$DEVICE" ] && ok "/etc/vibeos/device" || bad "/etc/vibeos/device"
+		if [ -n "$FULL" ]; then
+			unzip -p $DEVZIP payload.tar > $F/payload.tar
+			fullroot $DEVICE $F/payload.tar
+			rm -f $F/payload.tar
+		fi
 	fi
 fi
 case $KIND in nested) sudo -n losetup -d $RD ;; image) [ "$DRC" = 0 ] && sudo -n dmsetup remove $VTT || { sudo -n losetup -d $RD; sudo -n umount $F/m; } ;; esac
