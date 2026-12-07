@@ -9,8 +9,9 @@ same session, with `adb sideload`.
 | `build-base.sh` | the base image the system image starts from: Debian sid and Mobian staging with `mmdebstrap` (`base/`: the package list, the apt pin) |
 | `build-chroot.sh`, `build-mutter.sh`, `build-mobile.sh`, `mutter-patches-marker.sh` | an arm64 build chroot; mutter 51.0-3+gp1 in it (`MUTTER`); GNOME Shell mobile in `/opt/gnome-mobile` (`MOBILE`); the list of mutter patches each mutter build installs (`share/vibeos/mutter-patches`) |
 | `build-system.sh` | the system image (root file system): Debian sid, GNOME Shell mobile, VibeOS's packages, the first-boot units |
-| `build-zips.sh` | the zips: `system`, or a device (`s10e`, `s5e`, `poco`, `s20`) from what `build-device.sh` made, or `full s10e`/`full s20`/`full poco`: both in one zip (see "The one-zip install") |
+| `build-zips.sh` | the zips: `system`, or a device (`s10e`, `s5e`, `poco`, `s20`) from what `build-device.sh` made, or `full s10e`/`full s20`/`full poco`: both in one zip (see "The one-zip install" and "How to build the one-zip installers") |
 | `full-device.sh` | the device folder of a one-zip install, from the device package as the archive published it, the GNSS packages, the boot pieces and an overlay (see "The one-zip install") |
+| `poco-kernel.py` | the POCO X3 NFC's device folder with another build of its kernel: the modules and device trees in its device package and payload, the kernel, device trees and initrd modules in its ESP (see "How to build the one-zip installers") |
 | `build-device.sh` | the device half of our four devices (S10e, POCO X3 NFC, Tab S5e, S20 FE): device package, payload, boot images |
 | `build-apt-device.sh` | a device folder's package split for the apt archive: `vibeos-device-DEVICE`, `vibeos-kernel-KVER` (the modules), `vibeos-kernel-DEVICE` |
 | `nura/` | `nura-to-vibeos`: a device zip for any phone [Nura](https://nura.eco) (postmarketOS) has a build for |
@@ -90,7 +91,11 @@ whose DTB the phone's ABL overlays with the `dtbo` partition under `vbmeta`; the
 in the zip, the images are not), and the device part writes the ESP inside `linux` and U-Boot to `boot`. Its device
 folder comes from `full-device.sh poco OUT` with `FULL_SRC` (the release's POCO device folder as published, checked
 against its `SHA256SUMS`) and an overlay appended to that `payload.tar`, which may hold no path the payload or the
-package has (there are no diversions of the device package on this path).
+package has (there are no diversions of the device package on this path). `poco-kernel.py` first puts another build
+of its kernel (7.2.15-surya) into a copy of that folder where the release carries its own: the modules in
+`vibeos-device-poco` (a new version) and `payload.tar`, the ESP's kernel, device trees and initrd modules. The
+package's `dtb/replaces` stays as it was, so an archive upgrade never puts the new device trees on an older ESP
+kernel.
 
 The way back to Android on the POCO needs its own partition table again, and its maker's firmware is not known to put
 one back. So before `auto` changes anything, `gpt_save` (`zip/vibeos-lib.sh`) keeps the table as it is: the
@@ -125,7 +130,12 @@ owner): the 0.1.8 zips add the repository's `zip/full/ov-018/all` and, on the S1
 package's later copies there. The 0.1.8 zips divert Vibe's `vibeos.Agent-login.desktop` this way: their entry starts
 Vibe at login only while Announce calls is on, in the background (`--background`), so its introduction comes when it
 is first opened from the apps, not at the first start; the 0.1.9 vibeos-vibe, which does that itself, has to remove
-the diversion in its preinst. The S10e's `ov-018/s10e` makes a restart that names no reboot mode start BOOT (U-Boot,
+the diversion in its preinst. They divert vibeos-session's `/usr/lib/udev/rules.d/90-vibeos-internal-storage.rules`
+the same way: their copy also lets the session mount an ext4 microSD card by itself, as FAT and exFAT cards already
+are (`UDISKS_AUTO=1` for the slot's card, `ATTRS{type}=="SD"`, undoing e2fsprogs' rule for ext2/3/4). The 0.1.9
+vibeos-session ships that rule itself, and its preinst has to remove this diversion. With `FULL_ROOTFS` set,
+`full-device.sh` refuses an overlay file of a system-image package that `FULL_SYSDIVERT` does not name.
+The S10e's `ov-018/s10e` makes a restart that names no reboot mode start BOOT (U-Boot,
 VibeOS) instead of RECOVERY, which its device tree's "normal" mode means (the recovery magic, from when U-Boot was in
 RECOVERY): `/run/systemd/reboot-param` names `android` from the boot on (tmpfiles.d), and the system-shutdown hook
 `vibeos-reboot-boot` names it again where nothing does (the power menu's Restart removes the file through logind's
@@ -194,6 +204,185 @@ A checklist for adding a device to `build-zips.sh full`; the Galaxy S10e and S20
    entries, and nothing offers to start Android; the recovery key combination still starts LineageOS's recovery,
    installing the zip again works, and the way back to Android (the maker's firmware, then LineageOS) is written in
    the device's INSTALL text.
+
+## How to build the one-zip installers
+
+A one-zip installer, `vibeos-VERSION-DEVICE.zip`, is the system zip and one phone's device zip in a single file. It
+asks nothing and puts VibeOS on the whole phone ("The one-zip install" above says what it does on each phone).
+`build-zips.sh full` makes it for the Galaxy S10e (`s10e`), the Galaxy S20 FE (`s20`) and the POCO X3 NFC (`poco`).
+The steps below use a release's own pieces: its system image and device packages, as published, are not built again.
+None of the steps needs a phone.
+
+### 1. The build machine
+
+Debian 13 or later on amd64 (the 0.1.8 zips were built on Debian 13), and these packages:
+
+```sh
+sudo apt install zip unzip python3 e2fsprogs mtools zstd xz-utils kmod \
+    gcc-aarch64-linux-gnu libc6-dev-arm64-cross make
+# for the tests in step 5, besides: qemu-user-binfmt (or qemu-user-static), fdisk, util-linux, dmsetup, cpio
+```
+
+Disk space: the system image (`rootfs.img`) is about 5 GB. `build-zips.sh` splits it into its 1 GiB parts in a work
+folder and then zips them, so keep about 10 GB free in `VIBEOS_OUT` besides the inputs. A one-zip is 2 to 3 GB.
+
+Then the settings and the two programs the zip carries:
+
+```sh
+cp image/local.conf.example image/local.conf   # set VIBEOS_OUT: where builds, work files and logs go
+. image/local.conf; mkdir -p "$VIBEOS_OUT/system" "$VIBEOS_OUT/tmp"
+image/get-update-binary.sh lineage-22.2-20261102-nightly-surya-signed.zip   # LineageOS's updater
+make -C image/src s10e-part                    # the GPT tool, vibeos-part in the zip
+```
+
+`get-update-binary.sh` takes the updater out of a LineageOS build zip, because it is LineageOS's and not in this
+repository. The release's zips carry the one from the LineageOS build named above (sha256 `3748b295…`), and
+`build-zips.sh` says when yours is another (`STRICT=1` refuses it). Built with Debian 13's
+`gcc-aarch64-linux-gnu` (14.2.0-19), `vibeos-part` comes out as the release's binary (`0809e754…`).
+
+### 2. The inputs
+
+- **The system image**, `$VIBEOS_OUT/system/rootfs.img` (`SYS_DIR` names another folder). Either build it ("The
+  system zip" below), or take the release's from its system zip, whose parts joined in order are the image:
+
+  ```sh
+  Z=vibeos-system-0.1.8-arm64.zip
+  n=$(unzip -p "$Z" vibeos-sums.txt | awk '$1 == "chunks" { print $2 }')
+  i=0; while [ $i -lt "$n" ]; do unzip -p "$Z" rootfs.img.$i; i=$((i + 1)); done > "$VIBEOS_OUT/system/rootfs.img"
+  unzip -p "$Z" vibeos-sums.txt | awk '$1 == "rootfs"'      # its size and sha256 ...
+  sha256sum "$VIBEOS_OUT/system/rootfs.img"                 # ... must be these
+  ```
+
+  The zip gets its version from the image (`/etc/vibeos/system-image`), and the device package has to be the same
+  release.
+- **The device package** (S10e, S20 FE): the release's `vibeos-device-s10e` or `vibeos-device-s20` `.deb`, exactly
+  as the archive has it. With the vibeos.top archive set up as the top README's "Install" says, run
+  `apt-get download vibeos-device-s10e=0.1.8`.
+- **The GNSS packages** (optional; the 0.1.8 zips carry them): a folder with `vibeos-gnss_*.deb` and
+  `vibeos-gnss-box-DEVICE_*.deb`, as the release's zips have them in `debs/`.
+- **The boot pieces** (S10e, S20 FE): a folder with `uboot.img` (S10e: U-Boot for BOOT) or `boot.img` (S20 FE:
+  `s20/make-boot.sh`'s boot image), plus `s10e-logo` and `boot-logo/logo.jpg`, `svb_orange.jpg` and
+  `booting_warning.jpg`. That phone's device zip of the release carries all of them.
+- **The POCO X3 NFC's device folder**: the release's, as `build-device.sh poco` made it. It holds `payload.tar`,
+  `debs/`, `boot/` (`esp.img`, `boot.img`, `dtbo.img`, `vbmeta.img`, `oldrecovery.sum`) and `SHA256SUMS`, which
+  `full-device.sh` checks first. The release's POCO device zip holds the same files; `oldrecovery.sum` is the
+  `oldrecovery` line of its `device-sums.txt`.
+- **A newer POCO kernel** (optional): a `linux-image-7.2.15-surya` `.deb` (`make bindeb-pkg LOCALVERSION=-surya`)
+  of the same release and module vermagic as the folder's kernel. `poco-kernel.py` puts it into a copy of the
+  folder (step 3).
+- **The overlays**: `zip/full/ov-018/all` goes into every one-zip of 0.1.8, and `zip/full/ov-018/s10e` into the
+  S10e's. The tree `all` replaces two files of system-image packages, so `FULL_SYSDIVERT` must name both: Vibe's
+  login entry, and vibeos-session's `90-vibeos-internal-storage.rules` with the rule that mounts an ext4 microSD
+  card.
+  `full-device.sh` refuses an overlay file of a system-image package that `FULL_SYSDIVERT` leaves out, as long as
+  `FULL_ROOTFS` is set, so set it whenever there is an overlay. The release's zips also had overlays of fixes that
+  were made after their device packages were published. Those overlays are not in this repository, so a zip built
+  without them carries the device packages as published.
+
+### 3. The device folder, then the zip
+
+From `image/`, with `O` the `VIBEOS_OUT` of `local.conf`, and the inputs of step 2 in `in/`:
+
+```sh
+O=/srv/vibeos-out; export TMPDIR=$O/tmp
+ALL=zip/full/ov-018/all
+SYSD="/etc/xdg/autostart/vibeos.Agent-login.desktop /usr/lib/udev/rules.d/90-vibeos-internal-storage.rules"
+
+# Galaxy S10e: Android's restart entry left out, as Android is gone
+FULL_DEB=in/vibeos-device-s10e_0.1.8_arm64.deb GNSS_DEBS=in/gnss FULL_BOOT=in/boot-s10e \
+FULL_OVERLAY="$ALL zip/full/ov-018/s10e" FULL_REMOVE=/etc/vibeos/android \
+FULL_SYSDIVERT="$SYSD" FULL_ROOTFS=$O/system/rootfs.img sh full-device.sh s10e "$O/full-s10e"
+DEV_DIR=$O/full-s10e ./build-zips.sh full s10e         # -> $O/full/vibeos-0.1.8-s10e.zip
+
+# Galaxy S20 FE
+FULL_DEB=in/vibeos-device-s20_0.1.8_arm64.deb GNSS_DEBS=in/gnss FULL_BOOT=in/boot-s20 \
+FULL_OVERLAY="$ALL" FULL_SYSDIVERT="$SYSD" FULL_ROOTFS=$O/system/rootfs.img sh full-device.sh s20 "$O/full-s20"
+DEV_DIR=$O/full-s20 ./build-zips.sh full s20           # -> $O/full/vibeos-0.1.8-s20.zip
+
+# POCO X3 NFC (first, optionally, a newer kernel into a copy of the release's folder)
+python3 -I poco-kernel.py in/poco linux-image-7.2.15-surya_7.2.15-24surya_arm64.deb 0.1.8+1 "$O/poco-k24"
+FULL_SRC=$O/poco-k24 FULL_OVERLAY="$ALL" FULL_SYSDIVERT="$SYSD" FULL_ROOTFS=$O/system/rootfs.img \
+    sh full-device.sh poco "$O/full-poco"
+DEV_DIR=$O/full-poco ./build-zips.sh full poco         # -> $O/full/vibeos-0.1.8-poco.zip
+```
+
+`full-device.sh` refuses an output folder that exists, and `build-zips.sh` a zip that exists: move the old one aside
+first. `full-device.sh` refuses, in what it adds, names no image may carry (`FORBID`) and this machine's home
+paths. `poco-kernel.py` swaps the kernel and nothing else. The modules and device trees
+in `vibeos-device-poco` (given the version you name) and in `payload.tar` are replaced, and so are the kernel,
+device trees and the modules inside the initrd in `boot/esp.img`. Each step is first proved on the release's
+folder itself, by rebuilding with its own kernel and getting its own bytes back. The kernel's modules are
+`vibeos-device-poco`'s on the POCO, not a kernel package's.
+
+### 4. What comes out
+
+`build-zips.sh full DEVICE` writes `vibeos-VERSION-DEVICE.zip` to `$VIBEOS_OUT/full` (`FULL_DIR` names another
+folder), checks every part of the root in it as the installer will unzip it (`zip-parts.py`), and prints its sha256.
+The zip holds:
+- LineageOS's updater with one updater-script for both halves;
+- the system installer (`install.sh`, `vibeos-lib.sh`, `vibeos-part`) and the parts of the root (`rootfs.img.0`,
+  `.1`, ...) with their sums (`vibeos-sums.txt`);
+- the device installer (`dinstall.sh`) with `payload.tar`, `debs/`, the boot pieces and their sums
+  (`device-sums.txt`).
+
+A release publishes each zip beside a `SHA256SUMS` (`sha256sum vibeos-*.zip > SHA256SUMS` in that folder) and an
+`INSTALL-DEVICE.txt` for each phone, written for the release. That text gives the zip's size and sha256, the phone
+and its codenames, what the install erases and what it keeps, how to start LineageOS recovery and sideload, how to
+start the boot menu and recovery afterwards, and the way back to Android. On the POCO the way back is the partition
+table `gpt-before.bin` the install kept.
+
+### 5. Tests
+
+- **The S10e and S20 FE**: `test/zip-test.sh ZIP full PRE -- s10e|s20`, as a user who may `sudo -n`. It runs the
+  zip in a chroot of LineageOS recovery's own ramdisk (qemu-user), on a loop disk with that phone's partition
+  table. `PRE` is `fresh`, `existing` or `wholed`, then `fresh` again with `HELD=1` and with `FAGAIN=1`.
+- **The POCO**: `sudo unshare -m --propagation private bash test/zip-test-poco.sh ZIP full CASE`, with `POCO_LOS`
+  naming a folder with LineageOS 22.2-20261102's `dtbo.img` and `vbmeta.img`. `CASE` is `stock`, `existing`,
+  `again`, `rc3`, `abort` or `refused`.
+- **The first boot**: `sudo test/setup-test.sh DEVICE DEVDIR` runs the device folder's first-boot setup on a copy of
+  the system image.
+
+"Tests" below says what each harness checks and which recovery and partition table copies it needs. Run one
+harness at a time, since they share loop devices and mounts; only `zip-test.sh` can give a run its own copies
+(`ZT_ID`). The sandbox cannot show recovery's memory, so the first install on hardware is the last test ("Porting
+the one-zip install to another device", step 8).
+
+### 6. Recovery's memory, and why the parts are streamed
+
+Recovery runs with no swap, and nothing in it may be killed, so running out of memory panics its kernel in the
+middle of the write. Two things did that on a Galaxy S10e (5.5 GB):
+
+- writing the root through the page cache, via loop devices over the root;
+- adb sideload's `minadbd`, which keeps every byte it has served in memory (4.5 GB of a 5.2 GB stored zip).
+
+So the zips work like this:
+
+- The root is cut into parts of 1 GiB (`CHUNK_MB`; LineageOS's updater also cannot extract an entry of 4 GiB or
+  more).
+- The parts are deflated, so the zip is a fraction of the root's size, and the root's free space costs nothing.
+- Each part goes straight from the package into the root's partition: recovery's `unzip -p` into `dd` with
+  O_DIRECT, so nothing is held in the page cache and no loop device is used.
+- Each part is read back the same way against its sum.
+- After each part, the clean page cache is dropped. Dirty pages are capped from the start.
+
+A new zip should stay deflated and small. On the first hardware install read `/tmp/vibeos-mem.log` in recovery
+(after a panic, `/sys/fs/pstore/pmsg-ramoops-0`): MemAvailable has to hold steady through every part.
+
+### 7. Adding a device
+
+"Porting the one-zip install to another device" above is the checklist:
+- the device folder (`full-device.sh`);
+- the codename checks in `build-zips.sh` and `test/zip-test.sh`;
+- the partition VibeOS takes and the name its boot looks for (`zip/system-install.sh`);
+- the boot piece;
+- the partitions that are never written (`NEVER` in `zip/vibeos-lib.sh`);
+- recovery's memory;
+- a sandbox model of its partition table (`test/gpt-model.py`);
+- the hardware test.
+
+Add the device to the `full` lists of `build-zips.sh` (`dev_files` gives its name, codenames, boot pieces and the
+updater-script's last lines) and `full-device.sh`. Write its `INSTALL-DEVICE.txt`, with the way back, before the zip
+goes public.
 
 ## Setting up
 
