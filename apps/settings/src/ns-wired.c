@@ -227,10 +227,36 @@ ns_wired_new_profile (const NsWired *w, NMDevice *dev, NsIpProblem *problem, GSo
 }
 
 gboolean
+ns_wired_gadget_kind (const char *driver, const char *uevent)
+{
+  /* the driver NetworkManager names: the legacy g_ether module's, or configfs's gadget driver, "configfs-gadget" or,
+   * on newer kernels, "configfs-gadget.<the gadget's name>" (the S20 FE's configfs-gadget.g1) */
+  if (driver && (!g_strcmp0 (driver, "g_ether") || g_str_has_prefix (driver, "configfs-gadget")))
+    return TRUE;
+  /* every u_ether function (ECM, NCM, RNDIS, EEM, subset) marks its net device DEVTYPE=gadget, whatever the driver */
+  if (!uevent)
+    return FALSE;
+  g_auto (GStrv) lines = g_strsplit (uevent, "\n", -1);
+  for (guint i = 0; lines[i]; i++) {
+    if (!g_strcmp0 (lines[i], "DEVTYPE=gadget"))
+      return TRUE;
+  }
+  return FALSE;
+}
+
+gboolean
 ns_wired_is_gadget (NMDevice *dev)
 {
-  /* every u_ether function (ECM, NCM, RNDIS, EEM, subset) names its driver so to ethtool */
-  return dev && !g_strcmp0 (nm_device_get_driver (dev), "g_ether");
+  if (!dev)
+    return FALSE;
+  if (ns_wired_gadget_kind (nm_device_get_driver (dev), NULL))
+    return TRUE;
+  const char *iface = nm_device_get_iface (dev);
+  if (!iface || !*iface || strchr (iface, '/'))
+    return FALSE;
+  g_autofree char *path = g_build_filename ("/sys/class/net", iface, "uevent", NULL);
+  g_autofree char *uevent = NULL;
+  return g_file_get_contents (path, &uevent, NULL, NULL) && ns_wired_gadget_kind (NULL, uevent);
 }
 
 static int

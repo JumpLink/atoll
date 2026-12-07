@@ -42,6 +42,8 @@ NMConnection *ns_wired_new_profile (const NsWired *w, NMDevice *dev, NsIpProblem
 
 /* the USB port as a network to a computer (u_ether: ECM, NCM, RNDIS), not an adapter */
 gboolean  ns_wired_is_gadget (NMDevice *dev);
+/* the same from the driver NetworkManager names for it and its net device's uevent (either may be NULL) */
+gboolean  ns_wired_gadget_kind (const char *driver, const char *uevent);
 /* the Ethernet adapter that is there (not the USB port, not one NetworkManager leaves alone): the one connected
  * first, then one with a cable in, then any. NULL: none. */
 NMDevice *ns_wired_adapter (NMClient *client);

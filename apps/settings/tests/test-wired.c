@@ -2,7 +2,8 @@
  * and names it as the system bus): the adapter Network and VPN's details open, the profile of each adapter, what the
  * page starts from, a static address refused whole (nothing sent), one saved and activated again, IPv6 turned off, a
  * profile bound to its adapter's MAC address on its first save, a new profile for an adapter that had none (saved
- * only without a cable, activated with one), and the USB port's profile kept as it is. What NetworkManager stored is
+ * only without a cable, activated with one), the USB port's profile kept as it is, and a USB port told from an adapter
+ * by the driver NetworkManager names or the kernel's DEVTYPE=gadget. What NetworkManager stored is
  * read back from the stand-in (GetSettings), not from libnm's copy. Documentation addresses only. */
 #include "../src/ns-wired.h"
 
@@ -164,6 +165,23 @@ test_adapter (void)
   g_assert_true (ns_wired_is_gadget (dev ("usb0")));
   g_assert_false (ns_wired_is_gadget (dev ("enx020000000001")));
   g_assert_false (ns_wired_is_gadget (dev ("wlan0")));
+}
+
+/* no stand-in needed: the USB port's driver by kernel, and DEVTYPE=gadget whatever the driver */
+static void
+test_gadget_kind (void)
+{
+  g_assert_true (ns_wired_gadget_kind ("g_ether", NULL));
+  g_assert_true (ns_wired_gadget_kind ("configfs-gadget", NULL));
+  g_assert_true (ns_wired_gadget_kind ("configfs-gadget.g1", NULL));
+  g_assert_true (ns_wired_gadget_kind ("usb_f_ncm", "DEVTYPE=gadget\nINTERFACE=usb0\nIFINDEX=7\n"));
+  g_assert_true (ns_wired_gadget_kind (NULL, "INTERFACE=usb0\nIFINDEX=7\nDEVTYPE=gadget"));
+  /* adapters: a USB NIC's driver, a uevent without DEVTYPE or with another one */
+  g_assert_false (ns_wired_gadget_kind ("r8152", "INTERFACE=enx020000000001\nIFINDEX=4\n"));
+  g_assert_false (ns_wired_gadget_kind ("cdc_ncm", "DEVTYPE=wwan\nINTERFACE=wwan0\n"));
+  g_assert_false (ns_wired_gadget_kind ("ax88179_178a", "INTERFACE=eth0\nDEVTYPE=gadgetx\n"));
+  g_assert_false (ns_wired_gadget_kind ("configfs", NULL));
+  g_assert_false (ns_wired_gadget_kind (NULL, NULL));
 }
 
 static void
@@ -452,6 +470,7 @@ main (int argc, char **argv)
   g_assert_no_error (err);
   g_assert_true (nm_client_get_nm_running (client));
   g_test_add_func ("/wired/adapter", test_adapter);
+  g_test_add_func ("/wired/gadget-kind", test_gadget_kind);
   g_test_add_func ("/wired/profiles", test_profiles);
   g_test_add_func ("/wired/read", test_read);
   g_test_add_func ("/wired/refused", test_refused);
