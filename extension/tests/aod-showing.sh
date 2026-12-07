@@ -53,6 +53,7 @@ EOF
 printf "export const dismissKeyboard = () => {};\nexport const keyboardOverlays = () => false;\n" \
 	> "$t/p/keyboard/keyboard.js"
 printf "export class LaunchTransition {\n    cancelSplash() {}\n    destroy() {}\n}\n" > "$t/p/launch.js"
+printf "export const isAppWindow = () => false;\n" > "$t/p/appwindows.js"
 printf "export class Navigation {\n    setKeyguard() {}\n    destroy() {}\n}\n" > "$t/p/navigation.js"
 # (service.js's Settings imports, since its app-info launch: none of them runs here)
 printf "export const setExpectWindow = () => {};\nexport const openAppInfo = () => {};\nexport const settingsApp = () => null;\n" \

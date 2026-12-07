@@ -23,6 +23,10 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 export const ATTENTION_MS = 10000;      // how long a launched app's windows are its launch's
 export const INTENT_MS = 3000;          // a window asking within this of a tap or key was asked for by the user
 
+// one app: by its id, as appwindows.js's sameApp (after a language change a running app's window is another Shell.App's
+// than the one the launcher launched by the app's id)
+const same = (a, b) => !!a && !!b && (a === b || a.get_id() === b.get_id());
+
 export class Attention {
     // launched(): the launch the launcher made last, {app, at (monotonic µs), splash (the app its splash is up for,
     // or null)}; home: home.js's Home, whose homeAt is the user time as the phone last went home
@@ -45,11 +49,11 @@ export class Attention {
         const {app: launched, at, splash} = this._launched();
         const userTime = display.get_last_user_time();
         const sinceTap = display.get_current_time_roundtrip() - userTime;
-        if (app && app === launched && GLib.get_monotonic_time() - at < ATTENTION_MS * 1000) {
+        if (same(app, launched) && GLib.get_monotonic_time() - at < ATTENTION_MS * 1000) {
             // under the splash it is focused as the splash goes; after it, now
-            if (splash !== app)
+            if (!same(splash, app))
                 Main.activateWindow(win);
-            this._log(app, win, splash !== app ? 'to the front: launched' : 'left to its splash', sinceTap);
+            this._log(app, win, !same(splash, app) ? 'to the front: launched' : 'left to its splash', sinceTap);
             return;
         }
         if (sinceTap < INTENT_MS && userTime !== (this._home?.homeAt ?? 0)) {

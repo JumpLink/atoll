@@ -14,6 +14,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
+import {appWindows, isAppWindow} from './appwindows.js';
 import {Attention} from './attention.js';
 import {capture, capturing} from './capture.js';
 import {_} from './l10n.js';
@@ -258,8 +259,7 @@ export class LaunchTransition {
         global.display.connectObject('window-created', (_d, w) => {
             if (run.window || w.get_window_type() !== Meta.WindowType.NORMAL)
                 return;
-            const owner = tracker.get_window_app(w);
-            if (owner && owner !== app)
+            if (tracker.get_window_app(w) && !isAppWindow(w, app))
                 return;
             run.window = w;
             const actor = w.get_compositor_private();
@@ -310,9 +310,10 @@ export class LaunchTransition {
         this._launchedAt = GLib.get_monotonic_time();
     }
 
+    // the window of app's that comes to the front: by its id, whichever Shell.App the shell has for it (appwindows.js:
+    // after a language change a running app's windows are another Shell.App's than the one the launcher's id gives)
     _lastWindow(app) {
-        const wins = app.get_windows().filter(w => w.get_window_type() === Meta.WindowType.NORMAL);
-        return wins.length ? wins[0] : null;
+        return appWindows(app)[0] ?? null;
     }
 
     _iconActor(app, icon, size) {
@@ -453,8 +454,7 @@ export class LaunchTransition {
         global.display.connectObject('window-created', (_d, win) => {
             if (run.window || win.get_window_type() !== Meta.WindowType.NORMAL)
                 return;
-            const owner = tracker.get_window_app(win);
-            if (owner && owner !== app)
+            if (tracker.get_window_app(win) && !isAppWindow(win, app))
                 return;
             run.window = win;
             remember(win, opener, box);
@@ -470,24 +470,23 @@ export class LaunchTransition {
                 this._maybeExit(run);
             }, run);
         }, run);
-        // A running app may take the file in a window it has (a player, one window): that one coming to the front is
-        // the app ready
-        if (uris && app.get_windows().length) {
-            global.display.connectObject('notify::focus-window', () => {
-                const win = global.display.focus_window;
-                if (run.window || !win || win.get_window_type() !== Meta.WindowType.NORMAL ||
-                    tracker.get_window_app(win) !== app)
-                    return;
-                run.window = win;
-                remember(win, opener, box);
-                run.windowActor = win.get_compositor_private();
-                run.drawn = true;
-                if (run.timeoutId)
-                    GLib.source_remove(run.timeoutId);
-                run.timeoutId = 0;
-                this._maybeExit(run);
-            }, run);
-        }
+        // The start may reach the app running, which brings a window it has to the front and maps none: a player taking
+        // the file in its one window, or any app whose window the launch did not find (by its id, as appwindows.js
+        // finds them). That window coming to the front is the app ready; the splash waited its whole timeout for a new
+        // one before (12-07)
+        global.display.connectObject('notify::focus-window', () => {
+            const win = global.display.focus_window;
+            if (run.window || !win || win.get_window_type() !== Meta.WindowType.NORMAL || !isAppWindow(win, app))
+                return;
+            run.window = win;
+            remember(win, opener, box);
+            run.windowActor = win.get_compositor_private();
+            run.drawn = true;
+            if (run.timeoutId)
+                GLib.source_remove(run.timeoutId);
+            run.timeoutId = 0;
+            this._maybeExit(run);
+        }, run);
         const timeout = SPLASH_TIMEOUT_MS * St.Settings.get().slow_down_factor;
         run.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeout, () => {
             run.timeoutId = 0;

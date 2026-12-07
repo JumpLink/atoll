@@ -6,6 +6,7 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {isAppWindow} from './appwindows.js';
 import {dismissKeyboard, keyboardOverlays} from './keyboard/keyboard.js';
 import {LaunchTransition} from './launch.js';
 import {Navigation} from './navigation.js';
@@ -431,7 +432,7 @@ export class Service {
     // opened from another; one already in front only stays there
     launchApp(app) {
         const focus = global.display.focus_window;
-        if (focus && Shell.WindowTracker.get_default().get_window_app(focus) === app) {
+        if (isAppWindow(focus, app)) {
             Main.activateWindow(focus);
             return;
         }
