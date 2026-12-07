@@ -41,7 +41,10 @@ same session, with `adb sideload`.
    prints the sizes). The updater does not extract the parts: `install.sh write N` streams part N from the package
    (the updater's third argument, `/sideload/package.zip` in adb sideload) with recovery's own `unzip -p` (ziptool,
    which checks the part's CRC) into toybox `dd oflag=direct`, to its place on the root's device, then reads it back
-   with `iflag=direct` against its sum. No loop device and no page cache: `package_extract_file` through loop
+   with `iflag=direct` against its sum. LineageOS 22.2's recovery (the POCO's: toybox 0.8.11) has no `direct`
+   flag ("bad iflag=direct"); there (`dio` in `vibeos-lib.sh` finds out) each part goes through the device's page
+   cache, out with `fsync`, and is read back once `blockdev --flushbufs` has dropped the device's pages. No loop
+   device and no page cache where the flag is there: `package_extract_file` through loop
    devices over the root ran a Galaxy S10e (5.5 GB, LineageOS 23's recovery, no swap, nothing it may kill) out of
    memory into a kernel panic twice, the second time with the page cache flushed after every part. Deflated because
    that recovery's adb sideload (`minadbd`) keeps every byte it has served in memory: a stored 5.2 GB zip, read
@@ -179,7 +182,9 @@ A checklist for adding a device to `build-zips.sh full`; the Galaxy S10e and S20
    is read from the phone itself at install or first boot, read only, and never bundled from another unit.
 6. **Recovery's memory**: recovery has no swap and nothing it may kill, so running out of memory panics the kernel
    in the middle of the write. Writing the root through the page cache did that on an S10e (5.5 GB), flushed after
-   every part or not; the parts now go from the package to the device with O_DIRECT (`write N`). The S10e's adb
+   every part or not; the parts now go from the package to the device with O_DIRECT (`write N`; cached, with the
+   dirty pages capped and dropped after each part, only in a recovery whose dd has no O_DIRECT: the POCO's
+   LineageOS 22.2). The S10e's adb
    sideload also keeps every byte it serves in memory (`minadbd` grew to 4.5 GB), so the whole zip, compressed, has
    to fit in memory beside everything else: keep it deflated, and small. The root's device
    must take O_DIRECT in whole 4 KiB blocks at 4 KiB offsets (a partition, or a root at a 4 KiB-aligned place in
@@ -368,8 +373,10 @@ So the zips work like this:
   more).
 - The parts are deflated, so the zip is a fraction of the root's size, and the root's free space costs nothing.
 - Each part goes straight from the package into the root's partition: recovery's `unzip -p` into `dd` with
-  O_DIRECT, so nothing is held in the page cache and no loop device is used.
-- Each part is read back the same way against its sum.
+  O_DIRECT, so nothing is held in the page cache and no loop device is used. A recovery whose toybox `dd` has no
+  `direct` flag (LineageOS 22.2's, 0.8.11: the POCO's) writes through the page cache instead, with `fsync`.
+- Each part is read back the same way against its sum (without O_DIRECT: after `blockdev --flushbufs` has dropped
+  the device's cached pages, so it is read from the storage).
 - After each part, the clean page cache is dropped. Dirty pages are capped from the start.
 
 A new zip should stay deflated and small. On the first hardware install read `/tmp/vibeos-mem.log` in recovery
@@ -562,7 +569,8 @@ NetworkManager connection planted in between must be gone.
 
 Both harnesses share `test/zip-test-full.sh`. With a zip that streams its parts from the package (`unzip -p` into
 `dd`, since 2026-12-07), `memcheck` reads the memory log the installer leaves in recovery's `/tmp`
-(`vibeos-mem.log`): the write path line (O_DIRECT for a partition), every part read back right after it was
+(`vibeos-mem.log`): the write path line (O_DIRECT for a partition, or "cached" where recovery's own `dd` says "bad
+iflag=direct"), every part read back right after it was
 written, the finish's files read back from the root, the log stopped as often as it started, and no file of half a
 part's size left in `/tmp`. After a one-zip's payload, `fullroot` checks the root as a whole: every path of
 `zip-divert.list` holds the zip's copy and its second path the package's own (dpkg's md5), nothing of

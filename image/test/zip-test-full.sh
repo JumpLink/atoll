@@ -5,21 +5,25 @@
 # /var/lib/dpkg/info into DIR/info). Over debugfs in the harnesses; over a mounted tree in a dry run.
 
 # memcheck LABEL ZIP TMP: how the system's parts went (install.sh chunks and write N, zips from 2026-12-07 on):
-# recovery's own unzip streams each part from the package to its place, O_DIRECT where that is a partition, and each
-# is read back from the storage right after it is written. The memory log (TMP/vibeos-mem.log, what pmsg sends to
+# recovery's own unzip streams each part from the package to its place, O_DIRECT where that is a partition (and
+# recovery's dd has the flag: toybox 0.8.12 on; LineageOS 22.2's 0.8.11, the POCO's, says "bad iflag=direct", and
+# there it is written cached), and each is read back from the storage right after it is written. The memory log (TMP/vibeos-mem.log, what pmsg sends to
 # /dev/pmsg0 too) names the write path and every part read back right, and stops as often as it starts (no sampler
 # left); nothing of half a part's size is left in recovery's /tmp (TMP): no part went through it. A zip from before
 # (no streaming in its install.sh): nothing checked
 memcheck() {
-	local L=$3/vibeos-mem.log n cb w k kind big
+	local L=$3/vibeos-mem.log n cb w k kind big dw="(written O_DIRECT)"
 	unzip -p "$2" install.sh 2> /dev/null | grep -qF 'unzip -p "$ZIP" rootfs.img.' || return 0
+	# recovery's own dd (TMP is its /tmp): a toybox without the flag stops at parsing it
+	$SUDO chroot "${3%/tmp}" /system/bin/dd if=/dev/null of=/dev/null count=0 iflag=direct 2>&1 | grep -q 'bad iflag' &&
+		dw="(written cached: this recovery's dd has no O_DIRECT)"
 	read -r n cb <<< "$(unzip -p "$2" vibeos-sums.txt 2> /dev/null | awk '$1 == "chunks" { print $2, $3 }')"
 	[ -n "$n" ] && [ -n "$cb" ] || { bad "$1: no chunks line in the zip's sums"; return; }
 	$SUDO cat $L > $F/$1.mem.log 2> /dev/null || { bad "$1: no memory log ($L)"; return; }
 	kind=$($SUDO grep '^kind=' $3/vibeos.prop 2> /dev/null | tail -n 1 | cut -d= -f2)
 	w=$(grep -m 1 ' write path: ' $F/$1.mem.log | sed 's/^vibeos [0-9:]* write path: //')
 	case "$kind:$w" in
-	part:"$n parts unzipped from /sideload/"*" (written O_DIRECT)"|nested:"$n parts unzipped from /sideload/"*" (written O_DIRECT)"|image:"$n parts unzipped from /sideload/"*)
+	part:"$n parts unzipped from /sideload/"*" $dw"|nested:"$n parts unzipped from /sideload/"*" $dw"|image:"$n parts unzipped from /sideload/"*)
 		ok "$1: the $n parts streamed by recovery's unzip from the package: $w" ;;
 	*) bad "$1: write path (kind ${kind:-none}): '${w:-none}'" ;;
 	esac

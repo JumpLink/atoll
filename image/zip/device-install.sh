@@ -243,11 +243,13 @@ boot)
 		EB=$(grep '^esp ' $SUMS | cut -d' ' -f2)
 		[ "$(expr \( $3 - $2 + 1 \) \* 4096 \>= $EB)" = 1 ] || die "the ESP inside $NAME is smaller than the zip's"
 		say "  kernel and boot loader (the ESP inside '$NAME')"
-		# O_DIRECT both ways, as the system's parts (no page cache; out of the storage's write cache: fsync)
-		EO=$(expr $2 \* 4096)
-		dd if=$T-esp.img of=$d bs=1048576 oflag=seek_bytes,direct seek=$EO conv=notrunc,fsync 2> $T-dd.err ||
+		# as the system's parts: O_DIRECT both ways where recovery's dd has it (dio), else through the page cache and
+		# read back once the partition's cache is dropped; out of the storage's write cache either way (fsync)
+		EO=$(expr $2 \* 4096) ED=$(dio $d)
+		dd if=$T-esp.img of=$d bs=1048576 oflag=seek_bytes$ED seek=$EO conv=notrunc,fsync 2> $T-dd.err ||
 			die "cannot write the ESP: $(lastlines $T-dd.err)"
-		[ "$(dd if=$d bs=1048576 iflag=skip_bytes,count_bytes,direct skip=$EO count=$EB 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$(grep '^esp ' $SUMS | cut -d' ' -f3)" ] ||
+		[ -n "$ED" ] || blockdev --flushbufs $d 2>/dev/null
+		[ "$(dd if=$d bs=1048576 iflag=skip_bytes,count_bytes$ED skip=$EO count=$EB 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$(grep '^esp ' $SUMS | cut -d' ' -f3)" ] ||
 			die "the ESP was not written correctly"
 		rm -f "${T:?}-esp.img"	# 480 MiB of recovery's memory
 		# the partition table from before VibeOS into the ESP too (vibeos/gpt-before.*): one more copy, never a

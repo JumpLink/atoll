@@ -431,7 +431,7 @@ chunks)
 		# a file in Android's data (encrypted): through its page cache, dropped after each part
 		rm -f $IMG && fallocate -l $RB $IMG || die "cannot make $IMG ($RB bytes)"
 		WDEV=$IMG WBASE=0 OFL= ;;
-	part) WDEV=$(readlink $T-root) WBASE=0 OFL=,direct ;;
+	part) WDEV=$(readlink $T-root) WBASE=0 OFL=$(dio "$(readlink $T-root)") ;;
 	nested)
 		# the root inside the partition's own GPT: at its place in the partition, not through the root's loop device
 		# (that would write through the partition's page cache again)
@@ -439,12 +439,14 @@ chunks)
 		[ -b "$WDEV" ] || die "no partition for the root"
 		set -- $(nested "$WDEV")
 		[ $# = 3 ] || die "no root inside $WDEV"
-		WBASE=$(expr $2 \* $1) OFL=,direct ;;
+		WBASE=$(expr $2 \* $1) OFL=$(dio "$WDEV") ;;
 	*) die "no root to write to" ;;
 	esac
 	[ -b "$WDEV" ] || [ -f "$WDEV" ] || die "no device for the root (${WDEV:-none})"
 	put wdev "$WDEV"; put wbase $WBASE; put ofl "$OFL"
-	pmsg "write path: $N parts unzipped from $ZIP to $WDEV at $WBASE (written $([ -n "$OFL" ] && echo O_DIRECT || echo cached))"
+	# a partition, O_DIRECT where recovery's dd has it (dio); without: cached, and its cache dropped before each read back
+	if [ -n "$OFL" ]; then WHOW=O_DIRECT; elif [ -b "$WDEV" ]; then WHOW="cached: this recovery's dd has no O_DIRECT"; else WHOW=cached; fi
+	pmsg "write path: $N parts unzipped from $ZIP to $WDEV at $WBASE (written $WHOW)"
 	;;
 write)
 	# part PART: rootfs.img.PART, unzipped from the package straight to its place
@@ -471,6 +473,8 @@ write)
 		die "part $((PART + 1)): $LEN bytes expected, dd says: $(lastlines $T-dd.err)"
 	S1=$(date +%s)
 	pmsg "part $((PART + 1)) written in $((S1 - S0)) s; reading it back"
+	# written through the page cache (no O_DIRECT; fsync wrote it out): the device's pages dropped, read from the storage
+	[ -n "$OFL" ] || [ ! -b "$WDEV" ] || blockdev --flushbufs "$WDEV" 2>/dev/null
 	[ "$(dd if="$WDEV" bs=1048576 iflag=skip_bytes,count_bytes$OFL skip=$OFF count=$LEN 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$SHA" ] ||
 		die "part $((PART + 1)) of the system was not written correctly"
 	put checked$PART 1

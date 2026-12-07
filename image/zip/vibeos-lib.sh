@@ -178,7 +178,9 @@ gpt_stash() {
 		dd if=$GPTB.bin bs=4096 conv=sync >> $T-gst 2>/dev/null || return 1
 	_gn=$(($(stat -c %s $T-gst) / 4096))
 	dd if=$T-gst of="$1" bs=4096 seek=$GPT_AT conv=notrunc,fsync 2>/dev/null || return 1
-	[ "$(dd if="$1" bs=1048576 iflag=skip_bytes,count_bytes,direct skip=$((GPT_AT * 4096)) count=$((_gn * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1)" = \
+	_gd=$(dio "$1")	# (dio: below)
+	[ -n "$_gd" ] || blockdev --flushbufs "$1" 2>/dev/null
+	[ "$(dd if="$1" bs=1048576 iflag=skip_bytes,count_bytes$_gd skip=$((GPT_AT * 4096)) count=$((_gn * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1)" = \
 		"$(sha256sum < $T-gst | cut -d' ' -f1)" ]
 }
 # gpt_to_esp DEV OFFSET BYTES: $GPTB.bin and .txt into the FAT file system (the ESP) at byte OFFSET of DEV, BYTES
@@ -465,7 +467,15 @@ devsync() {
 	done
 	return 0
 }
-# check DEV WHAT SUMS: the first BYTES of DEV (a device: read with O_DIRECT, past every cache) against WHAT's sum
+# dio DEV: ",direct" (for dd's iflag= and oflag=) where this recovery's dd reads the block device DEV with O_DIRECT,
+# else nothing. toybox has the flag from 0.8.12 (LineageOS 23's and 24's recoveries: the S10e's, the S20 FE's);
+# LineageOS 22.2's (the POCO's, toybox 0.8.11) says "bad iflag=direct" and copies nothing. Without it a write goes
+# through DEV's page cache and out with fsync, and blockdev --flushbufs (BLKFLSBUF: DEV's clean pages dropped)
+# comes before each read back, so that reads the storage too. 1 MiB reads: toybox gives a buffer that size
+# page-aligned, as O_DIRECT needs (a 4 KiB one it does not)
+dio() { [ -b "$1" ] && dd if="$1" of=/dev/null bs=1048576 iflag=count_bytes,direct count=4096 2>/dev/null && echo ,direct; return 0; }
+# check DEV WHAT SUMS: the first BYTES of DEV (a device: read past every cache, with O_DIRECT where recovery's dd
+# has it) against WHAT's sum
 check() {
 	set -- "$1" "$2" $(grep "^$2 " "$3")
 	[ $# = 5 ] || die "no sum for $2"
@@ -473,8 +483,7 @@ check() {
 	devsync "$1"
 	blockdev --flushbufs "$1" 2>/dev/null
 	if [ -b "$1" ] && [ "$(expr $4 % 4096)" = 0 ]; then
-		# 1 MiB reads: toybox gives a buffer that size page-aligned, as O_DIRECT needs (a 4 KiB one it does not)
-		_cs=$(dd if="$1" bs=1048576 iflag=count_bytes,direct count=$4 2>/dev/null | sha256sum | cut -d' ' -f1)
+		_cs=$(dd if="$1" bs=1048576 iflag=count_bytes$(dio "$1") count=$4 2>/dev/null | sha256sum | cut -d' ' -f1)
 	else
 		_cs=$(head -c $4 "$1" | sha256sum | cut -d' ' -f1)
 	fi
