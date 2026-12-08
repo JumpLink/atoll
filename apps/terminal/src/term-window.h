@@ -7,8 +7,10 @@
  * Tab, Ctrl, the arrows), which goes between the terminal and the keyboard.
  *
  * Full screen, as the Video Player's button has it (the window's own: the shell hides its status bar): no top bar,
- * the terminal over the whole screen, upright or sideways, its grid made again for it; the keyboard comes up over it
- * as ever. A two-finger tap or back takes it out again; it is not kept for the next start.
+ * the terminal over the whole screen, upright or sideways, its grid made again for it; the button's tap brings no
+ * keyboard, and a tap on the terminal brings it up over it as ever. A two-finger tap or back takes it out again
+ * (sideways on a phone, where the shell's back is Escape, the program's, only the two-finger tap); it is not kept for
+ * the next start.
  *
  * Keys the window has before the terminal: Escape (and the back gesture, which sends it while the selection's toolbar
  * shows) ends the selection when there is one, rather than going to the program, and does nothing else; a Back key

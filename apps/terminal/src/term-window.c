@@ -6,6 +6,8 @@
 #include <glib/gi18n.h>
 #include <vibeos.h>
 
+#define REFOCUS_MS 1000         /* the shell's FOCUS_WAIT_MS (extension/oskfocus.js) and a fifth more */
+
 typedef struct {
   GtkWindow    *window;
   VibeosTopBar *bar;
@@ -13,6 +15,7 @@ typedef struct {
   TermView     *view;
   TermSession  *session;
   GSettings    *settings;       /* NULL where the schema is not installed (run from a build tree) */
+  guint         refocus_id;     /* the terminal's focus back after the full screen button (toggle_fullscreen ()) */
 } Window;
 
 static const VibeosAboutSection term_legal[] = {
@@ -30,6 +33,7 @@ window_free (gpointer data)
 {
   Window *self = data;
 
+  g_clear_handle_id (&self->refocus_id, g_source_remove);
   if (self->session)
     g_signal_handlers_disconnect_by_data (self->session, self);
   g_clear_object (&self->session);
@@ -100,6 +104,23 @@ on_more (GtkWidget *button, Window *self)
 
 /* ---- full screen ---- */
 
+static gboolean
+refocus (gpointer data)
+{
+  Window *self = data;
+
+  self->refocus_id = 0;
+  if (!gtk_window_get_focus (self->window))
+    gtk_widget_grab_focus (GTK_WIDGET (self->view));
+  return G_SOURCE_REMOVE;
+}
+
+/* The full screen button. A tap in a terminal's window that leaves the terminal its focus brings the keyboard up (the
+ * shell's rule for VTE, which never asks for it: extension/oskfocus.js), and the bar's buttons take no focus: so the
+ * button brought the keyboard over half the screen it had just given the terminal. A tap that moves the focus away
+ * brings none: the button takes the terminal's focus for a moment, until the shell has stopped watching what the tap
+ * did with it (a tap on the terminal meanwhile gives it back, and the keyboard with it, as ever). The keyboard, if it
+ * was up, goes down with that focus. */
 static void
 toggle_fullscreen (GtkWidget *button, Window *self)
 {
@@ -107,6 +128,9 @@ toggle_fullscreen (GtkWidget *button, Window *self)
     gtk_window_unfullscreen (self->window);
   else
     gtk_window_fullscreen (self->window);
+  gtk_window_set_focus (self->window, NULL);
+  g_clear_handle_id (&self->refocus_id, g_source_remove);
+  self->refocus_id = g_timeout_add (REFOCUS_MS, refocus, self);
 }
 
 /* back (the shell's gesture, a Back key): the selection ends first, and only then the window leaves full screen;
