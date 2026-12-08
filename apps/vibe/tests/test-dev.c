@@ -12,7 +12,9 @@
  * With VIBEOS_TEST_DEVD naming a built vibeos-devd (and VIBEOS_TEST_SDK_TEMPLATES its templates), /dev/real-devd does
  * the hostile project with the real daemon instead (its sandbox and caps off, its files in the test's directory),
  * and builds it from the card's tap. The manifest refuses a name that hides characters, so there the card shows the
- * app by its id with devd's problem; Vibe's own cleaning (/dev/hostile) is for a devd that lets one through. */
+ * app by its id with devd's problem; Vibe's own cleaning (/dev/hostile) is for a devd that lets one through. A new
+ * app's name is checked with the manifest's own rule (vd_app_name_is_valid): /dev/create holds the zero-width joiners
+ * to it, and /dev/real-devd shows devd agreeing, name by name. */
 #include "dev-mock.h"
 #include "dictate-access.h"
 #include "dictate-tools.h"
@@ -26,6 +28,16 @@
 /* "Notes" with a right-to-left override and a bell in it: on a card it would read backwards from there */
 #define HIDING_NAME "Notes\u202Egnp.exe\a"
 #define HIDING_JSON "Notes\u202Egnp.exe\\u0007"
+
+/* names with a zero-width non-joiner or joiner, which the manifest allows only between two characters that show (as
+ * in a Persian word or an emoji sequence): not first or last, not two together, not beside a space */
+static const char *const JOINED_OK[] = {
+  "\u06A9\u062A\u0627\u0628\u200C\u062E\u0627\u0646\u0647",          /* "library" in Persian */
+  "Family \U0001F468\u200D\U0001F469\u200D\U0001F467",
+};
+static const char *const JOINED_BAD[] = {
+  "\u200CNotes", "Notes\u200D", "No\u200C\u200Ctes", "No \u200Dtes", "No\u200C tes",
+};
 
 static const char FIXTURE[] =
   "{ \"templates\": [\"basic-gtk\"], \"sandbox\": \"on\","
@@ -588,6 +600,30 @@ test_create (void)
   g_assert_true (contains (list, "top.example.shopping_list"));
   g_clear_pointer (&v.action, dictate_action_unref);
 
+  /* the zero-width joiners as the manifest has them: the name goes to devd as it was said */
+  for (guint i = 0; i < G_N_ELEMENTS (JOINED_OK); i++)
+    {
+      g_autofree char *arguments = g_strdup_printf ("{\"name\":\"%s\",\"app_id\":\"top.example.joined%u\"}",
+                                                    JOINED_OK[i], i);
+      g_autofree char *card = call (&v, "dev_propose_create", arguments);
+      g_autofree char *expected = g_strdup_printf ("CreateProject basic-gtk top.example.joined%u %s", i, JOINED_OK[i]);
+
+      g_assert_true (contains (card, "taps Create"));
+      g_assert_cmpstr (field (v.action, "New app", 0), ==, JOINED_OK[i]);
+      assert_tap_only (d, v.action, expected);
+      g_clear_pointer (&v.action, dictate_action_unref);
+    }
+  for (guint i = 0; i < G_N_ELEMENTS (JOINED_BAD); i++)
+    {
+      g_autofree char *arguments = g_strdup_printf ("{\"name\":\"%s\"}", JOINED_BAD[i]);
+      g_autofree char *refused = call (&v, "dev_propose_create", arguments);
+      g_autofree char *nothing = doing (d);
+
+      g_assert_true (contains (refused, "cannot be an app's name"));
+      g_assert_null (v.action);
+      g_assert_cmpstr (nothing, ==, "");
+    }
+
   /* refused before any card: an id taken, one in VibeOS's own namespace, a name with quotes or hidden characters,
    * a template there is not */
   taken = call (&v, "dev_propose_create", "{\"name\":\"Notes\",\"app_id\":\"" PROJECT "\"}");
@@ -1001,6 +1037,39 @@ test_real_devd (void)
   g_test_message ("the build: %s", status);
   g_assert_true (contains (status, "\"kind\":\"build\""));
   g_assert_true (contains (status, "\"done\":true"));
+
+  /* a new app's name: devd creates what the card offers, and refuses what Vibe refuses */
+  for (guint i = 0; i < G_N_ELEMENTS (JOINED_OK); i++)
+    {
+      g_autofree char *arguments = g_strdup_printf ("{\"name\":\"%s\",\"app_id\":\"top.example.joined%u\"}",
+                                                    JOINED_OK[i], i);
+      g_autofree char *card = call (&v, "dev_propose_create", arguments);
+      g_autofree char *created = NULL, *projects = NULL;
+
+      g_assert_true (contains (card, "taps Create"));
+      created = press (v.action, DICTATE_ACTION_BY_TAP, &error);
+      g_assert_no_error (error);
+      g_assert_nonnull (created);
+      g_clear_pointer (&v.action, dictate_action_unref);
+      projects = call (&v, "dev_list_projects", "{}");
+      g_assert_true (contains (projects, JOINED_OK[i]));
+    }
+  for (guint i = 0; i < G_N_ELEMENTS (JOINED_BAD); i++)
+    {
+      g_autofree char *arguments = g_strdup_printf ("{\"name\":\"%s\"}", JOINED_BAD[i]);
+      g_autofree char *refused = call (&v, "dev_propose_create", arguments);
+      g_autoptr (GVariant) made = NULL;
+
+      g_assert_true (contains (refused, "cannot be an app's name"));
+      g_assert_null (v.action);
+      made = g_dbus_connection_call_sync (session, "vibeos.Devd", "/vibeos/Devd", "vibeos.Devd1.Projects",
+                                          "CreateProject",
+                                          g_variant_new ("(sss)", "basic-gtk", "top.example.refused", JOINED_BAD[i]),
+                                          G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error);
+      g_assert_null (made);
+      g_assert_error (error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS);
+      g_clear_error (&error);
+    }
   vibe_clear (&v);
   g_subprocess_send_signal (devd, SIGTERM);
   g_subprocess_wait (devd, NULL, NULL);

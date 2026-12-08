@@ -59,9 +59,16 @@ tools_sources = ['src/dictate-tools.c', 'src/dictate-tools-phone.c', 'src/dictat
 # vibeos-devd's D-Bus interface, which the tests' stand-in for it serves (tests/dev-mock.c)
 devd_xml = meson.current_source_dir() / '../../devtools/vibeos-devd/dbus/vibeos.Devd1.xml'
 devd_args = ['-DDEVD_XML="@0@"'.format(devd_xml)]
+# the manifest's own checks of an app id and an app's name (devtools/manifest), built in from there: the ones devd
+# makes, so a card offers to create only what devd will create
+manifest = '../../devtools/manifest'
+manifest_dep = declare_dependency(
+  link_with: static_library('vd-manifest', manifest / 'vd-manifest.c',
+                            dependencies: [dependency('glib-2.0'), dependency('yaml-0.1')]),
+  include_directories: include_directories(manifest))
 # (and the sound server, asked where a reply would play for private mode)
 tools_deps = [dependency('libebook-1.2'), dependency('libecal-2.0'), dependency('sqlite3'), dependency('libpulse'),
-              dependency('libsoup-3.0'), dependency('json-glib-1.0'), cc.find_library('m')]
+              dependency('libsoup-3.0'), dependency('json-glib-1.0'), cc.find_library('m'), manifest_dep]
 # the voices (dictate-voice.h): Piper and Kokoro read espeak-ng's phonemes, Russian's tiny-voca its own front end
 # (dictate-ru.h: numbers and dates in words, the stress, the phones). Navi builds them in from here too.
 ru_sources = ['src/dictate-ru.c', 'src/dictate-ru-numbers.c', 'src/dictate-ru-tables.c', 'src/dictate-ru-text.c',

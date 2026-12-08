@@ -16,9 +16,13 @@
  * What a project says of itself (its manifest's name and summary, its problems, its log) was written by whoever made
  * the project. It is shown as it is, but every character that could hide or reorder the text around it (a control
  * character, a bidi override or isolate, a zero-width space) is shown as U+FFFD, and it is cut to a length. Nothing
- * here submits an app to the market (A13d). */
+ * here submits an app to the market (A13d).
+ *
+ * An app id and a new app's name are checked with the manifest's own rules (devtools/manifest, vd-manifest.h), the
+ * ones devd checks them with: a card offers to create only what devd will create. */
 #include "dictate-access.h"
 #include "dictate-tools-private.h"
+#include "vd-manifest.h"
 
 #include <glib/gi18n.h>
 #include <string.h>
@@ -39,7 +43,7 @@
 #define LOG_DEFAULT      4096
 #define LOG_MAX          16384  /* what one dev_job_log gives the model at most */
 #define LOG_TAIL         1536   /* of a failed job's log, with its status */
-#define APP_NAME_MAX         64     /* the manifest's app.name */
+#define APP_NAME_MAX     64     /* the manifest's app.name */
 #define TEXT_MAX         200
 #define TEMPLATE         "basic-gtk"
 #define PROMPT_MAX       2000   /* characters of a coding agent's task: what a card can show whole */
@@ -120,36 +124,6 @@ clean (const char *text, glong max)
   return clean_text (text, max, FALSE, NULL);
 }
 
-/* an app id as vd_app_id_is_valid () (devtools/manifest) has it: two or more dot-separated parts of ASCII letters,
- * digits and underscores, none empty or starting with a digit, each at most 63 characters, at most 120 in all. Never
- * a path */
-static gboolean
-app_id_ok (const char *id)
-{
-  guint parts = 0;
-  gsize len = 0;
-
-  if (!id || strlen (id) < 3 || strlen (id) > 120)
-    return FALSE;
-  for (const char *p = id; ; p++)
-    {
-      if (*p == '.' || !*p)
-        {
-          if (len == 0 || len > 63 || g_ascii_isdigit (p[-(gssize) len]))
-            return FALSE;
-          parts++;
-          len = 0;
-          if (!*p)
-            break;
-          continue;
-        }
-      if (!g_ascii_isalnum (*p) && *p != '_')
-        return FALSE;
-      len++;
-    }
-  return parts >= 2;
-}
-
 /* VibeOS's own namespace: vibeos.* is the system's (devd packages none), top.vibeos.* is for VibeOS and its verified
  * publishers (architecture.md §2) */
 static gboolean
@@ -169,7 +143,7 @@ project_arg (JsonObject *args, GError **error)
       tool_error (error, "Which project is missing: dev_list_projects gives their ids.");
       return NULL;
     }
-  if (!app_id_ok (id))
+  if (!vd_app_id_is_valid (id))
     {
       g_autofree char *shown = clean (id, 64);
 
@@ -979,20 +953,22 @@ tool_dev_propose_create (JsonObject *args, ToolRun *run, GError **error)
   g_autoptr (JsonBuilder) b = json_builder_new ();
   g_autoptr (DictateAction) action = NULL;
   g_autofree const char **names = NULL;
-  g_autofree char *derived = NULL, *text = NULL, *about = NULL, *what = NULL, *shown = NULL;
-  gboolean hidden = FALSE;
+  g_autofree char *derived = NULL, *text = NULL, *about = NULL, *what = NULL;
 
   if (!name)
     {
       tool_error (error, "The app's name is missing: ask the user what to call it.");
       return NULL;
     }
-  /* the manifest's rule for app.name (vd_app_name_is_valid): 1 to 64 characters, nothing that hides or breaks it */
-  shown = clean_text (name, APP_NAME_MAX, FALSE, &hidden);
-  if (hidden || g_utf8_strlen (name, -1) > APP_NAME_MAX || strcmp (shown, name) || strpbrk (name, "\"\\<>&"))
+  /* the manifest's rule for app.name, the one devd's CreateProject checks: 1 to 64 characters, none that hides or
+   * reorders text (a zero-width non-joiner or joiner only between two characters that show: a Persian word, an emoji
+   * sequence), no quotes, backslashes or < > & */
+  if (!vd_app_name_is_valid (name))
     {
-      tool_error (error, "\"%s\" cannot be an app's name: at most 64 characters, without quotes, backslashes, < > "
-                         "or &. Ask the user for another.", shown);
+      g_autofree char *shown = clean (name, APP_NAME_MAX);
+
+      tool_error (error, "\"%s\" cannot be an app's name: at most 64 characters, none of them hidden, without quotes, "
+                         "backslashes, < > or &. Ask the user for another.", shown);
       return NULL;
     }
   if (!id)
@@ -1013,7 +989,7 @@ tool_dev_propose_create (JsonObject *args, ToolRun *run, GError **error)
       g_string_free (last, TRUE);
       id = derived;
     }
-  if (!app_id_ok (id))
+  if (!vd_app_id_is_valid (id))
     {
       g_autofree char *bad = clean (id, 64);
 
