@@ -18,6 +18,7 @@
 #define ZOOM_HOLD         0.75      /* steps: how far past a size a pinch goes before it leaves it, so that a size
                                      * between two does not flicker */
 #define LONG_PRESS_MS     500       /* the shell's TAP_MAX_MS: a lift after a long press is never the shell's tap */
+#define TWO_TAP_MS        LONG_PRESS_MS  /* a two-finger tap: both fingers up within this of the first one down */
 #define MIN_FLING         50        /* px/s: Android's minimum and maximum fling velocities */
 #define MAX_FLING         8000
 #define HANDLE_RADIUS     11        /* a selection handle: a circle with its corner at the text */
@@ -43,7 +44,8 @@ typedef enum {
   TOUCH_PENDING,          /* one finger down, still: a tap or a long press to come */
   TOUCH_SELECT,           /* after a long press: the finger extends the selection */
   TOUCH_HANDLE,           /* a selection handle is being moved */
-  TOUCH_TWO,              /* two fingers down, still: a scroll or a pinch to come */
+  TOUCH_TWO,              /* two fingers down, still: a scroll or a pinch to come, or a two-finger tap */
+  TOUCH_TWO_TAP,          /* of two still fingers one lifted soon: the other one's lift makes them a two-finger tap */
   TOUCH_SCROLL,           /* one finger or two dragged */
   TOUCH_ZOOM,             /* two fingers pinching */
   TOUCH_DONE,             /* what the touch was for is over: the rest of it goes nowhere */
@@ -65,11 +67,15 @@ struct _TermView {
   int             n_fingers;
   int             n_down;                 /* every finger down on the view */
   double          down_x, down_y;
+  guint32         down_time;
   gboolean        no_tap;                 /* the touch stopped a fling: its lift is no tap */
   guint           long_press;
 
-  /* two fingers: where they came down, the text size then and the size step now */
+  /* two fingers: where they came down, the text size then and the size step now; whether they may still be a
+   * two-finger tap, and where the finger left of one was as the other lifted */
   double          two_x, two_y, two_span;
+  gboolean        two_tap;
+  double          tap_x, tap_y;
   double          zoom_from;
   int             zoom_step;
 
@@ -93,6 +99,9 @@ struct _TermView {
 };
 
 G_DEFINE_FINAL_TYPE (TermView, term_view, VTE_TYPE_TERMINAL)
+
+enum { TWO_FINGER_TAP, N_SIGNALS };
+static guint signals[N_SIGNALS];
 
 static void show_toolbar (TermView *self);
 static void hide_toolbar (TermView *self);
@@ -641,6 +650,8 @@ static void
 two_begin (TermView *self)
 {
   self->state = TOUCH_TWO;
+  /* (two fingers that stopped a fling hold the text still: no tap, as one finger's) */
+  self->two_tap = !self->no_tap;
   hide_toolbar (self);
   fingers_centre (self, &self->two_x, &self->two_y);
   self->two_span = fingers_span (self);
@@ -742,6 +753,8 @@ touch_begin (TermView *self, GdkEventSequence *sequence, double x, double y, gui
     self->n_fingers = 1;
     self->down_x = x;
     self->down_y = y;
+    self->down_time = time;
+    self->two_tap = FALSE;
     self->handle = handle_at (self, x, y);
     if (self->handle) {
       graphene_point_t p = handle_point (self, self->handle);
@@ -767,8 +780,12 @@ touch_begin (TermView *self, GdkEventSequence *sequence, double x, double y, gui
       scroll_begin (self, time);
     else
       two_begin (self);
+    return;
   }
-  /* any further finger is not followed */
+  /* any further finger is not followed, and makes no two-finger tap of the two */
+  self->two_tap = FALSE;
+  if (self->state == TOUCH_TWO_TAP)
+    self->state = TOUCH_DONE;
 }
 
 static void
@@ -807,6 +824,11 @@ touch_update (TermView *self, GdkEventSequence *sequence, double x, double y, gu
   case TOUCH_ZOOM:
     zoom_update (self);
     break;
+  case TOUCH_TWO_TAP:
+    /* the finger left moved: no tap (and nothing else: the touch is over) */
+    if (hypot (x - self->tap_x, y - self->tap_y) > TOUCH_SLOP)
+      self->state = TOUCH_DONE;
+    break;
   default:
     break;
   }
@@ -816,6 +838,7 @@ static void
 touch_end (TermView *self, GdkEventSequence *sequence, double x, double y, guint32 time, gboolean lifted)
 {
   int i = finger_index (self, sequence);
+  TouchState next = TOUCH_DONE;
 
   self->n_down = MAX (0, self->n_down - 1);
   if (i >= 0) {
@@ -831,6 +854,15 @@ touch_end (TermView *self, GdkEventSequence *sequence, double x, double y, guint
       show_toolbar (self);
       break;
     case TOUCH_TWO:
+      /* the first of two fingers that stayed put, lifted soon: the other one may make it a tap */
+      if (lifted && self->two_tap && self->n_down == 1 && time - self->down_time < TWO_TAP_MS)
+        next = TOUCH_TWO_TAP;
+      show_toolbar (self);
+      break;
+    case TOUCH_TWO_TAP:
+      if (lifted && time - self->down_time < TWO_TAP_MS)
+        g_signal_emit (self, signals[TWO_FINGER_TAP], 0);
+      break;
     case TOUCH_ZOOM:
       show_toolbar (self);
       break;
@@ -840,10 +872,14 @@ touch_end (TermView *self, GdkEventSequence *sequence, double x, double y, guint
     default:
       break;
     }
-    self->state = TOUCH_DONE;
+    self->state = next;
     if (i == 0 && self->n_fingers == 2)
       self->fingers[0] = self->fingers[1];
     self->n_fingers--;
+    if (next == TOUCH_TWO_TAP) {
+      self->tap_x = self->fingers[0].x;
+      self->tap_y = self->fingers[0].y;
+    }
   }
   if (self->n_down == 0) {
     cancel_long_press (self);
@@ -1052,6 +1088,9 @@ term_view_class_init (TermViewClass *klass)
   G_OBJECT_CLASS (klass)->dispose = term_view_dispose;
   widget_class->size_allocate = term_view_size_allocate;
   widget_class->snapshot = term_view_snapshot;
+
+  signals[TWO_FINGER_TAP] = g_signal_new ("two-finger-tap", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0,
+                                          NULL, NULL, NULL, G_TYPE_NONE, 0);
 }
 
 static void

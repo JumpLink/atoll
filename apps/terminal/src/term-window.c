@@ -9,6 +9,7 @@
 typedef struct {
   GtkWindow    *window;
   VibeosTopBar *bar;
+  GtkWidget    *back;           /* full screen's unseen Back button, for the shell's back gesture (term_window_new) */
   TermView     *view;
   TermSession  *session;
   GSettings    *settings;       /* NULL where the schema is not installed (run from a build tree) */
@@ -97,13 +98,64 @@ on_more (GtkWidget *button, Window *self)
   vibeos_menu_present (menu, button);
 }
 
+/* ---- full screen ---- */
+
+static void
+toggle_fullscreen (GtkWidget *button, Window *self)
+{
+  if (gtk_window_is_fullscreen (self->window))
+    gtk_window_unfullscreen (self->window);
+  else
+    gtk_window_fullscreen (self->window);
+}
+
+/* back (the shell's gesture, a Back key): the selection ends first, and only then the window leaves full screen;
+ * FALSE when there was neither */
+static gboolean
+step_back (Window *self)
+{
+  if (term_view_end_selection (self->view))
+    return TRUE;
+  if (!gtk_window_is_fullscreen (self->window))
+    return FALSE;
+  gtk_window_unfullscreen (self->window);
+  return TRUE;
+}
+
+static void
+on_back (GtkButton *button, Window *self)
+{
+  step_back (self);
+}
+
+static void
+on_two_finger_tap (TermView *view, Window *self)
+{
+  if (gtk_window_is_fullscreen (self->window))
+    gtk_window_unfullscreen (self->window);
+}
+
+/* full screen: no bar, the terminal over the whole screen (the shell hides its status bar), and the Back button
+ * there for the gesture */
+static void
+on_fullscreen (GtkWindow *window, GParamSpec *pspec, Window *self)
+{
+  gboolean full = gtk_window_is_fullscreen (window);
+
+  gtk_widget_set_visible (GTK_WIDGET (self->bar), !full);
+  gtk_widget_set_visible (self->back, full);
+}
+
 static gboolean
 on_key_pressed (GtkEventControllerKey *keys, guint keyval, guint keycode, GdkModifierType state, Window *self)
 {
   GdkModifierType mods = state & gtk_accelerator_get_default_mod_mask ();
 
-  if ((keyval == GDK_KEY_Escape || keyval == GDK_KEY_Back) && mods == 0)
+  /* Escape ends a selection and is otherwise the program's (the keyboard's Esc for vim): never out of full screen */
+  if (keyval == GDK_KEY_Escape && mods == 0)
     return term_view_end_selection (self->view);
+  if (keyval == GDK_KEY_Back && mods == 0)
+    return step_back (self);
   if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) {
     if (keyval == GDK_KEY_C || keyval == GDK_KEY_c) {
       term_view_copy (self->view);
@@ -123,7 +175,7 @@ term_window_new (GtkApplication *app)
   Window *self = g_new0 (Window, 1);
   GtkWidget *window = vibeos_window_new (app);
   GtkWidget *content = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  GtkWidget *more;
+  GtkWidget *full, *more;
   GtkEventController *keys = gtk_event_controller_key_new ();
   g_autoptr (GError) error = NULL;
 
@@ -132,6 +184,10 @@ term_window_new (GtkApplication *app)
   gtk_widget_add_css_class (window, "terminal");
 
   self->bar = VIBEOS_TOP_BAR (vibeos_top_bar_new (_("Terminal")));
+  /* beside the ⋮, as the Video Player has it: full screen, out of which a two-finger tap or back takes the window */
+  full = vibeos_top_bar_add_action (self->bar, "term-fullscreen-symbolic");
+  gtk_accessible_update_property (GTK_ACCESSIBLE (full), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Full screen"), -1);
+  g_signal_connect (full, "clicked", G_CALLBACK (toggle_fullscreen), self);
   more = vibeos_top_bar_add_action (self->bar, "term-more-symbolic");
   g_signal_connect (more, "clicked", G_CALLBACK (on_more), self);
   gtk_box_append (GTK_BOX (content), GTK_WIDGET (self->bar));
@@ -149,6 +205,29 @@ term_window_new (GtkApplication *app)
    * Esc, Tab, Ctrl, Alt and the arrows, are the keyboard's own in a terminal's field) */
   vibeos_window_set_content (self->window, content);
   update_title (self);
+
+  /* Full screen has no bar, and back leaves it. The shell's back gesture asks the window over the accessibility bus
+   * whether a Back button shows in its top band, and clicks one it finds; with none it takes the app home
+   * (extension/a11y.js, back.js). So full screen has a Back button that no one sees or touches, as the Browser has
+   * one; out of full screen there is none, and back goes home as before. The gesture's Escape (a dialog's: the
+   * selection's toolbar is one) still ends the selection first. Escape itself never leaves full screen: the keyboard's
+   * Esc is the program's (vim's), and sideways, where the gesture is only ever Escape (sideways.js), a two-finger tap
+   * leaves it. */
+  self->back = gtk_button_new ();
+  gtk_widget_add_css_class (self->back, "term-back-probe");
+  gtk_widget_set_focusable (self->back, FALSE);
+  gtk_widget_set_can_target (self->back, FALSE);
+  gtk_widget_set_halign (self->back, GTK_ALIGN_START);
+  gtk_widget_set_valign (self->back, GTK_ALIGN_START);
+  /* TRANSLATORS: the shell's back gesture clicks the showing button named "Back" */
+  gtk_accessible_update_property (GTK_ACCESSIBLE (self->back), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Back"), -1);
+  gtk_accessible_update_property (GTK_ACCESSIBLE (self->back), GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,
+                                  _("Exit full screen"), -1);
+  gtk_widget_set_visible (self->back, FALSE);
+  g_signal_connect (self->back, "clicked", G_CALLBACK (on_back), self);
+  gtk_overlay_add_overlay (vibeos_window_get_overlay (window), self->back);
+  g_signal_connect (window, "notify::fullscreened", G_CALLBACK (on_fullscreen), self);
+  g_signal_connect (self->view, "two-finger-tap", G_CALLBACK (on_two_finger_tap), self);
   g_signal_connect (self->view, "termprop-changed::" VTE_TERMPROP_XTERM_TITLE, G_CALLBACK (on_title_changed), self);
 
   /* before the terminal: capture */

@@ -29,3 +29,14 @@ term-toolbar .vibeos-text-button {
   min-height: 48dp;
   padding: 0 12dp;
 }
+
+/* full screen's "Back" (term-window.c): there for the shell's back gesture to click, never seen or touched */
+.term-back-probe {
+  opacity: 0;
+  min-width: 48dp;
+  min-height: 40dp;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+}
