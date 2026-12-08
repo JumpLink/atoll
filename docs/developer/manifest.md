@@ -42,7 +42,7 @@ market:
 |---|---|
 | `schema` | `1`. Required. |
 | `app.id` | At least two dot-separated parts of ASCII letters, digits and underscores; none starts with a digit; at most 120 characters. No hyphens: the id is also a D-Bus name and, with the dots as slashes, an object path (`/top/example/notes`). The project's directory has this name. Required. |
-| `app.name` | 1 to 64 characters, no control characters, `"`, `\`, `<`, `>` or `&`: it goes as it is into the desktop file, the AppStream file and a C string. Required. |
+| `app.name` | 1 to 64 characters, no `"`, `\`, `<`, `>` or `&`: it goes as it is into the desktop file, the AppStream file and a C string. Required. |
 | `app.version` | Starts with a digit; letters, digits and `. + ~ -`; at most 64 characters. Required. |
 | `app.summary` | 1 to 120 characters, one line. Required. |
 | `app.description` | At most 4000 characters, newlines allowed. |
@@ -53,6 +53,11 @@ market:
 | `build.executable` | A relative path with no `..`. Default: `src/` and the id's last part in lower case (`src/notes`). |
 | `permissions` | A list of the sandbox's names, each once: `network location camera microphone contacts calendar phone sms files background` (`sandbox/src/vs-perms.h`). |
 | `market.icon`, `market.screenshots` | Relative paths inside the project, to plain files (not links), at most 8 screenshots. |
+
+No text in a manifest has a control or invisible formatting character (Unicode's Cc and Cf, and the line and
+paragraph separators): no bidi override, embedding or isolate (a U+202E shows the rest of a name backwards), no
+zero-width space, joiner or non-joiner, no soft hyphen, no byte order mark. A newline is allowed in `app.description`
+only. The problem names such a character by its code point (`U+202E`).
 
 Anything else is a problem: an unknown key, a key twice, a list where text goes. The file is at most 256 KiB, nested
 at most 8 deep, with at most 2000 values, and has no YAML anchors, aliases or second document. A manifest is never

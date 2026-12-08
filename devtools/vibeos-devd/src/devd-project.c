@@ -180,7 +180,8 @@ devd_project_create (const char *template, const char *app_id, const char *name,
   }
   if (!vd_app_name_is_valid (name)) {
     g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS,
-                         "the name must be 1 to 64 characters, without quotes, backslashes, < > & or control characters");
+                         "the name must be 1 to 64 characters, without quotes, backslashes, < > & or control or "
+                         "invisible formatting characters");
     return NULL;
   }
 
