@@ -278,7 +278,8 @@ boot)
 		set -- $(nested_esp $d)
 		[ $# = 3 ] && [ $1 = 4096 ] || die "no EFI system partition inside $NAME"
 		EB=$(grep '^esp ' $SUMS | cut -d' ' -f2)
-		[ "$(expr \( $3 - $2 + 1 \) \* 4096 \>= $EB)" = 1 ] || die "the ESP inside $NAME is smaller than the zip's"
+		# in 4 KiB blocks, not bytes: no expr comparison (see fits in the system zip's install.sh)
+		[ "$(expr $3 - $2 + 1)" -ge "$(expr \( $EB + 4095 \) / 4096)" ] || die "the ESP inside $NAME is smaller than the zip's"
 		say "  kernel and boot loader (the ESP inside '$NAME')"
 		# as the system's parts: O_DIRECT both ways where recovery's dd has it (dio), else (the POCO's recovery) through
 		# the page cache and read back once the partition's cache is dropped; out of the storage's write cache either

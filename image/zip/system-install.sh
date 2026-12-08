@@ -124,7 +124,10 @@ ESP_MIB=480	# the POCO's ESP, as its k22 image has it (blocks 2048-124927 of 4 K
 VP=$T-part
 # the root file system's size in the zip, as a string (over 2 GiB)
 RB=$(grep '^rootfs ' $SUMS 2>/dev/null | cut -d' ' -f2)
-fits() { [ "$(expr "$1" \>= "$RB")" = 1 ]; }	# fits BYTES
+# fits BYTES: compared in MiB (BYTES rounded down, the root up), never in bytes: mksh's arithmetic and test are
+# 32-bit, and TWRP's toybox expr (2020) compares two numbers by their difference cut to 32 bits, so there
+# 114712231936 \>= 4965000000 is 0 (the Xiaomi Pad 5, 2026-12-08: "has room for 109399 MiB, the system needs 4735")
+fits() { [ "$(expr "$1" / 1048576)" -ge "$(expr \( "$RB" + 1048575 \) / 1048576)" ]; }
 # partition N of DISK: sda31, mmcblk0p31, loop0p31
 pdev() { case $DISK in *[0-9]) echo ${DISK}p$1 ;; *) echo $DISK$1 ;; esac; }
 unmount_android() {

@@ -1,5 +1,6 @@
 # vibeos-lib.sh: what the VibeOS system zip and the device zips share, sourced by their install.sh in LineageOS
-# recovery (mksh and toybox: arithmetic is 32-bit, so byte counts over 2 GiB go through expr or stay strings).
+# recovery (mksh and toybox: arithmetic is 32-bit, so byte counts over 2 GiB go through expr or stay strings; and
+# never through an expr comparison, which an older toybox (TWRP's) makes on the difference cut to 32 bits).
 #
 # The contract between the two zips: the system zip writes the root file system (ext4, label vibeos, shrunk to its
 # content) to one of
@@ -586,9 +587,9 @@ wipe_ends() {
 dtbo_for() { case $1 in boot|boot_a|boot_b) part dtbo${1#boot} > /dev/null && echo dtbo${1#boot} ;; esac; }
 # zero DEV: DEV all zeros, read back
 zero() {
-	nz=$(($(blocks4k "$1") * 4096))
-	dd if=/dev/zero of="$1" bs=4096 count=$((nz / 4096)) conv=notrunc 2>/dev/null || return 1
+	nz=$(blocks4k "$1")	# in 4 KiB blocks: in bytes it would pass 2 GiB on a large partition
+	dd if=/dev/zero of="$1" bs=4096 count=$nz conv=notrunc 2>/dev/null || return 1
 	sync
 	blockdev --flushbufs "$1" 2>/dev/null
-	[ "$(head -c $nz "$1" | sha256sum | cut -d' ' -f1)" = "$(head -c $nz /dev/zero | sha256sum | cut -d' ' -f1)" ]
+	[ "$(dd if="$1" bs=4096 count=$nz 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$(dd if=/dev/zero bs=4096 count=$nz 2>/dev/null | sha256sum | cut -d' ' -f1)" ]
 }
