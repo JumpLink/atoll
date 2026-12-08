@@ -304,6 +304,10 @@ const scenarios = {
     'vpn-over-wifi': {wifi: {connected: true, level: 4}, bluetooth: {connected: true}, vpn: {connected: true}},
     'lan-no-gateway-wifi-vpn': {ethernet: {connected: true, default: false}, wifi: {connected: true, level: 4},
         bluetooth: {connected: true}, micOff: true, cameraOff: true, vpn: {connected: true}},
+    // the battery: its cap, the charging bolt, the battery saver's plus on the charger and off it
+    'on-battery': {battery: {...BATTERY, plugged: false}},
+    'saver-charging': {powerSave: true},
+    'saver-on-battery': {battery: {...BATTERY, plugged: false}, powerSave: true},
 };
 const tablet = {'tablet-wifi-lan-vpn': {mobile: {present: false}, wifi: {connected: true, level: 4},
     ethernet: {connected: true, default: true}, bluetooth: {connected: true}, micOff: true, cameraOff: true,
@@ -330,6 +334,23 @@ function notifications(clockInkRight, systemLeft, holeEnd) {
         _notificationsEnd: holeEnd, _system: {left: systemLeft}, _raise: 0};
     StatusBar.prototype._layoutNotifications.call(bar);
     return {icons: kids.filter(k => k.visible).map(k => k.x), dot: dot.visible ? dot.x : null};
+}
+
+// the last white ink: where the battery ends
+function inkRight(file, width, height) {
+    const pb = GdkPixbuf.Pixbuf.new_from_file(file);
+    const px = pb.get_pixels(), stride = pb.get_rowstride(), n = pb.get_n_channels();
+    let right = -1;
+    for (let y = 0; y < height; y++) {
+        for (let x = width - 1; x > right; x--) {
+            const i = y * stride + x * n;
+            if (px[i] > 120 && px[i + 1] > 120 && px[i + 2] > 120) {
+                right = x;
+                break;
+            }
+        }
+    }
+    return right;
 }
 
 // the first white ink at or after @from: the system icons' start, past the clock and the notification icons
@@ -385,7 +406,7 @@ function draw(name, state, [W, end, start, hole]) {
     surface.writeToPNG(file);
     const lastNote = notes.icons.length ? Math.max(...notes.icons) + 45 : clockRight;
     const from = Math.max(lastNote, hole ? hole[0] + hole[2] : 0) + 1;
-    return {fit, left, file, notes, lastNote, ink: inkLeft(file, from, W, H)};
+    return {fit, left, file, notes, lastNote, ink: inkLeft(file, from, W, H), inkEnd: inkRight(file, W, H)};
 }
 
 const full = (extra, overrides = {}) => ({...base, ...overrides, ...extra});
@@ -406,6 +427,8 @@ for (const [barName, bar] of Object.entries(bars)) {
         }
         check(r.lastNote + 22 <= r.left + 0.5, `${barName} ${name}: the notification icons stop before the system icons`);
         check(Math.abs(r.ink - r.left) <= 3, `${barName} ${name}: drawn where it says (ink from ${r.ink})`);
+        // the battery's end, with its antialiased edge (statusbar.js ICONS_TAIL): the S10e's hole begins at @end
+        check(r.inkEnd <= end + 2, `${barName} ${name}: nothing past ${end} (ink to ${r.inkEnd})`);
     }
 }
 // on the S10e and a tablet everything that can be on at once fits without a dot

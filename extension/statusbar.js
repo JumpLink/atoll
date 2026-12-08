@@ -271,8 +271,13 @@ export function paintBattery(cr, x, top, battery, powerSave, scale = BATTERY_VP)
     return width;
 }
 
-export const BATTERY_WIDTH = battery => battery.plugged
-    ? 24 * BATTERY_VP + Math.round(8 * BATTERY_VP * 0.8) : 24 * BATTERY_VP + Math.round(BATTERY_VP) + 1.5 * BATTERY_VP;
+// The width paintBattery draws: the attribution glyph's when it has one (the battery saver's plus too, charging or
+// not), else the cap's
+export const BATTERY_WIDTH = (battery, powerSave = false) => {
+    const attribution = powerSave ? PLUS : battery.plugged ? BOLT : null;
+    return attribution ? 24 * BATTERY_VP + Math.round(attribution.w * BATTERY_VP * 0.8)
+        : 24 * BATTERY_VP + Math.round(BATTERY_VP) + 1.5 * BATTERY_VP;
+};
 
 // The ink rectangle of a Clutter.Text in its own logical pixels (its Pango layout is at the resource scale)
 export function inkBox(text) {
@@ -357,7 +362,7 @@ export function fitSystemIcons(state, end, start = -Infinity, cr = null, centerY
     const {wifi, mobile, battery, powerSave, micOff, cameraOff, bluetooth, ethernet, vpn} = state;
     const icons = [];
     if (battery.present)
-        icons.push([BATTERY_WIDTH(battery), x => paintBattery(cr, x, centerY - BATTERY_H / 2, battery, !!powerSave)]);
+        icons.push([BATTERY_WIDTH(battery, !!powerSave), x => paintBattery(cr, x, centerY - BATTERY_H / 2, battery, !!powerSave)]);
     if (wifiShown(state))
         icons.push([WIFI_W, x => paintWifi(cr, x, centerY - ICON_H / 2, wifi.level, Color.white)]);
     if (mobile.present) {
