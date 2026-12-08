@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=@APP_NAME@
+Comment=A VibeOS app
+Exec=@APP_EXE@
+Icon=@APP_ID@
+Terminal=false
+StartupNotify=false
+Categories=Utility;GTK;
+X-Purism-FormFactor=Workstation;Mobile;

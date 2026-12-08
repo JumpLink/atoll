@@ -1,0 +1,318 @@
+#include "devd-dbus.h"
+
+#include "devd-db.h"
+#include "devd-jobs.h"
+#include "devd-project.h"
+
+#include <string.h>
+
+#define IFACE_PROJECTS "vibeos.Devd1.Projects"
+#define IFACE_BUILDS   "vibeos.Devd1.Builds"
+#define IFACE_RUNTIME  "vibeos.Devd1.Runtime"
+
+static GDBusConnection *bus;
+static GDBusNodeInfo *node;
+static GArray *registrations;
+static void (*activity) (void);
+
+/* ---- helpers --------------------------------------------------------------------------------------------------- */
+
+static GVariant *
+strv_of (GPtrArray *list)
+{
+  g_autofree const char **v = g_new0 (const char *, list->len + 1);
+
+  for (guint i = 0; i < list->len; i++)
+    v[i] = list->pdata[i];
+  return g_variant_new_strv (v, (gssize) list->len);
+}
+
+static void
+add (GVariantBuilder *b, const char *key, GVariant *value)
+{
+  g_variant_builder_add (b, "{sv}", key, value);
+}
+
+static GVariant *
+job_info (const DevdJobRow *row)
+{
+  GVariantBuilder b;
+
+  g_variant_builder_init (&b, G_VARIANT_TYPE ("a{sv}"));
+  add (&b, "id", g_variant_new_uint32 (row->id));
+  add (&b, "project", g_variant_new_string (row->project));
+  add (&b, "kind", g_variant_new_string (row->kind));
+  add (&b, "state", g_variant_new_string (row->state));
+  add (&b, "exit-status", g_variant_new_int32 (row->exit_status));
+  add (&b, "started", g_variant_new_int64 (row->started));
+  add (&b, "finished", g_variant_new_int64 (row->finished));
+  return g_variant_new ("(@a{sv})", g_variant_builder_end (&b));
+}
+
+static GVariant *
+project_info (const char *id, GError **error)
+{
+  g_autoptr (VdManifest) m = devd_project_manifest (id, error);
+  g_autoptr (GPtrArray) problems = NULL;
+  g_autofree char *path = NULL;
+  g_autofree char *exe = NULL;
+  GVariantBuilder b;
+
+  if (!m)
+    return NULL;
+  problems = devd_project_validate (id, error);
+  path = devd_project_path (id, error);
+  if (!problems || !path)
+    return NULL;
+  exe = devd_project_executable (id, NULL);
+  g_variant_builder_init (&b, G_VARIANT_TYPE ("a{sv}"));
+  add (&b, "id", g_variant_new_string (id));
+  add (&b, "name", g_variant_new_string (m->name ? m->name : ""));
+  add (&b, "version", g_variant_new_string (m->version ? m->version : ""));
+  add (&b, "summary", g_variant_new_string (m->summary ? m->summary : ""));
+  add (&b, "path", g_variant_new_string (path));
+  add (&b, "executable", g_variant_new_string (exe ? exe : ""));
+  add (&b, "built", g_variant_new_boolean (devd_project_is_built (id)));
+  add (&b, "valid", g_variant_new_boolean (problems->len == 0));
+  add (&b, "permissions", g_variant_new_strv ((const char *const *) m->permissions, -1));
+  add (&b, "problems", strv_of (problems));
+  return g_variant_new ("(@a{sv})", g_variant_builder_end (&b));
+}
+
+/* ---- the calls ------------------------------------------------------------------------------------------------- */
+
+static GVariant *
+call_projects (const char *method, GVariant *params, GError **error)
+{
+  if (!strcmp (method, "ListTemplates")) {
+    g_auto (GStrv) names = devd_templates_list ();
+
+    return g_variant_new ("(^as)", names);
+  }
+  if (!strcmp (method, "CreateProject")) {
+    const char *template, *id, *name;
+    g_autofree char *path = NULL;
+
+    g_variant_get (params, "(&s&s&s)", &template, &id, &name);
+    path = devd_project_create (template, id, name, error);
+    if (!path)
+      return NULL;
+    devd_db_audit ("create", id, template);
+    return g_variant_new ("(s)", path);
+  }
+  if (!strcmp (method, "ListProjects")) {
+    g_autoptr (GPtrArray) list = devd_project_list ();
+    GVariantBuilder b;
+
+    g_variant_builder_init (&b, G_VARIANT_TYPE ("a(ssss)"));
+    for (guint i = 0; i < list->len; i++) {
+      DevdProject *p = list->pdata[i];
+
+      g_variant_builder_add (&b, "(ssss)", p->id, p->name, p->version, p->path);
+    }
+    return g_variant_new ("(a(ssss))", &b);
+  }
+  if (!strcmp (method, "GetProject")) {
+    const char *id;
+
+    g_variant_get (params, "(&s)", &id);
+    return project_info (id, error);
+  }
+  if (!strcmp (method, "ValidateProject")) {
+    const char *id;
+    g_autoptr (GPtrArray) problems = NULL;
+
+    g_variant_get (params, "(&s)", &id);
+    problems = devd_project_validate (id, error);
+    return problems ? g_variant_new ("(@as)", strv_of (problems)) : NULL;
+  }
+  g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD, "no method %s", method);
+  return NULL;
+}
+
+static GVariant *
+call_builds (const char *method, GVariant *params, GError **error)
+{
+  if (!strcmp (method, "StartBuild")) {
+    const char *id;
+    guint job;
+
+    g_variant_get (params, "(&s)", &id);
+    job = devd_jobs_build (id, error);
+    return job ? g_variant_new ("(u)", job) : NULL;
+  }
+  if (!strcmp (method, "CancelJob")) {
+    guint job;
+
+    g_variant_get (params, "(u)", &job);
+    return devd_jobs_cancel (job, error) ? g_variant_new ("()") : NULL;
+  }
+  if (!strcmp (method, "GetJob")) {
+    guint job;
+    g_autoptr (DevdJobRow) row = NULL;
+
+    g_variant_get (params, "(u)", &job);
+    row = devd_db_job_get (job);
+    if (!row) {
+      g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FILE_NOT_FOUND, "there is no job %u", job);
+      return NULL;
+    }
+    return job_info (row);
+  }
+  if (!strcmp (method, "ListJobs")) {
+    const char *id;
+    g_autoptr (GPtrArray) rows = NULL;
+    GVariantBuilder b;
+
+    g_variant_get (params, "(&s)", &id);
+    rows = devd_db_jobs_of (id, 50);
+    g_variant_builder_init (&b, G_VARIANT_TYPE ("a(ussi)"));
+    for (guint i = 0; i < rows->len; i++) {
+      DevdJobRow *r = rows->pdata[i];
+
+      g_variant_builder_add (&b, "(ussi)", r->id, r->kind, r->state, r->exit_status);
+    }
+    return g_variant_new ("(a(ussi))", &b);
+  }
+  if (!strcmp (method, "GetJobLog")) {
+    guint job;
+    guint64 offset, next;
+    g_autoptr (DevdJobRow) row = NULL;
+    g_autoptr (GBytes) data = NULL;
+
+    g_variant_get (params, "(ut)", &job, &offset);
+    row = devd_db_job_get (job);
+    if (!row) {
+      g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FILE_NOT_FOUND, "there is no job %u", job);
+      return NULL;
+    }
+    data = devd_jobs_log_read (job, offset, &next);
+    return g_variant_new ("(@ayt)",
+                          g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, g_bytes_get_data (data, NULL),
+                                                     g_bytes_get_size (data), 1), next);
+  }
+  g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD, "no method %s", method);
+  return NULL;
+}
+
+static GVariant *
+call_runtime (const char *method, GVariant *params, GError **error)
+{
+  if (!strcmp (method, "Launch")) {
+    const char *id;
+    guint job;
+
+    g_variant_get (params, "(&s)", &id);
+    job = devd_jobs_run (id, error);
+    return job ? g_variant_new ("(u)", job) : NULL;
+  }
+  g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD, "no method %s", method);
+  return NULL;
+}
+
+static void
+on_method_call (GDBusConnection *connection, const char *sender, const char *path, const char *iface,
+                const char *method, GVariant *params, GDBusMethodInvocation *invocation, gpointer data)
+{
+  GError *error = NULL;
+  GVariant *result;
+
+  if (activity)
+    activity ();
+  if (!strcmp (iface, IFACE_PROJECTS))
+    result = call_projects (method, params, &error);
+  else if (!strcmp (iface, IFACE_BUILDS))
+    result = call_builds (method, params, &error);
+  else
+    result = call_runtime (method, params, &error);
+
+  if (result) {
+    g_dbus_method_invocation_return_value (invocation, result);
+  } else {
+    g_dbus_method_invocation_return_gerror (invocation, error);
+    g_error_free (error);
+  }
+}
+
+static const GDBusInterfaceVTable vtable = { on_method_call, NULL, NULL, { 0 } };
+
+/* ---- the signals ----------------------------------------------------------------------------------------------- */
+
+static void
+emit (const char *signal, GVariant *params)
+{
+  if (activity)
+    activity ();
+  if (bus)
+    g_dbus_connection_emit_signal (bus, NULL, DEVD_OBJECT_PATH, IFACE_BUILDS, signal, params, NULL);
+  else
+    g_variant_unref (g_variant_ref_sink (params));
+}
+
+static void
+on_started (guint job, const char *project, const char *kind, gpointer data)
+{
+  emit ("JobStarted", g_variant_new ("(uss)", job, project, kind));
+}
+
+static void
+on_progress (guint job, const char *phase, gpointer data)
+{
+  emit ("JobProgress", g_variant_new ("(us)", job, phase));
+}
+
+static void
+on_failed (guint job, const char *message, gpointer data)
+{
+  emit ("JobFailed", g_variant_new ("(us)", job, message));
+}
+
+static void
+on_completed (guint job, const char *state, int exit_status, gpointer data)
+{
+  emit ("JobCompleted", g_variant_new ("(usi)", job, state, exit_status));
+}
+
+const DevdJobEvents *
+devd_dbus_job_events (void)
+{
+  static const DevdJobEvents events = { on_started, on_progress, on_failed, on_completed };
+
+  return &events;
+}
+
+/* ---- registering ----------------------------------------------------------------------------------------------- */
+
+gboolean
+devd_dbus_register (GDBusConnection *connection, void (*activity_cb) (void), GError **error)
+{
+  g_autoptr (GBytes) xml = g_resources_lookup_data ("/vibeos/Devd/vibeos.Devd1.xml", 0, error);
+
+  if (!xml)
+    return FALSE;
+  node = g_dbus_node_info_new_for_xml ((const char *) g_bytes_get_data (xml, NULL), error);
+  if (!node)
+    return FALSE;
+  bus = g_object_ref (connection);
+  activity = activity_cb;
+  registrations = g_array_new (FALSE, FALSE, sizeof (guint));
+  for (guint i = 0; node->interfaces[i]; i++) {
+    guint id = g_dbus_connection_register_object (bus, DEVD_OBJECT_PATH, node->interfaces[i], &vtable, NULL, NULL,
+                                                  error);
+
+    if (!id)
+      return FALSE;
+    g_array_append_val (registrations, id);
+  }
+  return TRUE;
+}
+
+void
+devd_dbus_unregister (void)
+{
+  for (guint i = 0; registrations && i < registrations->len; i++)
+    g_dbus_connection_unregister_object (bus, g_array_index (registrations, guint, i));
+  g_clear_pointer (&registrations, g_array_unref);
+  g_clear_pointer (&node, g_dbus_node_info_unref);
+  g_clear_object (&bus);
+}

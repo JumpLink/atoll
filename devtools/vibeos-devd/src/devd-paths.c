@@ -1,0 +1,63 @@
+#include "devd-paths.h"
+
+static const char *
+root (void)
+{
+  const char *r = g_getenv ("VIBEOS_DEVD_ROOT");
+
+  return r && *r ? r : NULL;
+}
+
+char *
+devd_projects_dir (void)
+{
+  return root () ? g_build_filename (root (), "projects", NULL)
+                 : g_build_filename (g_get_user_data_dir (), "vibeos", "projects", NULL);
+}
+
+char *
+devd_project_dir (const char *app_id)
+{
+  g_autofree char *dir = devd_projects_dir ();
+
+  return g_build_filename (dir, app_id, NULL);
+}
+
+char *
+devd_state_dir (void)
+{
+  return root () ? g_build_filename (root (), "state", NULL)
+                 : g_build_filename (g_get_user_state_dir (), "vibeos", "devd", NULL);
+}
+
+char *
+devd_logs_dir (void)
+{
+  g_autofree char *dir = devd_state_dir ();
+
+  return g_build_filename (dir, "logs", NULL);
+}
+
+char *
+devd_log_path (guint job)
+{
+  g_autofree char *dir = devd_logs_dir ();
+  g_autofree char *name = g_strdup_printf ("job-%u.log", job);
+
+  return g_build_filename (dir, name, NULL);
+}
+
+char *
+devd_build_dir (const char *app_id)
+{
+  return root () ? g_build_filename (root (), "cache", "build", app_id, NULL)
+                 : g_build_filename (g_get_user_cache_dir (), "vibeos", "devd", "build", app_id, NULL);
+}
+
+char *
+devd_templates_dir (void)
+{
+  const char *t = g_getenv ("VIBEOS_SDK_TEMPLATES");
+
+  return g_strdup (t && *t ? t : TEMPLATES_DIR);
+}

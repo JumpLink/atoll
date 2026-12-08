@@ -1,0 +1,114 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!--
+  vibeos.Devd1: vibeos-devd's interfaces, on the session bus. Bus name vibeos.Devd, object /vibeos/Devd.
+
+  vibeos-devd is the local development daemon: App Studio, vibe-sdk, the agents' MCP adapter and any other tool use
+  it to make, check, build and run an app, so there is one way to do each. It is D-Bus activated and leaves after a
+  few idle minutes. It runs as the user and never installs anything.
+
+  A project is a directory, ~/.local/share/vibeos/projects/<app id>/, with a vibeos-app.yaml
+  (docs/developer/manifest.md). The daemon keeps no copy of it: change the files, ask again.
+
+  Anything that takes time returns a job id at once. A job is queued, running, then succeeded, failed or cancelled. Its
+  output is a log, read by offset (GetJobLog) so a slow reader never holds a build up. Builds run one at a time, in
+  a process group of their own, and are stopped after 15 minutes (VIBEOS_DEVD_BUILD_TIMEOUT, seconds). Asking for a
+  build of a project that already has one queued or running returns that job; so does Launch for a running app.
+  Every job ends with exactly one JobCompleted. JobFailed comes before it when the reason is not the program's exit
+  status (it could not start, it timed out, the daemon was stopped).
+
+  Errors are D-Bus errors: InvalidArgs (a name, id or argument that is not right), FileNotFound (no such project or
+  job), FileExists (a project with that id exists), Failed (the rest), each with a sentence for the user.
+
+  This version builds and runs the project's code as the user, with the user's rights: for a developer's own tools.
+  The developer sandbox (builds and previews through vibeos-sandbox) comes before anything that is not the
+  developer's own is allowed to call it (docs/developer/architecture.md, A8).
+-->
+<node>
+  <interface name="vibeos.Devd1.Projects">
+    <!-- the project templates the SDK has ("basic-gtk") -->
+    <method name="ListTemplates">
+      <arg type="as" name="templates" direction="out"/>
+    </method>
+    <!-- a new project from a template: app_id is the id (top.example.notes), name what people see. Returns the
+         project's directory -->
+    <method name="CreateProject">
+      <arg type="s" name="template" direction="in"/>
+      <arg type="s" name="app_id" direction="in"/>
+      <arg type="s" name="name" direction="in"/>
+      <arg type="s" name="path" direction="out"/>
+    </method>
+    <!-- every project: id, name, version, directory (name and version empty when the manifest cannot be read) -->
+    <method name="ListProjects">
+      <arg type="a(ssss)" name="projects" direction="out"/>
+    </method>
+    <!-- one project: id, name, version, summary, path, executable (where the build puts the program), built (b),
+         valid (b), permissions (as), problems (as) -->
+    <method name="GetProject">
+      <arg type="s" name="id" direction="in"/>
+      <arg type="a{sv}" name="info" direction="out"/>
+    </method>
+    <!-- every problem with the project's manifest and files, "where: what"; none means it is valid -->
+    <method name="ValidateProject">
+      <arg type="s" name="id" direction="in"/>
+      <arg type="as" name="problems" direction="out"/>
+    </method>
+  </interface>
+
+  <interface name="vibeos.Devd1.Builds">
+    <!-- configures (the first time) and compiles the project with Meson and Ninja -->
+    <method name="StartBuild">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="u" name="job" direction="out"/>
+    </method>
+    <!-- stops a queued or running job (a running one gets SIGTERM, and SIGKILL after 5 s); it ends as cancelled -->
+    <method name="CancelJob">
+      <arg type="u" name="job" direction="in"/>
+    </method>
+    <!-- a job: id (u), project (s), kind ("build" or "run"), state, exit-status (i; a signal is its negative, -1
+         while not finished), started and finished (x, Unix seconds, 0 while not) -->
+    <method name="GetJob">
+      <arg type="u" name="job" direction="in"/>
+      <arg type="a{sv}" name="info" direction="out"/>
+    </method>
+    <!-- a project's jobs, the newest first, at most 50: id, kind, state, exit status -->
+    <method name="ListJobs">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="a(ussi)" name="jobs" direction="out"/>
+    </method>
+    <!-- up to 64 KiB of the job's output from byte `offset`, and the offset to ask for next -->
+    <method name="GetJobLog">
+      <arg type="u" name="job" direction="in"/>
+      <arg type="t" name="offset" direction="in"/>
+      <arg type="ay" name="data" direction="out"/>
+      <arg type="t" name="next_offset" direction="out"/>
+    </method>
+    <signal name="JobStarted">
+      <arg type="u" name="job"/>
+      <arg type="s" name="project"/>
+      <arg type="s" name="kind"/>
+    </signal>
+    <!-- a build's phases: "configure", "compile" -->
+    <signal name="JobProgress">
+      <arg type="u" name="job"/>
+      <arg type="s" name="phase"/>
+    </signal>
+    <signal name="JobFailed">
+      <arg type="u" name="job"/>
+      <arg type="s" name="message"/>
+    </signal>
+    <signal name="JobCompleted">
+      <arg type="u" name="job"/>
+      <arg type="s" name="state"/>
+      <arg type="i" name="exit_status"/>
+    </signal>
+  </interface>
+
+  <interface name="vibeos.Devd1.Runtime">
+    <!-- starts the project's built program, as a "run" job whose log is its output; it ends when the program does -->
+    <method name="Launch">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="u" name="job" direction="out"/>
+    </method>
+  </interface>
+</node>

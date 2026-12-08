@@ -1,0 +1,477 @@
+#include "devd-jobs.h"
+
+#include "devd-db.h"
+#include "devd-paths.h"
+#include "devd-project.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <glib-unix.h>
+#include <glib/gstdio.h>
+#include <signal.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#define DEFAULT_TIMEOUT_S  900          /* a build gets 15 minutes */
+#define KILL_AFTER_S       5            /* SIGTERM, then SIGKILL this much later */
+#define LOG_CHUNK          (64 * 1024)
+
+typedef struct {
+  guint        id;
+  char        *project;
+  gboolean     is_build;
+  GPtrArray   *steps;          /* GStrv, one process each, made when the job starts */
+  GPtrArray   *phases;         /* the name of each step */
+  guint        step;
+  char        *cwd;
+  GSubprocess *proc;
+  guint        timeout_id, kill_id;
+  gboolean     cancelled, timed_out;
+  gint64       started;
+} Job;
+
+static struct {
+  DevdJobEvents events;
+  gpointer      data;
+  GHashTable   *jobs;          /* id -> Job, queued or running */
+  GQueue        queue;         /* builds waiting (Job *) */
+  Job          *building;      /* the build running */
+} J;
+
+static void start_job (Job *job);
+static void begin_build (Job *job);
+static void finish (Job *job, const char *state, int exit_status);
+
+void
+devd_jobs_init (const DevdJobEvents *events, gpointer data)
+{
+  J.events = *events;
+  J.data = data;
+  if (!J.jobs)
+    J.jobs = g_hash_table_new (g_direct_hash, g_direct_equal);
+}
+
+static void
+job_free (Job *job)
+{
+  g_clear_pointer (&job->steps, g_ptr_array_unref);
+  g_clear_pointer (&job->phases, g_ptr_array_unref);
+  g_clear_object (&job->proc);
+  if (job->timeout_id)
+    g_source_remove (job->timeout_id);
+  if (job->kill_id)
+    g_source_remove (job->kill_id);
+  g_free (job->project);
+  g_free (job->cwd);
+  g_free (job);
+}
+
+guint
+devd_jobs_active (void)
+{
+  return J.jobs ? g_hash_table_size (J.jobs) : 0;
+}
+
+static Job *
+find_for (const char *project, gboolean is_build)
+{
+  GHashTableIter it;
+  gpointer key, value;
+
+  g_hash_table_iter_init (&it, J.jobs);
+  while (g_hash_table_iter_next (&it, &key, &value)) {
+    Job *job = value;
+
+    if (job->is_build == is_build && !strcmp (job->project, project))
+      return job;
+  }
+  return NULL;
+}
+
+static void
+log_line (guint id, const char *text)
+{
+  g_autofree char *path = devd_log_path (id);
+  int fd = g_open (path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+
+  if (fd >= 0) {
+    if (write (fd, text, strlen (text)) < 0)
+      g_debug ("cannot write %s: %s", path, g_strerror (errno));
+    close (fd);
+  }
+}
+
+/* ---- the processes --------------------------------------------------------------------------------------------- */
+
+static void
+new_session (gpointer data)
+{
+  setsid ();
+}
+
+static void
+signal_group (Job *job, int sig)
+{
+  const char *id = job->proc ? g_subprocess_get_identifier (job->proc) : NULL;
+
+  if (id && atoi (id) > 1)
+    kill (-atoi (id), sig);
+}
+
+static gboolean
+on_kill (gpointer data)
+{
+  Job *job = data;
+
+  job->kill_id = 0;
+  signal_group (job, SIGKILL);
+  return G_SOURCE_REMOVE;
+}
+
+/* SIGTERM now, SIGKILL if it is still there a moment later */
+static void
+stop_process (Job *job)
+{
+  signal_group (job, SIGTERM);
+  if (!job->kill_id)
+    job->kill_id = g_timeout_add_seconds (KILL_AFTER_S, on_kill, job);
+}
+
+static gboolean
+on_timeout (gpointer data)
+{
+  Job *job = data;
+
+  job->timeout_id = 0;
+  job->timed_out = TRUE;
+  stop_process (job);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+on_step_done (GObject *source, GAsyncResult *result, gpointer data)
+{
+  Job *job = data;
+  int status;
+
+  g_subprocess_wait_finish (G_SUBPROCESS (source), result, NULL);
+  if (g_subprocess_get_if_exited (job->proc))
+    status = g_subprocess_get_exit_status (job->proc);
+  else
+    status = -g_subprocess_get_term_sig (job->proc);
+  g_clear_object (&job->proc);
+  if (job->kill_id) {
+    g_source_remove (job->kill_id);
+    job->kill_id = 0;
+  }
+
+  if (status == 0 && !job->cancelled && !job->timed_out && job->step + 1 < job->steps->len) {
+    job->step++;
+    start_job (job);
+    return;
+  }
+  finish (job, NULL, status);
+}
+
+/* runs the job's current step; a failure to start it ends the job */
+static void
+start_job (Job *job)
+{
+  GStrv argv = job->steps->pdata[job->step];
+  g_autofree char *path = devd_log_path (job->id);
+  g_autofree char *dir = devd_logs_dir ();
+  g_autofree char *command = g_strjoinv (" ", argv);
+  g_autofree char *header = g_strdup_printf ("$ %s\n", command);
+  g_autoptr (GSubprocessLauncher) launcher = NULL;
+  GError *error = NULL;
+  int fd;
+
+  if (g_mkdir_with_parents (dir, 0700) != 0 ||
+      (fd = g_open (path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600)) < 0) {
+    g_autofree char *message = g_strdup_printf ("cannot write the log %s: %s", path, g_strerror (errno));
+
+    if (J.events.failed)
+      J.events.failed (job->id, message, J.data);
+    finish (job, "failed", 1);
+    return;
+  }
+  if (write (fd, header, strlen (header)) < 0)
+    g_debug ("cannot write %s", path);
+
+  launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDERR_MERGE);
+  g_subprocess_launcher_take_stdout_fd (launcher, fd);
+  g_subprocess_launcher_set_stdin_file_path (launcher, "/dev/null");
+  g_subprocess_launcher_set_cwd (launcher, job->cwd);
+  g_subprocess_launcher_set_child_setup (launcher, new_session, NULL, NULL);
+  job->proc = g_subprocess_launcher_spawnv (launcher, (const char *const *) argv, &error);
+  if (!job->proc) {
+    g_autofree char *message = g_strdup_printf ("cannot start %s: %s", argv[0], error->message);
+
+    g_clear_error (&error);
+    log_line (job->id, message);
+    log_line (job->id, "\n");
+    if (J.events.failed)
+      J.events.failed (job->id, message, J.data);
+    finish (job, "failed", 127);
+    return;
+  }
+  {
+    const char *pid = g_subprocess_get_identifier (job->proc);
+
+    if (pid)
+      devd_db_job_set_pid (job->id, atoi (pid), devd_process_start (atoi (pid)));
+  }
+  if (J.events.progress && job->phases->len > 1)
+    J.events.progress (job->id, job->phases->pdata[job->step], J.data);
+  g_subprocess_wait_async (job->proc, NULL, on_step_done, job);
+}
+
+static int
+build_timeout (void)
+{
+  const char *t = g_getenv ("VIBEOS_DEVD_BUILD_TIMEOUT");
+
+  return t ? atoi (t) : DEFAULT_TIMEOUT_S;
+}
+
+static void
+start_next_build (void)
+{
+  Job *next;
+
+  if (J.building || !(next = g_queue_pop_head (&J.queue)))
+    return;
+  begin_build (next);
+}
+
+/* The job's state is named when it was stopped, failed to start or timed out; NULL: from the exit status */
+static void
+finish (Job *job, const char *state, int exit_status)
+{
+  g_autofree char *footer = NULL;
+  const char *final_state = state;
+  gint64 now = g_get_real_time () / G_USEC_PER_SEC;
+  guint id = job->id;
+
+  if (job->timed_out) {
+    g_autofree char *message = g_strdup_printf ("the job ran for more than %d s and was stopped", build_timeout ());
+
+    if (J.events.failed)
+      J.events.failed (id, message, J.data);
+    final_state = "failed";
+  } else if (job->cancelled) {
+    final_state = "cancelled";
+  } else if (!final_state) {
+    final_state = exit_status == 0 ? "succeeded" : "failed";
+  }
+  footer = g_strdup_printf ("[%s, exit status %d]\n", final_state, exit_status);
+  log_line (id, footer);
+  devd_db_job_update (id, final_state, exit_status, job->started, now);
+  devd_db_audit (final_state, job->project, job->is_build ? "build" : "run");
+
+  g_hash_table_remove (J.jobs, GUINT_TO_POINTER (id));
+  g_queue_remove (&J.queue, job);
+  if (J.building == job)
+    J.building = NULL;
+  if (J.events.completed)
+    J.events.completed (id, final_state, exit_status, J.data);
+  job_free (job);
+  start_next_build ();
+}
+
+/* ---- starting jobs --------------------------------------------------------------------------------------------- */
+
+static void
+add_step (Job *job, const char *phase, ...)
+{
+  GPtrArray *argv = g_ptr_array_new ();
+  va_list ap;
+  const char *arg;
+
+  va_start (ap, phase);
+  while ((arg = va_arg (ap, const char *)))
+    g_ptr_array_add (argv, g_strdup (arg));
+  va_end (ap);
+  g_ptr_array_add (argv, NULL);
+  g_ptr_array_add (job->steps, g_ptr_array_free (argv, FALSE));
+  g_ptr_array_add (job->phases, g_strdup (phase));
+}
+
+/* what a build does now: configure when there is no build directory yet, then compile */
+static void
+plan_build (Job *job, const char *src, const char *build)
+{
+  g_autofree char *ninja = g_build_filename (build, "build.ninja", NULL);
+
+  job->cwd = g_strdup (src);
+  if (!g_file_test (ninja, G_FILE_TEST_EXISTS))
+    add_step (job, "configure", "meson", "setup", build, src, NULL);
+  add_step (job, "compile", "meson", "compile", "-C", build, NULL);
+}
+
+static Job *
+job_new (const char *project, gboolean is_build)
+{
+  Job *job = g_new0 (Job, 1);
+
+  job->project = g_strdup (project);
+  job->is_build = is_build;
+  job->steps = g_ptr_array_new_with_free_func ((GDestroyNotify) g_strfreev);
+  job->phases = g_ptr_array_new_with_free_func (g_free);
+  job->id = devd_db_job_add (project, is_build ? "build" : "run");
+  if (!job->id) {
+    job_free (job);
+    return NULL;
+  }
+  g_hash_table_insert (J.jobs, GUINT_TO_POINTER (job->id), job);
+  return job;
+}
+
+static void
+mark_started (Job *job)
+{
+  job->started = g_get_real_time () / G_USEC_PER_SEC;
+  devd_db_job_update (job->id, "running", -1, job->started, 0);
+  if (J.events.started)
+    J.events.started (job->id, job->project, job->is_build ? "build" : "run", J.data);
+}
+
+/* a build begins: it is the one running, its clock starts */
+static void
+begin_build (Job *job)
+{
+  int timeout = build_timeout ();
+
+  J.building = job;
+  mark_started (job);
+  if (timeout > 0)
+    job->timeout_id = g_timeout_add_seconds (timeout, on_timeout, job);
+  start_job (job);
+}
+
+guint
+devd_jobs_build (const char *project, GError **error)
+{
+  g_autofree char *src = devd_project_path (project, error);
+  g_autofree char *build = NULL;
+  g_autofree char *meson = NULL;
+  Job *job;
+  guint id;
+
+  if (!src)
+    return 0;
+  if ((job = find_for (project, TRUE)))
+    return job->id;
+  meson = g_build_filename (src, "meson.build", NULL);
+  if (!g_file_test (meson, G_FILE_TEST_IS_REGULAR)) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "%s has no meson.build", project);
+    return 0;
+  }
+  build = devd_build_dir (project);
+  if (!(job = job_new (project, TRUE))) {
+    g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "cannot record the job in the database");
+    return 0;
+  }
+  id = job->id;
+  plan_build (job, src, build);
+  devd_db_audit ("build", project, NULL);
+  /* it begins now, or when the build before it is done; `job` may be gone once it has begun */
+  if (J.building)
+    g_queue_push_tail (&J.queue, job);
+  else
+    begin_build (job);
+  return id;
+}
+
+guint
+devd_jobs_run (const char *project, GError **error)
+{
+  g_autofree char *dir = devd_project_path (project, error);
+  g_autofree char *exe = NULL;
+  Job *job;
+  guint id;
+
+  if (!dir)
+    return 0;
+  if ((job = find_for (project, FALSE)))
+    return job->id;
+  exe = devd_project_executable (project, error);
+  if (!exe)
+    return 0;
+  if (!g_file_test (exe, G_FILE_TEST_IS_REGULAR) || !g_file_test (exe, G_FILE_TEST_IS_EXECUTABLE)) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "%s is not built: build it first", project);
+    return 0;
+  }
+  if (!(job = job_new (project, FALSE))) {
+    g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "cannot record the job in the database");
+    return 0;
+  }
+  id = job->id;
+  job->cwd = g_steal_pointer (&dir);
+  add_step (job, "run", exe, NULL);
+  devd_db_audit ("run", project, NULL);
+  mark_started (job);
+  start_job (job);               /* `job` may be gone after this */
+  return id;
+}
+
+gboolean
+devd_jobs_cancel (guint id, GError **error)
+{
+  Job *job = J.jobs ? g_hash_table_lookup (J.jobs, GUINT_TO_POINTER (id)) : NULL;
+
+  if (!job) {
+    g_autoptr (DevdJobRow) row = devd_db_job_get (id);
+
+    if (!row)
+      g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FILE_NOT_FOUND, "there is no job %u", id);
+    return row != NULL;           /* a finished job: nothing to stop */
+  }
+  job->cancelled = TRUE;
+  if (job->proc)
+    stop_process (job);
+  else
+    finish (job, "cancelled", -1);   /* queued: never started */
+  return TRUE;
+}
+
+void
+devd_jobs_shutdown (void)
+{
+  GList *ids;
+
+  if (!J.jobs)
+    return;
+  ids = g_hash_table_get_keys (J.jobs);
+  for (GList *l = ids; l; l = l->next) {
+    Job *job = g_hash_table_lookup (J.jobs, l->data);
+
+    if (!job)
+      continue;
+    job->cancelled = TRUE;
+    signal_group (job, SIGKILL);
+    log_line (job->id, "[the daemon stopped]\n");
+    devd_db_job_update (job->id, "cancelled", -1, job->started, g_get_real_time () / G_USEC_PER_SEC);
+  }
+  g_list_free (ids);
+}
+
+GBytes *
+devd_jobs_log_read (guint id, guint64 offset, guint64 *next)
+{
+  g_autofree char *path = devd_log_path (id);
+  g_autofree guint8 *buffer = g_malloc (LOG_CHUNK);
+  int fd = g_open (path, O_RDONLY | O_CLOEXEC, 0);
+  ssize_t n = 0;
+
+  if (fd >= 0) {
+    n = pread (fd, buffer, LOG_CHUNK, (off_t) offset);
+    close (fd);
+  }
+  if (n < 0)
+    n = 0;
+  *next = offset + (guint64) n;
+  return g_bytes_new (buffer, (gsize) n);
+}

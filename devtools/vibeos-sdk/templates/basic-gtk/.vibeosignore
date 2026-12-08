@@ -1,0 +1,12 @@
+.git/
+build/
+.cache/
+*.o
+*.a
+*.so
+*.deb
+.env
+.env.*
+*.pem
+*.key
+secrets/
