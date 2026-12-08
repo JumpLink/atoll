@@ -63,8 +63,9 @@ the icon and screenshots exist.
 
 ## Permissions
 
-The sandbox enforces these ten (`vibeos-sandbox`, the portals' permission store). Network is allowed to an app that
-declares nothing; location, camera and the microphone are asked for the first time the app wants them; contacts,
-calendar, phone, SMS and files are off until the user turns them on in Settings. Declaring a permission tells the
-user before they install; it does not turn it on. Declare what the app uses and nothing else: the market compares the
-two.
+The sandbox enforces these ten (`vibeos-sandbox`, the portals' permission store). An app gets nothing it does not
+declare: a preview (`vibe-sdk run`) runs without it, and a package carries the list in its desktop file
+(`X-VibeOS-Permissions`), so the installed app is registered with the rest denied. Of what it declares, network is
+allowed; location, camera and the microphone are asked for the first time the app wants them; contacts, calendar,
+phone, SMS and files are off until the user turns them on in Settings. Declaring a permission tells the user before
+they install; it does not turn it on. Declare what the app uses and nothing else: the market compares the two.

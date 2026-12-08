@@ -1,1 +1,3 @@
 usr/share/vibeos-sdk/templates
+docs/developer/manifest.md usr/share/vibeos-sdk/docs
+docs/developer/agents.md usr/share/vibeos-sdk/docs

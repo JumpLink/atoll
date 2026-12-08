@@ -5,9 +5,20 @@ must work with a finger on a phone-sized screen (about 360 x 760 dp) as well as 
 
 ## Commands
 
-- `vibe-sdk check` first, after every change to `vibeos-app.yaml` or the file layout. It lists every problem at once.
-- `vibe-sdk build`, then `vibe-sdk log JOB` for the compiler's output when it fails.
-- `vibe-sdk run` starts the app. The app is built by `meson compile`; do not install it into the system.
+The VibeOS tools come as MCP tools (`vibe_*`, from `/usr/libexec/vibeos-dev-mcp`) and as the `vibe-sdk` command;
+both do the same, through vibeos-devd. If the `vibe_*` tools are not there, the user can add the server
+(`/usr/share/vibeos-sdk/docs/agents.md` says how for each agent), or use `vibe-sdk`.
+
+- Check first, after every change to `vibeos-app.yaml` or the file layout: `vibe_project_check` (`vibe-sdk check`).
+  It lists every problem at once.
+- Build: `vibe_build_start`, then `vibe_job_status` with `wait_seconds` until it is done, and `vibe_job_logs` for the
+  compiler's output (`vibe-sdk build`, `vibe-sdk log JOB`).
+- Run: `vibe_app_launch` (`vibe-sdk run`); `vibe_job_cancel` stops it.
+- Package and install: `vibe_package_create`, `vibe_package_info`, `vibe_package_install` (`vibe-sdk package`,
+  `vibe-sdk install`). App Installer asks the user; never install anything any other way (no `sudo`, `dpkg -i`,
+  `meson install` into the system).
+- The SDK's documents: `vibe_sdk_read` and `vibe_sdk_search` (`vibe-sdk docs`); `docs/manifest.md` is the manifest's
+  reference.
 
 ## Rules
 
@@ -16,7 +27,10 @@ must work with a finger on a phone-sized screen (about 360 x 760 dp) as well as 
   `data/<id>.svg` and `APP_ID` in `meson.build`).
 - Declare every permission the app uses under `permissions:` in `vibeos-app.yaml` (`network`, `location`, `camera`,
   `microphone`, `contacts`, `calendar`, `phone`, `sms`, `files`, `background`) and nothing it does not use. The
-  sandbox enforces them.
+  sandbox enforces them: what is not declared is denied, the network too, in the preview and once installed.
+- Install with Meson what the package needs, and only that: the program into `bindir`, the desktop file, metainfo
+  and icon from `data/` as `meson.build` already does. A package refuses files anywhere else than the app's own
+  places (`/usr/share/<app id>`, `/usr/lib/localapp-<app id>`…).
 - Work only inside this directory. Do not read or write the user's other files, and never put secrets, keys or
   tokens in the project: `.vibeosignore` lists what a published snapshot leaves out.
 - The build must work offline from this directory with Meson and the SDK's libraries only: no downloads in

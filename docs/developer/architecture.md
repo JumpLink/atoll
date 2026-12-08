@@ -48,7 +48,7 @@ Not in the repository: any SDK, `vibeos-devd`, App Studio, the MCP adapter, the 
  │  (GTK 4)   │  │   (CLI)    │  │ (MCP -> GDBus)       │
  └─────┬──────┘  └─────┬──────┘  └──────────┬──────────┘
        └───────────────┴────────────────────┘
-                       │ GDBus  vibeos.Devd1.{Projects,Builds,Runtime,Packages,Approvals}
+                       │ GDBus  vibeos.Devd1.{Projects,Builds,Runtime,Packages,Sdk,Approvals}
               ┌────────▼─────────┐        ┌────────────────────┐
               │   vibeos-devd    │──────► │ systemd user scope  │  caps: memory, tasks, CPU weight (A8)
               │ projects, jobs,  │        │ vibeos-sandbox      │  dev: fetch, configure, compile; run: preview
@@ -88,7 +88,8 @@ devtools/
   manifest/                   vd-manifest: parse + validate vibeos-app.yaml (libyaml), shared by devd and vibe-sdk
   vibeos-devd/                the daemon: dbus/vibeos.Devd1.xml, src/devd-*.c, units, tests
   vibeos-sdk/                 vibe-sdk CLI, templates/<name>/, schema docs
-docs/developer/               this file, the manifest reference, the D-Bus reference
+  vibeos-dev-mcp/             the coding agents' MCP server (A9): stdio, JSON-RPC, one call to devd per tool
+docs/developer/               this file, the manifest reference, the agents' guide (agents.md)
 ```
 
 - **Manifest** `vibeos-app.yaml`, schema 1: documented in `docs/developer/manifest.md`; validated by `vd-manifest`
@@ -97,7 +98,8 @@ docs/developer/               this file, the manifest reference, the D-Bus refer
   timeout, each job in its own process group so cancel and timeout kill `ninja`'s children too. Output goes to a log
   file the client reads by offset (`GetJobLog`), so a slow client never blocks a build. Every job ends with exactly
   one `JobCompleted`; `JobFailed` precedes it when the cause is not the process's exit status. A build's steps are
-  `fetch` (only for a project with Meson wraps), `configure` (the first time) and `compile`; a run has one step.
+  `fetch` (only for a project with Meson wraps), `configure` (the first time) and `compile`; a run has one step. A
+  job is a `build`, `run`, `package`, `validate` or `install`; packages and validations wait in the builds' queue.
 - **Developer sandbox** (A8): each build step runs as `vibeos-sandbox dev` (the project read-only, its build directory
   writable, the system read-only, an empty home and `/tmp`, no network, no `/run`, no session bus, no other file of the
   user's, its own processes only), and a preview as `vibeos-sandbox run` with only the permissions the manifest
@@ -124,9 +126,38 @@ docs/developer/               this file, the manifest reference, the D-Bus refer
   needs would cost the phone; tests on a private bus without one, or a build chroot, set `VIBEOS_DEVD_CAPS=off`,
   which is audited and logged like the sandbox switch. `VIBEOS_DEVD_MEMORY_MAX`, `VIBEOS_DEVD_SWAP_MAX`,
   `VIBEOS_DEVD_TASKS_MAX` and `VIBEOS_DEVD_CPU_WEIGHT` change the numbers (the daemon's environment only).
+- **Packages** (A10, `devd-package.c`): `CreatePackage` configures the project a second time for `/usr` in a build
+  directory of the package's own, compiles it and runs `meson install --destdir` into a staging tree, all as a
+  build's steps are (sandbox, caps; the project read-only, only the package's build directory writable). From there
+  no project code runs: devd checks the tree against an allowlist (the app's programs in `/usr/bin`, its private
+  files under `/usr/lib/<package>`, `/usr/libexec/<package>`, `/usr/share/<app id>` and `/usr/share/<package>`, its
+  desktop file, metainfo, icons, translations and settings schema named after the app id; no `DEBIAN/` of the
+  project's, no set-id or world-writable files, no links out of `/usr`, no devices; size, depth and entry limits; a
+  desktop file whose `Exec` is the package's own program and an icon and metainfo are required), walking it by
+  descriptor without following links. Anything in a place the system reads with more rights than the app's
+  (systemd, udev, D-Bus services, polkit, autostart, GIO modules…) is refused, not packaged. devd writes
+  `X-VibeOS-Permissions` into the desktop file from the manifest (an empty value for none: a desktop file without the
+  key would be given every permission by `vibeos-sandbox`) and writes `DEBIAN/control` itself (no maintainer scripts,
+  `X-VibeOS-App-Id`, `X-VibeOS-Local: yes`). `dpkg-shlibdeps` (when dpkg-dev is there) names the libraries, then
+  `dpkg-deb --root-owner-group` makes the `.deb` in an out directory under devd's state (`packages/<app id>/`) that is
+  never bound into a project's sandbox, so nothing of the project's can change the package or its record (name,
+  version, sha256, permissions) after the checks; `lintian`, when it is installed, gives advice and decides nothing.
+  `ValidatePackage` checks the package made last again (its hash against the record, the manifest's version and
+  permissions against the package's, the tree, lintian), and `InstallPackage` hands it to App Installer's
+  `InstallFile` and follows its `Progress` and `Finished` (believed only from App Installer's own unique name, for
+  its own job); App Installer asks the user and then `vibeos-sandbox add` registers the app from the desktop file.
+- **MCP server** (A9, `vibeos-dev-mcp`): an MCP server over stdio, in C with json-glib, that the agent's client
+  starts. Each tool is one devd call (or a few); devd keeps all the logic, so an agent can do no more than vibe-sdk
+  can. It answers MCP 2026-07-28's stateless requests (`_meta` with the protocol version and client capabilities,
+  `server/discover`) and the earlier revisions' `initialize`. Input is checked before anything is done with it: lines
+  of at most 1 MiB, nested at most 64 deep, UTF-8 JSON, no batches, each tool's arguments against its schema (no
+  unknown argument, types and bounds), app ids through `vd_app_id_is_valid`, document paths inside the SDK's; log
+  reads at most 64 KiB, on a character's boundary. Long work is a job id at once and `vibe_job_status`
+  (`wait_seconds` up to 30, under Codex's 60-second tool timeout) and `vibe_job_logs` by offset. No tool writes a
+  project's files (the agent's own file tools do) and none publishes: a `vibe_market_*` call is refused.
 - **Storage** (XDG): projects `~/.local/share/vibeos/projects/<app id>/`, state and logs
-  `~/.local/state/vibeos/devd/`, build dirs `~/.cache/vibeos/devd/build/<app id>/`. `VIBEOS_DEVD_ROOT` moves all of
-  it for tests.
+  `~/.local/state/vibeos/devd/` (packages in its `packages/<app id>/`), build dirs `~/.cache/vibeos/devd/build/<app
+  id>/` and the packages' in `~/.cache/vibeos/devd/package/<app id>/`. `VIBEOS_DEVD_ROOT` moves all of it for tests.
 
 ## 4. Work breakdown
 
@@ -140,6 +171,15 @@ command line end to end on a private bus, including a real build of the template
 sandbox with a hostile project, the fetch step with a wrap served locally, the caps under the user's systemd; under
 AddressSanitizer and UBSan). Not yet run on an arm64 device. A7 is next.
 
+A9 and A10's package are done and tested on x86-64 the same way (8 December 2026): the MCP server against devd on a
+private bus, as a client talks to it (both handshakes, a project from creation through build, preview, cancel, logs,
+package and install, hostile input), packages (what they hold, the permissions they declare, what is refused, a
+project's code that tries to reach the package, validation) and installs through a stand-in for App Installer.
+Built and tested on arm64 in a build chroot, not yet on a device. Not done: the fetch step's `subprojects/` bound by
+descriptor (the race in §3; it matters once an agent runs sandboxed with only its project writable, A13c: an agent the
+user starts with their own rights, as today, can already write wherever the fetch step could), A10's source snapshot,
+and a run of the real agents against the server (that needs the owner's accounts).
+
 | # | Sub-task | Needs | Done when |
 |---|---|---|---|
 | A1 | Audit and architecture (this file) | | Reviewed |
@@ -151,7 +191,7 @@ AddressSanitizer and UBSan). Not yet run on an arm64 device. A7 is next.
 | A7 | Packaging: `vibeos-sdk-*`, `vibeos-devd` in `debian/control`, `debian/rules`, changelog | A6 | `dpkg-buildpackage` produces them; the session does not start devd (D-Bus activation only) |
 | A8 | Developer sandbox: builds and previews through `vibeos-sandbox` with a developer profile; fail closed; the fetch step for Meson wraps; resource caps in a systemd user scope (§3) | A4 | **Done**: a project cannot read `~` outside itself; no root; preview uses the app's declared permissions; the build is offline; a build over its caps is stopped |
 | A9 | `vibeos-dev-mcp` (stdio MCP over GDBus) and `AGENTS.md`/`CLAUDE.md`/`CODEX.md`. First, before an agent can write a project: the fetch step's `subprojects/` bound by descriptor, not by path, in `vibeos-sandbox` (§3, the race between devd's check and the bind) | A8 | Claude Code and Codex each create, build and run an app through it; swapping a project's `subprojects/` for a link while it builds cannot make the fetch step write outside the project |
-| A10 | Packaging and snapshot: `vibe-sdk package` (deb), source snapshot (`.vibeosignore`, secret detection, hashes, zstd, file preview) | A4 | A deb that App Installer installs; a snapshot that excludes secrets and is byte-stable |
+| A10 | Packaging and snapshot: `vibe-sdk package` (deb), source snapshot (`.vibeosignore`, secret detection, hashes, zstd, file preview) | A4 | A deb that App Installer installs; a snapshot that excludes secrets and is byte-stable. **The deb: done** (devd's `Packages`, `vibe-sdk package`/`install`, `vibe_package_*`); the snapshot is next |
 | A11 | App Studio (GTK 4, libvibeos): Home, Project, Agent, Build, Preview, Permissions, Publish | A4, A9, A10 | A user creates, builds and launches an app without a terminal |
 | A12 | Submission client in devd (`Packages`/market interface): resumable chunked upload, status. The publisher is the Software app's store account (decision 6); devd does not keep its token, and where it gets it for an upload (the keyring item Software already keeps, read when the user confirms, or the token handed over by Software or App Studio with the request) is decided here | A10, B2 | Upload survives a dropped connection; no token in devd's files |
 | A13a | Vibe Dev mode switch in Vibe's settings (`vibeos.Dictate dev-mode`, default off, shown only where vibeos-devd is installed) | | **Done** (the row and the key); nothing reads the key yet |
@@ -264,6 +304,13 @@ submission API (B2); and the snapshot and upload in devd (A10, A12).
 ### Open (need the owner)
 
 1. Third-party **app id and package naming** (derive `vibeos-app-<id>`? who may use `top.vibeos.*`?). Needed by B1/A10.
+   **Provisional, for local packages only (A10, 8 December 2026):** `localapp-` and the app id in lower case, `_` as
+   `-` and each capital letter as `+` and the letter (`top.example.notes` is `localapp-top.example.notes`,
+   `org.example.Text_Pad` is `localapp-org.example.+text-+pad`), so no two ids share a name, no name is `vibeos` or
+   `vibeos-*` (which App Installer and the sandbox treat as the system's) or looks like an archive package, and the
+   control file says `X-VibeOS-Local: yes` and `X-VibeOS-App-Id`. Ids in `vibeos.*` are not packaged. This is not the
+   store's scheme: when B1 decides that, a store package of the same app ships the same desktop file and metainfo, so
+   one must declare `Conflicts`/`Replaces` on the other (not done yet) or dpkg refuses the second.
 2. Name of the apt **component** for third-party apps, and where the signing keys live. Needed by B5.
 3. Which machine runs the **ARM64 build workers**, and whether the store's repository also holds the worker code.
 4. Whether the store's permission names are changed to the sandbox's, or the manifest keeps a mapping. Needed by B6.
