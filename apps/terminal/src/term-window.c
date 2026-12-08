@@ -231,12 +231,11 @@ term_window_new (GtkApplication *app)
   update_title (self);
 
   /* Full screen has no bar, and back leaves it. The shell's back gesture asks the window over the accessibility bus
-   * whether a Back button shows in its top band, and clicks one it finds; with none it takes the app home
-   * (extension/a11y.js, back.js). So full screen has a Back button that no one sees or touches, as the Browser has
-   * one; out of full screen there is none, and back goes home as before. The gesture's Escape (a dialog's: the
-   * selection's toolbar is one) still ends the selection first. Escape itself never leaves full screen: the keyboard's
-   * Esc is the program's (vim's), and sideways, where the gesture is only ever Escape (sideways.js), a two-finger tap
-   * leaves it. */
+   * whether a Back button shows in its top band, and clicks one it finds; with none it takes the app home (on a phone
+   * held sideways, it sends Escape instead: extension/a11y.js, back.js, sideways.js). So full screen has a Back button
+   * that no one sees or touches, as the Browser has one; out of full screen there is none, and back is as before. The
+   * gesture's Escape (a dialog's: the selection's toolbar is one) still ends the selection first. Escape itself never
+   * leaves full screen: the keyboard's Esc is the program's (vim's). */
   self->back = gtk_button_new ();
   gtk_widget_add_css_class (self->back, "term-back-probe");
   gtk_widget_set_focusable (self->back, FALSE);
