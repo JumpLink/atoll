@@ -25,24 +25,35 @@
 #   partition but userdata/PNAME, up_param and the harness's metadata untouched.
 #   s5e (with full): the Galaxy Tab S5e Wi-Fi's table instead (work/test/sda-s5e.img: test/gpt-s5e.py, the 57
 #            partitions a tablet on LineageOS has, as read from one, on 512-byte sectors), getprop answering
-#            gts4lvwifi; PRE fresh or wholed. BOOT = U-Boot and the rest zeros; RECOVERY = the zip's recovery.img
-#            (U-Boot, LineageOS's recovery, Linux), zeros up to its last 512 KiB, which hold the copy of the table
-#            from before (also in the root's /var/lib/vibeos/install); misc boot-recovery (keepmisc); every other
-#            partition but userdata (now linux) and the harness's metadata untouched. Then the way back: the two dd
-#            lines of that copy, run with recovery's dd, must put the table back byte for byte.
+#            gts4lvwifi; PRE fresh, wholed or r3stuck. BOOT = U-Boot and the rest zeros; RECOVERY = the zip's
+#            recovery.img (U-Boot, LineageOS's recovery, Linux), zeros up to its last 512 KiB, which hold the copy of
+#            the table from before (also in the root's /var/lib/vibeos/install); misc boot-recovery (keepmisc); every
+#            other partition but userdata and the harness's metadata untouched. The root goes into userdata itself
+#            (mode inplace): the table byte for byte as before, both halves (the tablet's eMMC kept r3's rename of
+#            userdata out, 2026-12-08), the root labelled gts4lv_root and its /etc/fstab mounting / by that label.
+#            PRE wholed (a "linux" where userdata was: an install whose rename did stick) is used again (existing,
+#            label vibeos). PRE r3stuck: the tablet as r3 left it, the primary table LineageOS's, the backup half
+#            with userdata renamed linux, and r3's copy of the table from before in recovery's last 512 KiB: that copy
+#            stays the one kept. Then the way back: the two dd lines of that copy, run with recovery's dd, must put
+#            the table from before back byte for byte.
 #            S5E_REC_BEFORE=FILE: RECOVERY holds FILE first (the 0.1.8 dual-boot recovery.img), and an extent list in
 #            its last 512 KiB, as on a tablet with the dual-boot install: the LineageOS region must not be written
 #   nabu (with full): the Xiaomi Pad 5's sda instead (work/test/sda-nabu32.img: test/gpt-nabu.py, 4096-byte sectors,
 #            its table as a tablet's read on 2026-12-07: 32 entries, zeros between the backup's entries and header),
 #            and on a second disk (work/test/luns-nabu.img, the same script) its other LUNs' boot and per-unit
-#            partitions (harness numbers 101-114), getprop answering nabu and slot _a (ZT_SLOT:
-#            another); PRE fresh (LineageOS alone) or existing (a "linux" behind userdata: the dual boot), with HELD=1
-#            as its recovery keeps a map over the encrypted userdata (its first run must stop "Step 1 of 2", without
-#            "ERROR"). boot_b = the zip's boot_b.img, zeros up to its last 512 KiB, which hold the copy of the table from
-#            before (also in the root); slot a's boot, vendor_boot (LineageOS's recovery), dtbo, vbmeta, misc and every
-#            other partition but userdata (now linux) and the harness's metadata untouched; the last line on the screen
-#            the fastboot step. Then the way back: the copy read from boot_b's end, its two dd lines run with
-#            recovery's dd, must put the table back byte for byte
+#            partitions (harness numbers 101-114), getprop answering nabu and slot S (ZT_SLOT, _a by default; _b
+#            the other: the zip installs into the slot its recovery runs in); PRE fresh (LineageOS alone) or existing
+#            (a "linux" behind userdata: the dual boot), with HELD=1 as its recovery keeps a map over the encrypted
+#            userdata: this chroot has no dmsetup, so nothing takes the map down, and the first run must stop
+#            "Step 1 of 2", without "ERROR". bootS = the zip's boot_b.img, zeros up to its last 512 KiB, which hold
+#            the copy of the table from before (also in the root); dtboS zeros; bootS and dtboS as they were before
+#            the first run, whole, in the root's /var/lib/vibeos/install (bootS-before.img, dtboS-before.img,
+#            boot-dtbo-before.txt; after HELD's two runs bootS made again from the second run's copy); vendor_boot_a
+#            (LineageOS's recovery), vbmeta, the other slot, misc and every other partition but userdata (now linux)
+#            and the harness's metadata untouched; the last two lines on the screen "VibeOS is written. Login: user,
+#            password 147147." and "The tablet now restarts into VibeOS.", no fastboot step. Then the way back: the
+#            copy read from bootS's end, its two dd lines run with recovery's dd, must put the table back byte for
+#            byte
 #   HELD=1    (environment, PRE fresh or existing) a dm map over userdata that the installer cannot remove, as a
 #             LineageOS recovery with metadata encryption keeps after /data is unmounted: the first session must
 #             stop with "restart into recovery and install ... again", and a second one (the restart drops the
@@ -50,8 +61,6 @@
 #   EXPECT=old (environment, with ZT_REC: a recovery whose dd has no O_DIRECT, LineageOS 22.2's) the one-zip must
 #             stop at its first step, before anything changes: "This recovery is too old for this zip: use a
 #             LineageOS 23 or newer recovery. Nothing was changed.", the vm settings and every partition as they were
-#   EXPECT=slot (environment, nabu with ZT_SLOT=_b: its recovery in slot b) the same, stopped at the first step
-#             with "this recovery runs in slot 'b', not a: ... Nothing was changed"
 #   FAGAIN=1  (environment) then a second session with the same zip over the VibeOS the first one installed, after
 #             a file in /home/user and a NetworkManager connection went into its root: it must install again, without
 #             a question, into the same partition (the table as the first left it), and both files must be gone
@@ -100,6 +109,9 @@ fi
 GPTM=sda-real.img EFSN="3 7 16" PUP=5 PBOOT=14 PREC=15 PMISC=19 PMETA=29 PUD=31 PNEW=32 PNAME=linux HOSTN= TABLE=s10e
 # GPTM2: a second disk (its partitions harness numbers 101 on, NE); EXGIB: the size PRE existing gives VibeOS's
 GPTM2= NE= EXGIB=40
+# RN, RLBL: the root's partition and label after the install (PNAME and vibeos but on the Tab S5e); S, PDTBO: the
+# Xiaomi Pad 5's slot and the dtbo the zip clears
+RN= RLBL=vibeos S= PDTBO=
 BYN="3:efs 5:up_param 7:sec_efs 14:boot 15:recovery 16:radio 19:misc 29:omr 31:userdata"
 if [ $DEVICE = s20 ] || [ "${S20:-}" = 1 ]; then
 	GPTM=sda-real-s20.img EFSN="1 2 15" PUP=4 PBOOT=13 PREC=14 PMISC=19 PMETA=25 PUD=32 PNEW=33 PNAME=vibeos HOSTN="--name vibeos" TABLE=s20
@@ -113,13 +125,18 @@ if [ -n "$FULL" ] && [ $DEVICE = s5e ]; then
 	GPTM=sda-s5e.img EFSN="26 27 30 31 33 46" PUP= PBOOT=48 PREC=49 PMISC=34 PMETA=55 PUD=57 PNEW=58 PNAME=linux TABLE=s5e
 	BYN="26:modemst1 27:modemst2 30:persist 31:efs 33:sec_efs 34:misc 46:modem 48:boot 49:recovery 55:omr 57:userdata"
 	NP=57 SSZ=512 HSS="--sector-size 512" HOSTN="--sector-size 512"
-	case $PRE in fresh|wholed) ;; *) echo "the Tab S5e's table: PRE fresh or wholed" >&2; exit 2 ;; esac
+	case $PRE in fresh|wholed|r3stuck) ;; *) echo "the Tab S5e's table: PRE fresh, wholed or r3stuck" >&2; exit 2 ;; esac
+	# the root: userdata itself, labelled gts4lv_root (inplace); an earlier install's "linux" is used again as it is
+	RN=userdata RLBL=gts4lv_root; [ $PRE != wholed ] || RN=linux RLBL=vibeos
 fi
 if [ -n "$FULL" ] && [ $DEVICE = nabu ]; then
-	# never written (EFSN): slot a's boot, vendor_boot (LineageOS's recovery), dtbo, vbmeta; modemst1/2, fsg, fsc,
-	# persist, persistbak, all on the second disk (the tablet's other LUNs). PBOOT: boot_b, which the zip writes;
-	# PREC: vendor_boot_a, the recovery it runs in. PRE existing: a "linux" of 53 GiB, as the tablet's (2026-12-07)
-	GPTM=sda-nabu32.img GPTM2=luns-nabu.img EFSN="101 103 105 107 109 110 111 112 113 114" PUP= PBOOT=102 PREC=103 PMISC=11 PMETA=19 PUD=31 PNEW=32 PNAME=linux TABLE=nabu
+	# the slot recovery runs in, S (ZT_SLOT): the zip writes its boot (PBOOT) and clears its dtbo (PDTBO). Never
+	# written (EFSN): the other slot's boot and dtbo, vendor_boot_a (LineageOS's recovery, PREC), vbmeta_a;
+	# modemst1/2, fsg, fsc, persist, persistbak, all on the second disk (the tablet's other LUNs). PRE existing: a
+	# "linux" of 53 GiB, as the tablet's (2026-12-07)
+	S=${ZT_SLOT:-_a}
+	case $S in _a) PBOOT=101 PDTBO=105 OB=102 OD=106 ;; _b) PBOOT=102 PDTBO=106 OB=101 OD=105 ;; *) echo "ZT_SLOT: _a or _b" >&2; exit 2 ;; esac
+	GPTM=sda-nabu32.img GPTM2=luns-nabu.img EFSN="$OB 103 $OD 107 109 110 111 112 113 114" PUP= PREC=103 PMISC=11 PMETA=19 PUD=31 PNEW=32 PNAME=linux TABLE=nabu
 	BYN="1:switch 2:ssd 3:dbg 4:bk01 5:bk02 6:bk03 7:bk04 8:keystore 9:frp 10:countrycode 11:misc 12:vm-data 13:bk06
 		14:logfs 15:ffu 16:oops 17:devinfo 18:oem_misc1 19:metadata 20:bk08 21:splash 22:bk09 23:super 24:vbmeta_system_a
 		25:vbmeta_system_b 26:logdump 27:minidump 28:rawdump 29:cust 30:rescue 31:userdata
@@ -131,7 +148,9 @@ fi
 # the partition the one-zip keeps the table from before in (its last 512 KiB), its name, and the table's sectors
 # (the protective MBR, the primary header and entries; the backup entries and header)
 GPN= GPP= GT0= GT1=
-case $TABLE in s5e) GPN=recovery GPP=$PREC GT0=34 GT1=33 ;; nabu) GPN=boot_b GPP=$PBOOT GT0=3 GT1=5 ;; esac
+case $TABLE in s5e) GPN=recovery GPP=$PREC GT0=34 GT1=33 ;; nabu) GPN=boot$S GPP=$PBOOT GT0=3 GT1=5 ;; esac
+RN=${RN:-$PNAME}
+[ "${EXPECT:-}" != slot ] || { echo "EXPECT=slot: gone with the Xiaomi Pad 5's r6 zip, which installs into the slot its recovery runs in (ZT_SLOT=_b: a case of its own)" >&2; exit 2; }
 PNS="$(seq 1 $NP) $NE"	# every partition looked at, both disks'
 [ "$DEVZIP" = - ] || DEVZIP=$(realpath $DEVZIP)
 [ -z "${AGAIN:-}" ] || [ -z "${NEWDEV:-}" ] || { echo "AGAIN or NEWDEV, not both" >&2; exit 2; }
@@ -213,15 +232,25 @@ cleanup() {
 trap cleanup EXIT
 echo "==== $(basename $SYSZIP) + $(basename $DEVZIP) pre=$PRE keys=[$KEYS ] device=$DEVICE"
 rm -f $D $D2; cp --sparse=always $W/$GPTM $D; [ -z "$GPTM2" ] || cp --sparse=always $W/$GPTM2 $D2
+DS=$(($(stat -c %s $D) / SSZ))
+# tbl IMG: the table (the protective MBR, the primary header and entries, the backup entries and header)
+tbl() { dd if=$1 bs=$SSZ count=$GT0 status=none; dd if=$1 bs=$SSZ skip=$((DS - GT1)) count=$GT1 status=none; }
 case $PRE in
 fresh) ;;
 existing|nested) $HOST $HOSTN apply $D $EXGIB | tail -n1 | sed 's/^/  pre: /' ;;
 wholed) $HOST $HOSTN whole $D | tail -n1 | sed 's/^/  pre: /' ;;
+r3stuck)
+	# r3's whole on the tablet (2026-12-08): the eMMC took the backup half only. The table from before r3 is what r3
+	# kept (in recovery's end: below, once the disk is up) and what the way back must put back
+	[ $TABLE = s5e ] && [ -z "${S5E_REC_BEFORE:-}" ] || { echo "r3stuck: the Tab S5e's table, without S5E_REC_BEFORE" >&2; exit 2; }
+	tbl $D > $F/gpt-orig.bin
+	cp --sparse=always $D $F/r3-whole.img && $HOST $HOSTN whole $F/r3-whole.img | tail -n1 | sed 's/^/  pre, on a copy: /' &&
+		dd if=$F/r3-whole.img of=$D bs=$SSZ skip=$((DS - GT1)) seek=$((DS - GT1)) count=$GT1 conv=notrunc status=none || exit 1
+	echo "  pre: that copy's backup half (userdata renamed linux) over the disk's; the primary as it was" ;;
 esac
-# the table as it was before session 1 (the protective MBR, the primary header and entries, the backup entries and
-# header): the Tab S5e's one-zip keeps a copy, the way back puts it back
-DS=$(($(stat -c %s $D) / SSZ))
-[ -z "$GPN" ] || { dd if=$D bs=$SSZ count=$GT0 status=none; dd if=$D bs=$SSZ skip=$((DS - GT1)) count=$GT1 status=none; } > $F/gpt-orig.bin
+# the table as it was before session 1: the Tab S5e's and the Xiaomi Pad 5's one-zips keep a copy, the way back
+# puts it back (r3stuck: from before r3); and as the session finds it
+[ -z "$GPN" ] || { [ $PRE = r3stuck ] || tbl $D > $F/gpt-orig.bin; tbl $D > $F/gpt-pre.bin; }
 L=$(sudo -n losetup -f --show -P --sector-size $SSZ $D) || exit 1
 case $L in /dev/loop[0-9]*) ;; *) echo "losetup gave $L" >&2; exit 1 ;; esac
 if [ -n "$GPTM2" ]; then
@@ -238,13 +267,25 @@ if [ $PRE = nested ]; then
 		sudo -n sfdisk -q $(p 32) > /dev/null || { echo "sfdisk failed" >&2; exit 1; }
 	ok "pre: #32 carries a GPT (ESP 480 MiB at block 2048, root 10 GiB at block 124928)"
 fi
-for n in $PBOOT $PREC; do sudo -n dd if=/dev/urandom of=$(p $n) bs=1M count=1 status=none; done
+for n in $PBOOT $PREC $PDTBO; do sudo -n dd if=/dev/urandom of=$(p $n) bs=1M count=1 status=none; done
 if [ -n "${S5E_REC_BEFORE:-}" ]; then
 	[ $TABLE = s5e ] || { echo "S5E_REC_BEFORE: the Tab S5e's table only" >&2; exit 2; }
 	sudo -n dd if=$S5E_REC_BEFORE of=$(p $PREC) bs=1M conv=fsync status=none &&
 		printf 'GTS4LV-EXTENTS 1\n0 1048576 4194304 0x0\nEND\n' | sudo -n dd of=$(p $PREC) bs=512 seek=$(($(psize $PREC) / 512 - 1024)) conv=notrunc,fsync status=none ||
 		{ echo "harness: cannot write S5E_REC_BEFORE" >&2; exit 1; }
 	echo "  (harness: recovery holds $(basename $S5E_REC_BEFORE) and an extent list, as after the dual-boot install)"
+fi
+if [ $PRE = r3stuck ]; then
+	# r3's prepare kept the table from before in recovery's last 512 KiB, as gpt_save and gpt_stash write it
+	{ echo "VIBEOS-GPT-BEFORE 1"; echo "# (harness: the copy r3's prepare kept)"; echo "disk $L"; echo "sector $SSZ"
+	  echo "primary 0 $GT0"; echo "backup $((DS - GT1)) $GT1"; echo "bytes $(stat -c %s $F/gpt-orig.bin)"
+	  echo "sha256 $(sha256sum < $F/gpt-orig.bin | cut -d' ' -f1)"
+	  echo "dd if=/tmp/gpt-before.bin of=$L bs=$SSZ count=$GT0 conv=notrunc,fsync"
+	  echo "dd if=/tmp/gpt-before.bin of=$L bs=$SSZ skip=$GT0 seek=$((DS - GT1)) count=$GT1 conv=notrunc,fsync"; echo END; } > $F/r3-stash.txt
+	{ cat $F/r3-stash.txt; head -c $((4096 - $(stat -c %s $F/r3-stash.txt))) /dev/zero; cat $F/gpt-orig.bin; } > $F/r3-stash.blk
+	sudo -n dd if=$F/r3-stash.blk of=$(p $PREC) bs=4096 seek=$(($(psize $PREC) / 4096 - 128)) conv=notrunc,fsync status=none ||
+		{ echo "harness: cannot write r3's copy" >&2; exit 1; }
+	echo "  (harness: recovery's last 512 KiB hold r3's copy of the table from before)"
 fi
 sudo -n dd if=/dev/zero of=$(p $PMISC) bs=1M count=1 status=none	# misc: no bootloader message (recovery cleared it)
 # efs sec_efs radio ...: 1 MiB of random data, or the whole partition where it is smaller (the Xiaomi Pad 5's vbmeta, fsc)
@@ -263,8 +304,10 @@ if [ -n "$PUP" ]; then
 	sudo -n dd if=$(p $PUP) of=$UPB bs=1M status=none
 fi
 sumof() { sudo -n dd if=$1 bs=1M count=${2:-8} status=none | sha256sum | cut -d' ' -f1; }
-declare -A BEFORE
+declare -A BEFORE BEFOREW
 for n in $PNS; do [ -b $(p $n) ] && BEFORE[$n]=$(sumof $(p $n)); done
+# the Xiaomi Pad 5's bootS and dtboS, whole (the zip keeps them so)
+[ $TABLE != nabu ] || for n in $PBOOT $PDTBO; do BEFOREW[$n]=$(sudo -n dd if=$(p $n) bs=1M status=none | sha256sum | cut -d' ' -f1); done
 # (the halves on a 4 KiB boundary: a disk of 4096-byte sectors refuses any other, as the Xiaomi Pad 5's userdata does)
 dm2() { local n=$(sudo -n blockdev --getsz $2) h; h=$((n / 2 / 8 * 8)); printf '0 %s linear %s 0\n%s %s linear %s %s\n' $h $2 $h $((n - h)) $2 $h | sudo -n dmsetup create $1; }
 UDN=$PUD; [ $PRE = wholed ] && UDN=
@@ -477,7 +520,7 @@ if [ -n "${HELD:-}" ]; then
 	restart held
 	echo "---- the same zip after the restart"
 fi
-case ${EXPECT:-} in old|slot) UD0=$(sumof $(p $PUD)) ;; esac
+[ "${EXPECT:-}" != old ] || UD0=$(sumof $(p $PUD))
 run sys.zip system; SRC=$?
 echo "  prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
 if [ "${EXPECT:-}" = old ]; then
@@ -503,28 +546,10 @@ fi
 [ $SRC != 0 ] || vmcheck system $F/system.err
 if [ -n "$FULL" ]; then
 	grep -q -E 'Volume Up/Down|Power: choose' $F/system.screen && bad "a question on the screen" || ok "no question asked"
-	if [ "${EXPECT:-}" != slot ]; then	# (EXPECT=slot stops before full= and mode=: below)
-		[ "$(grep '^full=' $R/tmp/vibeos.prop | tail -n1)" = full=1 ] && ok "full=1" || bad "no full=1 in the prop"
-		WM=whole; [ $PRE = wholed ] || [ -n "${HELD:-}" ] && WM=existing
-		[ "$(grep '^mode=' $R/tmp/vibeos.prop | tail -n1)" = mode=$WM ] && ok "mode $WM" || bad "mode: $(grep '^mode=' $R/tmp/vibeos.prop | tail -n1), want $WM"
-	fi
-fi
-if [ "${EXPECT:-}" = slot ]; then
-	[ $TABLE = nabu ] && [ "${ZT_SLOT:-_a}" != _a ] || { echo "EXPECT=slot: DEVICE nabu with a ZT_SLOT other than _a" >&2; exit 2; }
-	SLOTMSG="this recovery runs in slot '${ZT_SLOT#_}', not a: power off, start fastboot (Volume Down + Power), and on the computer run fastboot set_active a, then fastboot reboot recovery (INSTALL-nabu.txt). Nothing was changed"
-	[ $SRC != 0 ] && [ "$(grep '^error=' $R/tmp/vibeos.prop | tail -n 1 | sed 's/ *$//')" = "error=$SLOTMSG" ] && ok "stopped: $SLOTMSG" ||
-		bad "not stopped for the slot (exit $SRC): $(grep '^error=' $R/tmp/vibeos.prop)"
-	sed -n 's/^ui_print \?//p' $F/system.screen | grep -qF "ERROR: $SLOTMSG" && ok "the screen says so" || bad "the screen does not say it"
-	! grep -q -E '^(mode|kind|name|full)=' $R/tmp/vibeos.prop && ok "it stopped at the check, before choosing anything" || bad "it went past the check"
-	[ "$(vmv dirty_ratio) $(vmv dirty_background_ratio) $(vmv min_free_kbytes)" = "20 5 9193" ] && [ ! -e $R/tmp/vibeos-vm.saved ] &&
-		ok "vm settings never touched" || bad "vm settings: $(vmv dirty_ratio) $(vmv dirty_background_ratio) $(vmv min_free_kbytes)"
-	for k in $(inchroot); do bad "left a process: $(tr '\0' ' ' < /proc/$k/cmdline)"; sudo -n kill -9 $k; done
-	unbinds
-	sudo -n blockdev --flushbufs $L
-	ch=$(changed); [ -z "$ch" ] && [ "$($HOST $HSS show $D)" = "$SHOW0" ] && ok "the table and every partition as they were" || bad "changed: table or$ch"
-	[ "$(sumof $(p $PUD))" = "$UD0" ] && ok "userdata as it was" || bad "userdata changed"
-	echo "== $FAILS failures"
-	exit $((FAILS > 0))
+	[ "$(grep '^full=' $R/tmp/vibeos.prop | tail -n1)" = full=1 ] && ok "full=1" || bad "no full=1 in the prop"
+	WM=whole; [ $PRE = wholed ] || [ -n "${HELD:-}" ] && WM=existing
+	[ $TABLE != s5e ] || [ $PRE = wholed ] || WM=inplace	# (the Tab S5e: userdata itself, the table not written)
+	[ "$(grep '^mode=' $R/tmp/vibeos.prop | tail -n1)" = mode=$WM ] && ok "mode $WM" || bad "mode: $(grep '^mode=' $R/tmp/vibeos.prop | tail -n1), want $WM"
 fi
 if [ "${EXPECT:-}" = refused ]; then
 	[ -z "$(cat $R/t/keys)" ] && ok "every key was read" || bad "keys left over: $(cat $R/t/keys | tr '\n' ' ')"
@@ -578,9 +603,9 @@ echo "  table: $(echo "$SHOW" | grep -E " (userdata|$PNAME) " | awk '{printf "#%
 for n in $EFSN; do [ "$(sumof $(p $n))" = "${BEFORE[$n]}" ] || bad "partition $n (efs/sec_efs/radio) changed"; done
 ok "efs, sec_efs, radio untouched"
 if [ -n "$FULL" ]; then
-	UE=$(echo "$SHOW" | sed -n 's/.*, usable [0-9]*-\([0-9]*\),.*/\1/p'); PE=$(echo "$SHOW" | awk -v n=$PNAME '$6==n{print $3}')
-	[ -n "$UE" ] && [ "$PE" = "$UE" ] && [ "$(echo "$SHOW" | grep -c " $PNAME ")" = 1 ] &&
-		ok "one $PNAME, up to the disk's last usable block ($UE): the whole storage" || bad "$PNAME ends at '$PE', the disk at '$UE'"
+	UE=$(echo "$SHOW" | sed -n 's/.*, usable [0-9]*-\([0-9]*\),.*/\1/p'); PE=$(echo "$SHOW" | awk -v n=$RN '$6==n{print $3}')
+	[ -n "$UE" ] && [ "$PE" = "$UE" ] && [ "$(echo "$SHOW" | grep -c " $RN ")" = 1 ] &&
+		ok "one $RN, up to the disk's last usable block ($UE): the whole storage" || bad "$RN ends at '$PE', the disk at '$UE'"
 fi
 grep -i -E '([0-9a-f]{2}:){5}[0-9a-f]{2}|imei|serial' $F/*.screen && bad "an identifier on the screen" || ok "no identifiers on the screen"
 # the root, as the device would see it (RD), and its files for fullroot (zip-test-full.sh)
@@ -591,7 +616,7 @@ rmode() { rstat "$1" | sed -n 's/.*Mode: *0*\([0-7][0-7]*\) .*/\1/p' | head -n 1
 rtype() { rstat "$1" | sed -n 's/.*Type: *\([a-z][a-z]*\) .*/\1/p' | head -n 1; }
 rinfo() { sudo -n debugfs -R "rdump /var/lib/dpkg/info $1" $RD 2>/dev/null; sudo -n chown -R $(id -u):$(id -g) $1; }
 case $KIND in
-part) RD=$(p $(echo "$SHOW" | awk -v n=$PNAME '$6==n{print $1}')) ;;
+part) RD=$(p $(echo "$SHOW" | awk -v n=$RN '$6==n{print $1}')) ;;
 nested) RD=$(sudo -n losetup -f --show -o $((124928 * 4096)) --sizelimit $((2621440 * 4096)) $(p 32)) ;;
 image)
 	# as the Tab S5e's initramfs: the extents the device zip wrote at the end of recovery, dm-linear over userdata
@@ -606,7 +631,10 @@ image)
 	fi ;;
 esac
 if [ -n "$RD" ]; then
-	LBL=$(sudo -n blkid -o value -s LABEL $RD); [ "$LBL" = vibeos ] && ok "root $RD: label vibeos" || bad "root label '$LBL'"
+	LBL=$(sudo -n blkid -o value -s LABEL $RD); [ "$LBL" = $RLBL ] && ok "root $RD: label $RLBL" || bad "root label '$LBL', want $RLBL"
+	FS=$(rcat /etc/fstab | grep -E '^[^#][^[:space:]]*[[:space:]]+/[[:space:]]')
+	[ "$(echo "$FS" | wc -l)" = 1 ] && [ "$(echo "$FS" | awk '{print $1}')" = "LABEL=$RLBL" ] && ok "fstab: / by LABEL=$RLBL, the root's own" ||
+		bad "fstab's root line: '$FS', want LABEL=$RLBL"
 	sudo -n e2fsck -fn $RD > $F/fsck.log 2>&1 && ok "e2fsck -fn clean" || bad "e2fsck: $(tail -n 3 $F/fsck.log)"
 	IT=$(sudo -n debugfs -R "cat /etc/vibeos/installed-to" $RD 2>/dev/null | tr '\n' ' ')
 	echo "$IT" | grep -q "kind=$KIND " && ok "installed-to: $IT" || bad "installed-to: '$IT'"
@@ -634,6 +662,8 @@ case $MODE in
 new) echo "$SHOW" | grep -q " $PNEW .* $PNAME " && ok "new $PNAME #$PNEW" || bad "no $PNAME #$PNEW"
      [ "$(sudo -n dd if=$(p $PUD) bs=1 skip=1080 count=2 status=none | od -An -tx1 | tr -d ' ')" = 53ef ] && ok "userdata formatted again (ext4, as it was)" || bad "userdata not formatted" ;;
 whole) [ "$(echo "$SHOW" | awk -v n=$PNAME '$6==n{print $1}')" = $PUD ] && ! echo "$SHOW" | grep -q ' userdata ' && ok "userdata became $PNAME #$PUD" || bad "table" ;;
+inplace) tbl $D | cmp -s - $F/gpt-pre.bin && [ "$SHOW" = "$SHOW0" ] && [ "$(echo "$SHOW" | awk -v n=$PUD '$1==n{print $6}')" = userdata ] &&
+	ok "inplace: the table byte for byte as the session found it (both halves), #$PUD still userdata" || bad "inplace: the table changed" ;;
 existing|image) if [ -n "${HELD:-}" ]; then	# the held session wrote the table (userdata became PNAME), this one kept it
 	[ "$SHOW" = "$SHOWH" ] && [ "$(echo "$SHOW" | awk -v n=$PNAME '$6==n{print $1}')" = $PUD ] && ! echo "$SHOW" | grep -q ' userdata ' &&
 		ok "userdata became $PNAME #$PUD in the held session; the table as it left it" || bad "table: not as the held session left it"
@@ -663,7 +693,10 @@ s5e_full() {
 		[ "$(sumof $(p $n))" = "${BEFORE[$n]}" ] || ch="$ch $n"
 	done
 	[ -z "$ch" ] && ok "every other partition untouched" || bad "partitions changed:$ch"
-	[ $PRE = fresh ] && [ -s $F/gpt-orig.bin ] || { echo "  (PRE $PRE: no table from before to keep)"; return 0; }
+	[ "$MODE" != inplace ] || { sed -n 's/^ui_print *//p' $F/system.screen | grep -qx "Android's data partition (userdata) becomes VibeOS's, the whole storage. The partition table is not changed." &&
+		ok "the screen: userdata becomes VibeOS's, the table not changed" || bad "the screen: no word that the table stays"; }
+	case $PRE in fresh|r3stuck) ;; *) echo "  (PRE $PRE: no table from before to keep)"; return 0 ;; esac
+	[ -s $F/gpt-orig.bin ] || { bad "no gpt-orig.bin"; return 0; }
 	GH=$(sha256sum < $F/gpt-orig.bin | cut -d' ' -f1) GB=$(stat -c %s $F/gpt-orig.bin)
 	sudo -n dd if=$RP bs=4096 skip=$TB count=1 status=none | tr -d '\000' > $F/gpt-stash.txt
 	sudo -n dd if=$RP bs=4096 skip=$((TB + 1)) count=$(((GB + 4095) / 4096)) status=none | head -c $GB > $F/gpt-stash.bin
@@ -676,57 +709,82 @@ s5e_full() {
 		[ "$(rmode /var/lib/vibeos/install/gpt-before.bin)" = 644 ] && ok "in the root: /var/lib/vibeos/install/gpt-before.bin and .txt, the same" ||
 		bad "in the root: /var/lib/vibeos/install/gpt-before.* missing or not the same"
 	n=system; [ -z "${HELD:-}" ] || n=held
-	sed -n 's/^ui_print *//p' $F/$n.screen | grep -q "The partition table as it is now is kept (sha256 $(echo $GH | cut -c1-16)\.\.\.), for the way back: INSTALL-s5e.txt" &&
-		ok "the screen ($n): the table kept, its sha256, INSTALL-s5e.txt" || bad "the screen ($n): $(grep -i 'partition table' $F/$n.screen | tr '\n' ';')"
+	if [ $PRE = r3stuck ]; then
+		sed -n 's/^ui_print *//p' $F/$n.screen | grep -q "The partition table from before VibeOS is still kept in the end of recovery (sha256 $(echo $GH | cut -c1-16)\.\.\.)" &&
+			ok "the screen ($n): r3's copy of the table from before kept, its sha256" || bad "the screen ($n): $(grep -i 'partition table' $F/$n.screen | tr '\n' ';')"
+	else
+		sed -n 's/^ui_print *//p' $F/$n.screen | grep -q "The partition table as it is now is kept (sha256 $(echo $GH | cut -c1-16)\.\.\.), for the way back: INSTALL-s5e.txt" &&
+			ok "the screen ($n): the table kept, its sha256, INSTALL-s5e.txt" || bad "the screen ($n): $(grep -i 'partition table' $F/$n.screen | tr '\n' ';')"
+	fi
 	[ -z "${HELD:-}" ] || { sed -n 's/^ui_print *//p' $F/system.screen | grep -q "The partition table from before VibeOS is still kept in the end of recovery (sha256 $(echo $GH | cut -c1-16)\.\.\.)" &&
 		ok "the run after the restart: the table from before found at the end of recovery" || bad "after the restart: $(grep -i 'partition table' $F/system.screen | tr '\n' ';')"; }
 }
-# the Xiaomi Pad 5's one-zip install: boot_b = the zip's boot_b.img, zeros up to its last 512 KiB, which hold the table
-# from before (as the root does); every other partition but userdata (now linux), the one PRE existing made and the
-# harness's metadata untouched: slot a's boot, vendor_boot (the recovery), dtbo and vbmeta, and misc among them; the
-# last line on the screen the fastboot step; a held first run stopped as step 1 of 2, without "ERROR"
+# the Xiaomi Pad 5's one-zip install (r6): bootS = the zip's boot_b.img, zeros up to its last 512 KiB, which hold the
+# table from before (as the root does); dtboS zeros; bootS and dtboS as they were before the first run, whole, in the
+# root; every other partition but userdata (now linux), the one PRE existing made and the harness's metadata
+# untouched: the other slot, vendor_boot_a (the recovery), vbmeta and misc among them; the last two lines on the screen
+# "VibeOS is written ..." and "The tablet now restarts into VibeOS.", no fastboot step; a held first run stopped as
+# step 1 of 2, without "ERROR"
 nabu_full() {
-	local BB RP RS TB GB ch n last	# (GH: the table's sha256, for fagain too)
+	local BB RP RS TB GB ch n last f w t	# (GH: the table's sha256, for fagain too)
 	BB=$(unzip -p $DEVZIP boot_b.img | wc -c)
 	RP=$(p $PBOOT) RS=$(psize $PBOOT); TB=$((RS / 4096 - 128))
 	same $RP boot_b.img $BB && [ -z "$(sudo -n head -c $((RS - 524288)) $RP | tail -c +$((BB + 1)) | tr -d '\000' | head -c 1)" ] &&
-		ok "boot_b = the zip's boot_b.img ($BB bytes), zeros up to its last 512 KiB" || bad "boot_b"
+		ok "boot$S = the zip's boot_b.img ($BB bytes), zeros up to its last 512 KiB" || bad "boot$S"
+	[ -z "$(sudo -n cat $(p $PDTBO) | tr -d '\000' | head -c 1)" ] && ok "dtbo$S: zeros ($(psize $PDTBO) bytes)" || bad "dtbo$S not cleared"
 	ch=; for n in $PNS; do
 		[ -n "${BEFORE[$n]:-}" ] || continue
-		case $n in $PBOOT|$PMETA|$PUD|$PNEW) continue ;; esac
+		case $n in $PBOOT|$PDTBO|$PMETA|$PUD|$PNEW) continue ;; esac
 		[ "$(sumof $(p $n))" = "${BEFORE[$n]}" ] || ch="$ch $n"
 	done
-	[ -z "$ch" ] && ok "every other partition untouched (slot a's boot, vendor_boot, dtbo, vbmeta; misc; super; the per-unit ones)" || bad "partitions changed:$ch"
+	[ -z "$ch" ] && ok "every other partition untouched (the other slot, vendor_boot_a, vbmeta; misc; super; the per-unit ones)" || bad "partitions changed:$ch"
 	last=$(sed -n 's/^ui_print *//p' $F/system.screen | grep -v -e '^ *$' -e '^script succeeded: result was' | tail -n 1)	# (the updater's own last line)
-	[ "$last" = "Almost done. The tablet now restarts into fastboot. On the computer run: fastboot set_active b, then fastboot reboot" ] &&
-		ok "the last line on the screen: $last" || bad "the last line on the screen: '$last'"
+	[ "$last" = "The tablet now restarts into VibeOS." ] && ok "the last line on the screen: $last" || bad "the last line on the screen: '$last'"
 	sed -n 's/^ui_print *//p' $F/system.screen | grep -qx 'VibeOS is written. Login: user, password 147147.' &&
-		! sed -n 's/^ui_print *//p' $F/system.screen | grep -q '^Done\.' && ok "no 'Done.' before the fastboot step" || bad "the screen says Done, or not 'VibeOS is written'"
+		! sed -n 's/^ui_print *//p' $F/system.screen | grep -q '^Done\.' && ok "'VibeOS is written. Login: user, password 147147.', no 'Done.'" ||
+		bad "the screen says Done, or not 'VibeOS is written'"
+	! grep -q -i 'fastboot set_active\|restarts into fastboot' $F/system.screen && ok "no fastboot step" || bad "the screen still has a fastboot step"
 	grep -qx 'TEST: here recovery would restart' $F/system.screen || grep -q 'TEST: here recovery would restart' $F/system.err &&
-		ok "it restarts (into fastboot: reboot,bootloader in the updater-script)" || bad "no restart at the end"
+		ok "it restarts (reboot in the updater-script)" || bad "no restart at the end"
+	# bootS and dtboS from before the first run, whole, and their record
+	for f in boot dtbo; do
+		n=$PBOOT; [ $f = boot ] || n=$PDTBO
+		w=$(rcat /var/lib/vibeos/install/$f$S-before.img | sha256sum | cut -d' ' -f1)
+		[ "$w" = "${BEFOREW[$n]}" ] && [ "$(rmode /var/lib/vibeos/install/$f$S-before.img)" = 644 ] &&
+			ok "in the root: /var/lib/vibeos/install/$f$S-before.img, $f$S as it was before (whole, sha256 $(echo $w | cut -c1-16)...)" ||
+			bad "in the root: $f$S-before.img missing or not $f$S as it was ($(echo $w | cut -c1-16) vs $(echo ${BEFOREW[$n]} | cut -c1-16))"
+	done
+	rcat /var/lib/vibeos/install/boot-dtbo-before.txt > $F/boot-dtbo-before.txt
+	[ "$(grep -v '^#' $F/boot-dtbo-before.txt | tr '\n' ';')" = "slot ${S#_};boot$S $(psize $PBOOT) ${BEFOREW[$PBOOT]};dtbo$S $(psize $PDTBO) ${BEFOREW[$PDTBO]};" ] &&
+		ok "boot-dtbo-before.txt: slot ${S#_}, boot$S and dtbo$S, their sizes and sha256" || bad "boot-dtbo-before.txt: $(grep -v '^#' $F/boot-dtbo-before.txt | tr '\n' ';')"
 	if [ -n "${HELD:-}" ]; then
-		sed -n 's/^ui_print *//p' $F/held.screen | grep -q '^Step 1 of 2 is done (not an error): .*tap Advanced, then Reboot to recovery' &&
-			ok "the held run: 'Step 1 of 2 is done (not an error)', Advanced, Reboot to recovery" || bad "the held run's screen: $(sed -n 's/^ui_print *//p' $F/held.screen | tail -n 2 | tr '\n' ';')"
-		sed -n 's/^ui_print *//p' $F/held.screen | grep -q '^ERROR: Step 1' && bad "the held run says ERROR" || ok "the held run's stop without ERROR"
+		t=$(sed -n 's/^ui_print *//p' $F/held.screen)
+		echo "$t" | grep -q '^Step 1 of 2 is done (not an error): .*In TWRP tap Reboot, then Bootloader;.*tap Advanced, ADB Sideload, and sideload the same zip' &&
+			ok "the held run: 'Step 1 of 2 is done (not an error)', Reboot, Bootloader, ADB Sideload" || bad "the held run's screen: $(echo "$t" | tail -n 2 | tr '\n' ';')"
+		echo "$t" | grep -q '^ERROR: Step 1' && bad "the held run says ERROR" || ok "the held run's stop without ERROR"
 		grep -qx 'again=1' $F/vibeos-held.prop && ok "the held run: again=1" || bad "the held run: no again=1"
+		grep -q "^# (a second run: the first run's copy of the partition table was taken out of boot$S's copy again;" $F/boot-dtbo-before.txt &&
+			ok "the second run: boot$S's copy made again from the first run's record" || bad "the second run: boot-dtbo-before.txt does not say the copy was made again"
 	fi
 	[ -s $F/gpt-orig.bin ] || { echo "  (no table from before to keep)"; return 0; }
 	GH=$(sha256sum < $F/gpt-orig.bin | cut -d' ' -f1) GB=$(stat -c %s $F/gpt-orig.bin)
 	sudo -n dd if=$RP bs=4096 skip=$TB count=1 status=none | tr -d '\000' > $F/gpt-stash.txt
 	sudo -n dd if=$RP bs=4096 skip=$((TB + 1)) count=$(((GB + 4095) / 4096)) status=none | head -c $GB > $F/gpt-stash.bin
-	[ "$(head -n 1 $F/gpt-stash.txt)" = "VIBEOS-GPT-BEFORE 1" ] && [ "$(tail -n 1 $F/gpt-stash.txt)" = END ] &&
+	[ "$(head -n 1 $F/gpt-stash.txt)" = "VIBEOS-GPT-BEFORE 1" ] && grep -qx END $F/gpt-stash.txt &&
 		[ "$(grep -E '^(disk|sector|primary|backup|bytes|sha256) ' $F/gpt-stash.txt | tr '\n' ';')" = "disk $L;sector 4096;primary 0 $GT0;backup $((DS - GT1)) $GT1;bytes $GB;sha256 $GH;" ] &&
 		cmp -s $F/gpt-stash.bin $F/gpt-orig.bin &&
-		ok "the last 512 KiB of boot_b: the table from before (sectors 0-$((GT0 - 1)) and $((DS - GT1))-$((DS - 1)), $GB bytes, sha256 $(echo $GH | cut -c1-16)...) and its txt" ||
-		bad "the last 512 KiB of boot_b: $(grep -v '^#' $F/gpt-stash.txt | head -n 8 | tr '\n' ';')"
-	cmp -s <(rcat /var/lib/vibeos/install/gpt-before.bin) $F/gpt-orig.bin && cmp -s <(rcat /var/lib/vibeos/install/gpt-before.txt) $F/gpt-stash.txt &&
+		ok "the last 512 KiB of boot$S: the table from before (sectors 0-$((GT0 - 1)) and $((DS - GT1))-$((DS - 1)), $GB bytes, sha256 $(echo $GH | cut -c1-16)...) and its txt" ||
+		bad "the last 512 KiB of boot$S: $(grep -v '^#' $F/gpt-stash.txt | head -n 8 | tr '\n' ';')"
+	# (the text block carries one more line after END: boot's sha from before, for a second run)
+	sed -n '1,/^END$/p' $F/gpt-stash.txt > $F/gpt-stash-txt.txt
+	cmp -s <(rcat /var/lib/vibeos/install/gpt-before.bin) $F/gpt-orig.bin && cmp -s <(rcat /var/lib/vibeos/install/gpt-before.txt) $F/gpt-stash-txt.txt &&
 		[ "$(rmode /var/lib/vibeos/install/gpt-before.bin)" = 644 ] && ok "in the root: /var/lib/vibeos/install/gpt-before.bin and .txt, the same" ||
 		bad "in the root: /var/lib/vibeos/install/gpt-before.* missing or not the same"
 	n=system; [ -z "${HELD:-}" ] || n=held
 	sed -n 's/^ui_print *//p' $F/$n.screen | grep -q "The partition table as it is now is kept (sha256 $(echo $GH | cut -c1-16)\.\.\.), for the way back: INSTALL-nabu.txt" &&
 		ok "the screen ($n): the table kept, its sha256, INSTALL-nabu.txt" || bad "the screen ($n): $(grep -i 'partition table' $F/$n.screen | tr '\n' ';')"
-	[ -z "${HELD:-}" ] || { sed -n 's/^ui_print *//p' $F/system.screen | grep -q "The partition table from before VibeOS is still kept in the end of boot_b (sha256 $(echo $GH | cut -c1-16)\.\.\.)" &&
-		ok "the run after the restart: the table from before found at the end of boot_b" || bad "after the restart: $(grep -i 'partition table' $F/system.screen | tr '\n' ';')"; }
+	[ -z "${HELD:-}" ] || { sed -n 's/^ui_print *//p' $F/system.screen | grep -q "The partition table from before VibeOS is still kept in the end of boot$S (sha256 $(echo $GH | cut -c1-16)\.\.\.)" &&
+		ok "the run after the restart: the table from before found at the end of boot$S" || bad "after the restart: $(grep -i 'partition table' $F/system.screen | tr '\n' ';')"; }
 }
 # the boot pieces
 same() { [ "$(sudo -n head -c $3 $1 | sha256sum)" = "$(unzip -p $DEVZIP $2 | head -c $3 | sha256sum)" ]; }
@@ -841,7 +899,7 @@ fi
 open_rd() {	# TAG: the root as the device sees it, in RD
 	RD=
 	case $KIND in
-	part) RD=$(p $($HOST $HSS show $D | awk -v n=$PNAME '$6==n{print $1}')) ;;
+	part) RD=$(p $($HOST $HSS show $D | awk -v n=$RN '$6==n{print $1}')) ;;
 	image)
 		local RP=$(p $PREC) n
 		n=$(cat /sys/class/block/$(basename $RP)/size)
@@ -966,7 +1024,8 @@ if [ -n "${FAGAIN:-}" ]; then
 		[ $SRC2 = 0 ] && ok "fagain: succeeded" || bad "fagain: failed: $(grep '^error=' $R/tmp/vibeos.prop)"
 		echo "  fagain prop: $(tr '\n' ' ' < $R/tmp/vibeos.prop)"
 		grep -q -E 'Volume Up/Down|Power: choose' $F/system2.screen && bad "fagain: a question on the screen" || ok "fagain: no question asked"
-		[ "$(prop mode)" = existing ] && ok "fagain: mode existing ($(prop name))" || bad "fagain: mode $(prop mode)"
+		FM=existing; [ "$MODE" != inplace ] || FM=inplace	# (the Tab S5e: userdata labelled gts4lv_root, inplace again)
+		[ "$(prop mode)" = $FM ] && ok "fagain: mode $FM ($(prop name))" || bad "fagain: mode $(prop mode), want $FM"
 		sudo -n blockdev --flushbufs $L
 		[ "$($HOST $HSS show $D)" = "$SHOW1" ] && ok "fagain: the table as the first session left it" || bad "fagain: the table changed"
 		for n2 in $EFSN; do [ "$(sumof $(p $n2))" = "${BEFORE[$n2]}" ] || bad "fagain: partition $n2 (efs/sec_efs/radio) changed"; done
@@ -978,14 +1037,22 @@ if [ -n "${FAGAIN:-}" ]; then
 				ok "fagain: the table from before found at the end of recovery" || bad "fagain: $(grep -i 'partition table' $F/system2.screen | tr '\n' ';')"; }
 		elif [ $TABLE = nabu ]; then
 			[ "$(sumof $(p $PREC))" = "${BEFORE[$PREC]}" ] && ok "fagain: vendor_boot_a (LineageOS's recovery) untouched" || bad "fagain: vendor_boot_a changed"
-			[ -z "${GH:-}" ] || { grep -q "still kept in the end of boot_b (sha256 $(echo $GH | cut -c1-16)" $F/system2.screen &&
-				ok "fagain: the table from before found at the end of boot_b" || bad "fagain: $(grep -i 'partition table' $F/system2.screen | tr '\n' ';')"; }
+			[ -z "${GH:-}" ] || { grep -q "still kept in the end of boot$S (sha256 $(echo $GH | cut -c1-16)" $F/system2.screen &&
+				ok "fagain: the table from before found at the end of boot$S" || bad "fagain: $(grep -i 'partition table' $F/system2.screen | tr '\n' ';')"; }
+			grep -q "boot$S holds a VibeOS kernel already: no Android boot image there to keep" $F/system2.screen &&
+				ok "fagain: boot$S's VibeOS kernel not kept as Android's" || bad "fagain: no word that boot$S holds VibeOS's kernel"
 		else
 			[ "$(sumof $(p $PREC))" = "${BEFORE[$PREC]}" ] && ok "fagain: recovery untouched" || bad "fagain: recovery changed"
 		fi
 		[ "$(sumof $(p $PBOOT) 64)" = "$BOOT1" ] && ok "fagain: boot as the first session wrote it" || bad "fagain: boot differs"
 		if open_rd after; then
 			sudo -n e2fsck -fn $RD > $F/fsck2.log 2>&1 && ok "fagain: e2fsck -fn clean" || bad "fagain: e2fsck: $(tail -n 3 $F/fsck2.log)"
+			[ "$(sudo -n blkid -o value -s LABEL $RD)" = $RLBL ] && [ "$(rcat /etc/fstab | grep -c "^LABEL=$RLBL[[:space:]]")" = 1 ] &&
+				ok "fagain: the root labelled $RLBL, its fstab by that label" || bad "fagain: label '$(sudo -n blkid -o value -s LABEL $RD)', want $RLBL"
+			# (said, not failed: a reinstall over VibeOS finds VibeOS's kernel in bootS and keeps no copy of it; the
+			# first install's copy of Android's bootS and dtboS went with the old root)
+			[ $TABLE != nabu ] || { rstat /var/lib/vibeos/install/boot$S-before.img | grep -q '^Inode:' && echo "  (fagain: boot$S-before.img in the root)" ||
+				echo "  (fagain: NOTE no boot$S-before.img in the root any more: the first install's copy of Android's boot$S went with the old root)"; }
 			for f in /home/user/vibeos-test-marker /etc/NetworkManager/system-connections/vibeos-test.nmconnection; do
 				sudo -n debugfs -R "stat $f" $RD 2>/dev/null | grep -q '^Inode:' && bad "fagain: $f is still there" || ok "fagain: $f gone"
 			done

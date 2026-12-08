@@ -119,9 +119,17 @@ it outlives the inner GPT, the cleared first and last MiB and the ESP at 8 MiB),
 `/var/lib/vibeos/install/gpt-before.{bin,txt}` on the root and to `vibeos/` in the ESP. INSTALL-poco.txt's GOING
 BACK gives the restore.
 
-On the Galaxy Tab S5e Wi-Fi userdata, the last partition, becomes `linux` (kind `part`, label `vibeos`) and Android
-goes; its initramfs (`s5e/init`, in the Linux image at 34 MiB of `recovery`) boots a partition named `linux` that
-carries ext4 before it looks for the dual-boot install's image file in userdata. Samsung's bootloader starts
+On the Galaxy Tab S5e Wi-Fi the root goes into userdata itself, the last partition (`inplace`: kind `part`, name
+`userdata`, label `gts4lv_root`), and Android goes; the partition table is never written there. The tablet's eMMC
+ignores writes to the primary table: r3's rename of userdata to `linux` (2026-12-08) reached only the backup half,
+the tablet started with the old table and its initramfs found no `linux`. That initramfs (`s5e/init`, in the Linux
+image at 34 MiB of `recovery`) boots a partition named `linux` that carries ext4, else a userdata whose ext4 label is
+`gts4lv_root`, before it looks for the dual-boot install's image file in userdata. `finish` points the root's
+`/etc/fstab` at `LABEL=gts4lv_root` while the root is mounted, then gives it that label last, after the last e2fsck,
+read back: a stopped install leaves the tablet in the initramfs, never in a root without its fstab, and the device
+part's `find` refuses a userdata without the label. An install again (userdata labelled `gts4lv_root`, or r3's
+`vibeos`) takes the same path; an earlier `linux` (an install whose rename did stick) is used again (`existing`).
+Samsung's bootloader starts
 `recovery` while `misc` says boot-recovery and `boot` otherwise, and on this tablet both get U-Boot: `recovery` keeps
 the dual-boot layout (U-Boot, LineageOS 22.2's recovery at 4 MiB, Linux at 34 MiB), from which U-Boot reads Linux and,
 in its menu (Volume Down at power-on), LineageOS's recovery, the way to sideload again; `boot` gets the same U-Boot,
@@ -130,10 +138,11 @@ in its menu (Volume Down at power-on), LineageOS's recovery, the way to sideload
 entry), and the slot's `/init` replaced; each swap is proved first by the unchanged rewrite giving the input back and
 after by the reverse swap on the output giving it back again. The device part writes `boot` first (U-Boot, the rest
 zeros, read back), then `recovery` region by region, each only where it differs, read back as a whole, then the copy
-of the partition table into `recovery`'s last 512 KiB (the root starts at the first byte of `linux`, so the POCO's
-place 4 MiB into it is not free; `gpt_tail_at`), and keepmisc holds boot-recovery until the restart. `auto` keeps that
-copy as on the POCO (it is written there before the table changes and found there after a restart), and the root
-gets one too. The device folder comes from `full-device.sh s5e OUT` with `FULL_DEBS` (the release folder's `debs/`,
+of the partition table into `recovery`'s last 512 KiB (the root starts at the first byte of its partition, so the
+POCO's place 4 MiB into it is not free; `gpt_tail_at`), and keepmisc holds boot-recovery until the restart. `auto`
+keeps that copy (here a record: the table does not change), and on an install again keeps the copy an earlier one
+left there while the storage's primary half is still the one it holds (r3's copy, from before its rename reached the
+backup half); the root gets one too. The device folder comes from `full-device.sh s5e OUT` with `FULL_DEBS` (the release folder's `debs/`,
 the device's own builds of what Debian lacks among them), `FULL_BOOT` (`recovery.img`, `uboot.img`, `keepmisc`),
 `zip/full/ov-018/s5e` (the units the tablet's configuration masks, its brightness keyfile, the panel's
 `keep_power=0`, the keyboard's FPGA bitstream service) and `FULL_DCONF="local gdm"`: the package ships dconf keyfiles
@@ -237,7 +246,13 @@ A checklist for adding a device to `build-zips.sh full`; the Galaxy S10e and S20
    boot looks for: U-Boot's `root=PARTLABEL=...` bootargs, or the initramfs built into the kernel. `auto` makes
    userdata that partition up to the disk's last usable block, so userdata has to be the last partition of its disk
    (or followed only by an earlier VibeOS partition); the GPT tool (`src/s10e-part.c`, `vibeos-part` in the zip)
-   checks the whole table first and refuses anything else before a byte is written.
+   checks the whole table first and refuses anything else before a byte is written. It also reads the table back
+   from the storage itself after `apply`, `whole` and `nest` (BLKFLSBUF and O_DIRECT, past the page cache), before
+   the kernel is told: storage whose first sectors ignore the write (the Tab S5e's eMMC kept its old primary table,
+   2026-12-08, while the write said it was done) gets the backup half put back and exit 4, the table as it was;
+   a primary that is neither table, or a backup that cannot be put back, exit 5. `test/part-test.sh` runs both with
+   `src/s10e-part-test` (`-DTEST_DROP_PRIMARY`: its image file ignores the writes `VP_TEST_DROP` names), and with
+   `PT_LOOP=1` on loop devices of 512- and 4096-byte sectors.
 4. **The boot piece**: the device installer's `boot` step writes it to the device's boot partition (the rest of that
    partition zeros) and the logos to its logo partition. The recovery partition is never written: LineageOS's
    recovery stays the way to install again or to go back. A device whose recovery lives inside boot (A/B, no
@@ -309,7 +324,8 @@ make -C image/src s10e-part                    # the GPT tool, vibeos-part in th
 `get-update-binary.sh` takes the updater out of a LineageOS build zip, because it is LineageOS's and not in this
 repository. The release's zips carry the one from the LineageOS build named above (sha256 `3748b295…`), and
 `build-zips.sh` says when yours is another (`STRICT=1` refuses it). Built with Debian 13's
-`gcc-aarch64-linux-gnu` (14.2.0-19), `vibeos-part` comes out as the release's binary (`0809e754…`).
+`gcc-aarch64-linux-gnu` (14.2.0-19), `vibeos-part` comes out as the release's binary (`4732c599…`, the one that
+reads the table back; the source before it gives `0809e754…`).
 
 ### 2. The inputs
 
@@ -447,13 +463,13 @@ only hardware shows (its `vibeos ... mem MiB` lines).
   ZT_REC=rpoco EXPECT=old` runs `fresh` in a LineageOS 22.2 recovery (the POCO's ramdisk; its dd has no O_DIRECT):
   the zip must stop at its check with nothing changed. `ZT_REC=r-s20-los24` runs a case in the S20 FE's own
   LineageOS 24 recovery (`nura/test/recovery-chroot.py` unpacks a recovery.img; an lz4 ramdisk needs `lz4`).
-- **The Tab S5e**: `ZT_ID=NAME ZT_REC=r-s5e-los22base test/zip-test.sh ZIP full fresh -- s5e`: the same, in the Tab
-  S5e's own LineageOS 22.2 recovery (recovery.img's 4-34 MiB), on a disk with the SM-T720's partition table
-  (`test/gpt-s5e.py`).
-- **The Xiaomi Pad 5**: `ZT_ID=NAME ZT_REC=r-nabu-los221 HELD=1 test/zip-test.sh ZIP full fresh|existing -- nabu`:
-  the same, in its own LineageOS 22.1 recovery (the vendor ramdisk of its `vendor_boot.img`, which
-  `nura/test/recovery-chroot.py` unpacks too), on its sda and a disk with its other LUNs' partitions (`test/gpt-nabu.py`, 4096-byte sectors), both
-  runs.
+- **The Tab S5e**: `ZT_ID=NAME ZT_REC=r-s5e-los22base test/zip-test.sh ZIP full fresh|wholed|r3stuck -- s5e`
+  (`fresh` also with `FAGAIN=1` and with `S5E_REC_BEFORE`): the same, in the Tab S5e's own LineageOS 22.2 recovery
+  (recovery.img's 4-34 MiB), on a disk with the SM-T720's partition table (`test/gpt-s5e.py`).
+- **The Xiaomi Pad 5**: `ZT_ID=NAME ZT_REC=r-nabu-los221 test/zip-test.sh ZIP full fresh|existing -- nabu`, also with
+  `ZT_SLOT=_b`, `HELD=1` and `FAGAIN=1`: the same, in its own LineageOS 22.1 recovery (the vendor ramdisk of its
+  `vendor_boot.img`, which `nura/test/recovery-chroot.py` unpacks too), on its sda and a disk with its other LUNs'
+  partitions (`test/gpt-nabu.py`, 4096-byte sectors).
 - **The POCO**: `sudo unshare -m --propagation private bash test/zip-test-poco.sh ZIP full CASE`, with `POCO_LOS`
   naming a folder with LineageOS 22.2-20261102's `dtbo.img` and `vbmeta.img`. `CASE` is `stock`, `existing`,
   `again`, `rc3`, `abort` or `refused`.
@@ -674,19 +690,28 @@ is written and say to restart and install again, and a second one must install. 
 more over the VibeOS it installed: no question, the same table and boot, and a file in `/home/user` and a
 NetworkManager connection planted in between must be gone. With DEVICE `s5e` the disk is the Galaxy Tab S5e's
 (`OUT/work/test/sda-s5e.img`, made by `test/gpt-s5e.py OUT`: its 57 partitions as read from a tablet, on 512-byte
-sectors, GUIDs of its own) and the PRE cases `fresh` and `wholed`: `boot` must be U-Boot and zeros, `recovery` the
-zip's `recovery.img`, zeros up to its last 512 KiB and there the table from before (also in the root), misc
-boot-recovery; then the way back runs the copy's two `dd` lines with recovery's `dd` and must give the table back
-byte for byte. `S5E_REC_BEFORE=FILE` starts with FILE (the dual-boot `recovery.img`) and an extent list in
+sectors, GUIDs of its own) and the PRE cases `fresh`, `wholed` and `r3stuck`: `boot` must be U-Boot and zeros,
+`recovery` the zip's `recovery.img`, zeros up to its last 512 KiB and there the table from before (also in the root),
+misc boot-recovery. `fresh` and `r3stuck` install `inplace`: the table byte for byte as the session found it, userdata
+still userdata, the root in it labelled `gts4lv_root` and its fstab mounting `/` by that label; `wholed` (a `linux`
+already) is `existing`. `r3stuck` is the tablet as r3 left it: the backup half with userdata renamed `linux`, the
+primary LineageOS's, and r3's copy of the table from before at the end of `recovery`, which must stay the copy kept.
+Then the way back runs the copy's two `dd` lines with recovery's `dd` and must give the table from before back byte
+for byte. `S5E_REC_BEFORE=FILE` starts with FILE (the dual-boot `recovery.img`) and an extent list in
 `recovery`, as on a tablet with the dual-boot install: its LineageOS region must not be written again.
 With DEVICE `nabu` the disk is the Xiaomi Pad 5's sda (`OUT/work/test/sda-nabu32.img`, made by `test/gpt-nabu.py
 SDA LUNS`: its 31 partitions and its table as read from a tablet, 32 entries on 4096-byte sectors with zeros between
 the backup's entries and header), the other LUNs' boot and per-unit partitions on a second disk
-(`OUT/work/test/luns-nabu.img`), and getprop answers slot `_a` (`ZT_SLOT`: another, which the zip must refuse); PRE
-`fresh` or `existing` (the dual boot's `linux` of 53 GiB behind userdata, as on that tablet), with `HELD=1`: the first run must stop as "Step 1 of
-2", without "ERROR" and with `again=1`. `boot_b` must be the zip's `boot_b.img`, zeros up to its last 512 KiB and
-there the table from before; every other partition (slot a's `boot`, `vendor_boot`, `dtbo`, `vbmeta`, misc) untouched;
-the last line on the screen the fastboot step; then the way back from `boot_b`, as on the Tab S5e.
+(`OUT/work/test/luns-nabu.img`), and getprop answers slot `_a` (`ZT_SLOT=_b`: slot b, which the zip installs into the
+same way); PRE `fresh` or `existing` (the dual boot's `linux` of 53 GiB behind userdata, as on that tablet). That
+slot's `boot` must be the zip's `boot_b.img`, zeros up to its last 512 KiB and there the table from before, its
+`dtbo` zeros, both as they were before the first run, whole, in the root's `/var/lib/vibeos/install/`
+(`boot_X-before.img`, `dtbo_X-before.img`, `boot-dtbo-before.txt`); every other partition (the other slot,
+`vendor_boot_a`, `vbmeta`, misc) untouched; the last line on the screen "The tablet now restarts into VibeOS.", no
+fastboot step; then the way back from that `boot`, as on the Tab S5e. The recovery chroots have no `dmsetup`, so with
+`HELD=1` nothing takes the map down: the first run must stop as "Step 1 of 2", without "ERROR" and with `again=1`,
+and the second run's copy of `boot` must be made again, as it was before the first run. The one-run path, where
+`prepare` takes TWRP's map down, is tested only on a tablet.
 `test/init-test.sh` runs the S5e's `/init` with a partition `linux` too (`linux`: it must check and boot it and leave
 no dual-boot marker; `nofs`: no ext4 there, it must stay and touch nothing).
 
