@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """vibeos-devd and vibe-sdk end to end, on a private session bus (run under dbus-run-session): a project from the
 template, its checks, builds that succeed, fail, queue, are cancelled and time out, runs, a daemon that is stopped
-under a job, and the developer sandbox (a hostile project, a sandbox that is missing or turned off).
+under a job, the developer sandbox (a hostile project, a sandbox that is missing or turned off) and the fetch step of
+a project with Meson wraps.
 Usage: test-devd.py VIBEOS-DEVD VIBE-SDK TEMPLATES
 
 VIBEOS_SANDBOX names the vibeos-sandbox to test with (the build tree's); without one that works here (no user
 namespaces, in a chroot) the jobs run with VIBEOS_DEVD_SANDBOX=off and the sandbox's own tests are skipped.
 VIBEOS_DEVD_TEST_KEEP=1 keeps each test's directory for a look afterwards."""
+import functools
+import hashlib
+import http.server
+import io
 import os
 import re
 import shutil
@@ -15,7 +20,9 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
 import unittest
 
@@ -627,6 +634,142 @@ class FailClosed(unittest.TestCase):
         self.assertIn(('sandbox-off', 'top.example.mine', 'run'), audit)
         self.assertIn('"sandbox" s "off"',
                       e.call('vibeos.Devd1.Projects', 'GetProject', 's', 'top.example.mine').stdout)
+
+
+# ---- Meson wraps -------------------------------------------------------------------------------------------------
+
+GREET_MESON = "project('greet', 'c', version: '1.0')\ngreet_dep = declare_dependency(sources: files('greet.c'), " \
+              "include_directories: include_directories('.'))\n"
+GREET_C = '#include <stdio.h>\n#include "greet.h"\nvoid greet (void) { puts ("hello from the wrap"); }\n'
+GREET_H = 'void greet (void);\n'
+WRAP_MESON = "project('withwrap', 'c', version: '0.1.0')\ngreet = subproject('greet')\nsubdir('src')\n"
+WRAP_SRC_MESON = "executable('%s', 'main.c', dependencies: greet.get_variable('greet_dep'))\n"
+WRAP_MAIN = '#include "greet.h"\nint main (void) { greet (); return 0; }\n'
+WRAP_FILE = '[wrap-file]\ndirectory = greet-1.0\nsource_url = http://127.0.0.1:%d/greet-1.0.tar.gz\n' \
+            'source_filename = greet-1.0.tar.gz\nsource_hash = %s\n'
+
+
+def tarball(files):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w:gz') as tf:
+        for name, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime = len(data), 0
+            tf.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+class Served(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.server.requests.append(self.path)
+        super().do_GET()
+
+
+def tree(root, skip):
+    """every file under `root` but `skip`, with its hash"""
+    out = {}
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if os.path.join(dirpath, d) != skip]
+        for name in files:
+            with open(os.path.join(dirpath, name), 'rb') as f:
+                out[os.path.relpath(os.path.join(dirpath, name), root)] = hashlib.sha256(f.read()).hexdigest()
+    return out
+
+
+class Wraps(unittest.TestCase):
+    """a project with a Meson wrap is fetched in a step of its own, with the network; the build stays offline; a project
+    without wraps builds as before"""
+
+    def setUp(self):
+        self.e = Env()
+        self.addCleanup(self.e.cleanup)
+        self.e.start()
+        served = os.path.join(self.e.base, 'served')
+        os.mkdir(served)
+        self.archive = tarball({'greet-1.0/meson.build': GREET_MESON, 'greet-1.0/greet.c': GREET_C,
+                                'greet-1.0/greet.h': GREET_H})
+        with open(os.path.join(served, 'greet-1.0.tar.gz'), 'wb') as f:
+            f.write(self.archive)
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Served, directory=served))
+        self.server.requests = []
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def wrap_project(self, app_id, sha256=None):
+        e = self.e
+        e.init_plain(app_id)
+        e.write(app_id, 'meson.build', WRAP_MESON)
+        e.write(app_id, 'src/meson.build', WRAP_SRC_MESON % app_id.split('.')[-1])
+        e.write(app_id, 'src/main.c', WRAP_MAIN)
+        e.write(app_id, 'subprojects/greet.wrap',
+                WRAP_FILE % (self.server.server_address[1], sha256 or hashlib.sha256(self.archive).hexdigest()))
+
+    def test_a_project_with_a_wrap_is_fetched_then_built_offline(self):
+        e = self.e
+        self.wrap_project('top.example.wrap')
+        src, build = e.project('top.example.wrap'), e.build_dir('top.example.wrap')
+        before = tree(src, os.path.join(src, 'subprojects'))
+        p = e.sdk('build', 'top.example.wrap', timeout=180)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(commands(p.stdout), ['meson subprojects download --sourcedir %s' % src,
+                                              'meson setup --wrap-mode=nodownload %s %s' % (build, src),
+                                              'meson compile -C %s' % build])
+        fetch = [line for line in p.stdout.splitlines() if line.startswith('$ ')][0]
+        if SANDBOX:
+            self.assertIn(' --ro-bind %s --bind %s --network ' % (src, os.path.join(src, 'subprojects')), fetch)
+            compile_ = [line for line in p.stdout.splitlines() if line.startswith('$ ')][2]
+            self.assertNotIn('--network', compile_)
+        self.assertEqual(self.server.requests, ['/greet-1.0.tar.gz'])
+        self.assertTrue(os.path.isfile(os.path.join(src, 'subprojects', 'packagecache', 'greet-1.0.tar.gz')))
+        self.assertTrue(os.path.isfile(os.path.join(src, 'subprojects', 'greet-1.0', 'greet.c')))
+        self.assertEqual(tree(src, os.path.join(src, 'subprojects')), before, 'it wrote outside subprojects/')
+        p = e.sdk('run', '--follow', 'top.example.wrap', check=0)
+        self.assertIn('hello from the wrap', p.stdout)
+        # the next build fetches nothing new
+        p = e.sdk('build', 'top.example.wrap', timeout=180)
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertEqual(commands(p.stdout), ['meson subprojects download --sourcedir %s' % src,
+                                              'meson compile -C %s' % build])
+        self.assertEqual(self.server.requests, ['/greet-1.0.tar.gz'])
+
+    def test_a_fetch_that_fails_stops_the_build(self):
+        e = self.e
+        self.wrap_project('top.example.badwrap', sha256='0' * 64)
+        p = e.sdk('build', 'top.example.badwrap', timeout=180)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertEqual(len(commands(p.stdout)), 1, p.stdout)
+        self.assertFalse(os.path.exists(os.path.join(e.build_dir('top.example.badwrap'), 'build.ninja')))
+        self.assertEqual(e.jobs('top.example.badwrap')[0][2], 'failed')
+
+    def test_a_project_without_wraps_builds_as_before(self):
+        e = self.e
+        e.init_plain('top.example.plain')
+        os.mkdir(os.path.join(e.project('top.example.plain'), 'subprojects'))   # a subprojects with no wrap in it
+        src, build = e.project('top.example.plain'), e.build_dir('top.example.plain')
+        p = e.sdk('build', 'top.example.plain', timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertEqual(commands(p.stdout), ['meson setup %s %s' % (build, src), 'meson compile -C %s' % build])
+        self.assertNotIn('--network', p.stdout)
+        self.assertEqual(os.listdir(os.path.join(src, 'subprojects')), [])
+        self.assertEqual(self.server.requests, [])
+
+    def test_subprojects_that_is_a_link_is_refused(self):
+        e = self.e
+        self.wrap_project('top.example.linked')
+        src = e.project('top.example.linked')
+        elsewhere = os.path.join(e.base, 'elsewhere')
+        os.rename(os.path.join(src, 'subprojects'), elsewhere)
+        os.symlink(elsewhere, os.path.join(src, 'subprojects'))
+        p = e.sdk('build', 'top.example.linked')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('not a directory of the project\'s own', p.stderr)
+        self.assertEqual(os.listdir(elsewhere), ['greet.wrap'])
+        self.assertEqual(self.server.requests, [])
 
 
 # ---- the template, against libvibeos -----------------------------------------------------------------------------

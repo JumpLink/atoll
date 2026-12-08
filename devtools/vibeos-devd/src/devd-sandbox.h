@@ -3,6 +3,9 @@
  *
  * A build sees the project read-only, its own build directory writable, the system's programs and libraries, an
  * empty home and /tmp, and no network, no session, no other file of the user's (vibeos-sandbox dev, sandbox/src/vs-dev.h).
+ * A project with Meson wraps gets a fetch step before it: Meson's own download of the wraps (meson subprojects
+ * download, no project code), with the network, the project read-only but for its subprojects/ directory, and nothing
+ * else of the build's; the build after it stays offline.
  * A preview is the app as an installed one runs: vibeos-sandbox run, with the project and its build readable, the
  * permissions its manifest declares and no others.
  *
@@ -27,6 +30,8 @@ gboolean devd_sandbox_check (GError **error);
 /* `argv` for a build step, to be run in the sandbox: a new vector, or a copy of `argv` when the sandbox is off.
  * NULL with `error` (G_DBUS_ERROR_FAILED) when it is asked for and not there. */
 char   **devd_sandbox_wrap_build (char **argv, const char *project_dir, const char *build_dir, GError **error);
+/* the same for the fetch step: the network on, `subprojects_dir` (the project's own, a real directory) writable */
+char   **devd_sandbox_wrap_fetch (char **argv, const char *project_dir, const char *subprojects_dir, GError **error);
 /* the same for a preview of the built program `argv` (as the app `app_id`, with `permissions` declared) */
 char   **devd_sandbox_wrap_run   (const char *app_id, char **argv, const char *project_dir, const char *build_dir,
                                   char **permissions, GError **error);

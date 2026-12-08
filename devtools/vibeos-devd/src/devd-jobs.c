@@ -10,6 +10,7 @@
 #include <glib-unix.h>
 #include <glib/gstdio.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -44,6 +45,7 @@ static struct {
 } J;
 
 static void start_job (Job *job);
+static char *own_subprojects (const char *src, GError **error);
 static void begin_build (Job *job);
 static void finish (Job *job, const char *state, int exit_status);
 
@@ -226,6 +228,7 @@ static void
 start_job (Job *job)
 {
   GStrv raw = job->steps->pdata[job->step];
+  const char *phase = job->phases->pdata[job->step];
   g_auto (GStrv) argv = NULL;
   g_autofree char *path = devd_log_path (job->id);
   g_autofree char *dir = devd_logs_dir ();
@@ -236,8 +239,14 @@ start_job (Job *job)
   int fd;
 
   /* everything of the project's runs through the developer sandbox (devd-sandbox.h), or does not run */
-  argv = job->is_build ? devd_sandbox_wrap_build (raw, job->src, job->build, &error)
-                       : devd_sandbox_wrap_run (job->project, raw, job->src, job->build, job->permissions, &error);
+  if (!job->is_build)
+    argv = devd_sandbox_wrap_run (job->project, raw, job->src, job->build, job->permissions, &error);
+  else if (!strcmp (phase, "fetch")) {
+    g_autofree char *subprojects = own_subprojects (job->src, &error);
+
+    argv = subprojects ? devd_sandbox_wrap_fetch (raw, job->src, subprojects, &error) : NULL;
+  } else
+    argv = devd_sandbox_wrap_build (raw, job->src, job->build, &error);
   if (!argv) {
     log_line (job->id, error->message);
     log_line (job->id, "\n");
@@ -365,17 +374,74 @@ add_step (Job *job, const char *phase, ...)
   g_ptr_array_add (job->phases, g_strdup (phase));
 }
 
-/* what a build does now: configure when there is no build directory yet, then compile */
+/* The project's subprojects directory, when it is one of its own: a directory, not a link, whose real path is the
+ * project's own followed by "subprojects". The fetch step binds it writable by its path, so it is looked at again right
+ * before that step starts. NULL with the reason otherwise. */
+static char *
+own_subprojects (const char *src, GError **error)
+{
+  g_autofree char *path = g_build_filename (src, "subprojects", NULL);
+  g_autofree char *real_src = realpath (src, NULL);
+  g_autofree char *real = realpath (path, NULL);
+  g_autofree char *expected = real_src ? g_build_filename (real_src, "subprojects", NULL) : NULL;
+  GStatBuf st;
+
+  if (g_lstat (path, &st) != 0 || !S_ISDIR (st.st_mode) || !real || !expected || strcmp (real, expected) != 0) {
+    g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED,
+                         "subprojects is not a directory of the project's own (a link?): Meson's wraps are fetched "
+                         "into the project's own subprojects directory only");
+    return NULL;
+  }
+  return g_steal_pointer (&path);
+}
+
+/* Whether the project has Meson wraps (subprojects/<name>.wrap): 0 none, 1 some (`dir` is its subprojects directory),
+ * -1 a subprojects that is not its own (the reason in `error`) */
+static int
+wraps_of (const char *src, char **dir, GError **error)
+{
+  g_autofree char *path = g_build_filename (src, "subprojects", NULL);
+  g_autoptr (GDir) d = NULL;
+  const char *name;
+  GStatBuf st;
+
+  *dir = NULL;
+  if (g_lstat (path, &st) != 0)
+    return 0;
+  if (!(*dir = own_subprojects (src, error)))
+    return -1;
+  if ((d = g_dir_open (path, 0, NULL)))
+    while ((name = g_dir_read_name (d))) {
+      g_autofree char *wrap = g_build_filename (path, name, NULL);
+
+      if (g_str_has_suffix (name, ".wrap") && g_lstat (wrap, &st) == 0 && S_ISREG (st.st_mode))
+        return 1;
+    }
+  g_clear_pointer (dir, g_free);
+  return 0;
+}
+
+/* What a build does now: fetch the wraps when the project has any (with the network; devd-sandbox.h), configure when
+ * there is no build directory yet, then compile, both offline. A project without wraps builds as it always has.
+ * (devd_jobs_build has refused a subprojects directory that is not the project's own.) */
 static void
 plan_build (Job *job, const char *src, const char *build)
 {
   g_autofree char *ninja = g_build_filename (build, "build.ninja", NULL);
+  g_autofree char *subprojects = NULL;
+  gboolean wraps = wraps_of (src, &subprojects, NULL) > 0;
 
   job->cwd = g_strdup (src);
   job->src = g_strdup (src);
   job->build = g_strdup (build);
-  if (!g_file_test (ninja, G_FILE_TEST_EXISTS))
-    add_step (job, "configure", "meson", "setup", build, src, NULL);
+  if (wraps)
+    add_step (job, "fetch", "meson", "subprojects", "download", "--sourcedir", src, NULL);
+  if (!g_file_test (ninja, G_FILE_TEST_EXISTS)) {
+    if (wraps)
+      add_step (job, "configure", "meson", "setup", "--wrap-mode=nodownload", build, src, NULL);
+    else
+      add_step (job, "configure", "meson", "setup", build, src, NULL);
+  }
   add_step (job, "compile", "meson", "compile", "-C", build, NULL);
 }
 
@@ -425,6 +491,7 @@ devd_jobs_build (const char *project, GError **error)
   g_autofree char *src = devd_project_path (project, error);
   g_autofree char *build = NULL;
   g_autofree char *meson = NULL;
+  g_autofree char *subprojects = NULL;
   Job *job;
   guint id;
 
@@ -439,6 +506,8 @@ devd_jobs_build (const char *project, GError **error)
   }
   /* nothing is queued that could not run as it must */
   if (!devd_sandbox_check (error))
+    return 0;
+  if (wraps_of (src, &subprojects, error) < 0)
     return 0;
   build = devd_build_dir (project);
   if (g_mkdir_with_parents (build, 0700) != 0) {

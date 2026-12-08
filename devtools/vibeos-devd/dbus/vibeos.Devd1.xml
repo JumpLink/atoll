@@ -22,7 +22,9 @@
 
   The project's code runs in the developer sandbox (docs/developer/architecture.md, A8): a build through
   vibeos-sandbox dev (the project read-only, its build directory writable, no network, nothing else of the user's), a
-  preview through vibeos-sandbox run with only the permissions its manifest declares. It fails closed: when the sandbox is not there, StartBuild and Launch say why and nothing runs. Only the
+  preview through vibeos-sandbox run with only the permissions its manifest declares. A project with Meson wraps is
+  fetched first, in a step of its own with the network and only its subprojects directory writable; the build after it
+  is offline. It fails closed: when the sandbox is not there, StartBuild and Launch say why and nothing runs. Only the
   daemon's own environment turns it off (VIBEOS_DEVD_SANDBOX=off), and that is in the audit trail and at the top of
   each job's log.
 -->
@@ -59,7 +61,8 @@
   </interface>
 
   <interface name="vibeos.Devd1.Builds">
-    <!-- configures (the first time) and compiles the project with Meson and Ninja -->
+    <!-- fetches the project's Meson wraps (when it has any), configures (the first time) and compiles it with Meson
+         and Ninja -->
     <method name="StartBuild">
       <arg type="s" name="project" direction="in"/>
       <arg type="u" name="job" direction="out"/>
@@ -91,7 +94,7 @@
       <arg type="s" name="project"/>
       <arg type="s" name="kind"/>
     </signal>
-    <!-- a build's phases: "configure", "compile" -->
+    <!-- a build's phases: "fetch" (a project with Meson wraps), "configure", "compile" -->
     <signal name="JobProgress">
       <arg type="u" name="job"/>
       <arg type="s" name="phase"/>
