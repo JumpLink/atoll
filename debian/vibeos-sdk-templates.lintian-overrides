@@ -1,2 +1,0 @@
-# a new project is a copy of its template, and a project made from one starts with its .gitignore
-package-contains-vcs-control-file [usr/share/vibeos-sdk/templates/*/.gitignore]

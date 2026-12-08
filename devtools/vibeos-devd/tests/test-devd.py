@@ -237,9 +237,11 @@ class DevdTest(unittest.TestCase):
         out = self.e.sdk('init', 'top.example.notes', '--name', 'Vibe Notes', check=0).stdout.strip()
         self.assertEqual(out, self.e.project('top.example.notes'))
         root = self.e.project('top.example.notes')
-        for f in ('vibeos-app.yaml', 'meson.build', 'src/main.c', 'src/meson.build', 'AGENTS.md',
-                  'data/top.example.notes.desktop', 'data/top.example.notes.metainfo.xml', 'data/top.example.notes.svg'):
+        for f in ('vibeos-app.yaml', 'meson.build', 'src/main.c', 'src/meson.build', 'AGENTS.md', '.gitignore',
+                  '.vibeosignore', 'data/top.example.notes.desktop', 'data/top.example.notes.metainfo.xml',
+                  'data/top.example.notes.svg'):
             self.assertTrue(os.path.isfile(os.path.join(root, f)), f)
+        self.assertFalse(os.path.exists(os.path.join(root, 'gitignore')))
         for dirpath, _, files in os.walk(root):
             for name in files:
                 self.assertNotIn('@APP_', name)
