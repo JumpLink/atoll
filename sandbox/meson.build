@@ -7,6 +7,7 @@ udev = dependency('libudev')
 
 sandbox_core = static_library('vibeos-sandbox-core',
   'src/vs-perms.c', 'src/vs-bwrap.c', 'src/vs-exec.c', 'src/vs-registry.c', 'src/vs-run.c', 'src/vs-input.c',
+  'src/vs-dev.c',
   dependencies: [gio, gio_unix, sqlite, udev])
 
 sandbox_exe = executable('vibeos-sandbox', 'src/vs-main.c', link_with: sandbox_core,
@@ -30,6 +31,9 @@ test('sandbox', executable('test-sandbox', 'tests/test-sandbox.c', link_with: sa
                            include_directories: include_directories('src'),
                            dependencies: [gio, gio_unix, sqlite, udev]),
      env: {'G_DEBUG': 'fatal-criticals'})
+# the developer's sandbox (vibeos-sandbox dev) with the real bubblewrap: what a build can see, change and reach; skipped
+# (77) where bubblewrap cannot make user namespaces
+test('sandbox-dev', find_program('tests/verify-dev.sh'), args: [sandbox_exe], timeout: 120)
 # a game in the sandbox, with virtual game controllers and keyboards (uinput): only with VIBEOS_TEST_VIRTUAL_INPUT=1,
 # bubblewrap, udev and /dev/uinput (UINPUT_AS="sudo -n" for that), and skipped otherwise
 test('sandbox-controllers', find_program('tests/verify-controllers.sh'),

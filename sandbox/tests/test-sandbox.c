@@ -2,6 +2,7 @@
  * the Exec lines, bubblewrap's and xdg-dbus-proxy's arguments, /.flatpak-info, the files written for a package, and
  * PackageKit's history. */
 #include "vs-bwrap.h"
+#include "vs-dev.h"
 #include "vs-exec.h"
 #include "vs-input.h"
 #include "vs-perms.h"
@@ -31,6 +32,17 @@ has3 (GPtrArray *a, const char *x, const char *y, const char *z)
     if (!g_strcmp0 (a->pdata[i], x) && !g_strcmp0 (a->pdata[i + 1], y) && !g_strcmp0 (a->pdata[i + 2], z))
       return TRUE;
   return FALSE;
+}
+
+static guint
+g_ptr_array_get_count_of (GPtrArray *a, const char *s)
+{
+  guint n = 0;
+
+  for (guint i = 0; i < a->len; i++)
+    if (!g_strcmp0 (a->pdata[i], s))
+      n++;
+  return n;
 }
 
 static gboolean
@@ -1127,6 +1139,188 @@ test_history (Tree *t, gconstpointer data)
   g_assert_nonnull (error);
 }
 
+
+/* ---- the developer's sandbox ---- */
+
+static int
+index_of3 (GPtrArray *a, const char *x, const char *y, const char *z)
+{
+  for (guint i = 0; i + 2 < a->len; i++)
+    if (!g_strcmp0 (a->pdata[i], x) && !g_strcmp0 (a->pdata[i + 1], y) && !g_strcmp0 (a->pdata[i + 2], z))
+      return (int) i;
+  return -1;
+}
+
+static int
+index_of2 (GPtrArray *a, const char *x, const char *y)
+{
+  for (guint i = 0; i + 1 < a->len; i++)
+    if (!g_strcmp0 (a->pdata[i], x) && !g_strcmp0 (a->pdata[i + 1], y))
+      return (int) i;
+  return -1;
+}
+
+static void
+test_dev_args (void)
+{
+  const char *rw[] = { "/home/u/.cache/vibeos/devd/build/top.example.a", NULL };
+  const char *ro[] = { "/home/u/.local/share/vibeos/projects/top.example.a", NULL };
+  const char *root[] = { "/bin", "usr/bin", "/lib", "usr/lib", NULL };
+  const char *env[] = { "LANG=C.UTF-8", "TERM=xterm", "PKG_CONFIG_PATH=/opt/x/pkgconfig", "LC_ALL=C",
+                        "SSH_AUTH_SOCK=/run/user/1000/keyring/ssh", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus",
+                        "WAYLAND_DISPLAY=wayland-0", "XDG_RUNTIME_DIR=/run/user/1000", "GNUPGHOME=/home/u/.gnupg",
+                        "AWS_SECRET_ACCESS_KEY=hunter2", "HOME=/home/u", NULL };
+  const char *command[] = { "meson", "compile", "-C", "/home/u/.cache/vibeos/devd/build/top.example.a", NULL };
+  VsDevSandbox sb = { 0 };
+
+  sb.home = "/home/u";
+  sb.rw = rw;
+  sb.ro = ro;
+  sb.root = root;
+  sb.env = env;
+  sb.command = command;
+  sb.machine_id_fd = 9;
+  sb.new_session = TRUE;
+  sb.has_opt = TRUE;
+  sb.chdir = ro[0];
+
+  g_autoptr (GPtrArray) a = vs_dev_bwrap_args (&sb);
+  g_assert_cmpstr (a->pdata[0], ==, "bwrap");
+  for (const char *flag[] = { "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--die-with-parent",
+                              "--new-session", "--clearenv", NULL }, **f = flag; *f; f++)
+    g_assert_true (has (a, *f));
+  g_assert_true (has3 (a, "--ro-bind", "/usr", "/usr"));
+  g_assert_true (has3 (a, "--ro-bind", "/etc", "/etc"));
+  g_assert_true (has3 (a, "--ro-bind", "/opt", "/opt"));
+  g_assert_true (has3 (a, "--symlink", "usr/bin", "/bin"));
+  g_assert_true (has3 (a, "--ro-bind-data", "9", "/etc/machine-id"));
+  g_assert_true (has3 (a, "--bind", rw[0], rw[0]));
+  g_assert_true (has3 (a, "--ro-bind", ro[0], ro[0]));
+  /* the empty home is a tmpfs, made before the directories that are under it are bound in */
+  g_assert_cmpint (index_of2 (a, "--tmpfs", "/home/u"), >=, 0);
+  g_assert_cmpint (index_of2 (a, "--tmpfs", "/home/u"), <, index_of3 (a, "--ro-bind", ro[0], ro[0]));
+  g_assert_cmpint (index_of2 (a, "--tmpfs", "/home/u"), <, index_of3 (a, "--bind", rw[0], rw[0]));
+  /* none of the host's run directory, sockets, GPU, cameras, sound, display, nor the user's own directories */
+  g_assert_false (has_prefix (a, "/run"));
+  g_assert_false (has_prefix (a, "/dev/dri"));
+  g_assert_false (has_prefix (a, "/dev/video"));
+  g_assert_false (has_prefix (a, "/dev/snd"));
+  g_assert_false (has_prefix (a, "/dev/input"));
+  g_assert_false (has_prefix (a, "/sys"));
+  g_assert_false (has (a, "--share-net"));
+  /* only the named directories are bound from under the user's home */
+  for (guint i = 0; i + 1 < a->len; i++)
+    if ((!g_strcmp0 (a->pdata[i], "--bind") || !g_strcmp0 (a->pdata[i], "--ro-bind")) &&
+        g_str_has_prefix (a->pdata[i + 1], "/home/u"))
+      g_assert_true (!g_strcmp0 (a->pdata[i + 1], rw[0]) || !g_strcmp0 (a->pdata[i + 1], ro[0]));
+  /* it starts in the project, and the command comes last, after "--" */
+  g_assert_true (has3 (a, "--chdir", ro[0], "--"));
+  g_assert_cmpstr (a->pdata[a->len - 1], ==, command[3]);
+  g_assert_cmpstr (a->pdata[a->len - 4], ==, "meson");
+
+  /* the environment: what a build needs, none of the user's secrets or sockets */
+  g_autoptr (GPtrArray) e = vs_dev_env (&sb);
+  g_assert_true (has (e, "LANG=C.UTF-8"));
+  g_assert_true (has (e, "TERM=xterm"));
+  g_assert_true (has (e, "LC_ALL=C"));
+  g_assert_true (has (e, "PKG_CONFIG_PATH=/opt/x/pkgconfig"));
+  g_assert_true (has (e, "HOME=/home/u"));
+  g_assert_true (has (e, "USER=u"));
+  g_assert_true (has (e, "PATH=/usr/local/bin:/usr/bin:/bin"));
+  g_assert_true (has (e, "TMPDIR=/tmp"));
+  g_assert_false (has_prefix (e, "SSH_AUTH_SOCK"));
+  g_assert_false (has_prefix (e, "DBUS_"));
+  g_assert_false (has_prefix (e, "WAYLAND"));
+  g_assert_false (has_prefix (e, "XDG_RUNTIME_DIR"));
+  g_assert_false (has_prefix (e, "GNUPGHOME"));
+  g_assert_false (has_prefix (e, "AWS_"));
+  g_assert_cmpint (g_ptr_array_get_count_of (e, "HOME=/home/u"), ==, 1);
+
+  /* the network: loopback only by default; with it, the resolver too */
+  sb.network = TRUE;
+  sb.resolv_conf = "/run/systemd/resolve/stub-resolv.conf";
+  g_autoptr (GPtrArray) n = vs_dev_bwrap_args (&sb);
+  g_assert_false (has (n, "--unshare-net"));
+  g_assert_true (has3 (n, "--ro-bind", sb.resolv_conf, sb.resolv_conf));
+  sb.network = FALSE;
+  g_autoptr (GPtrArray) m = vs_dev_bwrap_args (&sb);
+  g_assert_true (has (m, "--unshare-net"));
+  g_assert_false (has (m, sb.resolv_conf));
+
+  /* a home of its own directory, and no session when the caller has one */
+  sb.home_dir = "/var/tmp/home-of-the-agent";
+  sb.new_session = FALSE;
+  sb.disable_userns = TRUE;
+  g_autoptr (GPtrArray) h = vs_dev_bwrap_args (&sb);
+  g_assert_true (has3 (h, "--bind", "/var/tmp/home-of-the-agent", "/home/u"));
+  g_assert_false (has (h, "--new-session"));
+  g_assert_true (has (h, "--disable-userns"));
+}
+
+static void
+test_dev_bind_order (void)
+{
+  /* the inner directory after the outer, whichever way each is bound */
+  const char *rw1[] = { "/a/b/c", NULL };
+  const char *ro1[] = { "/a/b", NULL };
+  VsDevSandbox sb = { 0 };
+  sb.home = "/home/u";
+  sb.machine_id_fd = -1;
+  sb.rw = rw1;
+  sb.ro = ro1;
+  g_autoptr (GPtrArray) a = vs_dev_bwrap_args (&sb);
+  g_assert_cmpint (index_of3 (a, "--ro-bind", "/a/b", "/a/b"), >=, 0);
+  g_assert_cmpint (index_of3 (a, "--ro-bind", "/a/b", "/a/b"), <, index_of3 (a, "--bind", "/a/b/c", "/a/b/c"));
+
+  const char *rw2[] = { "/a/b", NULL };
+  const char *ro2[] = { "/a/b/c", NULL };
+  sb.rw = rw2;
+  sb.ro = ro2;
+  g_autoptr (GPtrArray) b = vs_dev_bwrap_args (&sb);
+  g_assert_cmpint (index_of3 (b, "--bind", "/a/b", "/a/b"), <, index_of3 (b, "--ro-bind", "/a/b/c", "/a/b/c"));
+
+  /* the same directory both ways is read-only */
+  const char *rw3[] = { "/a/b", NULL };
+  const char *ro3[] = { "/a/b", NULL };
+  sb.rw = rw3;
+  sb.ro = ro3;
+  g_autoptr (GPtrArray) c = vs_dev_bwrap_args (&sb);
+  g_assert_cmpint (index_of3 (c, "--bind", "/a/b", "/a/b"), <, index_of3 (c, "--ro-bind", "/a/b", "/a/b"));
+  g_assert_cmpint (index_of2 (c, "--tmpfs", "/home/u"), <, index_of3 (c, "--bind", "/a/b", "/a/b"));
+}
+
+static void
+test_dev_paths (void)
+{
+  g_assert_true (vs_dev_path_ok ("/home/u/.local/share/vibeos/projects/top.example.a"));
+  g_assert_true (vs_dev_path_ok ("/a"));
+  g_assert_true (vs_dev_path_ok ("/opt/prefix/lib"));
+  g_assert_true (vs_dev_path_ok ("/runner/x"));      /* /run is a directory, not a prefix of a name */
+  g_assert_false (vs_dev_path_ok (NULL));
+  g_assert_false (vs_dev_path_ok (""));
+  g_assert_false (vs_dev_path_ok ("/"));
+  g_assert_false (vs_dev_path_ok ("relative/path"));
+  g_assert_false (vs_dev_path_ok ("/a/../etc"));
+  g_assert_false (vs_dev_path_ok ("/a/./b"));
+  g_assert_false (vs_dev_path_ok ("/a//b"));
+  g_assert_false (vs_dev_path_ok ("/a/b/"));
+  g_assert_false (vs_dev_path_ok ("/a\nb"));
+  for (const char *own[] = { "/proc", "/proc/1", "/dev", "/dev/shm", "/sys", "/sys/class", "/run", "/run/user/1000",
+                             NULL }, **p = own; *p; p++)
+    g_assert_false (vs_dev_path_ok (*p));
+}
+
+static void
+test_dev_host_root (void)
+{
+  g_autoptr (GPtrArray) root = vs_dev_host_root ();
+
+  g_assert_cmpuint (root->len % 2, ==, 1);                 /* pairs and the NULL */
+  g_assert_null (root->pdata[root->len - 1]);
+  for (guint i = 0; i + 1 < root->len; i += 2)
+    g_assert_nonnull (root->pdata[i + 1]);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1140,6 +1334,10 @@ main (int argc, char **argv)
   g_test_add_func ("/bwrap/grants", test_bwrap_grants);
   g_test_add_func ("/bwrap/controllers", test_controllers);
   g_test_add_func ("/bwrap/env", test_environment);
+  g_test_add_func ("/dev/args", test_dev_args);
+  g_test_add_func ("/dev/bind-order", test_dev_bind_order);
+  g_test_add_func ("/dev/paths", test_dev_paths);
+  g_test_add_func ("/dev/host-root", test_dev_host_root);
   g_test_add_func ("/proxy/rules", test_proxy_rules);
   g_test_add_func ("/flatpak-info", test_flatpak_info);
   g_test_add ("/registry/dpkg", Tree, NULL, tree_setup, test_dpkg, tree_teardown);
