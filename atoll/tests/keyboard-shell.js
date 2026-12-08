@@ -126,20 +126,28 @@ export async function run() {
     check('the overlay app is in front', global.display.focus_window === window());
     check('nothing is covered yet', await overlap() === 0);
 
+    const rect = r => ({x: r.x, y: r.y, width: r.width, height: r.height});
+    const frame0 = rect(window().get_frame_rect());
+
     // A
     client.send('focus-bottom');
     await until(() => client.lines.includes('field bottom has the focus'), 10000);
     await sleep(200);
     Main.keyboard.open(Main.layoutManager.primaryIndex);
     await until(() => Main.keyboard.visible, 5000);
-    await until(async () => 0, 0);
     await sleep(1000);
     const keys = Main.keyboard._keyboard;
-    const frame = window().get_frame_rect();
+    const frame = rect(window().get_frame_rect());
+    say('LOG', `window before ${JSON.stringify(frame0)} now ${JSON.stringify(frame)}, keys ${keys.height} high at ` +
+        `translation ${keys.translation_y}, monitor ${JSON.stringify(Main.layoutManager.keyboardMonitor)}, ` +
+        `maximized ${window().maximized_vertically}, drawn ${Main.layoutManager.keyboardBox.visible}`);
+    check('A: the window is left as it was (not fitted above the keys, not moved)',
+        frame.x === frame0.x && frame.y === frame0.y && frame.width === frame0.width && frame.height === frame0.height,
+        `before ${JSON.stringify(frame0)}, now ${JSON.stringify(frame)}`);
     const monitor = Main.layoutManager.keyboardMonitor;
     const covered = Math.max(0, Math.round(frame.y + frame.height - (monitor.y + monitor.height - keys.height)));
     const got = await overlap();
-    check('A: the keys cover the window and KeyboardOverlap says how much', covered > 0 && got === covered,
+    check('A: the keys cover the window, and KeyboardOverlap says how much', covered > 0 && got === covered,
         `overlap ${got}, expected ${covered}`);
     if (motionThere && mobile) {
         const m = motions.at(-1);
@@ -147,7 +155,8 @@ export async function run() {
             !!m && m[1] === covered && m[3] > 0 && m[4] === 'ease-out-cubic' && m[0] <= 0, JSON.stringify(m));
     }
 
-    check('A: a KeyboardMotion was announced', !motionThere || motions.length > 0, `${motions.length}`);
+    check(motionThere ? 'A: a KeyboardMotion was announced' : 'A: no KeyboardMotion without motion.js',
+        motionThere ? motions.length > 0 : motions.length === 0, `${motions.length}`);
 
     // B
     motions.length = 0;
@@ -161,7 +170,8 @@ export async function run() {
             !!m && m[1] <= 0 && m[0] === covered && m[4] === 'ease-in-quad', JSON.stringify(m));
     }
 
-    check('B: a KeyboardMotion was announced', !motionThere || motions.length > 0, `${motions.length}`);
+    check(motionThere ? 'B: a KeyboardMotion was announced' : 'B: no KeyboardMotion without motion.js',
+        motionThere ? motions.length > 0 : motions.length === 0, `${motions.length}`);
     client.proc.force_exit();
     say(failures ? `${failures} FAILED` : 'ALL PASSED');
     Meta.exit(failures ? Meta.ExitCode.ERROR : Meta.ExitCode.SUCCESS);
