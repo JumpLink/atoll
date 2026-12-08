@@ -24,9 +24,10 @@
   vibeos-sandbox dev (the project read-only, its build directory writable, no network, nothing else of the user's), a
   preview through vibeos-sandbox run with only the permissions its manifest declares. A project with Meson wraps is
   fetched first, in a step of its own with the network and only its subprojects directory writable; the build after it
-  is offline. It fails closed: when the sandbox is not there, StartBuild and Launch say why and nothing runs. Only the
-  daemon's own environment turns it off (VIBEOS_DEVD_SANDBOX=off), and that is in the audit trail and at the top of
-  each job's log.
+  is offline. Each step runs in a transient scope of the user's systemd with a memory limit, a task limit and a low CPU
+  weight. Both fail closed: when the sandbox or the user manager is not there, StartBuild and Launch say why and
+  nothing runs. Only the daemon's own environment turns either off (VIBEOS_DEVD_SANDBOX=off, VIBEOS_DEVD_CAPS=off),
+  and that is in the audit trail and at the top of each job's log.
 -->
 <node>
   <interface name="vibeos.Devd1.Projects">
@@ -47,8 +48,8 @@
       <arg type="a(ssss)" name="projects" direction="out"/>
     </method>
     <!-- one project: id, name, version, summary, path, executable (where the build puts the program), built (b),
-         valid (b), permissions (as), problems (as), and how its code runs here: sandbox (s, "on", "off" or
-         "missing") -->
+         valid (b), permissions (as), problems (as), and how its code runs here: sandbox and caps (s, each "on",
+         "off" or "missing") -->
     <method name="GetProject">
       <arg type="s" name="id" direction="in"/>
       <arg type="a{sv}" name="info" direction="out"/>

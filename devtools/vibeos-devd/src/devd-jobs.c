@@ -1,5 +1,6 @@
 #include "devd-jobs.h"
 
+#include "devd-caps.h"
 #include "devd-db.h"
 #include "devd-paths.h"
 #include "devd-project.h"
@@ -229,6 +230,7 @@ start_job (Job *job)
 {
   GStrv raw = job->steps->pdata[job->step];
   const char *phase = job->phases->pdata[job->step];
+  g_auto (GStrv) sandboxed = NULL;
   g_auto (GStrv) argv = NULL;
   g_autofree char *path = devd_log_path (job->id);
   g_autofree char *dir = devd_logs_dir ();
@@ -238,15 +240,22 @@ start_job (Job *job)
   GError *error = NULL;
   int fd;
 
-  /* everything of the project's runs through the developer sandbox (devd-sandbox.h), or does not run */
+  /* everything of the project's runs through the developer sandbox (devd-sandbox.h), in a scope with the resource
+   * caps (devd-caps.h), or does not run */
   if (!job->is_build)
-    argv = devd_sandbox_wrap_run (job->project, raw, job->src, job->build, job->permissions, &error);
+    sandboxed = devd_sandbox_wrap_run (job->project, raw, job->src, job->build, job->permissions, &error);
   else if (!strcmp (phase, "fetch")) {
     g_autofree char *subprojects = own_subprojects (job->src, &error);
 
-    argv = subprojects ? devd_sandbox_wrap_fetch (raw, job->src, subprojects, &error) : NULL;
+    sandboxed = subprojects ? devd_sandbox_wrap_fetch (raw, job->src, subprojects, &error) : NULL;
   } else
-    argv = devd_sandbox_wrap_build (raw, job->src, job->build, &error);
+    sandboxed = devd_sandbox_wrap_build (raw, job->src, job->build, &error);
+  if (sandboxed) {
+    g_autofree char *description = g_strdup_printf ("vibeos-devd job %u: %s of %s (%s)", job->id,
+                                                    job->is_build ? "build" : "run", job->project, phase);
+
+    argv = devd_caps_wrap (sandboxed, description, &error);
+  }
   if (!argv) {
     log_line (job->id, error->message);
     log_line (job->id, "\n");
@@ -259,6 +268,10 @@ start_job (Job *job)
   if (job->step == 0 && !devd_sandbox_enabled ()) {
     log_line (job->id, "[the developer sandbox is off: this runs with your own rights]\n");
     devd_db_audit ("sandbox-off", job->project, job->is_build ? "build" : "run");
+  }
+  if (job->step == 0 && !devd_caps_enabled ()) {
+    log_line (job->id, "[the resource limits are off: this may use all of the memory and the processor]\n");
+    devd_db_audit ("caps-off", job->project, job->is_build ? "build" : "run");
   }
   command = command_line (argv);
   header = g_strdup_printf ("%s$ %s\n", log_ends_line (job->id) ? "" : "\n", command);
@@ -338,6 +351,19 @@ finish (Job *job, const char *state, int exit_status)
     final_state = "failed";
   } else if (job->cancelled) {
     final_state = "cancelled";
+  } else if (!state && exit_status < 0) {
+    /* a signal devd did not send: the resource caps' (devd-caps.h) out-of-memory stop, or another program's */
+    g_autofree char *message =
+      devd_caps_enabled ()
+        ? g_strdup_printf ("the job was stopped by signal %d: a job that uses more memory or more tasks than its limits "
+                           "allow is stopped", -exit_status)
+        : g_strdup_printf ("the job was stopped by signal %d", -exit_status);
+
+    log_line (id, message);
+    log_line (id, "\n");
+    if (J.events.failed)
+      J.events.failed (id, message, J.data);
+    final_state = "failed";
   } else if (!final_state) {
     final_state = exit_status == 0 ? "succeeded" : "failed";
   }
@@ -505,7 +531,7 @@ devd_jobs_build (const char *project, GError **error)
     return 0;
   }
   /* nothing is queued that could not run as it must */
-  if (!devd_sandbox_check (error))
+  if (!devd_sandbox_check (error) || !devd_caps_check (error))
     return 0;
   if (wraps_of (src, &subprojects, error) < 0)
     return 0;
@@ -541,7 +567,7 @@ devd_jobs_run (const char *project, GError **error)
     return 0;
   if ((job = find_for (project, FALSE)))
     return job->id;
-  if (!devd_sandbox_check (error))
+  if (!devd_sandbox_check (error) || !devd_caps_check (error))
     return 0;
   exe = devd_project_executable (project, error);
   if (!exe)

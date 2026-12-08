@@ -1,5 +1,6 @@
 #include "devd-dbus.h"
 
+#include "devd-caps.h"
 #include "devd-db.h"
 #include "devd-jobs.h"
 #include "devd-project.h"
@@ -77,8 +78,9 @@ project_info (const char *id, GError **error)
   add (&b, "valid", g_variant_new_boolean (problems->len == 0));
   add (&b, "permissions", g_variant_new_strv ((const char *const *) m->permissions, -1));
   add (&b, "problems", strv_of (problems));
-  /* how its code runs here: in the developer sandbox, "on", "off" or "missing" */
+  /* how its code runs here: in the developer sandbox and with the resource caps, "on", "off" or "missing" */
   add (&b, "sandbox", g_variant_new_string (devd_sandbox_state ()));
+  add (&b, "caps", g_variant_new_string (devd_caps_state ()));
   return g_variant_new ("(@a{sv})", g_variant_builder_end (&b));
 }
 

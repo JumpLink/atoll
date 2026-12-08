@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """vibeos-devd and vibe-sdk end to end, on a private session bus (run under dbus-run-session): a project from the
 template, its checks, builds that succeed, fail, queue, are cancelled and time out, runs, a daemon that is stopped
-under a job, the developer sandbox (a hostile project, a sandbox that is missing or turned off) and the fetch step of
-a project with Meson wraps.
+under a job, the developer sandbox (a hostile project, a sandbox that is missing or turned off), the fetch step of a
+project with Meson wraps, and the resource caps (a user manager that is there, missing or turned off).
 Usage: test-devd.py VIBEOS-DEVD VIBE-SDK TEMPLATES
 
 VIBEOS_SANDBOX names the vibeos-sandbox to test with (the build tree's); without one that works here (no user
-namespaces, in a chroot) the jobs run with VIBEOS_DEVD_SANDBOX=off and the sandbox's own tests are skipped.
-VIBEOS_DEVD_TEST_KEEP=1 keeps each test's directory for a look afterwards."""
+namespaces, in a chroot) the jobs run with VIBEOS_DEVD_SANDBOX=off and the sandbox's own tests are skipped. The caps
+need the user's systemd (systemd-run, a user manager with the memory, pids and cpu controllers); without it they are
+off and their own tests are skipped. VIBEOS_DEVD_TEST_KEEP=1 keeps each test's directory for a look afterwards."""
 import functools
 import hashlib
 import http.server
@@ -50,8 +51,30 @@ def probe_sandbox():
     return os.path.abspath(path), ''
 
 
+def probe_caps():
+    """whether the resource caps can be applied here, and why not"""
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
+    if not shutil.which('systemd-run'):
+        return False, 'no systemd-run'
+    if not runtime or not os.path.exists(os.path.join(runtime, 'systemd', 'private')):
+        return False, 'no systemd user manager'
+    p = subprocess.run(['systemctl', '--user', 'show', '--property=ControlGroup', '--value'], capture_output=True,
+                       text=True)
+    try:
+        with open('/sys/fs/cgroup%s/cgroup.controllers' % p.stdout.strip()) as f:
+            have = f.read().split()
+    except OSError as e:
+        return False, 'the user manager\'s cgroup: %s' % e
+    missing = [c for c in ('memory', 'pids', 'cpu') if c not in have]
+    if missing:
+        return False, 'the user manager has no %s controller' % ', '.join(missing)
+    return True, ''
+
+
 SANDBOX, NO_SANDBOX = probe_sandbox()
-print('sandbox: %s' % (SANDBOX or 'off (%s)' % NO_SANDBOX), file=sys.stderr)
+CAPS, NO_CAPS = probe_caps()
+print('sandbox: %s; caps: %s' % (SANDBOX or 'off (%s)' % NO_SANDBOX, 'on' if CAPS else 'off (%s)' % NO_CAPS),
+      file=sys.stderr)
 
 
 def processes_under(path):
@@ -89,6 +112,8 @@ class Env:
             env['VIBEOS_SANDBOX'] = SANDBOX
         else:
             env['VIBEOS_DEVD_SANDBOX'] = 'off'
+        if not CAPS:
+            env['VIBEOS_DEVD_CAPS'] = 'off'
         env.update(extra)
         self.env = env
         self.devd = None
@@ -295,6 +320,7 @@ class DevdTest(unittest.TestCase):
         self.e.init_plain('top.example.hello')
         info = self.e.call('vibeos.Devd1.Projects', 'GetProject', 's', 'top.example.hello').stdout
         self.assertIn('"sandbox" s "%s"' % ('on' if SANDBOX else 'off'), info)
+        self.assertIn('"caps" s "%s"' % ('on' if CAPS else 'off'), info)
 
     # ---- jobs ----
 
@@ -314,14 +340,16 @@ class DevdTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0)
         self.assertEqual(commands(p.stdout), ['meson compile -C %s' % build])
 
-    def test_each_step_runs_through_the_sandbox(self):
+    def test_each_step_runs_through_the_sandbox_and_the_scope(self):
         self.e.init_plain('top.example.hello')
         p = self.e.sdk('build', 'top.example.hello', check=0)
         lines = [line for line in p.stdout.splitlines() if line.startswith('$ ')]
         self.assertEqual(len(lines), 2)
         for line in lines:
+            if CAPS:
+                self.assertRegex(line, r'^\$ \S*systemd-run --user --scope ')
             if SANDBOX:
-                self.assertIn('$ %s dev ' % SANDBOX, line)
+                self.assertIn(' %s dev ' % SANDBOX, line)
         p = self.e.sdk('run', '--follow', 'top.example.hello', check=0)
         if SANDBOX:
             self.assertIn(' %s run ' % SANDBOX, p.stdout)
@@ -770,6 +798,141 @@ class Wraps(unittest.TestCase):
         self.assertIn('not a directory of the project\'s own', p.stderr)
         self.assertEqual(os.listdir(elsewhere), ['greet.wrap'])
         self.assertEqual(self.server.requests, [])
+
+
+# ---- resource caps -----------------------------------------------------------------------------------------------
+
+def cgroup_of(pid):
+    with open('/proc/%d/cgroup' % pid) as f:
+        return '/sys/fs/cgroup' + f.read().strip().split('::', 1)[1]
+
+
+def read(path):
+    with open(path) as f:
+        return f.read().strip()
+
+
+def kernel_keeps_cpu_weight():
+    """whether this kernel's scheduler keeps a cgroup's cpu.weight (one that is not CFS/EEVDF, as liquorix's, takes
+    the value and reads back 100)"""
+    p = subprocess.run(['systemd-run', '--user', '--scope', '--quiet', '--collect', '--property=CPUWeight=15', '--',
+                        'sh', '-c', 'cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.weight'],
+                       capture_output=True, text=True)
+    return p.stdout.strip() == '15'
+
+
+KERNEL_KEEPS_CPU_WEIGHT = CAPS and kernel_keeps_cpu_weight()
+
+
+@unittest.skipUnless(CAPS, NO_CAPS)
+class Caps(unittest.TestCase):
+    """each step runs in a scope of the user's systemd, with its limits"""
+
+    def test_a_build_runs_in_a_scope_with_the_caps(self):
+        e = Env(VIBEOS_DEVD_MEMORY_MAX='900M', VIBEOS_DEVD_SWAP_MAX='100M', VIBEOS_DEVD_TASKS_MAX='77',
+                VIBEOS_DEVD_CPU_WEIGHT='15')
+        self.addCleanup(e.cleanup)
+        e.start()
+        e.init_slow('top.example.slow', 30)
+        b = e.sdk_bg('build', 'top.example.slow')
+        e.wait_state('top.example.slow', 'running')
+        with e.db() as db:
+            pid = db.execute('SELECT pid FROM jobs WHERE id = 1').fetchone()[0]
+        # (systemd-run moves itself into the scope a moment after it starts, in the daemon's cgroup)
+        for _ in range(100):
+            cgroup = cgroup_of(pid)
+            if cgroup != cgroup_of(e.devd.pid):
+                break
+            time.sleep(0.1)
+        self.assertTrue(cgroup.endswith('.scope'), cgroup)
+        self.assertEqual(read(cgroup + '/memory.max'), str(900 << 20))
+        self.assertEqual(read(cgroup + '/memory.swap.max'), str(100 << 20))
+        self.assertEqual(read(cgroup + '/pids.max'), '77')
+        unit = os.path.basename(cgroup)
+        self.assertEqual(subprocess.run(['systemctl', '--user', 'show', '--property=CPUWeight', '--value', unit],
+                                        capture_output=True, text=True).stdout.strip(), '15')
+        if KERNEL_KEEPS_CPU_WEIGHT:
+            self.assertEqual(read(cgroup + '/cpu.weight'), '15')
+        # the sandbox's processes are in it too
+        self.assertGreater(len(read(cgroup + '/cgroup.procs').split()), 1 if SANDBOX else 0)
+        e.sdk('cancel', '1', check=0)
+        b.communicate(timeout=20)
+
+    def test_a_build_over_its_memory_is_stopped(self):
+        e = Env(VIBEOS_DEVD_MEMORY_MAX='64M', VIBEOS_DEVD_SWAP_MAX='0')
+        self.addCleanup(e.cleanup)
+        e.start()
+        e.sdk('init', 'top.example.hog', check=0)
+        e.write('top.example.hog', 'meson.build', "project('hog', 'c')\n"
+                "custom_target('hog', output: 'hog.txt', build_by_default: true,\n"
+                "  command: ['python3', '-c', 'b = b\"x\" * (512 << 20); open(\"@OUTPUT@\", \"w\").write(\"done\")'])\n")
+        p = e.sdk('build', 'top.example.hog', timeout=120)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertEqual(e.jobs('top.example.hog')[0][2], 'failed')
+        self.assertIn('the job was stopped by signal', p.stdout)
+        self.assertFalse(os.path.exists(os.path.join(e.build_dir('top.example.hog'), 'hog.txt')))
+
+    def test_a_build_over_its_tasks_cannot_start_more(self):
+        e = Env(VIBEOS_DEVD_TASKS_MAX='24')
+        self.addCleanup(e.cleanup)
+        e.start()
+        e.sdk('init', 'top.example.forks', check=0)
+        e.write('top.example.forks', 'meson.build', "project('forks', 'c')\n"
+                "custom_target('forks', output: 'forks.txt', build_by_default: true,\n"
+                "  command: ['sh', '-c', 'n=0; while [ $n -lt 60 ]; do sleep 5 & n=$((n+1)); done; wait; "
+                "echo $n > @OUTPUT@'])\n")
+        p = e.sdk('build', 'top.example.forks', timeout=120)
+        self.assertRegex(p.stdout, r'(?i)resource temporarily unavailable|cannot fork|fork:')
+        self.assertFalse(os.path.exists(os.path.join(e.build_dir('top.example.forks'), 'forks.txt')))
+
+
+class CapsFailClosed(unittest.TestCase):
+    """without a user manager that can apply the caps, nothing runs; turned off, it runs and says so"""
+
+    def test_no_user_manager_runs_nothing(self):
+        runtime = tempfile.mkdtemp(prefix='devd-test-runtime-')
+        self.addCleanup(lambda: KEEP or shutil.rmtree(runtime, ignore_errors=True))
+        e = Env(XDG_RUNTIME_DIR=runtime)
+        e.env.pop('VIBEOS_DEVD_CAPS', None)     # asked for, wherever this runs
+        self.addCleanup(e.cleanup)
+        e.start()
+        marker = os.path.join(e.base, 'configured')
+        e.init_plain('top.example.capped')
+        e.write('top.example.capped', 'meson.build', PLAIN_MESON + "run_command('touch', '%s', check: false)\n" % marker)
+        p = e.sdk('build', 'top.example.capped')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('resource limits for builds cannot be applied (there is no systemd user manager)', p.stderr)
+        time.sleep(1)
+        self.assertFalse(os.path.exists(marker))
+        self.assertEqual(e.jobs('top.example.capped'), [])
+        self.assertIn('"caps" s "missing"',
+                      e.call('vibeos.Devd1.Projects', 'GetProject', 's', 'top.example.capped').stdout)
+
+    def test_a_bad_limit_runs_nothing(self):
+        e = Env(VIBEOS_DEVD_MEMORY_MAX='1G -p Delegate=yes')
+        self.addCleanup(e.cleanup)
+        if e.env.get('VIBEOS_DEVD_CAPS') == 'off':
+            self.skipTest(NO_CAPS)
+        e.start()
+        e.init_plain('top.example.capped')
+        p = e.sdk('build', 'top.example.capped')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('is not a limit', p.stdout)
+
+    def test_caps_turned_off_are_audited_and_in_the_log(self):
+        e = Env(VIBEOS_DEVD_CAPS='off')
+        self.addCleanup(e.cleanup)
+        e.start()
+        e.init_plain('top.example.uncapped')
+        p = e.sdk('build', 'top.example.uncapped', check=0, timeout=120)
+        self.assertIn('[the resource limits are off: this may use all of the memory and the processor]\n', p.stdout)
+        self.assertNotIn('systemd-run', p.stdout)
+        e.sdk('run', '--follow', 'top.example.uncapped', check=0)
+        audit = e.audit()
+        self.assertIn(('caps-off', 'top.example.uncapped', 'build'), audit)
+        self.assertIn(('caps-off', 'top.example.uncapped', 'run'), audit)
+        self.assertIn('"caps" s "off"',
+                      e.call('vibeos.Devd1.Projects', 'GetProject', 's', 'top.example.uncapped').stdout)
 
 
 # ---- the template, against libvibeos -----------------------------------------------------------------------------
