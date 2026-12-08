@@ -12,7 +12,7 @@ sub-tasks with their order. It replaces the plan's guesses wherever they differ.
 | App Installer | `apps/installer` | `vibeos.Installer1` on the session bus (`InstallPackage`, `InstallFile`, `RemovePackage`, `SystemUpdate`), over PackageKit and polkit. Refuses to touch `vibeos-*` packages. `InstallFile` is how a locally built `.deb` gets installed. |
 | Sandbox | `sandbox` | `vibeos-sandbox` (bubblewrap, xdg-dbus-proxy, the portals' permission store). Ten permissions, `vs-perms.h`: `network location camera microphone contacts calendar phone sms files background`. An app is registered when App Installer installs it, so a market app is sandboxed with no new work. |
 | Apt archive | `archive/`, `image/` | One signed archive at `https://vibeos.top/apt`, suite `forky`, components `main` and `system`. Only the keyring and sources file are in the repository; the signing and publishing scripts are not. |
-| Store server | `/usr/src/vibeos-store` (Laravel 13, MariaDB, Filament admin, Sanctum tokens) | Has accounts, email verification, devices, reviews, and importers that read VibeOS's own apt repository (desktop file, metainfo). It has **no publisher, submission or build concept**: apps reach it only by being in the apt archive, and their permissions are typed in by an admin (`app/Enums/Permission.php`). |
+| Store server | vibeos.top (its own repository) | Already has accounts, email verification, devices, reviews, and an importer that reads VibeOS's own apt archive (desktop file, metainfo). It has **no publisher, submission or build concept**: apps reach it only by being in the apt archive, and their permissions are entered by an admin. |
 | Shared libraries | `libvibeos`, `libspongy`, `libtonal` | Material 3 widgets, scroll physics; every app is its own meson project; `debian/rules` builds them in order. |
 | Vibe assistant | `apps/vibe` | Exists; integration with devd is Phase 9, not needed first. |
 
@@ -25,19 +25,19 @@ Not in the repository: any SDK, `vibeos-devd`, App Studio, the MCP adapter, the 
    interfaces `vibeos.Devd1.Projects`, `.Builds`, `.Runtime` (the plan's `top.vibeos.Devd1`). App ids stay reverse-DNS
    (`vibeos.Terminal` is first-party; a third party uses a domain it controls, `top.vibeos.*` is for first-party and
    verified publishers only).
-2. **The market backend extends the existing store server** (`/usr/src/vibeos-store`) instead of being a new service:
+2. **The market backend extends the existing store server** on vibeos.top instead of being a new service:
    accounts, email verification, tokens, the catalog and the importers are already there. Only the **build worker**
    and the **signing service** are separate processes, because they are separate trust boundaries (plan §9.3).
 3. **One permission vocabulary.** Enforcement is the sandbox's ten names, so `vibeos-app.yaml` uses those. The store's
-   enum differs (`phone_calls` for `phone`; `photos_media` and `notifications`, which the sandbox does not gate).
+   names differ (`phone_calls` for `phone`; `photos_media` and `notifications`, which the sandbox does not gate).
    Reconciled in sub-task B6; until then the manifest is the source of truth and the store maps it.
 4. **Packages stay ordinary `.deb` files in the existing archive,** in a new component for third-party apps
    (working name `community`), so a user can see and refuse that source and `main`/`system` stay first-party.
 5. **Projects are plain files; SQLite holds job history and audit only** (as the plan says), so an agent, the GTK app
    and an editor all see the same project.
-6. **Phase 1-2 runs the developer's own project code with the developer's own rights.** Build and preview go through
-   the sandbox in A8, before any agent (A9) is allowed to call the daemon. Until then the D-Bus API is for the
-   developer's own tools only, and the docs say so.
+6. **A project's code never runs with the developer's own rights.** Build and preview go through the developer
+   sandbox (A8, done), in a scope with resource caps, before any agent (A9) is allowed to call the daemon. Only the
+   daemon's own environment turns either off, and that is audited.
 
 ## 3. Architecture
 
@@ -50,14 +50,15 @@ Not in the repository: any SDK, `vibeos-devd`, App Studio, the MCP adapter, the 
        └───────────────┴────────────────────┘
                        │ GDBus  vibeos.Devd1.{Projects,Builds,Runtime,Packages,Approvals}
               ┌────────▼─────────┐        ┌────────────────────┐
-              │   vibeos-devd    │──────► │ meson / ninja       │  build jobs (process groups, timeout, queue of 1)
-              │ projects, jobs,  │        │ vibeos-sandbox      │  preview (A8)
+              │   vibeos-devd    │──────► │ systemd user scope  │  caps: memory, tasks, CPU weight (A8)
+              │ projects, jobs,  │        │ vibeos-sandbox      │  dev: fetch, configure, compile; run: preview
+              │                  │        │ meson / ninja       │  build jobs (process groups, timeout, queue of 1)
               │ SQLite, audit    │──────► │ App Installer       │  vibeos.Installer1.InstallFile (local .deb)
               └────────┬─────────┘        └────────────────────┘
                        │ submit (HTTPS, chunked, token from the store account)
                        ▼
                                           ┌──────────────────────────────────────────────┐
-                                          │ store server (Laravel)  /api/v1/submissions   │
+                                          │ store server            /api/v1/submissions   │
                                           │  publishers, ownership, state machine, uploads│
                                           └───────┬──────────────────────────────┬───────┘
                                        job queue  │                              │ catalog import
@@ -95,21 +96,48 @@ docs/developer/               this file, the manifest reference, the D-Bus refer
 - **Jobs**: `queued -> running -> succeeded | failed | cancelled`. One build at a time (plan §5.7), 15-minute
   timeout, each job in its own process group so cancel and timeout kill `ninja`'s children too. Output goes to a log
   file the client reads by offset (`GetJobLog`), so a slow client never blocks a build. Every job ends with exactly
-  one `JobCompleted`; `JobFailed` precedes it when the cause is not the process's exit status.
+  one `JobCompleted`; `JobFailed` precedes it when the cause is not the process's exit status. A build's steps are
+  `fetch` (only for a project with Meson wraps), `configure` (the first time) and `compile`; a run has one step.
+- **Developer sandbox** (A8): each build step runs as `vibeos-sandbox dev` (the project read-only, its build directory
+  writable, the system read-only, an empty home and `/tmp`, no network, no `/run`, no session bus, no other file of the
+  user's, its own processes only), and a preview as `vibeos-sandbox run` with only the permissions the manifest
+  declares. Fail closed: without `vibeos-sandbox`, `StartBuild` and `Launch` return the reason and nothing runs.
+  `VIBEOS_DEVD_SANDBOX=off` in the daemon's own environment (never from the bus) turns it off; that is in the audit
+  trail and on the first line of every job's log.
+- **Fetch step** (dependency downloads): a build is offline, so a project with `subprojects/*.wrap` first runs Meson's
+  own `meson subprojects download` in the developer sandbox **with** the network, the project read-only except its own
+  `subprojects/` directory (where Meson keeps `packagecache/` and unpacks each wrap; `packagecache/` alone is not
+  enough, because the offline build cannot unpack into a read-only project). No project code runs in it: Meson reads
+  the `.wrap` files, downloads, checks each `source_hash` and unpacks. The configure after it gets
+  `--wrap-mode=nodownload`. A `subprojects` that is a link or not the project's own directory is refused, and is
+  checked again right before the step starts (a bind by path; a bind by descriptor in `vibeos-sandbox` would close the
+  remaining race against a process that can write the project, which matters once agent sessions (A13c) can). A
+  project without wraps builds exactly as before.
+- **Resource caps**: every step runs through `systemd-run --user --scope` with `MemoryMax`, `MemorySwapMax`,
+  `TasksMax` and `CPUWeight=20` (the user's other programs have 100), sized for a phone (plan §5.7) and measured on
+  one (A8 status below). systemd-run makes the scope before it becomes the command, so nothing of the project runs
+  outside it; a step over its memory is stopped (the scope's `OOMPolicy`) and the job fails with a `JobFailed` saying
+  so. Fail closed, like the sandbox: without `systemd-run`, a user manager, or its `memory`, `pids` and `cpu`
+  controllers (Debian's `user@.service` delegates them), the job is refused with the reason. VibeOS sessions always
+  have the user manager, so refusing costs nothing there, and running a build that can take the memory the shell
+  needs would cost the phone; tests on a private bus without one, or a build chroot, set `VIBEOS_DEVD_CAPS=off`,
+  which is audited and logged like the sandbox switch. `VIBEOS_DEVD_MEMORY_MAX`, `VIBEOS_DEVD_SWAP_MAX`,
+  `VIBEOS_DEVD_TASKS_MAX` and `VIBEOS_DEVD_CPU_WEIGHT` change the numbers (the daemon's environment only).
 - **Storage** (XDG): projects `~/.local/share/vibeos/projects/<app id>/`, state and logs
   `~/.local/state/vibeos/devd/`, build dirs `~/.cache/vibeos/devd/build/<app id>/`. `VIBEOS_DEVD_ROOT` moves all of
   it for tests.
 
 ## 4. Work breakdown
 
-Tracks A (device tools, this repository), B (store and market, `/usr/src/vibeos-store` plus a worker repository)
-and C (documentation and website). Each sub-task lists what it needs and what makes it done.
+Tracks A (device tools, this repository), B (store and market: the store server's repository plus a worker
+repository) and C (documentation and website). Each sub-task lists what it needs and what makes it done.
 
 ### Track A: device tools
 
-Status, 8 December 2026: A1-A6 are done and tested on x86-64 (the manifest's tests; the daemon and the command line
-end to end on a private bus, including a real build of the template against libvibeos; both under AddressSanitizer
-and UBSan). Not yet run on an arm64 device. A7 onwards is open.
+Status, 8 December 2026: A1-A6 and A8 are done and tested on x86-64 (the manifest's tests; the daemon and the
+command line end to end on a private bus, including a real build of the template against libvibeos, the developer
+sandbox with a hostile project, the fetch step with a wrap served locally, the caps under the user's systemd; under
+AddressSanitizer and UBSan). Not yet run on an arm64 device. A7 is next.
 
 | # | Sub-task | Needs | Done when |
 |---|---|---|---|
@@ -120,14 +148,14 @@ and UBSan). Not yet run on an arm64 device. A7 onwards is open.
 | A5 | `vibe-sdk` CLI: `init check build run log list templates` | A4 | Same test drives the CLI; exit status follows the job |
 | A6 | Tests wired into meson | A2-A5 | `meson test` green on x86-64 and arm64 |
 | A7 | Packaging: `vibeos-sdk-*`, `vibeos-devd` in `debian/control`, `debian/rules`, changelog | A6 | `dpkg-buildpackage` produces them; the session does not start devd (D-Bus activation only) |
-| A8 | Developer sandbox: builds and previews through `vibeos-sandbox` with a developer profile; fail closed | A4 | A project cannot read `~` outside itself; no root; preview uses the app's declared permissions |
+| A8 | Developer sandbox: builds and previews through `vibeos-sandbox` with a developer profile; fail closed; the fetch step for Meson wraps; resource caps in a systemd user scope (§3) | A4 | **Done**: a project cannot read `~` outside itself; no root; preview uses the app's declared permissions; the build is offline; a build over its caps is stopped |
 | A9 | `vibeos-dev-mcp` (stdio MCP over GDBus) and `AGENTS.md`/`CLAUDE.md`/`CODEX.md` | A8 | Claude Code and Codex each create, build and run an app through it |
 | A10 | Packaging and snapshot: `vibe-sdk package` (deb), source snapshot (`.vibeosignore`, secret detection, hashes, zstd, file preview) | A4 | A deb that App Installer installs; a snapshot that excludes secrets and is byte-stable |
 | A11 | App Studio (GTK 4, libvibeos): Home, Project, Agent, Build, Preview, Permissions, Publish | A4, A9, A10 | A user creates, builds and launches an app without a terminal |
-| A12 | Submission client in devd (`Packages`/market interface): resumable chunked upload, status | A10, B2 | Upload survives a dropped connection |
+| A12 | Submission client in devd (`Packages`/market interface): resumable chunked upload, status. The publisher is the Software app's store account (decision 6); devd does not keep its token, and where it gets it for an upload (the keyring item Software already keeps, read when the user confirms, or the token handed over by Software or App Studio with the request) is decided here | A10, B2 | Upload survives a dropped connection; no token in devd's files |
 | A13a | Vibe Dev mode switch in Vibe's settings (`vibeos.Dictate dev-mode`, default off, shown only where vibeos-devd is installed) | | **Done** (the row and the key); nothing reads the key yet |
 | A13b | Vibe's dev tools: reading (projects, a job's state and log) and proposals (create, build, run) through devd, offered to the model only while `dev-mode` is on | A4, A13a | Off: no dev tool is offered, and one called anyway is refused. On: "make a notes app" creates, builds and runs it, each step on a card the user confirms |
-| A13c | Coding-agent sessions in devd (`Sessions`): Claude Code, Codex or another command, in the project, under the developer sandbox, with the MCP adapter | A8, A9, A13b | Each agent builds an app through devd from a sentence typed in Vibe; turning the switch off stops every session |
+| A13c | Coding-agent sessions in devd (`Sessions`), in the project, under the developer sandbox, with the MCP adapter. An agent is a **profile**, data and not code: its command, the provider it talks to, the disclosure text naming that provider, and the environment it needs (never a key: the agent keeps its own login). Claude Code and Codex first, then DeepSeek and z.ai (GLM) through OpenCode (decision 5); a new provider is a new profile | A8, A9, A13b | Each profile builds an app through devd from a sentence typed in Vibe; turning the switch off stops every session |
 | A13d | Approvals and submission: devd's `Approvals`, Vibe's `dev_submit` card, the snapshot preview, the upload | A10, A12, B1, B2, A13b | Nothing is uploaded until the user taps Submit on the card; the agent and the model cannot do it themselves |
 | A13e | The disclosure at first switch-on, and what turning it off does | A13c | The text names the agent's provider; off ends sessions and removes every dev tool |
 
@@ -135,7 +163,7 @@ and UBSan). Not yet run on an arm64 device. A7 onwards is open.
 
 | # | Sub-task | Needs | Done when |
 |---|---|---|---|
-| B1 | Publishers: model, verified email (existing accounts), ownership of app ids and namespaces, impersonation rules | | A second publisher cannot claim an existing id |
+| B1 | Publishers: a publisher is a store account, the one Software signs in with (decision 6: no separate publisher login), with its verified email; ownership of app ids and namespaces, impersonation rules | | A second publisher cannot claim an existing id |
 | B2 | Submissions API (`/api/v1/submissions`): create, chunked PUT with SHA-256, finalize, status/logs/cancel/resubmit, immutable storage, state machine with audit | B1 | Contract in `docs/api.md`; tests for resume, bad hash, expiry, duplicate content |
 | B3 | Build worker: disposable ARM64 environment, pinned SDK image, no network or keys, resource limits, logs | B2 | Hostile `meson.build` cannot reach the host, the network or the keys |
 | B4 | Validation gates 1-9 and the policy engine (approve / review / reject, evidence kept) | B3, A2 | Fixtures for each outcome; appeal path |
@@ -195,24 +223,47 @@ Rules:
    provider, under the user's own account with it (devd never stores or proxies that login; plan §6.2). So the
    settings and the first switch-on say so (A13e), and every session shows which agent it is.
 5. **Sessions run under the developer sandbox** (A8): the project read/write, no other files, no root, outbound
-   network for the agent's provider, the build isolated from the session. Until A8 exists nothing in this section
-   starts a session; A13b's tools work on the developer's own projects as `vibe-sdk` does today.
+   network for the agent's provider, the build isolated from the session. A8 is done; sessions still wait for the MCP
+   adapter (A9) and A13c, and until then A13b's tools work on the developer's own projects as `vibe-sdk` does.
 6. **Tested without a model.** `apps/vibe/tests/agent-eval-mock.c` already drives the tools with scripted replies; the
    dev tools get cases there: off means not offered and refused, on means a proposal that does nothing until confirmed,
    `dev_submit` cannot run without the tap, and a hostile project (a secret in the tree, a manifest asking for every
    permission) shows up on the card.
 
-Needs from other tracks: the publisher account and its token (B1; Software already has a store account,
-`apps/software/src/sw-account.c`: whether Vibe and devd share it is open decision 5), the submission API (B2), and
-the snapshot and upload in devd (A10, A12).
+Needs from other tracks: the publisher account, which is the Software app's store account
+(`apps/software/src/sw-account.c`, decision 6), and a way for devd to use its token without keeping it (A12); the
+submission API (B2); and the snapshot and upload in devd (A10, A12).
 
-## 6. Open decisions (need the owner)
+## 6. Decisions
+
+### Decided (8 December 2026)
+
+5. **Coding agents.** Vibe offers Claude Code and Codex first, then more providers, starting with DeepSeek and z.ai
+   (GLM). A13c's sessions are agent profiles, so that adding one is data. Which route reaches DeepSeek and z.ai was
+   checked on 8 December 2026:
+   - **OpenCode**, as Lotsman pins it (2.1.4: the npm package `@opencode/cli-linux-arm64` 2.1.4, its sha512 checked
+     against the registry's, the binary read, not run), has built-in providers for both: `deepseek` (chat completions
+     at `https://api.deepseek.com/v1`, key `DEEPSEEK_API_KEY`), and `zai`, `zai-coding-plan`, `zhipuai`,
+     `zhipuai-coding-plan` (chat at `https://api.z.ai/api/coding/paas/v4`, messages at
+     `https://api.z.ai/api/anthropic/v1`). The models.dev catalog OpenCode reads its models from lists the same
+     providers today (`deepseek`: deepseek-v4-pro, deepseek-v4-flash; `zai-coding-plan`: glm-5.4, glm-5.3 and others).
+     The key goes in through OpenCode's own login and stays in OpenCode's store.
+   - **Claude Code pointed at an Anthropic-compatible endpoint** also exists for both: DeepSeek documents
+     `https://api.deepseek.com/anthropic` (claude-* model names mapped onto its own; it ignores `cache_control`,
+     `mcp_servers` and other fields and refuses custom tools), z.ai documents `https://api.z.ai/api/anthropic` for
+     Claude Code with a GLM Coding Plan key. Both endpoints answered a request without a key with 401 (DeepSeek's in
+     Anthropic's error shape), so they are there; nothing was tried with a key.
+   - So DeepSeek and z.ai come through **OpenCode**: one agent for both and for further providers, each provider's own
+     protocol, and the key in the agent's own store, as the rule for sessions wants (devd never stores or passes a
+     login). Claude Code with `ANTHROPIC_BASE_URL` needs its key in the environment or in Claude Code's settings; it
+     stays possible for a user who has set that up, not a profile VibeOS ships.
+6. **The publisher account** is the Software app's store account. There is no separate publisher login. Where devd gets
+   the token for an upload without storing it itself is a design point of A12.
+
+### Open (need the owner)
 
 1. Third-party **app id and package naming** (derive `vibeos-app-<id>`? who may use `top.vibeos.*`?). Needed by B1/A10.
 2. Name of the apt **component** for third-party apps, and where the signing keys live. Needed by B5.
 3. Which machine runs the **ARM64 build workers**, and whether the store's repository also holds the worker code.
-4. Whether the store's permission enum is changed to the sandbox's names, or the manifest keeps a mapping. Needed by B6.
-5. Which coding agents Vibe offers, and how they get onto the phone: Claude Code and Codex are installed by the user
-   and logged in by them, or the SDK installs them (A13c).
-6. The publisher account: the Software app's store account, or a separate publisher login, and where devd gets the
-   token without storing it itself (A12, B1).
+4. Whether the store's permission names are changed to the sandbox's, or the manifest keeps a mapping. Needed by B6.
+5. **Who installs the coding agents on the phone**: the user (and logs in), or the SDK installs them (A13c).
