@@ -1,2 +1,3 @@
 shell-atoll/extension.js usr/share/gnome-shell/extensions/shell@atoll
 shell-atoll/metadata.json usr/share/gnome-shell/extensions/shell@atoll
+shell-atoll/keyboardshell.js usr/share/gnome-shell/extensions/shell@atoll
