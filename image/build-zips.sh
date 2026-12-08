@@ -24,10 +24,12 @@ O=${VIBEOS_OUT:?set VIBEOS_OUT (image/local.conf): the directory builds, work fi
 FORBID="gsm2sip waydroid ${FORBID_EXTRA:-}"	# never in an image: these package and file names
 Z=$T/zip
 # STRICT=1: only the exact binaries the release's zips have (LineageOS 22.2's update-binary 3748b295, vibeos-part
-# 0809e754: make -C src with Debian's aarch64-linux-gnu-gcc 14.2.0-19, the source whose whole also takes a partition
-# of that name directly in front of a last userdata (an S20 FE where VibeOS came first, 2026-12-06); the source
-# before it gives a97b9da3 (--name: the S20 FE's partition named vibeos, 2026-11-24), before that d108d33d, the 0.1.3
-# zips', before that ead00bed, the 11-22 and 11-23 system zips', and 1370fac's fe0cd129, the first 0.1.3 one's)
+# 4732c599: make -C src with Debian's aarch64-linux-gnu-gcc 14.2.0-19, the source that reads the table back from the
+# storage after apply, whole and nest (the Tab S5e's eMMC kept its old primary, 2026-12-08); the source before it gives
+# 0809e754 (whole also takes a partition of that name directly in front of a last userdata: an S20 FE where VibeOS
+# came first, 2026-12-06), before that a97b9da3 (--name: the S20 FE's partition named vibeos, 2026-11-24), before
+# that d108d33d, the 0.1.3 zips', before that ead00bed, the 11-22 and 11-23 system zips', and 1370fac's fe0cd129, the
+# first 0.1.3 one's)
 same() {	# FILE SUM16 WHAT
 	[ "$(sha256sum < "$1" | cut -c1-16)" = "$2" ] && return 0
 	[ -z "${STRICT:-}" ] || { echo "$3 is not the release's ($2)" >&2; exit 1; }
@@ -109,7 +111,7 @@ sys_files() {
 	VP=${VIBEOS_PART:-$T/src/s10e-part}
 	[ -s "$VP" ] || { echo "no $VP: make -C image/src" >&2; exit 1; }
 	cp "$VP" "$W/vibeos-part"
-	same "$W/vibeos-part" 0809e754b82961c0 vibeos-part
+	same "$W/vibeos-part" 4732c5996e52ad94 vibeos-part
 	# rootfs.img in parts of CHUNK_MB (1 GiB): LineageOS's updater cannot extract an entry of 4 GiB or more (32-bit
 	# ZipEntry), and the image is bigger than that. The updater does not extract them at all: install.sh write N
 	# streams part N, deflated, from the package with recovery's unzip -p into dd, which writes it with O_DIRECT; then
