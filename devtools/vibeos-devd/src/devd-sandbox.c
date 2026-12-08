@@ -105,6 +105,52 @@ devd_sandbox_wrap_dev (char **argv, const char *const *ro, const char *const *rw
   return (char **) g_ptr_array_free (out, FALSE);
 }
 
+char **
+devd_sandbox_wrap_session (char **argv, const char *const *ro, const char *const *rw, const char *chdir,
+                           const char *const *env, const char *const *bus_calls, GError **error)
+{
+  g_autofree char *vs = devd_sandbox_enabled () ? program () : NULL;
+  GPtrArray *out;
+
+  if (!devd_sandbox_enabled ()) {
+    g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED,
+                         "a coding agent runs only in the developer sandbox, and vibeos-devd was started with it off "
+                         "(VIBEOS_DEVD_SANDBOX=off): no session starts so");
+    return NULL;
+  }
+  if (!vs) {
+    g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED,
+                         "the developer sandbox is not installed (vibeos-sandbox), and a coding agent runs only in "
+                         "it. Install the vibeos-sandbox package");
+    return NULL;
+  }
+  out = g_ptr_array_new ();
+  g_ptr_array_add (out, g_steal_pointer (&vs));
+  g_ptr_array_add (out, g_strdup ("dev"));
+  for (int i = 0; ro && ro[i]; i++)
+    add2 (out, "--ro-bind", ro[i]);
+  for (int i = 0; rw && rw[i]; i++)
+    add2 (out, "--bind", rw[i]);
+  g_ptr_array_add (out, g_strdup ("--network"));
+  for (int i = 0; env && env[i]; i++) {
+    const char *eq = strchr (env[i], '=');
+
+    if (!eq)
+      continue;
+    g_ptr_array_add (out, g_strdup ("--setenv"));
+    g_ptr_array_add (out, g_strndup (env[i], eq - env[i]));
+    g_ptr_array_add (out, g_strdup (eq + 1));
+  }
+  for (int i = 0; bus_calls && bus_calls[i]; i++)
+    add2 (out, "--bus-call", bus_calls[i]);
+  if (chdir)
+    add2 (out, "--chdir", chdir);
+  g_ptr_array_add (out, g_strdup ("--"));
+  add_all (out, argv);
+  g_ptr_array_add (out, NULL);
+  return (char **) g_ptr_array_free (out, FALSE);
+}
+
 /* the project read-only, `rw` writable, starting in the project */
 static char **
 wrap_dev (char **argv, const char *project_dir, const char *rw, gboolean network, GError **error)

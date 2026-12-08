@@ -121,6 +121,48 @@ The usual loop:
 - Nothing is installed without the user. `vibe_package_install` hands the package to App Installer, which shows the
   user what it is and asks for the password; the job waits for the answer, and a refusal is a failed job.
 
+## Sessions: the agent started for the user
+
+With Vibe Dev mode on (Vibe's settings, the `vibeos.Dictate` key `dev-mode`), Vibe and App Studio can have
+vibeos-devd start the user's own coding agent on a project, from one prompt, with nobody at a terminal
+(`vibeos.Devd1.Sessions`, architecture.md §3). devd registers vibeos-dev-mcp with the agent for that session only,
+by an argument or an environment variable: the user's own MCP configuration is not read or changed. One session runs
+at a time, for an hour at most; turning Vibe Dev mode off stops it at once.
+
+The user installs the agent and signs in to it, once, in a terminal; devd does neither, downloads nothing and never
+sees the sign-in. Each agent is a profile in `/usr/share/vibeos-sdk/agents/`, which says how to install it and sign
+in, and the sentence that names who gets the prompts and the project's files:
+
+| Profile | Started as | Its own directories | Provider |
+|---|---|---|---|
+| `claude-code` | `claude -p PROMPT --mcp-config '{"mcpServers":{"vibeos":…}}' --strict-mcp-config --permission-mode acceptEdits --allowedTools 'mcp__vibeos__*'` (`-c` to go on) | `~/.claude` | Anthropic |
+| `codex` | `codex exec --skip-git-repo-check --sandbox danger-full-access -c approval_policy="never" -c cli_auth_credentials_store="file" -c mcp_servers.vibeos.command="…" -c mcp_servers.vibeos.required=true PROMPT` (`resume --last` to go on) | `~/.codex` | OpenAI |
+| `opencode-deepseek` | `opencode run --standalone --auto --model deepseek/deepseek-v4-pro PROMPT`, the MCP server in `OPENCODE_CONFIG_CONTENT` (`--continue` to go on) | `~/.config/opencode`, `~/.local/share/opencode`, `~/.cache/opencode` | DeepSeek |
+| `opencode-zai` | the same with `--model zai-coding-plan/glm-5.4` | the same | Z.ai |
+
+What a session has: the project, read and write, and starting there; the profile's own directories, read and write,
+which no other profile's session has; the agent's program, read-only, when it is not the system's; the system's
+programs and libraries; the network; an empty home and `/tmp` otherwise; not root. Its session bus reaches devd's
+tool calls only, for its own project: a new project, another project or the Sessions interface is refused, through
+the MCP server and on the bus alike. Codex's own sandbox is off in a session (`danger-full-access`): it would be
+bubblewrap again, inside the session's.
+
+From each agent's documentation, as it stood on 8 December 2026, and not yet run with a real sign-in (that needs the
+owner's accounts): that `claude -p` signs in from `~/.claude/.credentials.json` when the rest of the home is empty
+(`~/.claude.json` is not kept between sessions); that `codex exec` runs MCP tools without asking under
+`approval_policy="never"`, that `resume --last` takes the options given before it, and that its sign-in has to be in
+a file (`codex login -c 'cli_auth_credentials_store="file"'`), as a session cannot reach the keyring; that OpenCode 2
+reads `OPENCODE_CONFIG_CONTENT` and its `mcp` shape, which are documented for OpenCode 1 (2's migration notes say it
+reads that shape). The tests start a stand-in agent instead (`vibeos-devd/tests/stand-in-agent.py`), which drives
+vibeos-dev-mcp from inside its session as an agent does.
+
+A new agent, or a new provider for one, is a new profile: a key file, group `[Profile]`, with `Name`, `Agent`,
+`Provider`, `Model`, `Disclosure`, `Install`, `SignIn` (the last three can be localized, `Disclosure[de]=`),
+`Program` and `Places` (where to look besides `PATH`), `ProgramDirs`, `Arguments` and `ContinueArguments` (with
+`{prompt}` as an argument of its own, `{mcp-server}` and `{model}`), `ConfigDirs` (under `~`) and `Environment`
+(`NAME=VALUE`, never a key: a name with KEY, TOKEN, SECRET, PASSWORD or CREDENTIAL in it is refused). The keys are
+described in `vibeos-devd/src/devd-profiles.h`.
+
 ## Packages
 
 `vibe_package_create` configures the project a second time for `/usr`, compiles it and lets Meson install it into a

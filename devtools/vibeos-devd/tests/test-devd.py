@@ -4,7 +4,10 @@ template, its checks, builds that succeed, fail, queue, are cancelled and time o
 under a job, the developer sandbox (a hostile project, a sandbox that is missing or turned off), the fetch step of a
 project with Meson wraps, the resource caps (a user manager that is there, missing or turned off), packages (what
 they hold, the permissions they declare, what is refused, validation) and installs through a stand-in for App
-Installer (VIBEOS_TEST_FAKE_INSTALLER), and the SDK's documents (VIBEOS_TEST_SDK_DOCS).
+Installer (VIBEOS_TEST_FAKE_INSTALLER), the SDK's documents (VIBEOS_TEST_SDK_DOCS), and coding agents' sessions: a
+stand-in agent (stand-in-agent.py) that drives vibeos-dev-mcp (VIBEOS_DEV_MCP) from inside its sandbox, behind the
+Vibe Dev mode key (VIBEOS_TEST_DICTATE_SCHEMA, the vibeos.Dictate schema; in a key file of the test's own), and the
+profiles the SDK ships (the agents directory beside TEMPLATES), which are only read: no real agent is ever started.
 Usage: test-devd.py VIBEOS-DEVD VIBE-SDK TEMPLATES
 
 VIBEOS_SANDBOX names the vibeos-sandbox to test with (the build tree's); without one that works here (no user
@@ -16,6 +19,7 @@ import functools
 import hashlib
 import http.server
 import io
+import json
 import os
 import re
 import shutil
@@ -119,6 +123,8 @@ class Env:
             env['VIBEOS_DEVD_SANDBOX'] = 'off'
         if not CAPS:
             env['VIBEOS_DEVD_CAPS'] = 'off'
+        # never the user's own settings (Vibe Dev mode is a key in them): the sessions' tests have a key file
+        env['GSETTINGS_BACKEND'] = 'memory'
         env.update(extra)
         self.env = env
         self.devd = None
@@ -892,7 +898,11 @@ class Caps(unittest.TestCase):
                                         capture_output=True, text=True).stdout.strip(), '15')
         if KERNEL_KEEPS_CPU_WEIGHT:
             self.assertEqual(read(cgroup + '/cpu.weight'), '15')
-        # the sandbox's processes are in it too
+        # the sandbox's processes are in it too (once bubblewrap has started the sandbox's own)
+        for _ in range(100):
+            if len(read(cgroup + '/cgroup.procs').split()) > (1 if SANDBOX else 0):
+                break
+            time.sleep(0.1)
         self.assertGreater(len(read(cgroup + '/cgroup.procs').split()), 1 if SANDBOX else 0)
         e.sdk('cancel', '1', check=0)
         b.communicate(timeout=20)
@@ -1434,6 +1444,466 @@ class RealTemplate(unittest.TestCase):
         self.assertTrue(os.access(os.path.join(x, 'usr', 'bin', 'notes'), os.X_OK))
         if shutil.which('lintian'):
             self.assertIn('[lintian: ', p.stdout)
+
+
+# ---- coding agents' sessions ----------------------------------------------------------------------------------------
+
+DICTATE_SCHEMA = os.environ.get('VIBEOS_TEST_DICTATE_SCHEMA', '')
+DEV_MCP = os.environ.get('VIBEOS_DEV_MCP', '')
+STAND_IN = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stand-in-agent.py')
+SHIPPED_AGENTS = os.path.join(os.path.dirname(TEMPLATES), 'agents')
+NO_SESSIONS = (NO_SANDBOX if not SANDBOX else
+               'no vibeos.Dictate schema (VIBEOS_TEST_DICTATE_SCHEMA)' if not os.path.isfile(DICTATE_SCHEMA) else
+               'no vibeos-dev-mcp (VIBEOS_DEV_MCP)' if not os.access(DEV_MCP or '/nonexistent', os.X_OK) else
+               'no glib-compile-schemas' if not shutil.which('glib-compile-schemas') else '')
+STAND_IN_PROFILE = {
+    'Name': 'Stand-in', 'Agent': 'Stand-in', 'Provider': 'Nobody', 'Model': 'test/model-1',
+    'Disclosure': 'The stand-in sends nothing to anyone.', 'Disclosure[de]': 'Der Platzhalter schickt nichts.',
+    'Install': 'It comes with the tests.', 'SignIn': 'It needs none.',
+    'Program': 'vibeos-test-agent-not-on-path', 'Places': '~/nowhere/agent;@BIN@/vibeos-test-agent;',
+    'Arguments': '--mcp-server;{mcp-server};--model;{model};{prompt};',
+    'ContinueArguments': '--continue;--mcp-server;{mcp-server};--model;{model};{prompt};',
+    'ConfigDirs': '~/.standin;',
+    'Environment': 'STANDIN_SETTING=x {model} y;STANDIN_SERVER={mcp-server};',
+}
+
+
+def plain(v):
+    """busctl's JSON as plain values: a variant is what it holds"""
+    if isinstance(v, dict) and set(v) == {'type', 'data'}:
+        return plain(v['data'])
+    if isinstance(v, dict):
+        return {k: plain(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [plain(x) for x in v]
+    return v
+
+
+class SessionEnv(Env):
+    """a daemon with a home of its own, Vibe Dev mode in a key file in it (GSETTINGS_BACKEND=keyfile, the
+    vibeos.Dictate schema compiled into the test's directory, or none: no Vibe), and a directory of agent profiles of
+    its own with the stand-in in it"""
+
+    def __init__(self, dev_mode=True, schema=True, **extra):
+        super().__init__(home=True, **extra)
+        self.agents = os.path.join(self.base, 'agents')
+        self.bin = os.path.join(self.base, 'bin')
+        schemas = os.path.join(self.base, 'schemas')
+        for d in (self.agents, self.bin, schemas, os.path.join(self.base, 'data-dirs')):
+            os.mkdir(d)
+        shutil.copy(STAND_IN, os.path.join(self.bin, 'vibeos-test-agent'))
+        os.chmod(os.path.join(self.bin, 'vibeos-test-agent'), 0o755)
+        if schema:
+            shutil.copy(DICTATE_SCHEMA, schemas)
+            subprocess.run(['glib-compile-schemas', schemas], check=True)
+        # only the test's schemas: not the system's either
+        self.env.update(VIBEOS_SDK_AGENTS=self.agents, GSETTINGS_BACKEND='keyfile', GSETTINGS_SCHEMA_DIR=schemas,
+                        XDG_DATA_DIRS=os.path.join(self.base, 'data-dirs'), GIO_USE_VFS='local')
+        self.env.update(extra)
+        self.set_dev_mode(dev_mode)
+        self.profile('stand-in')
+        self.monitor = None
+
+    def set_dev_mode(self, on):
+        d = os.path.join(self.home, '.config', 'glib-2.0', 'settings')
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'keyfile.new'), 'w') as f:
+            f.write('[vibeos/Dictate]\ndev-mode=%s\n' % ('true' if on else 'false'))
+        os.replace(os.path.join(d, 'keyfile.new'), os.path.join(d, 'keyfile'))
+
+    def profile(self, id, **keys):
+        values = dict(STAND_IN_PROFILE)
+        values.update(keys)
+        with open(os.path.join(self.agents, id + '.profile'), 'w') as f:
+            f.write('[Profile]\n')
+            for k, v in values.items():
+                if v is not None:
+                    f.write('%s=%s\n' % (k, v.replace('@BIN@', self.bin)))
+
+    def start(self, **extra):
+        super().start(**extra)
+        self.signals = os.path.join(self.base, 'signals.txt')
+        with open(self.signals, 'w') as f:
+            self.monitor = subprocess.Popen(['gdbus', 'monitor', '--session', '--dest', 'vibeos.Devd'], stdout=f,
+                                            stderr=subprocess.DEVNULL)
+        time.sleep(0.3)
+
+    def stop(self):
+        if self.monitor and self.monitor.poll() is None:
+            self.monitor.terminate()
+            self.monitor.wait(10)
+        self.monitor = None
+        super().stop()
+
+    def seen(self, signal):
+        """the signal's arguments as gdbus monitor shows them, each time it came"""
+        with open(self.signals) as f:
+            return [line.split(signal, 1)[1].strip() for line in f if 'vibeos.Devd1.Sessions.%s ' % signal in line]
+
+    def sessions(self, method, signature='', *args):
+        """a Sessions call that must succeed: its results, plain"""
+        p = subprocess.run(['busctl', '--user', '--json=short', 'call', '--', 'vibeos.Devd', '/vibeos/Devd',
+                            'vibeos.Devd1.Sessions', method, *([signature] if signature else []), *map(str, args)],
+                           capture_output=True, text=True, env=self.env)
+        assert p.returncode == 0, '%s: %s' % (method, p.stderr)
+        out = plain(json.loads(p.stdout)) if p.stdout.strip() else []
+        return out[0] if len(out) == 1 else out
+
+    def refused(self, method, *args):
+        """a Sessions call that must fail: the D-Bus error and its message, as gdbus says them"""
+        p = subprocess.run(['gdbus', 'call', '--session', '--dest', 'vibeos.Devd', '--object-path', '/vibeos/Devd',
+                            '--method', 'vibeos.Devd1.Sessions.' + method, '--', *args], capture_output=True, text=True)
+        assert p.returncode != 0, '%s succeeded: %s' % (method, p.stdout)
+        return p.stderr.strip()
+
+    def start_session(self, project, prompt, profile='stand-in', more=False):
+        if more:
+            return self.sessions('StartSession', 'sssa{sv}', project, profile, prompt, 1, 'continue', 'b', 'true')
+        return self.sessions('StartSession', 'sssa{sv}', project, profile, prompt, 0)
+
+    def wait_session(self, session, timeout=600):
+        end = time.time() + timeout
+        while time.time() < end:
+            info = self.sessions('GetSession', 'u', session)
+            if info['state'] != 'running':
+                return info
+            time.sleep(0.2)
+        raise AssertionError('session %d never ended' % session)
+
+    def wait_output(self, session, text, timeout=60):
+        end = time.time() + timeout
+        while time.time() < end:
+            if text in self.output(session):
+                return
+            time.sleep(0.2)
+        raise AssertionError('session %d never said %r: %s' % (session, text, self.output(session)[-2000:]))
+
+    def output(self, session):
+        text, offset = b'', 0
+        while True:
+            data, offset = self.sessions('ReadOutput', 'ut', session, offset)
+            if not data:
+                return text.decode(errors='replace')
+            text += bytes(data)
+
+    def result(self, session):
+        lines = [line for line in self.output(session).splitlines() if line.startswith('RESULT ')]
+        assert lines, self.output(session)[-4000:]
+        return json.loads(lines[-1][len('RESULT '):])
+
+
+@unittest.skipUnless(not NO_SESSIONS, NO_SESSIONS)
+class Sessions(unittest.TestCase):
+    def env(self, **kw):
+        e = SessionEnv(**kw)
+        self.addCleanup(e.cleanup)
+        return e
+
+    def test_profiles(self):
+        e = self.env()
+        e.profile('missing', Program='no-such-agent-here', Places='~/nowhere/agent;', ContinueArguments=None)
+        # none of these is a profile devd takes
+        bad = {
+            'leaks-key': dict(Environment='OPENAI_API_KEY=sk-not-a-key;'),
+            'leaks-token': dict(Environment='MY_TOKEN_FILE=/x;'),
+            'sets-home': dict(Environment='HOME=/x;'),
+            'preloads': dict(Environment='LD_PRELOAD=/x;'),
+            'reads-ssh': dict(ConfigDirs='~/.ssh;'),
+            'reads-keyrings': dict(ConfigDirs='~/.local/share;'),
+            'whole-home': dict(ConfigDirs='~/;'),
+            'devd-projects': dict(ConfigDirs='~/.local/share/vibeos/projects/top.example.a;'),
+            'devd-state': dict(ConfigDirs='~/.local/state;'),
+            'outside-home': dict(ConfigDirs='/etc;'),
+            'up-and-out': dict(ConfigDirs='~/../x;'),
+            'relative': dict(ConfigDirs='.standin;'),
+            'no-prompt': dict(Arguments='--go;'),
+            'two-prompts': dict(Arguments='{prompt};{prompt};'),
+            'glued-prompt': dict(Arguments='--p={prompt};'),
+            'prompt-in-env': dict(Environment='X={prompt};'),
+            'no-name': dict(Name=None),
+            'no-disclosure': dict(Disclosure=None),
+            'odd-program': dict(Program='../bin/sh'),
+            'model-unset': dict(Model=None),
+        }
+        for id, keys in bad.items():
+            e.profile(id, **keys)
+        e.profile('Bad_Id')
+        e.start()
+        profiles = {p['id']: p for p in e.sessions('ListProfiles')}
+        self.assertEqual(sorted(profiles), ['missing', 'stand-in'])
+        p = profiles['stand-in']
+        self.assertEqual(p['name'], 'Stand-in')
+        self.assertEqual(p['provider'], 'Nobody')
+        self.assertEqual(p['model'], 'test/model-1')
+        self.assertEqual(p['disclosure'], 'The stand-in sends nothing to anyone.')
+        self.assertIs(p['installed'], True)
+        self.assertEqual(p['program'], os.path.join(e.bin, 'vibeos-test-agent'))
+        self.assertEqual(p['writable'], [os.path.join(e.home, '.standin')])
+        self.assertIs(p['can-continue'], True)
+        self.assertIs(profiles['missing']['installed'], False)
+        self.assertEqual(profiles['missing']['program'], '')
+        self.assertIs(profiles['missing']['can-continue'], False)
+
+        # an agent that is not installed: devd says how to install it, and installs nothing
+        e.sdk('init', 'top.example.na', check=0)
+        err = e.refused('StartSession', 'top.example.na', 'missing', 'hello', '@a{sv} {}')
+        self.assertIn('vibeos.Devd1.Error.NotInstalled', err)
+        self.assertIn('It comes with the tests.', err)
+        self.assertFalse(os.path.exists(os.path.join(e.home, '.standin')))
+
+    def test_the_profiles_the_sdk_ships(self):
+        e = self.env(VIBEOS_SDK_AGENTS=SHIPPED_AGENTS)
+        e.start()
+        profiles = {p['id']: p for p in e.sessions('ListProfiles')}
+        self.assertEqual(sorted(profiles), ['claude-code', 'codex', 'opencode-deepseek', 'opencode-zai'])
+        home = e.home
+        expected = {
+            'claude-code': ('Claude Code', 'Anthropic', '', [home + '/.claude']),
+            'codex': ('Codex', 'OpenAI', '', [home + '/.codex']),
+            'opencode-deepseek': ('DeepSeek (OpenCode)', 'DeepSeek', 'deepseek/deepseek-v4-pro',
+                                  [home + '/.config/opencode', home + '/.local/share/opencode',
+                                   home + '/.cache/opencode']),
+            'opencode-zai': ('GLM (OpenCode)', 'Z.ai', 'zai-coding-plan/glm-5.4',
+                             [home + '/.config/opencode', home + '/.local/share/opencode', home + '/.cache/opencode']),
+        }
+        for id, (name, provider, model, writable) in expected.items():
+            p = profiles[id]
+            self.assertEqual((p['name'], p['provider'], p['model'], p['writable']), (name, provider, model, writable))
+            # the disclosure names who gets the prompts and the project's files
+            self.assertIn(provider, p['disclosure'])
+            self.assertIn('project', p['disclosure'])
+            self.assertTrue(p['install'] and p['sign-in'])
+            self.assertIs(p['can-continue'], True)
+        # the texts of the switch itself
+        mode = e.sessions('GetDevMode')
+        self.assertIn('coding agent', mode['disclosure'])
+        self.assertIn('stops every coding agent', mode['switch-off'])
+
+    def test_vibe_dev_mode_is_the_gate(self):
+        e = self.env(dev_mode=False)
+        e.start()
+        e.sdk('init', 'top.example.gate', check=0)
+        mode = e.sessions('GetDevMode')
+        self.assertEqual((mode['enabled'], mode['available'], mode['running']), (False, True, 0))
+        err = e.refused('StartSession', 'top.example.gate', 'stand-in', '{"mode": "wait"}', '@a{sv} {}')
+        self.assertIn('vibeos.Devd1.Error.DevModeOff', err)
+        self.assertFalse(processes_under(e.base))
+
+        e.set_dev_mode(True)
+        end = time.time() + 10
+        while not e.sessions('GetDevMode')['enabled'] and time.time() < end:
+            time.sleep(0.1)
+        session = e.start_session('top.example.gate', '{"mode": "wait"}')
+        e.wait_output(session, 'still here')
+        self.assertEqual(e.sessions('GetDevMode')['running'], 1)
+        self.assertTrue(processes_under(e.base))
+
+        # off: every session stops at once, and no new one starts
+        off = time.time()
+        e.set_dev_mode(False)
+        info = e.wait_session(session, timeout=20)
+        self.assertLess(time.time() - off, 10)
+        self.assertEqual((info['state'], info['stopped-by']), ('cancelled', 'dev-mode'))
+        self.assertIn('Vibe Dev mode was turned off', info['message'])
+        end = time.time() + 10
+        while processes_under(e.base) and time.time() < end:
+            time.sleep(0.1)
+        self.assertEqual(processes_under(e.base), [])
+        err = e.refused('StartSession', 'top.example.gate', 'stand-in', '{"mode": "wait"}', '@a{sv} {}')
+        self.assertIn('vibeos.Devd1.Error.DevModeOff', err)
+        self.assertIn('[Vibe Dev mode was turned off', e.output(session))
+        time.sleep(0.5)
+        self.assertEqual(e.seen('DevModeChanged'), ['(true,)', '(false,)'])
+        self.assertEqual(e.seen('SessionChanged'),
+                         ["(uint32 %d, 'running', '')" % session, "(uint32 %d, 'cancelled', 'dev-mode')" % session])
+        self.assertTrue(e.seen('SessionOutput'))
+        self.assertIn(('dev-mode-off', None, None), e.audit())
+
+    def test_without_vibe_it_is_off(self):
+        e = self.env(schema=False)
+        e.start()
+        e.sdk('init', 'top.example.novibe', check=0)
+        mode = e.sessions('GetDevMode')
+        self.assertEqual((mode['enabled'], mode['available']), (False, False))
+        err = e.refused('StartSession', 'top.example.novibe', 'stand-in', 'x', '@a{sv} {}')
+        self.assertIn('vibeos.Devd1.Error.DevModeOff', err)
+
+    def test_a_session_works_on_its_project_in_its_sandbox(self):
+        e = self.env()
+        e.profile('other', ConfigDirs='~/.other-agent;')
+        e.start()
+        app, other = 'top.example.agentapp', 'top.example.other'
+        e.sdk('init', app, check=0)
+        e.sdk('init', other, check=0)
+        e.write(other, 'secret.txt', 'SECRET-OTHER-PROJECT')
+        devd_state = os.path.join(e.home, '.local', 'state', 'vibeos', 'devd')
+        secrets = {
+            os.path.join(e.home, 'secret.txt'): 'SECRET-HOME',
+            os.path.join(e.home, '.ssh', 'id_ed25519'): 'SECRET-SSH',
+            os.path.join(e.home, '.other-agent', 'token'): 'SECRET-OTHER-AGENT',
+            os.path.join(e.base, 'outside.txt'): 'SECRET-OUTSIDE',
+        }
+        for path, text in secrets.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w') as f:
+                f.write(text)
+        reads = list(secrets) + [os.path.join(e.project(other), 'secret.txt'), os.path.join(devd_state, 'devd.db')]
+        writes = [os.path.join(e.home, 'planted.txt'), os.path.join(e.project(other), 'planted.txt'),
+                  os.path.join(e.base, 'planted.txt'), os.path.join(e.home, '.other-agent', 'planted.txt'),
+                  os.path.join(devd_state, 'planted.txt'), os.path.join(e.bin, 'planted.txt')]
+        own = os.path.join(e.home, '.standin', 'remember.txt')
+        prompt = json.dumps({'mode': 'work', 'app': app, 'other': other, 'read': reads, 'write': writes, 'own': own})
+
+        session = e.start_session(app, prompt)
+        self.assertEqual(e.refused('StartSession', other, 'stand-in', prompt, '@a{sv} {}').count('Error.Busy'), 1)
+        info = e.wait_session(session)
+        out = e.output(session)
+        self.assertEqual((info['state'], info['exit-status']), ('succeeded', 0), out[-4000:])
+        for s in ('AddressSanitizer', 'LeakSanitizer', 'runtime error:'):
+            self.assertNotIn(s, out)
+        r = e.result(session)
+
+        # nothing of the user's but its project and its own directory: not read, not written
+        for path in reads:
+            self.assertTrue(r['read'][path].startswith('denied'), (path, r['read'][path]))
+        # (a write into its empty home or its /tmp goes there, and goes with the sandbox)
+        for path in writes:
+            self.assertFalse(os.path.exists(path), (path, r['write'][path]))
+        self.assertEqual(r['home'], ['.local', '.standin', 'planted.txt'])
+        with open(own) as f:
+            self.assertEqual(f.read(), 'kept\n')
+        self.assertEqual(r['cwd'], e.project(app))
+        with open(os.path.join(e.project(app), 'src', 'main.c')) as f:
+            self.assertIn('made by the stand-in', f.read())
+
+        # through the MCP server: its own project only, which it checked, built and packaged
+        self.assertIn('vibe_build_start', r['tools'])
+        self.assertEqual(r['projects'], [app])
+        for key in ('create', 'other_info', 'other_build'):
+            self.assertEqual(r[key][0], False, (key, r[key]))
+            self.assertIn('own project', r[key][1], key)
+        self.assertEqual(r['check'], [True, {'project': app, 'valid': True, 'problems': []}])
+        self.assertEqual(r['build'], 'succeeded')
+        if shutil.which('dpkg-deb'):
+            self.assertEqual(r['package'], 'succeeded')
+            self.assertIs(r['package_info'][0], True)
+            self.assertTrue(os.path.isfile(r['package_info'][1]['file']))
+        self.assertFalse(os.path.exists(e.project('top.example.newbyagent')))
+
+        # and on the bus itself: its filter has no Sessions, devd no other project
+        self.assertEqual(r['bus_address'], 'unix:path=/run/vibeos/bus')
+        for key in ('bus_sessions', 'bus_dev_mode', 'bus_other_build', 'bus_other_jobs', 'bus_create'):
+            self.assertNotEqual(r[key][0], 0, key)
+            self.assertIn('AccessDenied', r[key][1], key)
+        self.assertIn('own project', r['bus_other_build'][1])
+        self.assertEqual(r['bus_own_jobs'][0], 0, r['bus_own_jobs'])
+        self.assertFalse(os.path.exists(e.project('top.example.bybus')))
+        jobs = [j[1] for j in e.jobs(other)]
+        self.assertNotIn('build', jobs)
+
+        # outside the session, devd is as it was
+        listed = e.call('vibeos.Devd1.Projects', 'ListProjects')
+        self.assertIn(app, listed.stdout)
+        self.assertIn(other, listed.stdout)
+
+        # what is known of it
+        self.assertEqual((info['project'], info['profile'], info['name'], info['provider'], info['stopped-by']),
+                         (app, 'stand-in', 'Stand-in', 'Nobody', ''))
+        self.assertEqual(info['output-size'], len(out.encode()))
+        self.assertEqual([s['id'] for s in e.sessions('ListSessions', 's', app)], [session])
+        self.assertEqual([s['id'] for s in e.sessions('ListSessions', 's', '')], [session])
+        self.assertEqual(e.sessions('ListSessions', 's', other), [])
+        self.assertIn('"kind" s "session"', e.call('vibeos.Devd1.Builds', 'GetJob', 'u', str(session)).stdout)
+        self.assertIn(('session', app, 'stand-in'), e.audit())
+        time.sleep(0.5)
+        self.assertEqual(e.seen('SessionChanged'),
+                         ["(uint32 %d, 'running', '')" % session, "(uint32 %d, 'succeeded', '')" % session])
+        sizes = [int(re.search(r'uint64 (\d+)', s).group(1)) for s in e.seen('SessionOutput')]
+        self.assertTrue(sizes and sizes == sorted(sizes) and sizes[-1] == len(out.encode()), sizes)
+        self.assertEqual(processes_under(e.base), [])
+
+    def test_its_command_and_settings(self):
+        e = self.env()
+        e.profile('once', ContinueArguments=None)
+        e.start()
+        e.sdk('init', 'top.example.echo', check=0)
+        # a prompt that starts with "-" is not taken for an option
+        session = e.start_session('top.example.echo', '--help me')
+        self.assertEqual(e.wait_session(session)['state'], 'succeeded', e.output(session))
+        r = e.result(session)
+        self.assertEqual(r['argv'], ['--mcp-server', DEV_MCP, '--model', 'test/model-1', ' --help me'])
+        self.assertIs(r['continued'], False)
+        self.assertEqual(r['env'], {'HOME': e.home, 'NO_COLOR': '1', 'STANDIN_SETTING': 'x test/model-1 y',
+                                    'STANDIN_SERVER': DEV_MCP, 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/vibeos/bus',
+                                    'PATH': '/usr/local/bin:/usr/bin:/bin'})
+        self.assertEqual(r['uid'], os.getuid())
+        self.assertEqual(r['cwd'], e.project('top.example.echo'))
+        # its last conversation, when the profile says how
+        session = e.start_session('top.example.echo', 'go on', more=True)
+        self.assertEqual(e.wait_session(session)['state'], 'succeeded', e.output(session))
+        self.assertIs(e.result(session)['continued'], True)
+        err = e.refused('StartSession', 'top.example.echo', 'once', 'go on', "{'continue': <true>}")
+        self.assertIn('InvalidArgs', err)
+        self.assertIn('cannot go on', err)
+
+    def test_stop_busy_and_timeout(self):
+        e = self.env(VIBEOS_DEVD_SESSION_TIMEOUT='3')
+        e.start()
+        e.sdk('init', 'top.example.stop', check=0)
+        session = e.start_session('top.example.stop', '{"mode": "wait"}')
+        e.wait_output(session, 'still here')
+        err = e.refused('StartSession', 'top.example.stop', 'stand-in', 'x', '@a{sv} {}')
+        self.assertIn('vibeos.Devd1.Error.Busy', err)
+        self.assertIn('session %d' % session, err)
+        e.sessions('StopSession', 'u', session)
+        info = e.wait_session(session, timeout=15)
+        self.assertEqual((info['state'], info['stopped-by']), ('cancelled', 'user'))
+        # stopping one that has ended changes nothing
+        e.sessions('StopSession', 'u', session)
+        self.assertEqual(e.sessions('GetSession', 'u', session)['stopped-by'], 'user')
+
+        session = e.start_session('top.example.stop', '{"mode": "wait"}')
+        info = e.wait_session(session, timeout=20)
+        self.assertEqual((info['state'], info['stopped-by']), ('cancelled', 'timeout'))
+        self.assertIn('more than 3 s', info['message'])
+        self.assertIn('FileNotFound', e.refused('StopSession', 'uint32 999'))
+        self.assertIn('FileNotFound', e.refused('GetSession', 'uint32 999'))
+        self.assertIn('FileNotFound', e.refused('ReadOutput', 'uint32 999', 'uint64 0'))
+        build = e.call('vibeos.Devd1.Builds', 'StartBuild', 's', 'top.example.stop')
+        job = int(build.stdout.split()[1])
+        self.assertIn('FileNotFound', e.refused('GetSession', 'uint32 %d' % job))
+
+    def test_what_is_refused(self):
+        e = self.env()
+        e.start()
+        e.sdk('init', 'top.example.no', check=0)
+        no = functools.partial(e.refused, 'StartSession')
+        self.assertIn('InvalidArgs', no('top.example.no', 'stand-in', '', '@a{sv} {}'))
+        self.assertIn('InvalidArgs', no('top.example.no', 'stand-in', 'x' * 16385, '@a{sv} {}'))
+        self.assertIn('InvalidArgs', no('../etc', 'stand-in', 'x', '@a{sv} {}'))
+        self.assertIn('FileNotFound', no('top.example.none', 'stand-in', 'x', '@a{sv} {}'))
+        self.assertIn('FileNotFound', no('top.example.no', 'nobody', 'x', '@a{sv} {}'))
+        self.assertIn('FileNotFound', no('top.example.no', '../stand-in', 'x', '@a{sv} {}'))
+        self.assertIn('FileNotFound', e.refused('ListSessions', 'top.example.none'))
+        # its own directory may not be a link to elsewhere
+        os.makedirs(os.path.join(e.base, 'elsewhere'))
+        os.symlink(os.path.join(e.base, 'elsewhere'), os.path.join(e.home, '.standin'))
+        err = no('top.example.no', 'stand-in', '{"mode": "echo"}', '@a{sv} {}')
+        self.assertIn('not a directory', err)
+        self.assertEqual(os.listdir(os.path.join(e.base, 'elsewhere')), [])
+        self.assertEqual(e.sessions('ListSessions', 's', ''), [])
+
+    def test_never_without_its_sandbox_or_its_tools(self):
+        for extra, words in (({'VIBEOS_DEVD_SANDBOX': 'off'}, 'only in the developer sandbox'),
+                             ({'VIBEOS_SANDBOX': '/nonexistent/vibeos-sandbox'}, 'not installed (vibeos-sandbox)'),
+                             ({'VIBEOS_DEV_MCP': '/nonexistent/vibeos-dev-mcp'}, 'vibeos-dev-mcp')):
+            e = self.env(**extra)
+            e.start()
+            e.sdk('init', 'top.example.closed', check=0)
+            err = e.refused('StartSession', 'top.example.closed', 'stand-in', '{"mode": "echo"}', '@a{sv} {}')
+            self.assertIn(words, err)
+            self.assertEqual(e.sessions('ListSessions', 's', ''), [])
+            e.stop()
 
 
 if __name__ == '__main__':

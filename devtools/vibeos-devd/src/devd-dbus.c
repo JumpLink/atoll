@@ -7,6 +7,7 @@
 #include "devd-package.h"
 #include "devd-project.h"
 #include "devd-sandbox.h"
+#include "devd-sessions.h"
 
 #include <string.h>
 
@@ -15,6 +16,7 @@
 #define IFACE_RUNTIME  "vibeos.Devd1.Runtime"
 #define IFACE_PACKAGES "vibeos.Devd1.Packages"
 #define IFACE_SDK      "vibeos.Devd1.Sdk"
+#define IFACE_SESSIONS "vibeos.Devd1.Sessions"
 
 static GDBusConnection *bus;
 static GDBusNodeInfo *node;
@@ -91,8 +93,9 @@ project_info (const char *id, GError **error)
 
 /* ---- the calls ------------------------------------------------------------------------------------------------- */
 
+/* `own`: the caller is in a coding agent's session on that project, and sees no other */
 static GVariant *
-call_projects (const char *method, GVariant *params, GError **error)
+call_projects (const char *method, GVariant *params, const char *own, GError **error)
 {
   if (!strcmp (method, "ListTemplates")) {
     g_auto (GStrv) names = devd_templates_list ();
@@ -118,6 +121,8 @@ call_projects (const char *method, GVariant *params, GError **error)
     for (guint i = 0; i < list->len; i++) {
       DevdProject *p = list->pdata[i];
 
+      if (own && strcmp (p->id, own) != 0)
+        continue;
       g_variant_builder_add (&b, "(ssss)", p->id, p->name, p->version, p->path);
     }
     return g_variant_new ("(a(ssss))", &b);
@@ -281,23 +286,153 @@ call_sdk (const char *method, GVariant *params, GError **error)
   return NULL;
 }
 
+static GVariant *
+call_sessions (const char *method, GVariant *params, GError **error)
+{
+  if (!strcmp (method, "GetDevMode"))
+    return g_variant_new ("(@a{sv})", devd_sessions_dev_mode ());
+  if (!strcmp (method, "ListProfiles"))
+    return g_variant_new ("(@aa{sv})", devd_sessions_profiles ());
+  if (!strcmp (method, "StartSession")) {
+    const char *project, *profile, *prompt;
+    g_autoptr (GVariant) options = NULL;
+    guint session;
+
+    g_variant_get (params, "(&s&s&s@a{sv})", &project, &profile, &prompt, &options);
+    session = devd_sessions_start (project, profile, prompt, options, error);
+    return session ? g_variant_new ("(u)", session) : NULL;
+  }
+  if (!strcmp (method, "StopSession")) {
+    guint session;
+
+    g_variant_get (params, "(u)", &session);
+    return devd_sessions_stop (session, error) ? g_variant_new ("()") : NULL;
+  }
+  if (!strcmp (method, "GetSession")) {
+    guint session;
+    GVariant *info;
+
+    g_variant_get (params, "(u)", &session);
+    info = devd_sessions_info (session, error);
+    return info ? g_variant_new ("(@a{sv})", info) : NULL;
+  }
+  if (!strcmp (method, "ListSessions")) {
+    const char *project;
+
+    g_variant_get (params, "(&s)", &project);
+    if (*project) {
+      g_autofree char *path = devd_project_path (project, error);
+
+      if (!path)
+        return NULL;
+    }
+    return g_variant_new ("(@aa{sv})", devd_sessions_list (project));
+  }
+  if (!strcmp (method, "ReadOutput")) {
+    guint session;
+    guint64 offset, next;
+    g_autoptr (GBytes) data = NULL;
+
+    g_variant_get (params, "(ut)", &session, &offset);
+    if (!devd_sessions_is_session (session)) {
+      g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FILE_NOT_FOUND, "there is no session %u", session);
+      return NULL;
+    }
+    data = devd_jobs_log_read (session, offset, &next);
+    return g_variant_new ("(@ayt)",
+                          g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, g_bytes_get_data (data, NULL),
+                                                     g_bytes_get_size (data), 1), next);
+  }
+  g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD, "no method %s", method);
+  return NULL;
+}
+
+/* ---- a coding agent's calls ------------------------------------------------------------------------------------ */
+
+/* the project a call is about: its first argument when that is a project's id, the job's project when it is a job */
+static char *
+project_of_call (const char *iface, const char *method, GVariant *params)
+{
+  if (!strcmp (iface, IFACE_BUILDS) &&
+      (!strcmp (method, "CancelJob") || !strcmp (method, "GetJob") || !strcmp (method, "GetJobLog"))) {
+    guint job;
+    g_autoptr (DevdJobRow) row = NULL;
+
+    g_variant_get_child (params, 0, "u", &job);
+    row = devd_db_job_get (job);
+    return row ? g_strdup (row->project) : NULL;
+  }
+  if (g_variant_n_children (params) > 0) {
+    g_autoptr (GVariant) first = g_variant_get_child_value (params, 0);
+
+    if (g_variant_is_of_type (first, G_VARIANT_TYPE_STRING))
+      return g_variant_dup_string (first, NULL);
+  }
+  return NULL;
+}
+
+/* A call that comes from inside a coding agent's session (through its bus filter) is for its own project only: no
+ * Sessions, no new project, nothing of another project's. Its bus filter lets through only the interfaces a session
+ * may call; this is the rest of it. FALSE with `error`. */
+static gboolean
+session_may_call (GDBusConnection *bus, const char *sender, const char *iface, const char *method, GVariant *params,
+                  char **own, GError **error)
+{
+  static const char *const any_project[] = { "ListTemplates", "ListProjects", NULL };
+  static const char *const tools[] = { IFACE_PROJECTS, IFACE_BUILDS, IFACE_RUNTIME, IFACE_PACKAGES, IFACE_SDK, NULL };
+  g_autofree char *about = NULL;
+  gboolean ended;
+  guint session = devd_sessions_caller (bus, sender, own, &ended);
+
+  if (session == 0)
+    return TRUE;
+  if (session == G_MAXUINT) {
+    g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED, "vibeos-devd cannot tell who is calling");
+    return FALSE;
+  }
+  if (ended) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED, "the coding agent's session %u has ended", session);
+    return FALSE;
+  }
+  if (!g_strv_contains (tools, iface) || (!strcmp (iface, IFACE_PROJECTS) && !strcmp (method, "CreateProject")))
+    goto denied;
+  if (!strcmp (iface, IFACE_SDK) || (!strcmp (iface, IFACE_PROJECTS) && g_strv_contains (any_project, method)))
+    return TRUE;
+  about = project_of_call (iface, method, params);
+  /* (a job that is not there: the call says so itself) */
+  if (!about && !strcmp (iface, IFACE_BUILDS) && strcmp (method, "StartBuild") && strcmp (method, "ListJobs"))
+    return TRUE;
+  if (about && !strcmp (about, *own))
+    return TRUE;
+denied:
+  g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED,
+               "a coding agent's session works on its own project only (%s): %s.%s is not for it", *own, iface,
+               method);
+  return FALSE;
+}
+
 static void
 on_method_call (GDBusConnection *connection, const char *sender, const char *path, const char *iface,
                 const char *method, GVariant *params, GDBusMethodInvocation *invocation, gpointer data)
 {
   GError *error = NULL;
-  GVariant *result;
+  GVariant *result = NULL;
+  g_autofree char *own = NULL;
 
   if (activity)
     activity ();
-  if (!strcmp (iface, IFACE_PROJECTS))
-    result = call_projects (method, params, &error);
+  if (!session_may_call (connection, sender, iface, method, params, &own, &error))
+    result = NULL;
+  else if (!strcmp (iface, IFACE_PROJECTS))
+    result = call_projects (method, params, own, &error);
   else if (!strcmp (iface, IFACE_BUILDS))
     result = call_builds (method, params, &error);
   else if (!strcmp (iface, IFACE_PACKAGES))
     result = call_packages (method, params, &error);
   else if (!strcmp (iface, IFACE_SDK))
     result = call_sdk (method, params, &error);
+  else if (!strcmp (iface, IFACE_SESSIONS))
+    result = call_sessions (method, params, &error);
   else
     result = call_runtime (method, params, &error);
 
@@ -314,14 +449,20 @@ static const GDBusInterfaceVTable vtable = { on_method_call, NULL, NULL, { 0 } }
 /* ---- the signals ----------------------------------------------------------------------------------------------- */
 
 static void
-emit (const char *signal, GVariant *params)
+emit_on (const char *iface, const char *signal, GVariant *params)
 {
   if (activity)
     activity ();
   if (bus)
-    g_dbus_connection_emit_signal (bus, NULL, DEVD_OBJECT_PATH, IFACE_BUILDS, signal, params, NULL);
+    g_dbus_connection_emit_signal (bus, NULL, DEVD_OBJECT_PATH, iface, signal, params, NULL);
   else
     g_variant_unref (g_variant_ref_sink (params));
+}
+
+static void
+emit (const char *signal, GVariant *params)
+{
+  emit_on (IFACE_BUILDS, signal, params);
 }
 
 static void
@@ -346,12 +487,39 @@ static void
 on_completed (guint job, const char *state, int exit_status, gpointer data)
 {
   emit ("JobCompleted", g_variant_new ("(usi)", job, state, exit_status));
+  devd_sessions_job_completed (job, state);
 }
 
 const DevdJobEvents *
 devd_dbus_job_events (void)
 {
   static const DevdJobEvents events = { on_started, on_progress, on_failed, on_completed };
+
+  return &events;
+}
+
+static void
+on_dev_mode_changed (gboolean enabled, gpointer data)
+{
+  emit_on (IFACE_SESSIONS, "DevModeChanged", g_variant_new ("(b)", enabled));
+}
+
+static void
+on_session_changed (guint session, const char *state, const char *stopped_by, gpointer data)
+{
+  emit_on (IFACE_SESSIONS, "SessionChanged", g_variant_new ("(uss)", session, state, stopped_by));
+}
+
+static void
+on_session_output (guint session, guint64 size, gpointer data)
+{
+  emit_on (IFACE_SESSIONS, "SessionOutput", g_variant_new ("(ut)", session, size));
+}
+
+const DevdSessionEvents *
+devd_dbus_session_events (void)
+{
+  static const DevdSessionEvents events = { on_dev_mode_changed, on_session_changed, on_session_output };
 
   return &events;
 }

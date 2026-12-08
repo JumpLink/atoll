@@ -181,6 +181,24 @@ docs/developer/               this file, the manifest reference, the agents' gui
   `ListProfiles`, `StartSession (project, profile, prompt, options) -> session`, `StopSession`, `GetSession`,
   `ListSessions`, `ReadOutput (session, offset) -> (data, next)`, `SessionChanged (session, state, stopped_by)`,
   `SessionOutput (session, size)`.
+  How it is built: `devd-profiles.c` reads the profiles (a bad one is left out with the reason in the journal: a
+  setting whose name looks like a secret, a directory that is the home, holds it or is the user's keys, keyrings,
+  dconf or devd's own files, arguments without `{prompt}` as an argument of its own); `devd-sessions.c` watches the
+  key (its change signal, and a look every quarter second while a session runs) and starts the session through
+  `vibeos-sandbox dev` with `--bind` for the project and the profile's directories (made 0700 when missing; a link is
+  refused), `--ro-bind` for an agent installed outside `/usr` and `/opt` (its file, the `node_modules` it is in, its
+  `ProgramDirs`) and for vibeos-dev-mcp, `--network`, `--setenv` for the profile's settings and `NO_COLOR=1`, and
+  `--bus-call vibeos.Devd=vibeos.Devd1.<interface>.*@/vibeos/Devd` for the five tool interfaces. vibeos-sandbox starts
+  that bus filter, xdg-dbus-proxy, in the sandbox's process group, binds its socket at `/run/vibeos/bus` (the only
+  thing of `/run`) and keeps it with `--sync-fd`, so it leaves with the sandbox; it fails closed without a session
+  bus. devd asks the bus for a caller's process, and a caller in a session's process group gets its own project only
+  (`CreateProject`, another project's jobs and Sessions are `AccessDenied`; `ListProjects` shows its own); a caller
+  devd cannot identify is refused. A prompt that starts with `-` gets a space in front, so the agent does not take it
+  for an option.
+  **Known limits**: a session shares the device's network namespace, so it reaches services on `localhost` and
+  abstract sockets as any program does (a shared OpenCode server the user runs, for one: the OpenCode profiles run
+  `--standalone` and do not bind `~/.local/state/opencode`, where such a server says where it is); devd's own texts
+  are in English (a profile's `Disclosure`, `Install` and `SignIn` can be localized, `Disclosure[de]=`).
 - **Storage** (XDG): projects `~/.local/share/vibeos/projects/<app id>/`, state and logs
   `~/.local/state/vibeos/devd/` (packages in its `packages/<app id>/`), build dirs `~/.cache/vibeos/devd/build/<app
   id>/` and the packages' in `~/.cache/vibeos/devd/package/<app id>/`. `VIBEOS_DEVD_ROOT` moves all of it for tests.
@@ -205,6 +223,16 @@ Built and tested on arm64 in a build chroot, not yet on a device. A9's prerequis
 bound by descriptor (§3), is done. Not done: A10's source snapshot, and a run of the real agents against the server
 (that needs the owner's accounts).
 
+A13c's daemon side and A13e's texts are done and tested on x86-64 (9 December 2026), under AddressSanitizer and
+UBSan: a stand-in agent (`vibeos-devd/tests/stand-in-agent.py`), started by a profile as a real one would be, makes
+an app in its project and checks, builds and packages it through vibeos-dev-mcp from inside its sandbox; it cannot
+read the home, `~/.ssh`, another agent's directory, another project or devd's database, writes nothing outside its
+project and its own directory, and is refused another project, a new project and Sessions, through the MCP server
+and on the bus itself. Turning the key off stops it at once, with `stopped-by` `dev-mode`; with the key off,
+or not there, nothing starts. Not done: a run of the four real agents (each needs the owner's account; the points
+of each that are from its documentation only are in `agents.md`), Vibe's side (A13b, and showing A13e's texts), and
+a run on an arm64 device.
+
 | # | Sub-task | Needs | Done when |
 |---|---|---|---|
 | A1 | Audit and architecture (this file) | | Reviewed |
@@ -221,9 +249,9 @@ bound by descriptor (§3), is done. Not done: A10's source snapshot, and a run o
 | A12 | Submission client in devd (`Packages`/market interface): resumable chunked upload, status. The publisher is the Software app's store account (decision 6); devd does not keep its token, and where it gets it for an upload (the keyring item Software already keeps, read when the user confirms, or the token handed over by Software or App Studio with the request) is decided here | A10, B2 | Upload survives a dropped connection; no token in devd's files |
 | A13a | Vibe Dev mode switch in Vibe's settings (`vibeos.Dictate dev-mode`, default off, shown only where vibeos-devd is installed) | | **Done** (the row and the key); nothing reads the key yet |
 | A13b | Vibe's dev tools: reading (projects, a job's state and log) and proposals (create, build, run) through devd, offered to the model only while `dev-mode` is on | A4, A13a | Off: no dev tool is offered, and one called anyway is refused. On: "make a notes app" creates, builds and runs it, each step on a card the user confirms |
-| A13c | Coding-agent sessions in devd (`Sessions`), in the project, under the developer sandbox, with the MCP adapter. An agent is a **profile**, data and not code: its command, the provider it talks to, the disclosure text naming that provider, and the environment it needs (never a key: the agent keeps its own login). Claude Code and Codex first, then DeepSeek and z.ai (GLM) through OpenCode (decision 5); a new provider is a new profile | A8, A9, A13b | Each profile builds an app through devd from a sentence typed in Vibe; turning the switch off stops every session |
+| A13c | Coding-agent sessions in devd (`Sessions`), in the project, under the developer sandbox, with the MCP adapter. An agent is a **profile**, data and not code: its command, the provider it talks to, the disclosure text naming that provider, and the environment it needs (never a key: the agent keeps its own login). Claude Code and Codex first, then DeepSeek and z.ai (GLM) through OpenCode (decision 5); a new provider is a new profile | A8, A9, A13b | Each profile builds an app through devd from a sentence typed in Vibe; turning the switch off stops every session. **devd's side: done** (Sessions, the four profiles, tested with a stand-in agent); the real agents and Vibe's side are not |
 | A13d | Approvals and submission: devd's `Approvals`, Vibe's `dev_submit` card, the snapshot preview, the upload | A10, A12, B1, B2, A13b | Nothing is uploaded until the user taps Submit on the card; the agent and the model cannot do it themselves |
-| A13e | The disclosure at first switch-on, and what turning it off does | A13c | The text names the agent's provider; off ends sessions and removes every dev tool |
+| A13e | The disclosure at first switch-on, and what turning it off does | A13c | The text names the agent's provider; off ends sessions and removes every dev tool. **The texts: done** (`GetDevMode`'s, each profile's `disclosure`; off ends sessions in devd); showing them is Vibe's |
 
 ### Track B: store and market
 

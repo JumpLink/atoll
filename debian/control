@@ -889,7 +889,9 @@ Description: project templates and documents for apps made on VibeOS
  coding agent reads first. basic-gtk is a GTK 4 app with libvibeos's widgets.
  .
  Also the SDK's documents: the manifest's reference and the coding agents'
- guide, which says how each agent registers the MCP server.
+ guide, which says how each agent registers the MCP server; and the coding
+ agents' profiles (Claude Code, Codex, OpenCode with DeepSeek and with Z.ai),
+ which vibeos-devd starts the user's own agent from. No agent comes with them.
 
 Package: vibeos-sdk
 Architecture: any

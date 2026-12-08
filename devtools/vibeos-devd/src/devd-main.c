@@ -4,6 +4,7 @@
 #include "devd-dbus.h"
 #include "devd-jobs.h"
 #include "devd-paths.h"
+#include "devd-sessions.h"
 
 #include <glib-unix.h>
 #include <glib/gstdio.h>
@@ -98,6 +99,7 @@ main (int argc, char **argv)
   if (devd_db_recover ())
     g_message ("vibeos-devd: jobs the last run left unfinished were marked failed");
   devd_jobs_init (devd_dbus_job_events (), NULL);
+  devd_sessions_init (devd_dbus_session_events (), NULL);
 
   loop = g_main_loop_new (NULL, FALSE);
   g_unix_signal_add (SIGTERM, on_signal, NULL);
@@ -108,6 +110,7 @@ main (int argc, char **argv)
   g_main_loop_run (loop);
 
   devd_jobs_shutdown ();
+  devd_sessions_shutdown ();
   devd_dbus_unregister ();
   g_bus_unown_name (owner);
   devd_db_close ();

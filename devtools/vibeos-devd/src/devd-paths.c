@@ -84,3 +84,19 @@ devd_templates_dir (void)
 
   return g_strdup (t && *t ? t : TEMPLATES_DIR);
 }
+
+char *
+devd_agents_dir (void)
+{
+  const char *d = g_getenv ("VIBEOS_SDK_AGENTS");
+
+  return g_strdup (d && *d ? d : AGENTS_DIR);
+}
+
+char *
+devd_dev_mcp_path (void)
+{
+  const char *p = g_getenv ("VIBEOS_DEV_MCP");
+
+  return g_strdup (p && *p ? p : DEV_MCP);
+}

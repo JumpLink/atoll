@@ -30,9 +30,10 @@ typedef enum {
   KIND_PACKAGE,
   KIND_VALIDATE,
   KIND_INSTALL,
+  KIND_SESSION,
 } Kind;
 
-static const char *const kind_names[] = { "build", "run", "package", "validate", "install" };
+static const char *const kind_names[] = { "build", "run", "package", "validate", "install", "session" };
 
 /* how a step's process runs: each through the developer sandbox (devd-sandbox.h) */
 typedef enum {
@@ -41,6 +42,7 @@ typedef enum {
   HOW_PREVIEW,    /* the built app, as an installed one runs */
   HOW_PACKAGE,    /* a package's Meson steps: the project read-only, the package's build directory writable */
   HOW_TOOL,       /* a system tool on the package (dpkg-shlibdeps, dpkg-deb, lintian): what the step names */
+  HOW_WRAPPED,    /* a coding agent's session: the command is in its sandbox already (devd-sessions.c) */
 } How;
 
 typedef struct _Job Job;
@@ -80,6 +82,8 @@ struct _Job {
   char        *install_status;
   guint        timeout_id, kill_id;
   gboolean     cancelled, timed_out;
+  int          timeout_s;      /* when it is stopped, seconds; 0: a build's (VIBEOS_DEVD_BUILD_TIMEOUT) */
+  char        *stopped_by;     /* why it was cancelled: "user", "dev-mode" (a session's) */
   gint64       started;
 };
 
@@ -135,6 +139,7 @@ job_free (Job *job)
   g_free (job->deb);
   g_free (job->depends);
   g_free (job->install_status);
+  g_free (job->stopped_by);
   g_strfreev (job->permissions);
   g_free (job);
 }
@@ -275,6 +280,8 @@ on_timeout (gpointer data)
 
   job->timeout_id = 0;
   job->timed_out = TRUE;
+  g_free (job->stopped_by);
+  job->stopped_by = g_strdup ("timeout");
   stop_process (job);
   return G_SOURCE_REMOVE;
 }
@@ -339,6 +346,8 @@ sandboxed (Job *job, Step *step, GError **error)
   case HOW_TOOL:
     return devd_sandbox_wrap_dev (raw, (const char *const *) step->ro, (const char *const *) step->rw,
                                   step->cwd ? step->cwd : job->cwd, FALSE, error);
+  case HOW_WRAPPED:
+    return g_strdupv (raw);
   case HOW_BUILD:
   default:
     return devd_sandbox_wrap_build (raw, job->src, job->build, error);
@@ -468,19 +477,29 @@ static void
 finish (Job *job, const char *state, int exit_status)
 {
   g_autofree char *footer = NULL;
+  g_autofree char *why = NULL;     /* a session's end, for the user */
   const char *final_state = state;
   gint64 now = g_get_real_time () / G_USEC_PER_SEC;
   guint id = job->id;
 
   if (job->timed_out) {
-    g_autofree char *message = g_strdup_printf ("the job ran for more than %d s and was stopped", build_timeout ());
+    g_autofree char *message = g_strdup_printf ("the %s ran for more than %d s and was stopped",
+                                                job->kind == KIND_SESSION ? "session" : "job",
+                                                job->timeout_s > 0 ? job->timeout_s : build_timeout ());
 
     log_note (id, "%s", message);
     if (J.events.failed)
       J.events.failed (id, message, J.data);
-    final_state = "failed";
+    final_state = job->kind == KIND_SESSION ? "cancelled" : "failed";
+    why = g_steal_pointer (&message);
   } else if (job->cancelled) {
     final_state = "cancelled";
+    if (!g_strcmp0 (job->stopped_by, "dev-mode"))
+      why = g_strdup ("Vibe Dev mode was turned off, which stops every coding agent");
+    else if (job->kind == KIND_SESSION)
+      why = g_strdup ("it was stopped");
+    if (why && job->kind == KIND_SESSION)
+      log_note (id, "[%s]", why);
   } else if (!state && exit_status < 0) {
     /* a signal devd did not send: the resource caps' (devd-caps.h) out-of-memory stop, or another program's */
     g_autofree char *message =
@@ -499,6 +518,13 @@ finish (Job *job, const char *state, int exit_status)
   }
   footer = g_strdup_printf ("%s[%s, exit status %d]\n", log_ends_line (id) ? "" : "\n", final_state, exit_status);
   log_line (id, footer);
+  if (job->kind == KIND_SESSION) {
+    if (!why && !strcmp (final_state, "failed"))
+      why = exit_status > 0 ? g_strdup_printf ("the agent ended with exit status %d", exit_status)
+                            : g_strdup ("the agent could not start, or was stopped");
+    devd_db_session_end (id, job->cancelled || job->timed_out ? (job->stopped_by ? job->stopped_by : "user") : "",
+                         why);
+  }
   devd_db_job_update (id, final_state, exit_status, job->started, now);
   devd_db_audit (final_state, job->project, kind_names[job->kind]);
 
@@ -667,7 +693,7 @@ mark_started (Job *job)
 static void
 begin_build (Job *job)
 {
-  int timeout = build_timeout ();
+  int timeout = job->timeout_s ? job->timeout_s : build_timeout ();
 
   J.building = job;
   mark_started (job);
@@ -765,6 +791,42 @@ devd_jobs_run (const char *project, GError **error)
   mark_started (job);
   start_job (job);               /* `job` may be gone after this */
   return id;
+}
+
+guint
+devd_jobs_session (const char *project, char **argv, const char *cwd, int timeout_s, GError **error)
+{
+  Step *step;
+  Job *job;
+  guint id;
+
+  if (!(job = job_new (project, KIND_SESSION))) {
+    g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "cannot record the job in the database");
+    return 0;
+  }
+  id = job->id;
+  job->src = g_strdup (cwd);
+  job->cwd = g_strdup (cwd);
+  job->timeout_s = timeout_s;
+  step = g_new0 (Step, 1);
+  step->phase = g_strdup ("session");
+  step->argv = g_strdupv (argv);
+  step->how = HOW_WRAPPED;
+  g_ptr_array_add (job->steps, step);
+  return id;
+}
+
+void
+devd_jobs_session_begin (guint id)
+{
+  Job *job = g_hash_table_lookup (J.jobs, GUINT_TO_POINTER (id));
+
+  if (!job)
+    return;
+  mark_started (job);
+  if (job->timeout_s > 0)
+    job->timeout_id = g_timeout_add_seconds (job->timeout_s, on_timeout, job);
+  start_job (job);               /* `job` may be gone after this */
 }
 
 /* ---- packages (devd-package.h) -------------------------------------------------------------------------------- */
@@ -1324,6 +1386,27 @@ devd_jobs_install (const char *project, GError **error)
 gboolean
 devd_jobs_cancel (guint id, GError **error)
 {
+  return devd_jobs_stop (id, "user", error);
+}
+
+pid_t
+devd_jobs_process_group (guint id)
+{
+  Job *job = J.jobs ? g_hash_table_lookup (J.jobs, GUINT_TO_POINTER (id)) : NULL;
+  const char *pid = job && job->proc ? g_subprocess_get_identifier (job->proc) : NULL;
+
+  return pid ? (pid_t) atoi (pid) : 0;
+}
+
+gboolean
+devd_jobs_is_running (guint id)
+{
+  return J.jobs && g_hash_table_contains (J.jobs, GUINT_TO_POINTER (id));
+}
+
+gboolean
+devd_jobs_stop (guint id, const char *by, GError **error)
+{
   Job *job = J.jobs ? g_hash_table_lookup (J.jobs, GUINT_TO_POINTER (id)) : NULL;
 
   if (!job) {
@@ -1334,6 +1417,8 @@ devd_jobs_cancel (guint id, GError **error)
     return row != NULL;           /* a finished job: nothing to stop */
   }
   job->cancelled = TRUE;
+  if (!job->stopped_by)
+    job->stopped_by = g_strdup (by);
   if (job->proc)
     stop_process (job);
   else if (job->install)
@@ -1362,6 +1447,8 @@ devd_jobs_shutdown (void)
       log_line (job->id, "[the daemon stopped: App Installer goes on with the install by itself]\n");
     else
       log_line (job->id, "[the daemon stopped]\n");
+    if (job->kind == KIND_SESSION)
+      devd_db_session_end (job->id, "", "vibeos-devd stopped, and the session with it");
     devd_db_job_update (job->id, "cancelled", -1, job->started, g_get_real_time () / G_USEC_PER_SEC);
   }
   g_list_free (ids);

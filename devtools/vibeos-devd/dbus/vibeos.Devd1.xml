@@ -246,8 +246,9 @@
       <arg type="u" name="session" direction="in"/>
     </method>
     <!-- a session: id (u), project (s), profile (s), name (s), provider (s), state ("running", then "succeeded",
-         "failed" or "cancelled"), stopped-by (s: "" or "user", "dev-mode", "timeout"), message (s, why it failed or
-         was stopped, for the user), exit-status (i), started and finished (x), output-size (t) -->
+         "failed" or "cancelled"), stopped-by (s: "" or "user", "dev-mode", "timeout"; "" with "cancelled" when
+         vibeos-devd itself stopped), message (s, why it failed or was stopped, for the user), exit-status (i), started
+         and finished (x), output-size (t) -->
     <method name="GetSession">
       <arg type="u" name="session" direction="in"/>
       <arg type="a{sv}" name="info" direction="out"/>
