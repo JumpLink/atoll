@@ -2,7 +2,9 @@
 
 #include "devd-caps.h"
 #include "devd-db.h"
+#include "devd-docs.h"
 #include "devd-jobs.h"
+#include "devd-package.h"
 #include "devd-project.h"
 #include "devd-sandbox.h"
 
@@ -11,6 +13,8 @@
 #define IFACE_PROJECTS "vibeos.Devd1.Projects"
 #define IFACE_BUILDS   "vibeos.Devd1.Builds"
 #define IFACE_RUNTIME  "vibeos.Devd1.Runtime"
+#define IFACE_PACKAGES "vibeos.Devd1.Packages"
+#define IFACE_SDK      "vibeos.Devd1.Sdk"
 
 static GDBusConnection *bus;
 static GDBusNodeInfo *node;
@@ -48,6 +52,7 @@ job_info (const DevdJobRow *row)
   add (&b, "exit-status", g_variant_new_int32 (row->exit_status));
   add (&b, "started", g_variant_new_int64 (row->started));
   add (&b, "finished", g_variant_new_int64 (row->finished));
+  add (&b, "log-size", g_variant_new_uint64 (devd_jobs_log_size (row->id)));
   return g_variant_new ("(@a{sv})", g_variant_builder_end (&b));
 }
 
@@ -215,6 +220,67 @@ call_runtime (const char *method, GVariant *params, GError **error)
   return NULL;
 }
 
+static GVariant *
+call_packages (const char *method, GVariant *params, GError **error)
+{
+  const char *id;
+  guint job = 0;
+
+  g_variant_get (params, "(&s)", &id);
+  if (!strcmp (method, "GetPackage")) {
+    g_autofree char *path = devd_project_path (id, error);
+
+    return path ? devd_package_info (id, error) : NULL;
+  }
+  if (!strcmp (method, "CreatePackage"))
+    job = devd_jobs_package (id, error);
+  else if (!strcmp (method, "ValidatePackage"))
+    job = devd_jobs_validate (id, error);
+  else if (!strcmp (method, "InstallPackage"))
+    job = devd_jobs_install (id, error);
+  else
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD, "no method %s", method);
+  return job ? g_variant_new ("(u)", job) : NULL;
+}
+
+static GVariant *
+call_sdk (const char *method, GVariant *params, GError **error)
+{
+  if (!strcmp (method, "ListDocs")) {
+    g_auto (GStrv) paths = devd_docs_list ();
+
+    return g_variant_new ("(^as)", paths);
+  }
+  if (!strcmp (method, "SearchDocs")) {
+    const char *query;
+    guint max;
+    g_autoptr (GPtrArray) hits = NULL;
+    GVariantBuilder b;
+
+    g_variant_get (params, "(&su)", &query, &max);
+    hits = devd_docs_search (query, max, error);
+    if (!hits)
+      return NULL;
+    g_variant_builder_init (&b, G_VARIANT_TYPE ("a(sus)"));
+    for (guint i = 0; i < hits->len; i++) {
+      DevdDocHit *h = hits->pdata[i];
+
+      g_variant_builder_add (&b, "(sus)", h->path, h->line, h->text);
+    }
+    return g_variant_new ("(a(sus))", &b);
+  }
+  if (!strcmp (method, "ReadDoc")) {
+    const char *path;
+    g_autofree char *text = NULL;
+
+    g_variant_get (params, "(&s)", &path);
+    text = devd_docs_read (path, error);
+    return text ? g_variant_new ("(s)", text) : NULL;
+  }
+  g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD, "no method %s", method);
+  return NULL;
+}
+
 static void
 on_method_call (GDBusConnection *connection, const char *sender, const char *path, const char *iface,
                 const char *method, GVariant *params, GDBusMethodInvocation *invocation, gpointer data)
@@ -228,6 +294,10 @@ on_method_call (GDBusConnection *connection, const char *sender, const char *pat
     result = call_projects (method, params, &error);
   else if (!strcmp (iface, IFACE_BUILDS))
     result = call_builds (method, params, &error);
+  else if (!strcmp (iface, IFACE_PACKAGES))
+    result = call_packages (method, params, &error);
+  else if (!strcmp (iface, IFACE_SDK))
+    result = call_sdk (method, params, &error);
   else
     result = call_runtime (method, params, &error);
 

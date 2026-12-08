@@ -1,6 +1,8 @@
-/* Jobs: a build (Meson configure, then compile) or a run of the built program. Builds go one at a time, in a queue;
- * each job's process is a process group of its own, so stopping it stops what it started. A job's output is a file,
- * read by offset. Its state is in the database, so it outlives the daemon. */
+/* Jobs: a build (Meson configure, then compile), a run of the built program, a package (the project as a .deb,
+ * devd-package.h), a package's validation, and an install (App Installer's, devd-install.h). Builds, packages and
+ * validations go one at a time, in a queue; each job's process is a process group of its own, so stopping it stops
+ * what it started. A job's output is a file, read by offset. Its state is in the database, so it outlives the
+ * daemon. */
 #pragma once
 
 #include <gio/gio.h>
@@ -22,6 +24,14 @@ void     devd_jobs_init       (const DevdJobEvents *events, gpointer data);
 guint    devd_jobs_build      (const char *project, GError **error);
 /* the built program: a new job, or the one already running; FAILED when it is not built */
 guint    devd_jobs_run        (const char *project, GError **error);
+/* the project as a .deb: a new job, or the one already queued or running for it */
+guint    devd_jobs_package    (const char *project, GError **error);
+/* the package made last, checked again (its files and lintian): a new job, or the package's own job when one is
+ * queued or running */
+guint    devd_jobs_validate   (const char *project, GError **error);
+/* the package made last, handed to App Installer, which asks the user: a new job, or the one already running;
+ * FAILED when there is no package that can be installed, or one is being made */
+guint    devd_jobs_install    (const char *project, GError **error);
 gboolean devd_jobs_cancel     (guint job, GError **error);
 
 /* jobs not finished (queued or running): the daemon stays while there are */
@@ -31,5 +41,7 @@ void     devd_jobs_shutdown   (void);
 
 /* up to 64 KiB of the job's output from `offset`; *next is where to read on */
 GBytes  *devd_jobs_log_read   (guint job, guint64 offset, guint64 *next);
+/* how long the job's output is now, in bytes */
+guint64  devd_jobs_log_size   (guint job);
 
 G_END_DECLS

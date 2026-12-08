@@ -68,9 +68,10 @@ add2 (GPtrArray *out, const char *option, const char *value)
   g_ptr_array_add (out, g_strdup (value));
 }
 
-/* vibeos-sandbox dev: the project read-only, `rw` writable, the extra read-only directories, the network or not */
-static char **
-wrap_dev (char **argv, const char *project_dir, const char *rw, gboolean network, GError **error)
+/* vibeos-sandbox dev: `ro` read-only, `rw` writable, the extra read-only directories, the network or not */
+char **
+devd_sandbox_wrap_dev (char **argv, const char *const *ro, const char *const *rw, const char *chdir, gboolean network,
+                       GError **error)
 {
   g_autofree char *vs = NULL;
   const char *extra = g_getenv ("VIBEOS_DEVD_SANDBOX_RO");
@@ -86,19 +87,32 @@ wrap_dev (char **argv, const char *project_dir, const char *rw, gboolean network
   out = g_ptr_array_new ();
   g_ptr_array_add (out, g_steal_pointer (&vs));
   g_ptr_array_add (out, g_strdup ("dev"));
-  add2 (out, "--ro-bind", project_dir);
-  add2 (out, "--bind", rw);
+  for (int i = 0; ro && ro[i]; i++)
+    add2 (out, "--ro-bind", ro[i]);
+  for (int i = 0; rw && rw[i]; i++)
+    add2 (out, "--bind", rw[i]);
   extra_dirs = extra && *extra ? g_strsplit (extra, ":", -1) : NULL;
   for (int i = 0; extra_dirs && extra_dirs[i]; i++)
     if (*extra_dirs[i])
       add2 (out, "--ro-bind", extra_dirs[i]);
   if (network)
     g_ptr_array_add (out, g_strdup ("--network"));
-  add2 (out, "--chdir", project_dir);
+  if (chdir)
+    add2 (out, "--chdir", chdir);
   g_ptr_array_add (out, g_strdup ("--"));
   add_all (out, argv);
   g_ptr_array_add (out, NULL);
   return (char **) g_ptr_array_free (out, FALSE);
+}
+
+/* the project read-only, `rw` writable, starting in the project */
+static char **
+wrap_dev (char **argv, const char *project_dir, const char *rw, gboolean network, GError **error)
+{
+  const char *ro[] = { project_dir, NULL };
+  const char *rws[] = { rw, NULL };
+
+  return devd_sandbox_wrap_dev (argv, ro, rws, project_dir, network, error);
 }
 
 char **

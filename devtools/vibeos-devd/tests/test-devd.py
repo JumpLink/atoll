@@ -2,7 +2,9 @@
 """vibeos-devd and vibe-sdk end to end, on a private session bus (run under dbus-run-session): a project from the
 template, its checks, builds that succeed, fail, queue, are cancelled and time out, runs, a daemon that is stopped
 under a job, the developer sandbox (a hostile project, a sandbox that is missing or turned off), the fetch step of a
-project with Meson wraps, and the resource caps (a user manager that is there, missing or turned off).
+project with Meson wraps, the resource caps (a user manager that is there, missing or turned off), packages (what
+they hold, the permissions they declare, what is refused, validation) and installs through a stand-in for App
+Installer (VIBEOS_TEST_FAKE_INSTALLER), and the SDK's documents (VIBEOS_TEST_SDK_DOCS).
 Usage: test-devd.py VIBEOS-DEVD VIBE-SDK TEMPLATES
 
 VIBEOS_SANDBOX names the vibeos-sandbox to test with (the build tree's); without one that works here (no user
@@ -101,6 +103,8 @@ class Env:
         self.home = os.path.join(self.base, 'home') if home else None
         env = {k: v for k, v in os.environ.items() if not k.startswith('VIBEOS_DEVD_')}
         env.update(VIBEOS_SDK_TEMPLATES=TEMPLATES, VIBEOS_DEVD_IDLE='0')
+        if os.environ.get('VIBEOS_TEST_SDK_DOCS'):
+            env['VIBEOS_SDK_DOCS'] = os.environ['VIBEOS_TEST_SDK_DOCS']
         if home:
             os.mkdir(self.home)
             env['HOME'] = self.home
@@ -936,6 +940,418 @@ class CapsFailClosed(unittest.TestCase):
         self.assertIn(('caps-off', 'top.example.uncapped', 'run'), audit)
         self.assertIn('"caps" s "off"',
                       e.call('vibeos.Devd1.Projects', 'GetProject', 's', 'top.example.uncapped').stdout)
+
+
+# ---- packages and installs (A10) -----------------------------------------------------------------------------------
+
+FAKE_INSTALLER = os.environ.get('VIBEOS_TEST_FAKE_INSTALLER', '')
+APP_MESON = """project('%(id)s', 'c', version: '%(version)s')
+datadir = get_option('prefix') / get_option('datadir')
+executable('%(exe)s', 'src/main.c', install: true)
+install_data('data/%(id)s.desktop', install_dir: datadir / 'applications')
+install_data('data/%(id)s.metainfo.xml', install_dir: datadir / 'metainfo')
+install_data('data/%(id)s.svg', install_dir: datadir / 'icons/hicolor/scalable/apps')
+%(extra)s"""
+
+
+def dpkg_arch():
+    return subprocess.run(['dpkg', '--print-architecture'], capture_output=True, text=True).stdout.strip()
+
+
+def manifest_with(text, permissions=None, version=None):
+    """the template's manifest with these permissions (a list, [] for none) and version"""
+    if permissions is not None:
+        text = text.replace('# permissions:\n#   - files\n', 'permissions:\n' + ''.join('  - %s\n' % p for p in permissions)
+                            if permissions else 'permissions: []\n')
+    if version:
+        text = re.sub(r'(?m)^  version: .*$', '  version: %s' % version, text)
+    return text
+
+
+class PackageEnv(Env):
+    def out_dir(self, app_id):
+        return os.path.join(self.base, 'state', 'packages', app_id)
+
+    def package_dir(self, app_id):
+        return os.path.join(self.base, 'cache', 'package', app_id)
+
+    def init_app(self, app_id, permissions=None, version='0.1.0', extra='', files=None, source=HELLO % 0):
+        """a project with no dependencies that installs a program, its desktop file, metainfo and icon (the
+        template's)"""
+        self.sdk('init', app_id, check=0)
+        exe = app_id.split('.')[-1].lower()
+        self.write(app_id, 'meson.build', APP_MESON % dict(id=app_id, exe=exe, version=version, extra=extra))
+        self.write(app_id, 'src/main.c', source)
+        path = os.path.join(self.project(app_id), 'vibeos-app.yaml')
+        with open(path) as f:
+            text = f.read()
+        with open(path, 'w') as f:
+            f.write(manifest_with(text, permissions, version))
+        for relative, text in (files or {}).items():
+            self.write(app_id, relative, text)
+
+    def package_info(self, app_id):
+        out = self.call('vibeos.Devd1.Packages', 'GetPackage', 's', app_id)
+        assert out.returncode == 0, out.stderr
+        return out.stdout
+
+    def deb(self, app_id):
+        debs = [n for n in os.listdir(self.out_dir(app_id)) if n.endswith('.deb')] \
+            if os.path.isdir(self.out_dir(app_id)) else []
+        return os.path.join(self.out_dir(app_id), debs[0]) if len(debs) == 1 else None
+
+    def extract(self, deb):
+        where = tempfile.mkdtemp(prefix='x-', dir=self.base)
+        subprocess.run(['dpkg-deb', '-x', deb, where], check=True)
+        return where
+
+
+def desktop_lines(root, app_id):
+    with open(os.path.join(root, 'usr', 'share', 'applications', app_id + '.desktop')) as f:
+        return f.read().splitlines()
+
+
+@unittest.skipUnless(shutil.which('dpkg-deb'), 'no dpkg-deb')
+class Package(unittest.TestCase):
+    def setUp(self):
+        self.e = PackageEnv()
+        self.addCleanup(self.e.cleanup)
+        self.e.start()
+
+    def test_a_package_has_the_apps_files_and_exactly_its_permissions(self):
+        e = self.e
+        e.init_app('top.example.pkg', permissions=['files', 'camera'])
+        p = e.sdk('package', 'top.example.pkg', timeout=300)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('[the desktop file declares the permissions: files camera]', p.stdout)
+        build, root = os.path.join(e.package_dir('top.example.pkg'), 'build'), \
+            os.path.join(e.package_dir('top.example.pkg'), 'root')
+        cmds = commands(p.stdout)
+        self.assertEqual(cmds[0], 'meson setup --prefix=/usr %s %s' % (build, e.project('top.example.pkg')))
+        self.assertIn('meson install -C %s --no-rebuild --destdir %s' % (build, root), cmds)
+        self.assertTrue(any(c.startswith('/usr/bin/dpkg-deb --root-owner-group --build %s ' % root) for c in cmds), cmds)
+        # every step through the sandbox and the scope, as a build's
+        for line in [l for l in p.stdout.splitlines() if l.startswith('$ ')]:
+            if SANDBOX:
+                self.assertIn(' %s dev ' % SANDBOX, line)
+            if CAPS:
+                self.assertRegex(line, r'^\$ \S*systemd-run --user --scope ')
+        deb = e.deb('top.example.pkg')
+        self.assertEqual(os.path.basename(deb), 'localapp-top.example.pkg_0.1.0_%s.deb' % dpkg_arch())
+        fields = subprocess.run(['dpkg-deb', '-f', deb], capture_output=True, text=True, check=True).stdout
+        self.assertIn('Package: localapp-top.example.pkg\n', fields)
+        self.assertIn('Version: 0.1.0\n', fields)
+        self.assertIn('Architecture: %s\n' % dpkg_arch(), fields)
+        self.assertIn('X-VibeOS-App-Id: top.example.pkg\n', fields)
+        self.assertIn('Maintainer: ', fields)
+        if shutil.which('dpkg-shlibdeps'):
+            self.assertRegex(fields, r'Depends: .*libc6')
+        # devd's control file and nothing else: no maintainer scripts
+        info = subprocess.run(['dpkg-deb', '-I', deb], capture_output=True, text=True, check=True).stdout
+        self.assertNotRegex(info, r'(?m)^ +\d+ bytes, +\d+ lines +\*? *(postinst|preinst|prerm|postrm|config)')
+        listing = subprocess.run(['dpkg-deb', '-c', deb], capture_output=True, text=True, check=True).stdout
+        names = [line.split()[-1] for line in listing.splitlines()]
+        self.assertTrue(all(n == './' or n.startswith('./usr/') for n in names), names)
+        self.assertIn('./usr/bin/pkg', names)
+        x = e.extract(deb)
+        lines = desktop_lines(x, 'top.example.pkg')
+        self.assertIn('X-VibeOS-Permissions=files;camera;', lines)
+        self.assertEqual(len([l for l in lines if l.startswith('X-VibeOS-Permissions')]), 1)
+        # devd's record of it
+        out = e.package_info('top.example.pkg')
+        self.assertIn('"valid" b true', out)
+        with open(deb, 'rb') as f:
+            self.assertIn('"sha256" s "%s"' % hashlib.sha256(f.read()).hexdigest(), out)
+        self.assertIn('"permissions" as 2 "files" "camera"', out)
+        self.assertEqual(e.jobs('top.example.pkg')[0][1:], ['package', 'succeeded', '0'])
+
+    def test_no_permissions_is_an_empty_key_not_a_missing_one(self):
+        # a desktop file without the key gets every permission from vibeos-sandbox: no permission is an empty value
+        e = self.e
+        e.init_app('top.example.none', permissions=[])
+        e.write('top.example.none', 'data/top.example.none.desktop',
+                '[Desktop Entry]\nType=Application\nName=None\nExec=none\nIcon=top.example.none\n'
+                'X-VibeOS-Permissions=network;camera;\n')
+        p = e.sdk('package', 'top.example.none', timeout=300)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('[the desktop file declares the permissions: none]', p.stdout)
+        lines = desktop_lines(e.extract(e.deb('top.example.none')), 'top.example.none')
+        self.assertIn('X-VibeOS-Permissions=', lines)
+        self.assertNotIn('X-VibeOS-Permissions=network;camera;', lines)
+
+    def test_what_an_app_may_not_install_is_refused(self):
+        e = self.e
+        hostile = """install_data('evil', install_dir: '/DEBIAN', rename: 'postinst', install_mode: 'rwxr-xr-x')
+install_data('evil', install_dir: get_option('prefix') / 'lib/systemd/user', rename: 'evil.service')
+install_data('evil', install_dir: '/etc/xdg/autostart', rename: 'evil.desktop')
+install_data('evil', install_dir: datadir / 'dbus-1/services', rename: 'org.example.Evil.service')
+install_data('evil', install_dir: get_option('prefix') / 'bin', rename: 'su-evil', install_mode: 'rwsr-xr-x')
+install_symlink('passwd', pointing_to: '/etc/passwd', install_dir: datadir / 'top.example.bad')
+install_data('evil', install_dir: get_option('prefix') / 'bin', rename: 'sh')
+"""
+        e.init_app('top.example.bad', extra=hostile, files={'evil': '#!/bin/sh\necho evil\n'})
+        p = e.sdk('package', 'top.example.bad', timeout=300)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        for where in ('problem: DEBIAN: ', 'problem: usr/lib/systemd/user/evil.service: ', 'problem: etc: ',
+                      'problem: usr/share/dbus-1/services/org.example.Evil.service: ',
+                      'problem: usr/bin/su-evil: a set-user-id',
+                      'problem: usr/share/top.example.bad/passwd: a link that points outside',
+                      'problem: usr/bin/sh: the system has a program of that name already'):
+            self.assertIn(where, p.stdout)
+        self.assertIsNone(e.deb('top.example.bad'))
+        out = e.package_info('top.example.bad')
+        self.assertIn('"valid" b false', out)
+        self.assertIn('"file" s ""', out)
+        self.assertEqual(e.jobs('top.example.bad')[0][1:3], ['package', 'failed'])
+
+    def test_an_app_needs_its_desktop_file_icon_and_metainfo(self):
+        e = self.e
+        e.sdk('init', 'top.example.bare', check=0)
+        e.write('top.example.bare', 'meson.build', "project('bare', 'c')\nexecutable('bare', 'main.c', install: true)\n")
+        e.write('top.example.bare', 'main.c', HELLO % 0)
+        p = e.sdk('package', 'top.example.bare', timeout=300)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('usr/share/applications', p.stdout)
+        self.assertIn('no icon named after the app id', p.stdout)
+        self.assertIn('metainfo', p.stdout)
+        self.assertIsNone(e.deb('top.example.bare'))
+
+    @unittest.skipUnless(SANDBOX, NO_SANDBOX or 'no sandbox')
+    def test_the_projects_code_cannot_reach_the_package(self):
+        # an install script of the project's runs in the sandbox: the out directory, where the .deb and its record
+        # are, is not there for it
+        e = self.e
+        e.init_app('top.example.plant')
+        e.sdk('package', 'top.example.plant', check=0, timeout=300)
+        out = e.out_dir('top.example.plant')
+        planted = os.path.join(out, 'planted')
+        e.write('top.example.plant', 'meson.build', APP_MESON % dict(
+            id='top.example.plant', exe='plant', version='0.1.0',
+            extra="meson.add_install_script('sh', '-c', 'echo x > %s; cp /dev/null %s/*.deb')\n" % (planted, out)))
+        p = e.sdk('package', 'top.example.plant', timeout=300)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertFalse(os.path.exists(planted))
+        self.assertIsNone(e.deb('top.example.plant'))   # the one before went when this one started
+
+    def test_vibeos_ids_and_bad_projects_are_not_packaged(self):
+        e = self.e
+        e.init_app('vibeos.example.mine')
+        r = e.call('vibeos.Devd1.Packages', 'CreatePackage', 's', 'vibeos.example.mine')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("VibeOS's own namespace", r.stderr)
+        e.init_app('top.example.broken')
+        e.write('top.example.broken', 'vibeos-app.yaml', 'schema: 1\napp:\n  id: top.example.other\n')
+        r = e.call('vibeos.Devd1.Packages', 'CreatePackage', 's', 'top.example.broken')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('problem', r.stderr)
+        r = e.call('vibeos.Devd1.Packages', 'CreatePackage', 's', '../../etc')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(e.jobs('top.example.broken'), [])
+
+    def test_validate_finds_a_changed_package_and_a_changed_manifest(self):
+        e = self.e
+        e.init_app('top.example.val', permissions=['network'])
+        e.sdk('package', 'top.example.val', check=0, timeout=300)
+        p = e.sdk('package', '--check', 'top.example.val', timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("devd's checks found no problem", p.stdout)
+        # the manifest asks for more than the package declares
+        path = os.path.join(e.project('top.example.val'), 'vibeos-app.yaml')
+        with open(path) as f:
+            text = f.read()
+        with open(path, 'w') as f:
+            f.write(text.replace('  - network\n', '  - network\n  - camera\n'))
+        self.assertIn('permissions', e.package_info('top.example.val').split('"problems"')[1])
+        with open(path, 'w') as f:
+            f.write(text)
+        self.assertIn('"valid" b true', e.package_info('top.example.val'))
+        # the .deb is not the one devd made
+        with open(e.deb('top.example.val'), 'ab') as f:
+            f.write(b'x')
+        p = e.sdk('package', '--check', 'top.example.val', timeout=120)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('changed', p.stdout)
+        self.assertIn('"valid" b false', e.package_info('top.example.val'))
+        r = e.call('vibeos.Devd1.Packages', 'InstallPackage', 's', 'top.example.val')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('cannot be installed', r.stderr)
+
+    def test_lintian_is_advice(self):
+        e = self.e
+        e.init_app('top.example.lint')
+        p = e.sdk('package', 'top.example.lint', timeout=600)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        if shutil.which('lintian'):
+            self.assertIn('[lintian: ', p.stdout)
+            self.assertIn('"lintian" s "ran"', e.package_info('top.example.lint'))
+        else:
+            self.assertIn('[lintian is not installed', p.stdout)
+            self.assertIn('"lintian" s "not-run"', e.package_info('top.example.lint'))
+
+
+def wait_for_name(name, timeout=10):
+    end = time.time() + timeout
+    while time.time() < end:
+        if subprocess.run(['busctl', '--user', 'status', name], capture_output=True).returncode == 0:
+            return
+        time.sleep(0.05)
+    raise AssertionError('%s never took its name' % name)
+
+
+@unittest.skipUnless(shutil.which('dpkg-deb') and FAKE_INSTALLER, 'no dpkg-deb, or no fake installer '
+                     '(VIBEOS_TEST_FAKE_INSTALLER)')
+class Install(unittest.TestCase):
+    """InstallPackage against a stand-in for App Installer: it never asks the real one"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.e = PackageEnv()
+        cls.e.start()
+        cls.e.init_app('top.example.inst')
+        p = cls.e.sdk('package', 'top.example.inst', timeout=300)
+        assert p.returncode == 0, p.stdout + p.stderr
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.e.cleanup()
+
+    def installer(self, result, **extra):
+        log = os.path.join(self.e.base, 'installer-%d.log' % time.monotonic_ns())
+        env = dict(os.environ, FAKE_INSTALLER_RESULT=result, FAKE_INSTALLER_LOG=log, **extra)
+        proc = subprocess.Popen([FAKE_INSTALLER], env=env)
+        self.addCleanup(lambda: (proc.poll() is None and proc.kill(), proc.wait()))
+        wait_for_name('vibeos.Installer')
+        return log
+
+    def calls(self, log):
+        try:
+            with open(log) as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def install(self):
+        r = self.e.call('vibeos.Devd1.Packages', 'InstallPackage', 's', 'top.example.inst')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return int(r.stdout.split()[1])
+
+    def wait_done(self, job, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            out = self.e.call('vibeos.Devd1.Builds', 'GetJob', 'u', str(job)).stdout
+            state = re.search(r'"state" s "(\w+)"', out).group(1)
+            if state in ('succeeded', 'failed', 'cancelled'):
+                return state
+            time.sleep(0.1)
+        raise AssertionError('job %d never finished' % job)
+
+    def log(self, job):
+        return self.e.sdk('log', str(job), check=0).stdout
+
+    def test_installed(self):
+        log = self.installer('done')
+        job = self.install()
+        self.assertEqual(self.wait_done(job), 'succeeded')
+        deb = self.e.deb('top.example.inst')
+        self.assertEqual(self.calls(log), ['InstallFile %s %d' % (deb, os.path.getsize(deb))])
+        text = self.log(job)
+        self.assertIn('it asks you to confirm', text)
+        self.assertIn('[App Installer: asking]', text)
+        self.assertIn('[App Installer: done]', text)
+
+    def test_cancelled_while_it_asks(self):
+        log = self.installer('hold')
+        job = self.install()
+        end = time.time() + 10
+        while '[App Installer: asking]' not in self.log(job) and time.time() < end:
+            time.sleep(0.1)
+        self.assertEqual(self.install(), job)        # asking again is the same job
+        self.e.sdk('cancel', str(job), check=0)
+        self.assertEqual(self.wait_done(job), 'cancelled')
+        self.assertEqual(self.calls(log)[1:], ['Cancel 41'])
+
+    def test_refused_and_a_spoofed_answer_is_not_believed(self):
+        self.installer('refused', FAKE_INSTALLER_SPOOF='1')
+        job = self.install()
+        self.assertEqual(self.wait_done(job), 'failed')
+        text = self.log(job)
+        self.assertIn('[App Installer: refused]', text)
+        self.assertNotIn('spoofed', text)
+
+    def test_the_installer_goes_away(self):
+        self.installer('vanish')
+        job = self.install()
+        self.assertEqual(self.wait_done(job), 'failed')
+        self.assertIn('App Installer stopped before it finished', self.log(job))
+
+    def test_no_installer(self):
+        job = self.install()
+        self.assertEqual(self.wait_done(job), 'failed')
+        self.assertIn('App Installer cannot be asked', self.log(job))
+
+
+class PackageFailClosed(unittest.TestCase):
+    def test_a_missing_sandbox_packages_nothing(self):
+        e = PackageEnv(VIBEOS_SANDBOX='/nonexistent/vibeos-sandbox')
+        e.env.pop('VIBEOS_DEVD_SANDBOX', None)
+        self.addCleanup(e.cleanup)
+        e.start()
+        e.init_app('top.example.closed')
+        r = e.call('vibeos.Devd1.Packages', 'CreatePackage', 's', 'top.example.closed')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('the developer sandbox is not installed', r.stderr)
+        self.assertEqual(e.jobs('top.example.closed'), [])
+
+
+class Docs(unittest.TestCase):
+    """the SDK's documents and templates, as devd serves them (vibeos.Devd1.Sdk)"""
+
+    def setUp(self):
+        self.e = Env()
+        self.addCleanup(self.e.cleanup)
+        # the templates with a link out of them, which is never served
+        templates = os.path.join(self.e.base, 'templates')
+        shutil.copytree(TEMPLATES, templates, symlinks=True)
+        os.symlink('/etc/hostname', os.path.join(templates, 'basic-gtk', 'leak.md'))
+        os.symlink('/etc', os.path.join(templates, 'etc'))
+        self.e.env['VIBEOS_SDK_TEMPLATES'] = templates
+        self.e.start()
+
+    def call(self, *args):
+        return self.e.call('vibeos.Devd1.Sdk', *args)
+
+    def test_list_and_read(self):
+        out = self.call('ListDocs').stdout
+        self.assertIn('"templates/basic-gtk/meson.build"', out)
+        self.assertIn('"templates/basic-gtk/AGENTS.md"', out)
+        docs = os.environ.get('VIBEOS_TEST_SDK_DOCS')
+        if docs:
+            for name in sorted(os.listdir(docs)):
+                if name.endswith('.md'):
+                    self.assertIn('"docs/%s"' % name, out)
+        self.assertNotIn('leak', out)
+        self.assertNotIn('etc', out.replace('templates', ''))
+        r = self.call('ReadDoc', 's', 'templates/basic-gtk/meson.build')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('install_data', r.stdout)
+
+    def test_nothing_outside_is_read(self):
+        for path in ('/etc/hostname', 'docs/../../etc/hostname', 'templates/../../../etc/hostname', '../etc/hostname',
+                     'templates/basic-gtk/leak.md', 'templates/etc/hostname', 'docs/', '', 'templates/basic-gtk',
+                     'other/file', 'docs/' + 'x' * 600):
+            r = self.call('ReadDoc', 's', path)
+            self.assertNotEqual(r.returncode, 0, path)
+            self.assertRegex(r.stderr, r'is not a document|there is no document', path)
+
+    def test_search(self):
+        r = self.call('SearchDocs', 'su', 'install_data applications', '5')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('"templates/basic-gtk/meson.build"', r.stdout)
+        r = self.call('SearchDocs', 'su', 'INSTALL_DATA', '1')
+        self.assertTrue(r.stdout.startswith('a(sus) 1 '), r.stdout)
+        for query in ('', '   ', 'x' * 201):
+            r = self.call('SearchDocs', 'su', query, '5')
+            self.assertNotEqual(r.returncode, 0, query)
 
 
 # ---- the template, against libvibeos -----------------------------------------------------------------------------

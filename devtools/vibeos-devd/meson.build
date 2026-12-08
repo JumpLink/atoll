@@ -9,8 +9,9 @@ devd_resources = gnome.compile_resources('devd-resources', 'dbus/devd.gresource.
 
 devd_core = static_library('devd-core',
   'src/devd-paths.c', 'src/devd-db.c', 'src/devd-project.c', 'src/devd-jobs.c', 'src/devd-dbus.c', 'src/devd-sandbox.c',
-  'src/devd-caps.c',
+  'src/devd-caps.c', 'src/devd-package.c', 'src/devd-install.c', 'src/devd-docs.c',
   c_args: ['-DTEMPLATES_DIR="@0@"'.format(datadir / 'vibeos-sdk' / 'templates'),
+           '-DDOCS_DIR="@0@"'.format(datadir / 'vibeos-sdk' / 'docs'),
            '-DSANDBOX_PROGRAM="@0@"'.format(prefix / get_option('bindir') / 'vibeos-sandbox')],
   dependencies: [glib, gio, gio_unix, sqlite, manifest_dep])
 
@@ -30,8 +31,13 @@ install_data('dbus/vibeos.Devd1.xml', install_dir: datadir / 'dbus-1/interfaces'
 # the user's systemd, the jobs run with the sandbox and the resource caps off and their own tests are skipped
 dbus_run_session = find_program('dbus-run-session', required: false)
 python = find_program('python3', required: false)
+# App Installer's stand-in, for the installs: the tests never ask the real one
+fake_installer_exe = executable('fake-installer', 'tests/fake-installer.c', dependencies: [glib, gio],
+                                build_by_default: false)
 if dbus_run_session.found() and python.found()
   test('devd', dbus_run_session,
        args: ['--', python, files('tests/test-devd.py'), devd_exe, sdk_exe, meson.project_source_root() / 'vibeos-sdk' / 'templates'],
-       timeout: 600, is_parallel: false)
+       env: {'VIBEOS_TEST_FAKE_INSTALLER': fake_installer_exe.full_path(),
+             'VIBEOS_TEST_SDK_DOCS': meson.project_source_root() / '..' / 'docs' / 'developer'},
+       depends: fake_installer_exe, timeout: 900, is_parallel: false)
 endif

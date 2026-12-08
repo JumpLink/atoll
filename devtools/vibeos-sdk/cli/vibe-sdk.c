@@ -10,6 +10,11 @@
  *   vibe-sdk jobs [PROJECT]
  *   vibe-sdk log [--follow] JOB
  *   vibe-sdk cancel JOB
+ *   vibe-sdk package [--check] [PROJECT]                      makes the project's .deb (--check: checks the one
+ *                                                             made last again); exit 1 if it fails
+ *   vibe-sdk install [PROJECT]                                hands the package to App Installer, which asks you
+ *   vibe-sdk docs [QUERY…] | docs --read PATH                 the SDK's documents: every one, the lines with every
+ *                                                             word of QUERY, or one of them
  *
  * PROJECT is an app id, or the project's directory (. in it); left out, the project in the current directory. */
 #include "vd-manifest.h"
@@ -26,6 +31,8 @@
 #define PROJECTS  "vibeos.Devd1.Projects"
 #define BUILDS    "vibeos.Devd1.Builds"
 #define RUNTIME   "vibeos.Devd1.Runtime"
+#define PACKAGES  "vibeos.Devd1.Packages"
+#define SDK       "vibeos.Devd1.Sdk"
 
 static GDBusConnection *bus;
 
@@ -388,6 +395,106 @@ cmd_cancel (const char *arg)
   return reply ? 0 : dbus_fail (error);
 }
 
+/* what GetPackage says, after a package job */
+static int
+show_package (const char *id)
+{
+  GError *error = NULL;
+  g_autoptr (GVariant) reply = call (PACKAGES, "GetPackage", g_variant_new ("(s)", id), &error);
+  g_autoptr (GVariant) dict = reply ? g_variant_get_child_value (reply, 0) : NULL;
+  const char *name = "", *version = "", *file = "";
+  g_autofree const char **problems = NULL;
+  gboolean valid = FALSE;
+
+  if (!dict)
+    return dbus_fail (error);
+  g_variant_lookup (dict, "package", "&s", &name);
+  g_variant_lookup (dict, "version", "&s", &version);
+  g_variant_lookup (dict, "file", "&s", &file);
+  g_variant_lookup (dict, "valid", "b", &valid);
+  g_variant_lookup (dict, "problems", "^a&s", &problems);
+  g_print ("package: %s %s\nfile: %s\n", name, version, *file ? file : "none");
+  for (int i = 0; problems && problems[i]; i++)
+    g_print ("problem: %s\n", problems[i]);
+  return valid ? 0 : 1;
+}
+
+static int
+cmd_package (int argc, char **argv)
+{
+  gboolean check = FALSE;
+  const char *arg = NULL;
+  GError *error = NULL;
+  g_autofree char *id = NULL;
+  g_autoptr (GVariant) reply = NULL;
+  guint job;
+  int rc;
+
+  for (int i = 0; i < argc; i++) {
+    if (!strcmp (argv[i], "--check"))
+      check = TRUE;
+    else if (!arg)
+      arg = argv[i];
+    else
+      return fail ("package: do not know %s", argv[i]);
+  }
+  if (!(id = resolve_project (arg, &error)))
+    return dbus_fail (error);
+  reply = call (PACKAGES, check ? "ValidatePackage" : "CreatePackage", g_variant_new ("(s)", id), &error);
+  if (!reply)
+    return dbus_fail (error);
+  g_variant_get (reply, "(u)", &job);
+  rc = show_job (job, TRUE);
+  return show_package (id) || rc;
+}
+
+static int
+cmd_docs (int argc, char **argv)
+{
+  GError *error = NULL;
+  g_autoptr (GVariant) reply = NULL;
+
+  if (argc == 2 && !strcmp (argv[0], "--read")) {
+    const char *text;
+
+    reply = call (SDK, "ReadDoc", g_variant_new ("(s)", argv[1]), &error);
+    if (!reply)
+      return dbus_fail (error);
+    g_variant_get (reply, "(&s)", &text);
+    g_print ("%s", text);
+    return 0;
+  }
+  if (argc == 0) {
+    g_autofree const char **paths = NULL;
+
+    reply = call (SDK, "ListDocs", NULL, &error);
+    if (!reply)
+      return dbus_fail (error);
+    g_variant_get (reply, "(^a&s)", &paths);
+    for (int i = 0; paths[i]; i++)
+      g_print ("%s\n", paths[i]);
+    return 0;
+  }
+  {
+    g_autofree char *query = g_strjoinv (" ", argv);
+    g_autoptr (GVariant) hits = NULL;
+    GVariantIter it;
+    const char *path, *text;
+    guint line, n = 0;
+
+    reply = call (SDK, "SearchDocs", g_variant_new ("(su)", query, 50), &error);
+    if (!reply)
+      return dbus_fail (error);
+    hits = g_variant_get_child_value (reply, 0);
+    g_variant_iter_init (&it, hits);
+    while (g_variant_iter_next (&it, "(&su&s)", &path, &line, &text)) {
+      g_print ("%s:%u: %s\n", path, line, text);
+      n++;
+    }
+    return n ? 0 : 1;
+  }
+}
+
 static int
 usage (void)
 {
@@ -400,6 +507,9 @@ usage (void)
               "       vibe-sdk jobs [PROJECT]\n"
               "       vibe-sdk log [--follow] JOB\n"
               "       vibe-sdk cancel JOB\n"
+              "       vibe-sdk package [--check] [PROJECT]\n"
+              "       vibe-sdk install [PROJECT]\n"
+              "       vibe-sdk docs [QUERY...] | vibe-sdk docs --read PATH\n"
               "PROJECT is an app id or a directory; without one, the project in the current directory.\n");
   return 2;
 }
@@ -430,6 +540,15 @@ main (int argc, char **argv)
     rc = cmd_log (argc - 2, argv + 2);
   else if (!strcmp (cmd, "cancel"))
     rc = cmd_cancel (argc > 2 ? argv[2] : NULL);
+  else if (!strcmp (cmd, "package"))
+    rc = cmd_package (argc - 2, argv + 2);
+  else if (!strcmp (cmd, "docs"))
+    rc = cmd_docs (argc - 2, argv + 2);
+  else if (!strcmp (cmd, "install")) {
+    if (argc > 3)
+      return fail ("install: do not know %s", argv[3]);
+    rc = cmd_job_of (PACKAGES, "InstallPackage", argc > 2 ? argv[2] : NULL, TRUE);
+  }
   else if (!strcmp (cmd, "check") || !strcmp (cmd, "build") || !strcmp (cmd, "run") || !strcmp (cmd, "jobs")) {
     for (int i = 2; i < argc; i++) {
       if (!strcmp (cmd, "run") && !strcmp (argv[i], "--follow"))

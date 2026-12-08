@@ -1,6 +1,6 @@
 .TH VIBE-SDK 1 "2026-12-08" "vibeos 0.1.8" "VibeOS"
 .SH NAME
-vibe-sdk \- make, check, build and run VibeOS apps on the phone
+vibe-sdk \- make, check, build, run and package VibeOS apps on the phone
 .SH SYNOPSIS
 .B vibe-sdk templates
 .br
@@ -32,6 +32,19 @@ vibe-sdk \- make, check, build and run VibeOS apps on the phone
 .br
 .B vibe-sdk cancel
 .I JOB
+.br
+.B vibe-sdk package
+.RB [ \-\-check ]
+.RI [ PROJECT ]
+.br
+.B vibe-sdk install
+.RI [ PROJECT ]
+.br
+.B vibe-sdk docs
+.RI [ QUERY ...]
+.br
+.B vibe-sdk docs \-\-read
+.I PATH
 .SH DESCRIPTION
 .B vibe-sdk
 is the developer's command line for apps made on the phone. It does everything through
@@ -40,7 +53,9 @@ the development daemon on the session bus
 .RB ( vibeos.Devd ,
 interface
 .BR vibeos.Devd1 ),
-which the first call starts; App Studio and the coding agents' adapter use the same calls.
+which the first call starts; App Studio and the coding agents' MCP server
+.RI ( /usr/libexec/vibeos-dev-mcp )
+use the same calls.
 .PP
 A project is a directory with a
 .I vibeos-app.yaml
@@ -79,7 +94,7 @@ starts the built app, as an installed one runs, and prints its job number; with
 it shows the app's output until it ends.
 .TP
 .B jobs
-lists the project's builds and runs: job, kind, state and exit status.
+lists the project's jobs (builds, runs, packages, their checks and installs): job, kind, state and exit status.
 .TP
 .B log
 shows a job's output; with
@@ -88,6 +103,24 @@ until it has finished.
 .TP
 .B cancel
 stops a job that is waiting or running.
+.TP
+.B package
+makes the project into an installable package
+.RI ( localapp\- APP-ID _ VERSION _ ARCH .deb ,
+a provisional name) and shows the job's output and the package; with
+.B \-\-check
+it checks the package made last again instead: that it is the one made, that the manifest has not changed since, and
+lintian's advice.
+.TP
+.B install
+hands the package to App Installer, which asks the user to confirm, and waits for it.
+.TP
+.B docs
+lists the SDK's documents and templates' files; with
+.I QUERY
+the lines that have every word of it; with
+.B \-\-read
+one of them.
 .SH HOW A PROJECT'S CODE RUNS
 A project's code never runs with the user's own rights.
 A build runs in the developer sandbox
@@ -101,21 +134,41 @@ directory writable; the build after it stays offline. A run is the app in
 .BR "vibeos-sandbox run" ,
 with the permissions its manifest declares and no others.
 .PP
+A package is made the same way: the project is configured for
+.I /usr
+in a build directory of the package's own, compiled and installed by Meson into a staging tree, in the developer
+sandbox. Then
+.B vibeos-devd
+checks the tree: only the app's own files, in the places an app's files go, no set-id files, no links out of it, and
+a desktop file, metainfo and icon; it writes the manifest's permissions into the desktop file
+.RB ( X\-VibeOS\-Permissions ,
+which the sandbox registers the installed app with) and the package's control file, with no maintainer scripts.
+.B dpkg\-deb
+makes the package, with
+.B dpkg\-shlibdeps
+and
+.B lintian
+when they are installed, each on the tree in the sandbox; the project's code never writes it after Meson's install.
+.PP
 Each step also runs in a scope of the user's systemd with a memory limit, a task limit and a low processor weight, so
 that a build cannot take the memory or the processor the phone needs; a step over its limits is stopped. One build
 runs at a time, and a build that takes more than fifteen minutes is stopped.
 .PP
 Without the sandbox or the user's systemd,
 .B vibeos-devd
-refuses to build or run, and says why.
+refuses to build, run or package, and says why.
 .SH EXIT STATUS
 0 when the command did what it was asked. 1 when it could not (the reason is on standard error), when
 .B check
 found problems, or when the job of
 .B build
+.BR "run \-\-follow" ,
+.B package
 or
-.B "run \-\-follow"
-did not succeed. 2 when there is no command, or no such command.
+.B install
+did not succeed, or when
+.B docs
+found nothing. 2 when there is no command, or no such command.
 .SH FILES
 .TP
 .I ~/.local/share/vibeos/projects/
@@ -124,12 +177,20 @@ the projects.
 .I ~/.cache/vibeos/devd/build/
 their build directories.
 .TP
+.I ~/.cache/vibeos/devd/package/
+the packages' build directories and staging trees.
+.TP
 .I ~/.local/state/vibeos/devd/
-the jobs, their logs and the audit trail.
+the jobs, their logs and the audit trail; the packages, in
+.IR packages/ APP-ID .
 .TP
 .I /usr/share/vibeos-sdk/templates/
 the templates.
+.TP
+.I /usr/share/vibeos-sdk/docs/
+the SDK's documents: the manifest's reference and the coding agents' guide.
 .SH SEE ALSO
 .BR vibeos-sandbox (1),
+.BR dpkg\-deb (1),
 .BR meson (1),
 .BR systemd-run (1)

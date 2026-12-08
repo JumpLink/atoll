@@ -32,6 +32,10 @@ gboolean devd_sandbox_check (GError **error);
 char   **devd_sandbox_wrap_build (char **argv, const char *project_dir, const char *build_dir, GError **error);
 /* the same for the fetch step: the network on, `subprojects_dir` (the project's own, a real directory) writable */
 char   **devd_sandbox_wrap_fetch (char **argv, const char *project_dir, const char *subprojects_dir, GError **error);
+/* the same with the directories named: `ro` read-only, `rw` writable (NULL-terminated, either NULL), starting in
+ * `chdir` (NULL: the home), the network or not. A package's steps (devd-package.h) run so. */
+char   **devd_sandbox_wrap_dev   (char **argv, const char *const *ro, const char *const *rw, const char *chdir,
+                                  gboolean network, GError **error);
 /* the same for a preview of the built program `argv` (as the app `app_id`, with `permissions` declared) */
 char   **devd_sandbox_wrap_run   (const char *app_id, char **argv, const char *project_dir, const char *build_dir,
                                   char **permissions, GError **error);
