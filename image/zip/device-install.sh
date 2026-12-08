@@ -165,9 +165,9 @@ check)
 				echo "# (INSTALL-nabu.txt, GOING BACK)"
 				case $BW in
 				'') ;;
-				no) echo "# NO copy of boot$NSL: the first run's copy of the partition table is in its last 512 KiB, and boot$NSL"
-					echo "# as it was could not be made again. For the way back, flash your Android's own boot.img (the one its"
-					echo "# install guide flashes) to boot$NSL instead" ;;
+				no) echo "# NO copy of boot$NSL: the first run's copy of the partition table is in 36 KiB at the start of its last"
+					echo "# 512 KiB (its AVB footer, in the last 64 bytes, is untouched), and boot$NSL as it was could not be made"
+					echo "# again. For the way back, flash your Android's own boot.img (the one its install guide flashes) to boot$NSL" ;;
 				*) echo "# (a second run: the first run's copy of the partition table was taken out of boot$NSL's copy again;"
 					echo "# it is boot$NSL as it was, the sha256 the first run recorded)" ;;
 				esac

@@ -404,6 +404,14 @@ prepare)
 			NAME=$EX KIND=$EXK
 			open_root
 			guard "$ODEV"
+			# no mount of the partition while the root goes in: ArKT-7's TWRP mounts an existing ext4 "linux" (an
+			# earlier VibeOS) at /linux, and would write its old superblock and journal back over the new root
+			if [ "$KIND" = part ]; then
+				_mm=$(cat /sys/class/block/$(sysname "$ODEV")/dev 2> /dev/null)
+				umount_mm "$_mm"
+				[ -z "$_mm" ] || ! grep -q "^[0-9]* [0-9]* $_mm " /proc/self/mountinfo ||
+					die "the partition $NAME is still mounted in this recovery. Nothing was written"
+			fi
 		fi
 		;;
 	new)
