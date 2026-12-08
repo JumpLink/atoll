@@ -12,11 +12,16 @@ Vcs-Browser: https://github.com/JumpLink/atoll
 Package: atoll-flatpak-defaults
 Architecture: all
 Multi-Arch: foreign
-Depends: flatpak, gnome-software-plugin-flatpak, ${misc:Depends}
-Description: Flathub and FlatPark as Flatpak remotes
+Depends: flatpak, gnome-software, gnome-software-plugin-flatpak, ${misc:Depends}
+Conflicts: gnome-software-plugin-deb
+Description: Flathub and FlatPark as Flatpak remotes, GNOME Software for them
  Atoll's default Flatpak remotes: Flathub and FlatPark, each with its
  signing key, so that GNOME Software and the flatpak command find their
  apps from the first start.
+ .
+ GNOME Software is Atoll's software center for Flatpaks only: the package
+ conflicts with gnome-software-plugin-deb, the plugin that brings PackageKit
+ and offers apt's packages and updates, which are the System update's.
  .
  Flatpak adds each remote to the system installation once. A remote the
  user deletes stays deleted, also after an upgrade of this package.
@@ -26,6 +31,7 @@ Architecture: all
 Multi-Arch: foreign
 Depends: gnome-session (>= 51~),
          gnome-shell-extension-atoll (= ${binary:Version}),
+         atoll-flatpak-defaults (= ${binary:Version}),
          vibeos-mobile-shell,
          ${misc:Depends},
 Description: Atoll as a session the display manager offers

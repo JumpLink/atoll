@@ -31,6 +31,8 @@ jobs:
         run: lintian --fail-on error,warning --info atoll_*.changes
       - name: flatpak-remotes.sh on the package
         run: sh atoll/tests/flatpak-remotes.sh "$(ls atoll-flatpak-defaults_*_all.deb)"
+      - name: software-center.sh (GNOME Software for Flatpaks only, apt's plan)
+        run: sh atoll/tests/software-center.sh --apt
       - name: session-mode.sh (GNOME Shell in the atoll mode, with the tree's VibeOS extension)
         run: |
           # GNOME Shell has a lock screen, which Atoll's session starts on, only on a systemd system

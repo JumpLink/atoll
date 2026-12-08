@@ -25,7 +25,7 @@ OnePlus 6T, with the kernel from [linux-fajita](https://github.com/JumpLink/linu
 | | |
 | --- | --- |
 | `atoll/` | the Debian source package `atoll`, kept apart from VibeOS's `debian/` |
-| `atoll-flatpak-defaults` | Flathub and FlatPark as Flatpak remotes of the system installation, added once (a remote you delete stays deleted); `atoll/tests/flatpak-remotes.sh` checks it with the real flatpak |
+| `atoll-flatpak-defaults` | Flathub and FlatPark as Flatpak remotes of the system installation, added once (a remote you delete stays deleted), and GNOME Software with its Flatpak plugin as the software center for Flatpaks only (it conflicts with `gnome-software-plugin-deb`, so no PackageKit and no apt updates); `atoll/image/make-kit.sh` makes the image kit that keeps them; `atoll/tests/flatpak-remotes.sh` and `software-center.sh` check it |
 | `atoll-session` | Atoll as a session GDM offers next to VibeOS's: GNOME Shell Mobile in the `atoll` mode, which turns on `shell@atoll` and nothing else; `atoll/tests/session-mode.sh` starts a headless GNOME Shell in that mode |
 | `gnome-shell-extension-atoll` | `atoll/shell-atoll/`: the phone functions of VibeOS's extension, imported from its installed modules, without its look (two modules so far) |
 
