@@ -5,7 +5,8 @@
 # The contract between the two zips: the system zip writes the root file system (ext4, label vibeos, shrunk to its
 # content) to one of
 #   part    a GPT partition named "linux" or "vibeos" (an earlier install's, or a new one carved from the end of
-#           userdata, or userdata itself for a whole-device install)
+#           userdata, or userdata itself for a whole-device install; the Tab S5e's keeps the name userdata, its root
+#           labelled gts4lv_root instead of vibeos: see system-install.sh)
 #   nested  the Linux root partition inside the GPT a partition named "linux" carries (the POCO's layout: ESP +
 #           root, 4096-byte sectors)
 #   image   a file in Android's data, /data/lost+found/vibeos/rootfs.img (ext4 data only)

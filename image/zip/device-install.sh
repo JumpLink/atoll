@@ -30,7 +30,8 @@ case $DEV in
 s10e) KINDS=part ;;		# U-Boot boots the partition named linux
 poco) KINDS=nested; DIO_CACHED=1 ;;	# U-Boot (in BOOT) boots the GPT inside the partition named linux. LineageOS 22.2's recovery: dio
 s5e)  KINDS=image; DIO_CACHED=1	# LineageOS 22.2's recovery: dio. The initramfs maps the image file in Android's data by
-      [ "$(get full)" != 1 ] || KINDS=part ;;	# its extents, or boots the partition named linux (the whole tablet: the one-zip install)
+      [ "$(get full)" != 1 ] || KINDS=part ;;	# its extents, or boots the partition named linux, or userdata labelled
+      # gts4lv_root (the whole tablet, the one-zip install: userdata itself since r4, its eMMC kept r3's renames out)
 s20)  KINDS=part ;;		# the initramfs (in the kernel U-Boot starts from BOOT) boots the partition named vibeos
 # the Xiaomi Pad 5 (a one-zip install only): ABL starts the active slot's boot, boot$NSL (VibeOS's kernel), whose
 # initramfs boots the partition named linux; dtbo$NSL is cleared (an Android DTBO there stops VibeOS's start). Never
@@ -205,7 +206,14 @@ find)
 	[ $DEV != s10e ] || [ "$NAME" = linux ] || die "the system is in '$NAME'; the S10e boots only the partition named linux"
 	[ $DEV != s20 ] || [ "$NAME" = vibeos ] || die "the system is in '$NAME'; the S20 FE boots only the partition named vibeos"
 	[ $DEV != poco ] || [ "$NAME" = linux ] || die "the system is in '$NAME'; the POCO X3 NFC boots only the partition named linux"
-	[ $DEV != s5e ] || [ $KIND != part ] || [ "$NAME" = linux ] || die "the system is in '$NAME'; the Tab S5e boots only the partition named linux"
+	[ $DEV != s5e ] || [ $KIND != part ] || [ "$NAME" = linux ] || [ "$NAME" = userdata ] || die "the system is in '$NAME'; the Tab S5e boots only the partition named linux, or userdata labelled gts4lv_root"
+	if [ $DEV = s5e ] && [ $KIND = part ] && [ "$NAME" = userdata ]; then
+		# the system part's inplace labelled it last: without that label the initramfs would not start it
+		_ud=${DEVP:-$(part userdata)}
+		blockdev --flushbufs "$_ud" 2>/dev/null
+		[ "$(dd if="$_ud" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')" = gts4lv_root ] ||
+			die "the system in userdata is not labelled gts4lv_root, which the Tab S5e starts: install the VibeOS zip again"
+	fi
 	[ $DEV != nabu ] || [ "$NAME" = linux ] || die "the system is in '$NAME'; the Xiaomi Pad 5 boots only the partition named linux"
 	put kind $KIND; put name "$NAME"; put image "$IMGF"; put dev "$DEVP"
 	say "  the system: $(case $KIND in image) echo "$IMGF" ;; nested) echo "the root inside '$NAME'" ;; *) echo "partition '$NAME'" ;; esac)"
@@ -462,10 +470,11 @@ boot)
 		;;
 	s5e)
 		if [ "$(get full)" = 1 ]; then
-			# The whole tablet (the one-zip install: Android gone, the root in the partition named linux). Samsung's
+			# The whole tablet (the one-zip install: Android gone, the root in userdata itself, labelled gts4lv_root, or in a
+			# partition named linux an earlier install made). Samsung's
 			# bootloader starts RECOVERY while misc says boot-recovery and BOOT otherwise; both get U-Boot, which
 			# starts Linux (and, from its menu, LineageOS's recovery) from RECOVERY. BOOT first: U-Boot, the rest of
-			# it zeros, read back. LineageOS in BOOT cannot start without userdata any more, and from here on a
+			# it zeros, read back. LineageOS in BOOT cannot start without its data any more, and from here on a
 			# RECOVERY that a failure left half written still has U-Boot in BOOT, whose menu offers fastboot and USB
 			# mass storage. Then RECOVERY by its regions (U-Boot, LineageOS's recovery, Linux, zeros up to its last
 			# 512 KiB), each compared and written only where it differs, read back as a whole; then the copy of the
