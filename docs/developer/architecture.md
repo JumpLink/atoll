@@ -157,6 +157,30 @@ docs/developer/               this file, the manifest reference, the agents' gui
   reads at most 64 KiB, on a character's boundary. Long work is a job id at once and `vibe_job_status`
   (`wait_seconds` up to 30, under Codex's 60-second tool timeout) and `vibe_job_logs` by offset. No tool writes a
   project's files (the agent's own file tools do) and none publishes: a `vibe_market_*` call is refused.
+- **Sessions** (A13c, `devd-sessions.c`, D-Bus `vibeos.Devd1.Sessions` in `dbus/vibeos.Devd1.xml`): a coding agent
+  working on one project from one prompt, non-interactively, as the user's own agent with its own sign-in. An agent is
+  a **profile**, a key file in `/usr/share/vibeos-sdk/agents/<id>.profile` and never code: its name, the program and
+  the places it is looked for besides `PATH`, the arguments for a prompt (and to continue), how vibeos-dev-mcp is
+  registered with it for the session (an argument or an environment variable, never the user's own configuration),
+  the provider and the disclosure sentence that names it, its own configuration and sign-in directories, its model,
+  how to install it and how to sign in, and environment settings that are not secrets (a name that looks like a key,
+  token, secret or password is refused: devd never stores, passes or proxies a login). Four ship: Claude Code
+  (Anthropic), Codex (OpenAI), and OpenCode with `deepseek` and with `zai-coding-plan` (decision 5). A session is a job
+  of kind `session` (so `GetJob`, `GetJobLog`, `CancelJob` and the job signals work for it), started at once and not in
+  the builds' queue, one at a time, stopped after an hour. It runs as `vibeos-sandbox dev`: the project read and write,
+  the profile's own directories read and write (each bound only for its own profile), the agent's program read-only,
+  the network on, an empty home otherwise, not root, every bind by descriptor; its session bus is an
+  `xdg-dbus-proxy` that lets through only devd's tool calls (Projects, Builds, Runtime, Packages, Sdk, by method;
+  never Sessions), and devd answers a call that comes through a session's proxy (it knows the caller by its process
+  group) for the session's own project only. **The gate**: devd reads `vibeos.Dictate dev-mode`; while it is off
+  `StartSession` is `DevModeOff`, and turning it off stops every session at once (`stopped-by` `dev-mode`). Without
+  the key (no Vibe) it is off. **Missing agent** (decision 5 is open): not found on `PATH` or in the profile's places
+  is `NotInstalled`, whose message is the profile's install text; devd installs nothing and downloads nothing.
+  **Texts** (A13e): `GetDevMode` gives what turning the switch on means and what turning it off does, and each profile
+  its disclosure, so Vibe and App Studio show them as they are. The D-Bus surface: `GetDevMode`, `DevModeChanged`,
+  `ListProfiles`, `StartSession (project, profile, prompt, options) -> session`, `StopSession`, `GetSession`,
+  `ListSessions`, `ReadOutput (session, offset) -> (data, next)`, `SessionChanged (session, state, stopped_by)`,
+  `SessionOutput (session, size)`.
 - **Storage** (XDG): projects `~/.local/share/vibeos/projects/<app id>/`, state and logs
   `~/.local/state/vibeos/devd/` (packages in its `packages/<app id>/`), build dirs `~/.cache/vibeos/devd/build/<app
   id>/` and the packages' in `~/.cache/vibeos/devd/package/<app id>/`. `VIBEOS_DEVD_ROOT` moves all of it for tests.
@@ -264,9 +288,10 @@ Rules:
    goes only to VibeOS's model server. A coding agent is different: its prompts and the project's files go to its
    provider, under the user's own account with it (devd never stores or proxies that login; plan §6.2). So the
    settings and the first switch-on say so (A13e), and every session shows which agent it is.
-5. **Sessions run under the developer sandbox** (A8): the project read/write, no other files, no root, outbound
-   network for the agent's provider, the build isolated from the session. A8 is done; sessions still wait for the MCP
-   adapter (A9) and A13c, and until then A13b's tools work on the developer's own projects as `vibe-sdk` does.
+5. **Sessions run under the developer sandbox** (A8): the project read/write, the agent's own configuration and
+   sign-in directories, no other files, no root, outbound network for the agent's provider, the build isolated from
+   the session (builds are devd's jobs, in sandboxes of their own). Their D-Bus surface is `vibeos.Devd1.Sessions`
+   (§3, Sessions).
 6. **Tested without a model.** `apps/vibe/tests/agent-eval-mock.c` already drives the tools with scripted replies; the
    dev tools get cases there: off means not offered and refused, on means a proposal that does nothing until confirmed,
    `dev_submit` cannot run without the tap, and a hostile project (a secret in the tree, a manifest asking for every

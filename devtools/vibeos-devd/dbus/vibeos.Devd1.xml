@@ -17,11 +17,13 @@
   build of a project that already has one queued or running returns that job; so does Launch for a running app.
   Every job ends with exactly one JobCompleted. JobFailed comes before it when the reason is not the program's exit
   status (it could not start, it timed out, the daemon was stopped, a package's checks found problems, App Installer
-  refused). A job's kind is "build", "run", "package", "validate" or "install"; packages and validations wait in the
-  builds' queue.
+  refused). A job's kind is "build", "run", "package", "validate", "install" or "session"; packages and validations
+  wait in the builds' queue.
 
   Errors are D-Bus errors: InvalidArgs (a name, id or argument that is not right), FileNotFound (no such project or
-  job), FileExists (a project with that id exists), Failed (the rest), each with a sentence for the user.
+  job), FileExists (a project with that id exists), Failed (the rest), each with a sentence for the user. Sessions
+  have three of their own: vibeos.Devd1.Error.DevModeOff, vibeos.Devd1.Error.NotInstalled, vibeos.Devd1.Error.Busy.
+  A call from inside a coding agent's session that is not about its own project is AccessDenied.
 
   The project's code runs in the developer sandbox (docs/developer/architecture.md, A8): a build through
   vibeos-sandbox dev (the project read-only, its build directory writable, no network, nothing else of the user's), a
@@ -75,9 +77,9 @@
     <method name="CancelJob">
       <arg type="u" name="job" direction="in"/>
     </method>
-    <!-- a job: id (u), project (s), kind ("build", "run", "package", "validate" or "install"), state, exit-status (i;
-         a signal is its negative, -1 while not finished), started and finished (x, Unix seconds, 0 while not),
-         log-size (t, the bytes of output so far) -->
+    <!-- a job: id (u), project (s), kind ("build", "run", "package", "validate", "install" or "session"), state,
+         exit-status (i; a signal is its negative, -1 while not finished), started and finished (x, Unix seconds, 0
+         while not), log-size (t, the bytes of output so far) -->
     <method name="GetJob">
       <arg type="u" name="job" direction="in"/>
       <arg type="a{sv}" name="info" direction="out"/>
@@ -188,5 +190,91 @@
       <arg type="s" name="path" direction="in"/>
       <arg type="s" name="text" direction="out"/>
     </method>
+  </interface>
+  <!--
+    Sessions: a coding agent (Claude Code, Codex, OpenCode…) working on one project, from one prompt, as the user's
+    own agent with its own sign-in (docs/developer/architecture.md, A13c). An agent is a profile: data in
+    /usr/share/vibeos-sdk/agents/<id>.profile, never code and never a key. A session is a job of kind "session": its
+    id is a job id, and Builds' GetJob, GetJobLog, CancelJob, JobStarted and JobCompleted work for it as well.
+
+    Vibe Dev mode is the gate (vibeos.Dictate dev-mode): while it is off, StartSession is DevModeOff and nothing starts,
+    and turning it off stops every session at once (stopped-by "dev-mode"). devd does not ask the user itself: Vibe
+    proposes "ask the agent" on a card the user confirms, and calls StartSession then. The texts Vibe shows (what the
+    switch means before it is first turned on, what turning it off does, which provider each agent sends the project
+    to) come from here, so the UI only shows them.
+
+    The agent runs in the developer sandbox (vibeos-sandbox dev): the project read and write, its own configuration
+    and sign-in directories read and write ("writable" in ListProfiles), its program read-only, the network on,
+    nothing else of the user's home, not root; its session bus reaches only this daemon's tool calls (Projects,
+    Builds, Runtime, Packages, Sdk; never Sessions), and devd answers them for its own project only. vibeos-dev-mcp
+    is registered with the agent for the session. One session runs at a time, for at most an hour
+    (VIBEOS_DEVD_SESSION_TIMEOUT, seconds). devd installs no agent and downloads nothing: one that is not found is
+    NotInstalled, with how to install it.
+  -->
+  <interface name="vibeos.Devd1.Sessions">
+    <!-- Vibe Dev mode as devd sees it: enabled (b), available (b: false when the key is not there, no Vibe), running
+         (u, sessions running now), disclosure (s: what turning it on means, shown before it is turned on the first
+         time and under the switch), switch-off (s: what turning it off does) -->
+    <method name="GetDevMode">
+      <arg type="a{sv}" name="info" direction="out"/>
+    </method>
+    <signal name="DevModeChanged">
+      <arg type="b" name="enabled"/>
+    </signal>
+    <!-- the agents: id (s, "claude-code"), name (s, what the user sees: "Claude Code", "DeepSeek (OpenCode)"), agent
+         (s, the program: "OpenCode"), provider (s, who gets the prompts and the project's files: "DeepSeek"), model
+         (s, "" for the agent's own default), disclosure (s, the sentence that says so, shown before a first session
+         with it), installed (b), program (s, where it was found, "" when not), install (s, how to install it, which
+         devd never does), sign-in (s, how to sign in to it, which devd never does either), writable (as, its own
+         directories the session can write besides the project), can-continue (b, whether "continue" works) -->
+    <method name="ListProfiles">
+      <arg type="aa{sv}" name="profiles" direction="out"/>
+    </method>
+    <!-- starts the agent of `profile` on `project` with `prompt` (1 to 16384 bytes of text): a "session" job, running
+         at once. Options: continue (b, the agent goes on with its last conversation in this project). DevModeOff
+         while Vibe Dev mode is off; NotInstalled when the agent is not found (its message says how to install it);
+         Busy while another session runs; Failed when the sandbox or the caps are not there (fail closed) -->
+    <method name="StartSession">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="s" name="profile" direction="in"/>
+      <arg type="s" name="prompt" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="session" direction="out"/>
+    </method>
+    <!-- stops it (SIGTERM, SIGKILL after 5 s); it ends as cancelled, stopped-by "user" -->
+    <method name="StopSession">
+      <arg type="u" name="session" direction="in"/>
+    </method>
+    <!-- a session: id (u), project (s), profile (s), name (s), provider (s), state ("running", then "succeeded",
+         "failed" or "cancelled"), stopped-by (s: "" or "user", "dev-mode", "timeout"), message (s, why it failed or
+         was stopped, for the user), exit-status (i), started and finished (x), output-size (t) -->
+    <method name="GetSession">
+      <arg type="u" name="session" direction="in"/>
+      <arg type="a{sv}" name="info" direction="out"/>
+    </method>
+    <!-- the sessions of a project ("" for every project), the newest first, at most 50, as GetSession -->
+    <method name="ListSessions">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="aa{sv}" name="sessions" direction="out"/>
+    </method>
+    <!-- up to 64 KiB of what the agent wrote (its standard output and error) from byte `offset`, and the offset to
+         ask for next: GetJobLog's -->
+    <method name="ReadOutput">
+      <arg type="u" name="session" direction="in"/>
+      <arg type="t" name="offset" direction="in"/>
+      <arg type="ay" name="data" direction="out"/>
+      <arg type="t" name="next_offset" direction="out"/>
+    </method>
+    <!-- "running" when it starts, then its end state -->
+    <signal name="SessionChanged">
+      <arg type="u" name="session"/>
+      <arg type="s" name="state"/>
+      <arg type="s" name="stopped_by"/>
+    </signal>
+    <!-- it wrote more: its output is `size` bytes now (at most four a second) -->
+    <signal name="SessionOutput">
+      <arg type="u" name="session"/>
+      <arg type="t" name="size"/>
+    </signal>
   </interface>
 </node>
