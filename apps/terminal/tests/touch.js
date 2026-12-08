@@ -23,6 +23,11 @@
 //   P  two fingers going twice as far apart double the text's size: the cursor's cell twice as tall, the program
 //      told half the rows and columns and sent nothing else (no wheel, no click), the size kept in the settings;
 //      back together, back to the size it was.
+//   T  the button beside ⋮ puts the window full screen: over the whole screen, no bar, a grid of more rows, and no
+//      keyboard brought by the tap; two fingers scrolling, pinching or held do not take it out, nor does Escape,
+//      which goes to the program; a two-finger tap does (the program sent nothing: no click, no wheel; no
+//      keyboard), and out of full screen it does nothing. A Back key first ends a selection, then leaves full
+//      screen.
 //
 // touch.sh runs turn.js the same way (TOUCH_SCRIPT=turn.js): the keyboard and the screen turned, 20 times, against
 // the terminal's size.
@@ -131,6 +136,14 @@ async function pinch(x, y, from, to, ms) {
         touch.notify_touch_motion(now(), 1, x + half, y);
     }
     await sleep(150);
+    touch.notify_touch_up(now(), 0);
+    touch.notify_touch_up(now(), 1);
+}
+// two fingers 120 px apart, centred on (x, y), down and up again after ms without moving
+async function tap2(x, y, ms = 80) {
+    finger().notify_touch_down(now(), 0, x - 60, y);
+    touch.notify_touch_down(now(), 1, x + 60, y);
+    await sleep(ms);
     touch.notify_touch_up(now(), 0);
     touch.notify_touch_up(now(), 1);
 }
@@ -613,6 +626,83 @@ export async function run() {
     check('P: and that kept', Math.abs(kept() - 1) < 0.01, `${kept()}`);
     check('the window never changed its size', sameFrame() && resized === 0, state());
     await shot('4-end');
+
+    // T: the full screen button, beside ⋮: the bar's buttons are 48 dp, the last one's centre VIBEOS_TOP_BAR_END_CENTRE
+    // (66.5 / 3 dp) from its end, on the 64 dp bar's middle
+    const fullAt = [frame0.x + frame0.width - 66.5 / 3 - 48, frame0.y + 64 / 2];
+    const whole = () => {
+        const r = win.get_frame_rect();
+        return r.x === monitor.x && r.y === monitor.y && r.width === monitor.width && r.height === monitor.height;
+    };
+    const full = () => win.is_fullscreen() && whole();
+    const tapLog = `${DIR}/tap2.log`;
+    await closeKeyboard();
+    await tap(...fullAt);
+    await until(full, 5000);
+    await sleep(1000);
+    check('T: the button puts the window full screen, over the whole screen', full(), state());
+    check('T: the button brings no keyboard', !Main.keyboard.visible, state());
+    await shot('7-full-screen');
+    await closeKeyboard();
+    const [rowsFull, columnsFull] = await ttySize();
+    check('T: the grid made again for the whole screen: more rows, as many columns',
+        rowsFull > rows0 && columnsFull === columns0, `${rows0}x${columns0} -> ${rowsFull}x${columnsFull}`);
+    check('T: the probe tracking the mouse, full screen', await runProbe('mouse', tapLog));
+    const midY = monitor.y + monitor.height / 2;
+    await swipe2(midX, midY, -(2.5 * grid.ch + SLOP), 300);
+    await sleep(500);
+    check('T: two fingers scrolling stay full screen', full(), state());
+    await pinch(midX, midY, 200, 300, 300);
+    await sleep(500);
+    await pinch(midX, midY, 300, 200, 300);
+    await sleep(800);
+    check('T: two fingers pinching stay full screen', full(), state());
+    await tap2(midX, midY, 700);
+    await sleep(800);
+    check('T: two fingers held longer than a tap stay full screen', full(), state());
+    await keyCombo([], Clutter.KEY_Escape);
+    await sleep(500);
+    s = sent(tapLog);
+    check('T: Escape stays full screen and goes to the program', full() && s.endsWith('\x1b'), show(s));
+    const before = sent(tapLog);
+    await tap2(midX, midY);
+    await until(() => !win.is_fullscreen(), 5000);
+    await sleep(1000);
+    s = sent(tapLog).slice(before.length);
+    check('T: a two-finger tap leaves full screen, the window as it was', !win.is_fullscreen() && sameFrame(), state());
+    check('T: it sent the program nothing and brought no keyboard', s === '' && !Main.keyboard.visible,
+        `${show(s)} ${state()}`);
+    await tap2(midX, frame0.y + frame0.height / 2);
+    await sleep(1000);
+    s = sent(tapLog).slice(before.length);
+    check('T: out of full screen a two-finger tap does nothing', !win.is_fullscreen() && sameFrame() && s === '' &&
+        !Main.keyboard.visible, `${show(s)} ${state()}`);
+    await quit(tapLog);
+    await closeKeyboard();
+    // a Back key (a keyboard's): the selection first, then out of full screen
+    await tap(...fullAt);
+    await until(full, 5000);
+    await sleep(1000);
+    await closeKeyboard();
+    type('clear; seq -f L%04g 300\r');
+    await sleep(2000);
+    await longPress(cellX(1), midY, 900);
+    await sleep(300);
+    await keyCombo([], Clutter.KEY_Back);
+    await sleep(500);
+    St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, 'unchanged');
+    await keyCombo([Clutter.KEY_Control_L, Clutter.KEY_Shift_L], Clutter.KEY_C);
+    await sleep(300);
+    copied = await clipboard();
+    check('T: a Back key ends the selection first, still full screen', full() && copied === 'unchanged',
+        `${show(copied)} ${state()}`);
+    await keyCombo([], Clutter.KEY_Back);
+    await until(() => !win.is_fullscreen(), 5000);
+    await sleep(1000);
+    check('T: then it leaves full screen', !win.is_fullscreen() && sameFrame(), state());
+    const [rowsBack, columnsBack] = await ttySize();
+    check('T: and the grid is the window\'s again', rowsBack === rows0 && columnsBack === columns0,
+        `${rowsFull}x${columnsFull} -> ${rowsBack}x${columnsBack}`);
 
     proc.force_exit();
     touchFocus.destroy();
