@@ -1382,6 +1382,27 @@ class RealTemplate(unittest.TestCase):
         self.assertIn('"built" b true', info)
         self.assertIn('"valid" b true', info)
 
+    @unittest.skipUnless(shutil.which('dpkg-deb') and subprocess.run(
+        ['pkg-config', '--variable=libdir', 'vibeos-1'], capture_output=True, text=True).stdout.startswith('/usr/'),
+        'libvibeos is not installed in /usr (a package names the libraries it needs from installed ones)')
+    def test_the_template_is_packaged(self):
+        e = PackageEnv()
+        self.addCleanup(e.cleanup)
+        e.start()
+        e.sdk('init', 'top.example.notes', '--name', 'Vibe Notes', check=0)
+        p = e.sdk('package', 'top.example.notes', timeout=900)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        deb = e.deb('top.example.notes')
+        fields = subprocess.run(['dpkg-deb', '-f', deb], capture_output=True, text=True, check=True).stdout
+        if shutil.which('dpkg-shlibdeps'):
+            self.assertRegex(fields, r'Depends: .*libgtk-4')
+            self.assertRegex(fields, r'Depends: .*libvibeos')
+        x = e.extract(deb)
+        self.assertIn('X-VibeOS-Permissions=', desktop_lines(x, 'top.example.notes'))
+        self.assertTrue(os.access(os.path.join(x, 'usr', 'bin', 'notes'), os.X_OK))
+        if shutil.which('lintian'):
+            self.assertIn('[lintian: ', p.stdout)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
