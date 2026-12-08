@@ -3,6 +3,7 @@
 #include "devd-db.h"
 #include "devd-paths.h"
 #include "devd-project.h"
+#include "devd-sandbox.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -26,6 +27,8 @@ typedef struct {
   GPtrArray   *phases;         /* the name of each step */
   guint        step;
   char        *cwd;
+  char        *src, *build;    /* the project's directory and its build directory */
+  char       **permissions;    /* a run: what its manifest declares */
   GSubprocess *proc;
   guint        timeout_id, kill_id;
   gboolean     cancelled, timed_out;
@@ -65,6 +68,9 @@ job_free (Job *job)
     g_source_remove (job->kill_id);
   g_free (job->project);
   g_free (job->cwd);
+  g_free (job->src);
+  g_free (job->build);
+  g_strfreev (job->permissions);
   g_free (job);
 }
 
@@ -101,6 +107,46 @@ log_line (guint id, const char *text)
       g_debug ("cannot write %s: %s", path, g_strerror (errno));
     close (fd);
   }
+}
+
+/* whether the job's log is empty or ends a line (or went back to its start, as a progress bar does): a step's
+ * command goes on a line of its own */
+static gboolean
+log_ends_line (guint id)
+{
+  g_autofree char *path = devd_log_path (id);
+  int fd = g_open (path, O_RDONLY | O_CLOEXEC, 0);
+  struct stat st;
+  char last = '\n';
+
+  if (fd < 0)
+    return TRUE;
+  if (fstat (fd, &st) == 0 && st.st_size > 0 && pread (fd, &last, 1, st.st_size - 1) != 1)
+    last = '\n';
+  close (fd);
+  return last == '\n' || last == '\r';
+}
+
+/* the command as a shell would take it, for the log: a word with a space or a quote in it (or none at all) quoted */
+static char *
+command_line (char **argv)
+{
+  GString *out = g_string_new (NULL);
+
+  for (int i = 0; argv[i]; i++) {
+    const char *a = argv[i];
+
+    if (i)
+      g_string_append_c (out, ' ');
+    if (*a && a[strspn (a, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-")] == '\0') {
+      g_string_append (out, a);
+    } else {
+      g_autofree char *quoted = g_shell_quote (a);
+
+      g_string_append (out, quoted);
+    }
+  }
+  return g_string_free (out, FALSE);
 }
 
 /* ---- the processes --------------------------------------------------------------------------------------------- */
@@ -179,14 +225,34 @@ on_step_done (GObject *source, GAsyncResult *result, gpointer data)
 static void
 start_job (Job *job)
 {
-  GStrv argv = job->steps->pdata[job->step];
+  GStrv raw = job->steps->pdata[job->step];
+  g_auto (GStrv) argv = NULL;
   g_autofree char *path = devd_log_path (job->id);
   g_autofree char *dir = devd_logs_dir ();
-  g_autofree char *command = g_strjoinv (" ", argv);
-  g_autofree char *header = g_strdup_printf ("$ %s\n", command);
+  g_autofree char *command = NULL;
+  g_autofree char *header = NULL;
   g_autoptr (GSubprocessLauncher) launcher = NULL;
   GError *error = NULL;
   int fd;
+
+  /* everything of the project's runs through the developer sandbox (devd-sandbox.h), or does not run */
+  argv = job->is_build ? devd_sandbox_wrap_build (raw, job->src, job->build, &error)
+                       : devd_sandbox_wrap_run (job->project, raw, job->src, job->build, job->permissions, &error);
+  if (!argv) {
+    log_line (job->id, error->message);
+    log_line (job->id, "\n");
+    if (J.events.failed)
+      J.events.failed (job->id, error->message, J.data);
+    g_clear_error (&error);
+    finish (job, "failed", 126);
+    return;
+  }
+  if (job->step == 0 && !devd_sandbox_enabled ()) {
+    log_line (job->id, "[the developer sandbox is off: this runs with your own rights]\n");
+    devd_db_audit ("sandbox-off", job->project, job->is_build ? "build" : "run");
+  }
+  command = command_line (argv);
+  header = g_strdup_printf ("%s$ %s\n", log_ends_line (job->id) ? "" : "\n", command);
 
   if (g_mkdir_with_parents (dir, 0700) != 0 ||
       (fd = g_open (path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600)) < 0) {
@@ -306,6 +372,8 @@ plan_build (Job *job, const char *src, const char *build)
   g_autofree char *ninja = g_build_filename (build, "build.ninja", NULL);
 
   job->cwd = g_strdup (src);
+  job->src = g_strdup (src);
+  job->build = g_strdup (build);
   if (!g_file_test (ninja, G_FILE_TEST_EXISTS))
     add_step (job, "configure", "meson", "setup", build, src, NULL);
   add_step (job, "compile", "meson", "compile", "-C", build, NULL);
@@ -369,7 +437,14 @@ devd_jobs_build (const char *project, GError **error)
     g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "%s has no meson.build", project);
     return 0;
   }
+  /* nothing is queued that could not run as it must */
+  if (!devd_sandbox_check (error))
+    return 0;
   build = devd_build_dir (project);
+  if (g_mkdir_with_parents (build, 0700) != 0) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "cannot make %s: %s", build, g_strerror (errno));
+    return 0;
+  }
   if (!(job = job_new (project, TRUE))) {
     g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "cannot record the job in the database");
     return 0;
@@ -397,6 +472,8 @@ devd_jobs_run (const char *project, GError **error)
     return 0;
   if ((job = find_for (project, FALSE)))
     return job->id;
+  if (!devd_sandbox_check (error))
+    return 0;
   exe = devd_project_executable (project, error);
   if (!exe)
     return 0;
@@ -409,6 +486,13 @@ devd_jobs_run (const char *project, GError **error)
     return 0;
   }
   id = job->id;
+  {
+    g_autoptr (VdManifest) m = devd_project_manifest (project, NULL);
+
+    job->permissions = m ? g_strdupv (m->permissions) : g_new0 (char *, 1);
+  }
+  job->src = g_strdup (dir);
+  job->build = devd_build_dir (project);
   job->cwd = g_steal_pointer (&dir);
   add_step (job, "run", exe, NULL);
   devd_db_audit ("run", project, NULL);

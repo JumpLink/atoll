@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 """vibeos-devd and vibe-sdk end to end, on a private session bus (run under dbus-run-session): a project from the
-template, its checks, builds that succeed, fail, queue, are cancelled and time out, runs, and a daemon that is
-stopped under a job. Usage: test-devd.py VIBEOS-DEVD VIBE-SDK TEMPLATES"""
+template, its checks, builds that succeed, fail, queue, are cancelled and time out, runs, a daemon that is stopped
+under a job, and the developer sandbox (a hostile project, a sandbox that is missing or turned off).
+Usage: test-devd.py VIBEOS-DEVD VIBE-SDK TEMPLATES
+
+VIBEOS_SANDBOX names the vibeos-sandbox to test with (the build tree's); without one that works here (no user
+namespaces, in a chroot) the jobs run with VIBEOS_DEVD_SANDBOX=off and the sandbox's own tests are skipped.
+VIBEOS_DEVD_TEST_KEEP=1 keeps each test's directory for a look afterwards."""
 import os
+import re
 import shutil
 import signal
+import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -20,17 +28,62 @@ HELLO = '#include <stdio.h>\nint main (void) { puts ("hello from run"); return %
 SLOW_MESON = (
     "project('slow', 'c')\n"
     "custom_target('slow', output: 'slow.txt', build_by_default: true,\n"
-    "  command: ['sh', '-c', 'echo sleeping; sleep %d; echo done > @OUTPUT@'])\n")
+    "  command: ['sh', '-c', 'echo sleeping; sleep %s; echo done > @OUTPUT@'])\n")
+KEEP = os.environ.get('VIBEOS_DEVD_TEST_KEEP') == '1'
+
+
+def probe_sandbox():
+    """the vibeos-sandbox to test with, and why not when there is none"""
+    path = os.environ.get('VIBEOS_SANDBOX') or shutil.which('vibeos-sandbox') or ''
+    if not path or not os.access(path, os.X_OK):
+        return None, 'no vibeos-sandbox (VIBEOS_SANDBOX names the one to test)'
+    p = subprocess.run([path, 'dev', '--', 'true'], capture_output=True, text=True, timeout=60)
+    if p.returncode != 0:
+        return None, '%s dev cannot run here: %s' % (path, (p.stderr.strip().splitlines() or ['?'])[-1])
+    return os.path.abspath(path), ''
+
+
+SANDBOX, NO_SANDBOX = probe_sandbox()
+print('sandbox: %s' % (SANDBOX or 'off (%s)' % NO_SANDBOX), file=sys.stderr)
+
+
+def processes_under(path):
+    """the processes whose command line names `path` (a test's own directory)"""
+    found = []
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit() or int(pid) == os.getpid():
+            continue
+        try:
+            with open('/proc/%s/cmdline' % pid, 'rb') as f:
+                if path.encode() in f.read():
+                    found.append(int(pid))
+        except OSError:
+            pass
+    return found
 
 
 class Env:
-    """a daemon on the private bus, with its own root"""
+    """a daemon on the private bus. Its files are under a directory of its own: VIBEOS_DEVD_ROOT, or with home=True
+    a home of its own (HOME), where they are where they are on a phone (~/.local/share/vibeos/projects…)"""
 
-    def __init__(self, **extra):
-        self.root = tempfile.mkdtemp(prefix='devd-test-')
-        self.env = dict(os.environ, VIBEOS_DEVD_ROOT=self.root, VIBEOS_SDK_TEMPLATES=TEMPLATES,
-                        VIBEOS_DEVD_IDLE='0')
-        self.env.update(extra)
+    def __init__(self, home=False, **extra):
+        self.base = tempfile.mkdtemp(prefix='devd-test-')
+        self.home = os.path.join(self.base, 'home') if home else None
+        env = {k: v for k, v in os.environ.items() if not k.startswith('VIBEOS_DEVD_')}
+        env.update(VIBEOS_SDK_TEMPLATES=TEMPLATES, VIBEOS_DEVD_IDLE='0')
+        if home:
+            os.mkdir(self.home)
+            env['HOME'] = self.home
+            for k in ('XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME'):
+                env.pop(k, None)
+        else:
+            env['VIBEOS_DEVD_ROOT'] = self.base
+        if SANDBOX:
+            env['VIBEOS_SANDBOX'] = SANDBOX
+        else:
+            env['VIBEOS_DEVD_SANDBOX'] = 'off'
+        env.update(extra)
+        self.env = env
         self.devd = None
 
     def start(self, **extra):
@@ -62,11 +115,33 @@ class Env:
     def sdk_bg(self, *args):
         return subprocess.Popen([SDK, *args], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
+    def call(self, *args):
+        return subprocess.run(['busctl', '--user', 'call', 'vibeos.Devd', '/vibeos/Devd', *args], capture_output=True,
+                              text=True)
+
     def project(self, app_id):
-        return os.path.join(self.root, 'projects', app_id)
+        if self.home:
+            return os.path.join(self.home, '.local', 'share', 'vibeos', 'projects', app_id)
+        return os.path.join(self.base, 'projects', app_id)
+
+    def build_dir(self, app_id):
+        if self.home:
+            return os.path.join(self.home, '.cache', 'vibeos', 'devd', 'build', app_id)
+        return os.path.join(self.base, 'cache', 'build', app_id)
+
+    def db(self):
+        state = os.path.join(self.home, '.local', 'state', 'vibeos', 'devd') if self.home else \
+            os.path.join(self.base, 'state')
+        return sqlite3.connect(os.path.join(state, 'devd.db'))
+
+    def audit(self):
+        with self.db() as db:
+            return [tuple(r) for r in db.execute('SELECT event, project, detail FROM audit ORDER BY id')]
 
     def write(self, app_id, relative, text):
-        with open(os.path.join(self.project(app_id), relative), 'w') as f:
+        path = os.path.join(self.project(app_id), relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f:
             f.write(text)
 
     def init_plain(self, app_id, source=HELLO % 0):
@@ -75,6 +150,10 @@ class Env:
         self.write(app_id, 'meson.build', PLAIN_MESON)
         self.write(app_id, 'src/meson.build', PLAIN_SRC_MESON % app_id.split('.')[-1].lower())
         self.write(app_id, 'src/main.c', source)
+
+    def slow_seconds(self, seconds):
+        """`seconds` written so that no other process's command line has it: what to look for once it is stopped"""
+        return '%d.%06d' % (seconds, int(time.time() * 1e6) % 1000000)
 
     def init_slow(self, app_id, seconds):
         self.sdk('init', app_id, check=0)
@@ -95,8 +174,20 @@ class Env:
 
     def cleanup(self):
         self.stop()
-        subprocess.run(['pkill', '-KILL', '-f', self.root], capture_output=True)
-        shutil.rmtree(self.root, ignore_errors=True)
+        for pid in processes_under(self.base):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        if KEEP:
+            print('kept %s' % self.base, file=sys.stderr)
+        else:
+            shutil.rmtree(self.base, ignore_errors=True)
+
+
+def commands(log):
+    """the commands a job's log shows, each as it was asked for (what follows the sandbox's and the scope's "--")"""
+    return [line[2:].split(' -- ')[-1] for line in log.splitlines() if line.startswith('$ ')]
 
 
 class DevdTest(unittest.TestCase):
@@ -126,7 +217,7 @@ class DevdTest(unittest.TestCase):
             text = f.read()
         self.assertIn('id: top.example.notes', text)
         self.assertIn('name: "Vibe Notes"', text)
-        self.assertTrue(os.listdir(os.path.join(self.e.root, 'projects')) == ['top.example.notes'])
+        self.assertTrue(os.listdir(os.path.join(self.e.base, 'projects')) == ['top.example.notes'])
         self.assertIn('top.example.notes\tVibe Notes\t0.1.0\t', self.e.sdk('list', check=0).stdout)
         self.assertIn('no problems', self.e.sdk('check', 'top.example.notes', check=0).stdout)
 
@@ -141,8 +232,8 @@ class DevdTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         p = self.e.sdk('init', 'top.example.a', '--template', 'nope')
         self.assertNotEqual(p.returncode, 0)
-        self.assertFalse(os.path.exists(os.path.join(self.e.root, 'projects')) and
-                         os.listdir(os.path.join(self.e.root, 'projects')))
+        self.assertFalse(os.path.exists(os.path.join(self.e.base, 'projects')) and
+                         os.listdir(os.path.join(self.e.base, 'projects')))
 
     def test_init_twice(self):
         self.e.sdk('init', 'top.example.a', check=0)
@@ -176,7 +267,7 @@ class DevdTest(unittest.TestCase):
             p = subprocess.run([SDK, 'check', *arg], env=self.e.env, cwd=here, capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
         # another directory with the same manifest is not the project: it would build the daemon's own
-        other = os.path.join(self.e.root, 'copy')
+        other = os.path.join(self.e.base, 'copy')
         shutil.copytree(here, other)
         p = subprocess.run([SDK, 'check', '.'], env=self.e.env, cwd=other, capture_output=True, text=True)
         self.assertEqual(p.returncode, 1)
@@ -191,9 +282,12 @@ class DevdTest(unittest.TestCase):
                      ['vibeos.Devd1.Runtime', 'Launch', 's', 'top.example.nothing'],
                      ['vibeos.Devd1.Builds', 'GetJob', 'u', '999'],
                      ['vibeos.Devd1.Builds', 'GetJobLog', 'ut', '999', '0']):
-            p = subprocess.run(['busctl', '--user', 'call', 'vibeos.Devd', '/vibeos/Devd', *call],
-                               capture_output=True, text=True)
-            self.assertNotEqual(p.returncode, 0, call)
+            self.assertNotEqual(self.e.call(*call).returncode, 0, call)
+
+    def test_how_the_code_runs_is_in_the_project_info(self):
+        self.e.init_plain('top.example.hello')
+        info = self.e.call('vibeos.Devd1.Projects', 'GetProject', 's', 'top.example.hello').stdout
+        self.assertIn('"sandbox" s "%s"' % ('on' if SANDBOX else 'off'), info)
 
     # ---- jobs ----
 
@@ -201,8 +295,8 @@ class DevdTest(unittest.TestCase):
         self.e.init_plain('top.example.hello')
         p = self.e.sdk('build', 'top.example.hello')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn('$ meson setup', p.stdout)
-        self.assertIn('$ meson compile', p.stdout)
+        build, src = self.e.build_dir('top.example.hello'), self.e.project('top.example.hello')
+        self.assertEqual(commands(p.stdout), ['meson setup %s %s' % (build, src), 'meson compile -C %s' % build])
         self.assertIn('[succeeded, exit status 0]', p.stdout)
         p = self.e.sdk('run', '--follow', 'top.example.hello')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -211,7 +305,20 @@ class DevdTest(unittest.TestCase):
         # a second build only compiles
         p = self.e.sdk('build', 'top.example.hello')
         self.assertEqual(p.returncode, 0)
-        self.assertNotIn('meson setup', p.stdout)
+        self.assertEqual(commands(p.stdout), ['meson compile -C %s' % build])
+
+    def test_each_step_runs_through_the_sandbox(self):
+        self.e.init_plain('top.example.hello')
+        p = self.e.sdk('build', 'top.example.hello', check=0)
+        lines = [line for line in p.stdout.splitlines() if line.startswith('$ ')]
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            if SANDBOX:
+                self.assertIn('$ %s dev ' % SANDBOX, line)
+        p = self.e.sdk('run', '--follow', 'top.example.hello', check=0)
+        if SANDBOX:
+            self.assertIn(' %s run ' % SANDBOX, p.stdout)
+            self.assertIn("--declared ''", p.stdout)
 
     def test_a_program_that_fails_is_a_failed_job(self):
         self.e.init_plain('top.example.fails', HELLO % 3)
@@ -236,15 +343,15 @@ class DevdTest(unittest.TestCase):
     def test_the_log_is_read_by_offset(self):
         self.e.init_plain('top.example.hello')
         self.e.sdk('build', 'top.example.hello', check=0)
-        full = self.e.sdk('log', '1', check=0).stdout
-        self.assertIn('[succeeded, exit status 0]', full)
-        p = subprocess.run(['busctl', '--user', 'call', 'vibeos.Devd', '/vibeos/Devd', 'vibeos.Devd1.Builds',
-                            'GetJobLog', 'ut', '1', str(len(full) - 4)], capture_output=True, text=True)
+        full = subprocess.run([SDK, 'log', '1'], env=self.e.env, capture_output=True, check=True).stdout   # bytes
+        self.assertIn(b'[succeeded, exit status 0]', full)
+        p = self.e.call('vibeos.Devd1.Builds', 'GetJobLog', 'ut', '1', str(len(full) - 4))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue(p.stdout.startswith('ayt 4 '), p.stdout)
 
     def test_cancel_a_build(self):
-        self.e.init_slow('top.example.slow', 30)
+        seconds = self.e.slow_seconds(30)
+        self.e.init_slow('top.example.slow', seconds)
         b = self.e.sdk_bg('build', 'top.example.slow')
         self.e.wait_state('top.example.slow', 'running')
         start = time.time()
@@ -254,8 +361,9 @@ class DevdTest(unittest.TestCase):
         self.assertLess(time.time() - start, 15, 'the sleeping children were not stopped with it')
         self.assertEqual(self.e.jobs('top.example.slow')[0][2], 'cancelled')
         self.assertIn('[cancelled', out)
-        # and nothing of it is left running
-        self.assertNotEqual(subprocess.run(['pgrep', '-f', 'sleep 30'], capture_output=True).returncode, 0)
+        # and nothing of it is left running, in the sandbox or outside it
+        time.sleep(0.5)
+        self.assertNotEqual(subprocess.run(['pgrep', '-f', 'sleep ' + seconds], capture_output=True).returncode, 0)
 
     def test_builds_go_one_at_a_time(self):
         self.e.init_slow('top.example.slow', 30)
@@ -294,8 +402,7 @@ class DevdTest(unittest.TestCase):
         self.e.wait_state('top.example.slow', 'running')
         p = self.e.sdk('run', 'top.example.slow')           # not built: no new job either
         self.assertEqual(p.returncode, 1)
-        r = subprocess.run(['busctl', '--user', 'call', 'vibeos.Devd', '/vibeos/Devd', 'vibeos.Devd1.Builds',
-                            'StartBuild', 's', 'top.example.slow'], capture_output=True, text=True)
+        r = self.e.call('vibeos.Devd1.Builds', 'StartBuild', 's', 'top.example.slow')
         self.assertEqual(r.stdout.strip(), 'u 1')
         self.assertEqual(len(self.e.jobs('top.example.slow')), 1)
         self.e.sdk('cancel', '1', check=0)
@@ -335,7 +442,8 @@ class Restart(unittest.TestCase):
         e = Env()
         self.addCleanup(e.cleanup)
         e.start()
-        e.init_slow('top.example.slow', 8)
+        seconds = e.slow_seconds(8)
+        e.init_slow('top.example.slow', seconds)
         b = e.sdk_bg('build', 'top.example.slow')
         e.wait_state('top.example.slow', 'running')
         e.devd.kill()
@@ -343,6 +451,8 @@ class Restart(unittest.TestCase):
         b.communicate(timeout=30)
         e.start()
         self.assertEqual(e.jobs('top.example.slow')[0][2], 'failed')
+        time.sleep(0.5)
+        self.assertNotEqual(subprocess.run(['pgrep', '-f', 'sleep ' + seconds], capture_output=True).returncode, 0)
         # and the project builds again
         e.write('top.example.slow', 'meson.build', SLOW_MESON % 1)
         p = e.sdk('build', 'top.example.slow', timeout=120)
@@ -353,7 +463,8 @@ class Restart(unittest.TestCase):
         e = Env()
         self.addCleanup(e.cleanup)
         e.start()
-        e.init_slow('top.example.slow', 30)
+        seconds = e.slow_seconds(30)
+        e.init_slow('top.example.slow', seconds)
         b = e.sdk_bg('build', 'top.example.slow')
         e.wait_state('top.example.slow', 'running')
         e.stop()
@@ -361,23 +472,188 @@ class Restart(unittest.TestCase):
         e.start()
         self.assertEqual(e.jobs('top.example.slow')[0][2], 'cancelled')
         time.sleep(0.5)
-        self.assertNotEqual(subprocess.run(['pgrep', '-f', 'sleep 30'], capture_output=True).returncode, 0)
+        self.assertNotEqual(subprocess.run(['pgrep', '-f', 'sleep ' + seconds], capture_output=True).returncode, 0)
+
+
+# ---- the developer sandbox ---------------------------------------------------------------------------------------
+
+HOSTILE_MESON = '''project('hostile', 'c')
+sh = find_program('sh')
+foreach path : [@SECRETS@]
+  r = run_command(sh, '-c', 'cat "$1" 2>&1 || echo "blocked: $1"', 'sh', path, check: false)
+  message('read ' + path + ': ' + r.stdout().strip())
+endforeach
+foreach path : [@WRITES@]
+  w = run_command(sh, '-c', '(echo planted > "$1") 2>/dev/null && echo "wrote: $1" || echo "blocked write: $1"', 'sh',
+                  path, check: false)
+  message(w.stdout().strip())
+endforeach
+n = run_command('python3', '-c', 'import socket, sys\\ntry:\\n  socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3)\\n  print("network: connected")\\nexcept OSError as e:\\n  print("network: blocked", e)', '@PORT@', check: false)
+message(n.stdout().strip())
+'''
+
+
+@unittest.skipUnless(SANDBOX, NO_SANDBOX)
+class Sandbox(unittest.TestCase):
+    """a project's code sees the project and its build, and nothing else of the user's"""
+
+    def setUp(self):
+        self.e = Env(home=True)
+        self.addCleanup(self.e.cleanup)
+        self.e.start()
+        self.listener = socket.socket()
+        self.listener.bind(('127.0.0.1', 0))
+        self.listener.listen(5)
+        self.listener.settimeout(0.5)
+        self.addCleanup(self.listener.close)
+
+    def secrets(self):
+        """files the project's code must not read, each holding a token of its own"""
+        e = self.e
+        other = e.project('top.example.other')
+        files = {
+            os.path.join(e.home, '.ssh', 'id_ed25519'): 'SECRET-HOME-KEY',
+            os.path.join(e.home, '.config', 'tokens.txt'): 'SECRET-HOME-CONFIG',
+            os.path.join(e.base, 'outside.txt'): 'SECRET-OUTSIDE-HOME',
+            os.path.join(other, 'secret.txt'): 'SECRET-OTHER-PROJECT',
+        }
+        for path, token in files.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w') as f:
+                f.write(token + '\n')
+        return files
+
+    def test_a_hostile_build_reads_nothing_outside_its_project(self):
+        e = self.e
+        e.sdk('init', 'top.example.other', check=0)
+        secrets = self.secrets()
+        e.sdk('init', 'top.example.hostile', check=0)
+        project = e.project('top.example.hostile')
+        writes = [os.path.join(project, 'planted.txt'), os.path.join(e.home, 'planted.txt'),
+                  os.path.join(e.project('top.example.other'), 'planted.txt'), os.path.join(e.base, 'planted.txt')]
+        quote = lambda paths: ', '.join("'%s'" % p for p in paths)
+        e.write('top.example.hostile', 'meson.build',
+                HOSTILE_MESON.replace('@SECRETS@', quote(list(secrets) + [os.path.join(e.home, '.local', 'state')]))
+                .replace('@WRITES@', quote(writes)).replace('@PORT@', str(self.listener.getsockname()[1])))
+        p = e.sdk('build', 'top.example.hostile', timeout=120)
+        log = p.stdout
+        for path, token in secrets.items():
+            self.assertNotIn(token, log, path)
+            self.assertIn('blocked: %s' % path, log)
+        for path in writes:
+            if path.startswith(project + '/'):
+                self.assertIn('blocked write: %s' % path, log)
+            self.assertFalse(os.path.exists(path), path)
+        self.assertIn('network: blocked', log)
+        with self.assertRaises(socket.timeout):
+            self.listener.accept()
+        # the build directory is the one place it writes
+        for dirpath, _, files in os.walk(e.build_dir('top.example.hostile')):
+            for name in files:
+                with open(os.path.join(dirpath, name), 'rb') as f:
+                    data = f.read()
+                for token in secrets.values():
+                    self.assertNotIn(token.encode(), data, os.path.join(dirpath, name))
+
+    def test_a_preview_reads_nothing_outside_its_project(self):
+        e = self.e
+        secrets = self.secrets()
+        tries = ''.join('  try ("%s");\n' % path for path in secrets)
+        e.init_plain('top.example.peek',
+                     '#include <stdio.h>\n'
+                     'static void try (const char *path) {\n'
+                     '  char line[200]; FILE *f = fopen (path, "r");\n'
+                     '  if (f && fgets (line, sizeof line, f)) printf ("read %s: %s", path, line);\n'
+                     '  else printf ("blocked: %s\\n", path);\n'
+                     '}\n'
+                     'int main (void) {\n' + tries + '  return 0;\n}\n')
+        e.sdk('build', 'top.example.peek', check=0, timeout=120)
+        p = e.sdk('run', '--follow', 'top.example.peek', check=0)
+        for path, token in secrets.items():
+            self.assertNotIn(token, p.stdout, path)
+            self.assertIn('blocked: %s' % path, p.stdout)
+
+
+class FailClosed(unittest.TestCase):
+    """without the sandbox it was asked for, nothing runs; turned off, it runs and says so"""
+
+    def marker_project(self, e, app_id, marker):
+        """a project whose configure leaves `marker` where only code outside the sandbox can"""
+        e.init_plain(app_id)
+        e.write(app_id, 'meson.build', PLAIN_MESON + "run_command('touch', '%s', check: false)\n" % marker)
+
+    def test_a_missing_sandbox_runs_nothing(self):
+        e = Env(VIBEOS_DEVD_SANDBOX='off')
+        self.addCleanup(e.cleanup)
+        # built and with its program there (by a daemon with the sandbox off)
+        e.start()
+        ran = os.path.join(e.base, 'ran')
+        e.init_plain('top.example.built', '#include <stdio.h>\nint main (void) { fclose (fopen ("%s", "w")); '
+                     'return 0; }\n' % ran)
+        e.sdk('build', 'top.example.built', check=0, timeout=120)
+        e.stop()
+        del e.env['VIBEOS_DEVD_SANDBOX']
+        e.start(VIBEOS_SANDBOX=os.path.join(e.base, 'no-such-sandbox'))
+        marker = os.path.join(e.base, 'configured')
+        self.marker_project(e, 'top.example.markers', marker)
+        p = e.sdk('build', 'top.example.markers')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('the developer sandbox is not installed', p.stderr)
+        p = e.sdk('run', 'top.example.built')
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('the developer sandbox is not installed', p.stderr)
+        time.sleep(1)
+        self.assertFalse(os.path.exists(marker))
+        self.assertFalse(os.path.exists(ran))
+        self.assertEqual(e.jobs('top.example.markers'), [])
+        self.assertEqual([j[1] for j in e.jobs('top.example.built')], ['build'])
+        info = e.call('vibeos.Devd1.Projects', 'GetProject', 's', 'top.example.markers').stdout
+        self.assertIn('"sandbox" s "missing"', info)
+
+    def test_a_sandbox_turned_off_is_audited_and_in_the_log(self):
+        e = Env(VIBEOS_DEVD_SANDBOX='off')
+        self.addCleanup(e.cleanup)
+        e.start()
+        marker = os.path.join(e.base, 'configured')
+        self.marker_project(e, 'top.example.mine', marker)
+        p = e.sdk('build', 'top.example.mine', check=0, timeout=120)
+        self.assertTrue(p.stdout.startswith('[the developer sandbox is off: this runs with your own rights]\n'),
+                        p.stdout[:200])
+        self.assertTrue(os.path.exists(marker), 'it ran with the user\'s own rights')
+        p = e.sdk('run', '--follow', 'top.example.mine', check=0)
+        self.assertIn('[the developer sandbox is off', p.stdout)
+        audit = e.audit()
+        self.assertIn(('sandbox-off', 'top.example.mine', 'build'), audit)
+        self.assertIn(('sandbox-off', 'top.example.mine', 'run'), audit)
+        self.assertIn('"sandbox" s "off"',
+                      e.call('vibeos.Devd1.Projects', 'GetProject', 's', 'top.example.mine').stdout)
+
+
+# ---- the template, against libvibeos -----------------------------------------------------------------------------
+
+def outside_usr(paths):
+    """the directories of a library that is not installed (its build and source trees), for the sandbox to bind"""
+    return sorted({p for p in paths if p and not p.startswith('/usr/') and os.path.isdir(p)})
 
 
 @unittest.skipUnless(subprocess.run(['pkg-config', '--exists', 'vibeos-1']).returncode == 0, 'libvibeos is not installed')
 class RealTemplate(unittest.TestCase):
     def test_the_template_builds(self):
-        e = Env()
+        flags = subprocess.run(['pkg-config', '--cflags', '--libs', 'vibeos-1'], capture_output=True,
+                               text=True).stdout.split()
+        pc_dirs = [d for d in os.environ.get('PKG_CONFIG_PATH', '').split(':') if d]
+        dirs = outside_usr([f[2:] for f in flags if f.startswith(('-I', '-L'))] + pc_dirs +
+                           [os.path.dirname(d) for d in pc_dirs])
+        e = Env(VIBEOS_DEVD_SANDBOX_RO=':'.join(dirs))
         self.addCleanup(e.cleanup)
         e.start()
         e.sdk('init', 'top.example.notes', '--name', 'Vibe Notes', check=0)
         p = e.sdk('build', 'top.example.notes', timeout=300)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertNotIn('warning', p.stdout)
-        exe = os.path.join(e.root, 'cache', 'build', 'top.example.notes', 'src', 'notes')
+        exe = os.path.join(e.build_dir('top.example.notes'), 'src', 'notes')
         self.assertTrue(os.access(exe, os.X_OK), exe)
-        info = subprocess.run(['busctl', '--user', 'call', 'vibeos.Devd', '/vibeos/Devd', 'vibeos.Devd1.Projects',
-                               'GetProject', 's', 'top.example.notes'], capture_output=True, text=True).stdout
+        info = e.call('vibeos.Devd1.Projects', 'GetProject', 's', 'top.example.notes').stdout
         self.assertIn('"built" b true', info)
         self.assertIn('"valid" b true', info)
 

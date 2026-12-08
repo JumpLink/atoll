@@ -8,8 +8,9 @@ datadir = prefix / get_option('datadir')
 devd_resources = gnome.compile_resources('devd-resources', 'dbus/devd.gresource.xml', source_dir: 'dbus')
 
 devd_core = static_library('devd-core',
-  'src/devd-paths.c', 'src/devd-db.c', 'src/devd-project.c', 'src/devd-jobs.c', 'src/devd-dbus.c',
-  c_args: ['-DTEMPLATES_DIR="@0@"'.format(datadir / 'vibeos-sdk' / 'templates')],
+  'src/devd-paths.c', 'src/devd-db.c', 'src/devd-project.c', 'src/devd-jobs.c', 'src/devd-dbus.c', 'src/devd-sandbox.c',
+  c_args: ['-DTEMPLATES_DIR="@0@"'.format(datadir / 'vibeos-sdk' / 'templates'),
+           '-DSANDBOX_PROGRAM="@0@"'.format(prefix / get_option('bindir') / 'vibeos-sandbox')],
   dependencies: [glib, gio, gio_unix, sqlite, manifest_dep])
 
 # the resource is linked into the program itself: out of a static library its start-up code would be left out
@@ -21,7 +22,9 @@ configure_file(input: 'data/vibeos.Devd.service.in', output: 'vibeos.Devd.servic
                configuration: {'bindir': prefix / get_option('bindir')}, install_dir: datadir / 'dbus-1/services')
 install_data('dbus/vibeos.Devd1.xml', install_dir: datadir / 'dbus-1/interfaces')
 
-# the daemon and the command line together, on a private session bus
+# the daemon and the command line together, on a private session bus. VIBEOS_SANDBOX in the environment names the
+# vibeos-sandbox to test with (debian/rules: the top-level project's build); without one that can run here, the jobs
+# run with the sandbox off and its own tests are skipped
 dbus_run_session = find_program('dbus-run-session', required: false)
 python = find_program('python3', required: false)
 if dbus_run_session.found() and python.found()
