@@ -280,7 +280,8 @@ class DevdTest(unittest.TestCase):
         self.e.write('top.example.a', 'vibeos-app.yaml',
                      'schema: 1\napp:\n  id: top.example.b\n  name: A\n  version: 1\n  summary: S\n  colour: red\n'
                      'permissions: [root]\nmarket:\n  icon: assets/icon.png\n')
-        os.remove(os.path.join(self.e.project('top.example.a'), 'meson.build'))
+        meson_build = os.path.join(self.e.project('top.example.a'), 'meson.build')
+        os.rename(meson_build, meson_build + '.aside')      # (moved, not deleted: nothing in this run deletes a file)
         p = self.e.sdk('check', 'top.example.a')
         self.assertEqual(p.returncode, 1)
         for part in ('app.colour: unknown key', '"root" is not a permission', 'assets/icon.png is not in the project',
