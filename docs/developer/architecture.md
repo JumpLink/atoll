@@ -125,6 +125,11 @@ and UBSan). Not yet run on an arm64 device. A7 onwards is open.
 | A10 | Packaging and snapshot: `vibe-sdk package` (deb), source snapshot (`.vibeosignore`, secret detection, hashes, zstd, file preview) | A4 | A deb that App Installer installs; a snapshot that excludes secrets and is byte-stable |
 | A11 | App Studio (GTK 4, libvibeos): Home, Project, Agent, Build, Preview, Permissions, Publish | A4, A9, A10 | A user creates, builds and launches an app without a terminal |
 | A12 | Submission client in devd (`Packages`/market interface): resumable chunked upload, status | A10, B2 | Upload survives a dropped connection |
+| A13a | Vibe Dev mode switch in Vibe's settings (`vibeos.Dictate dev-mode`, default off, shown only where vibeos-devd is installed) | | **Done** (the row and the key); nothing reads the key yet |
+| A13b | Vibe's dev tools: reading (projects, a job's state and log) and proposals (create, build, run) through devd, offered to the model only while `dev-mode` is on | A4, A13a | Off: no dev tool is offered, and one called anyway is refused. On: "make a notes app" creates, builds and runs it, each step on a card the user confirms |
+| A13c | Coding-agent sessions in devd (`Sessions`): Claude Code, Codex or another command, in the project, under the developer sandbox, with the MCP adapter | A8, A9, A13b | Each agent builds an app through devd from a sentence typed in Vibe; turning the switch off stops every session |
+| A13d | Approvals and submission: devd's `Approvals`, Vibe's `dev_submit` card, the snapshot preview, the upload | A10, A12, B1, B2, A13b | Nothing is uploaded until the user taps Submit on the card; the agent and the model cannot do it themselves |
+| A13e | The disclosure at first switch-on, and what turning it off does | A13c | The text names the agent's provider; off ends sessions and removes every dev tool |
 
 ### Track B: store and market
 
@@ -151,9 +156,63 @@ complete the MVP's remaining steps (snapshot, upload, clean build, validate, sta
 Software). `A8` comes before `A9` and before any agent is pointed at the daemon. `A11` last: it is a client of
 everything else.
 
-## 5. Open decisions (need the owner)
+## 5. Vibe Dev mode: developing and publishing from Vibe (added 8 December 2026)
+
+The owner's requirement: Vibe's settings get a **Vibe Dev mode** switch, off by default. On, Vibe can be used to make a
+new VibeOS app with Claude, Codex or another LLM coding agent, and once the app is built the agent can submit it to
+the VibeOS Software market.
+
+How it fits what exists. Vibe (`apps/vibe`) already has the pieces for this kind of feature:
+areas that are on or off (`dictate-access.c`), tools that are not offered for an area that is off and are refused if
+called anyway, and a rule for what reaches other people or cannot be undone: the tool only *proposes* it as a card
+with what exactly will happen, and it runs only when the user confirms (`dictate-tools.h`). Dev mode is a new
+gate of that kind, and building, running and submitting are proposals.
+
+```
+ user ──► Vibe (its own model, VibeOS's server) ──► dev tools ──► vibeos-devd ──► build / run / snapshot / submit
+                │                                       │
+                │ "ask the agent to ..."                └── Sessions: the coding agent, in the project's sandbox
+                ▼                                            Claude Code | Codex | another command  ──► its provider
+          cards the user confirms:  create · build · run · submit
+```
+
+Rules:
+
+1. **The switch is the gate.** `vibeos.Dictate dev-mode`, default false. Off: Vibe offers its model no dev tool, refuses
+   one called anyway, starts no session. Turning it off ends every session. The row is shown only where
+   `vibeos-devd` is installed (its D-Bus service file), so a phone without the developer tools has no dead switch.
+2. **Reading is free, doing is proposed.** Reading tools (projects, a job's state and log) run at once. Create, build,
+   run, "ask the agent" and submit are proposals: a card says what will happen, and it happens when the user taps.
+   Building and running execute code, so they are not "undoable at once" in the sense of an alarm.
+3. **Submitting is never done by the model or the agent.** `dev_submit` makes devd prepare the source snapshot (A10),
+   then the card shows the app's name, id and version, the publisher, the permissions it declares, and the files
+   that would be uploaded with anything that looks like a secret flagged (plan §8.4: a file-by-file preview and an
+   explicit confirmation). It has no countdown, needs an unlocked phone, and counts as the strictest class of
+   Voice Match. The agent's own MCP tool `vibe_market_submit` can only raise devd's `ApprovalRequired`; the user's tap
+   in Vibe or App Studio is what answers it.
+4. **The coding agent is the user's, and its provider sees the project.** Vibe's own promise is that what it reads
+   goes only to VibeOS's model server. A coding agent is different: its prompts and the project's files go to its
+   provider, under the user's own account with it (devd never stores or proxies that login; plan §6.2). So the
+   settings and the first switch-on say so (A13e), and every session shows which agent it is.
+5. **Sessions run under the developer sandbox** (A8): the project read/write, no other files, no root, outbound
+   network for the agent's provider, the build isolated from the session. Until A8 exists nothing in this section
+   starts a session; A13b's tools work on the developer's own projects as `vibe-sdk` does today.
+6. **Tested without a model.** `apps/vibe/tests/agent-eval-mock.c` already drives the tools with scripted replies; the
+   dev tools get cases there: off means not offered and refused, on means a proposal that does nothing until confirmed,
+   `dev_submit` cannot run without the tap, and a hostile project (a secret in the tree, a manifest asking for every
+   permission) shows up on the card.
+
+Needs from other tracks: the publisher account and its token (B1; Software already has a store account,
+`apps/software/src/sw-account.c`: whether Vibe and devd share it is open decision 5), the submission API (B2), and
+the snapshot and upload in devd (A10, A12).
+
+## 6. Open decisions (need the owner)
 
 1. Third-party **app id and package naming** (derive `vibeos-app-<id>`? who may use `top.vibeos.*`?). Needed by B1/A10.
 2. Name of the apt **component** for third-party apps, and where the signing keys live. Needed by B5.
 3. Which machine runs the **ARM64 build workers**, and whether the store's repository also holds the worker code.
 4. Whether the store's permission enum is changed to the sandbox's names, or the manifest keeps a mapping. Needed by B6.
+5. Which coding agents Vibe offers, and how they get onto the phone: Claude Code and Codex are installed by the user
+   and logged in by them, or the SDK installs them (A13c).
+6. The publisher account: the Software app's store account, or a separate publisher login, and where devd gets the
+   token without storing it itself (A12, B1).

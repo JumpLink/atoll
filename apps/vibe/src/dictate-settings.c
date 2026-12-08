@@ -490,6 +490,21 @@ switch_row (Page *p, GtkWidget *cards, const char *title, const char *summary, c
   return row;
 }
 
+/* whether the developer tools are on this system: vibeos-devd's D-Bus service file (the switch is for them) */
+static gboolean
+dev_tools_installed (void)
+{
+  const char *const *dirs = g_get_system_data_dirs ();
+
+  for (guint i = 0; dirs[i]; i++) {
+    g_autofree char *file = g_build_filename (dirs[i], "dbus-1", "services", "vibeos.Devd.service", NULL);
+
+    if (g_file_test (file, G_FILE_TEST_EXISTS))
+      return TRUE;
+  }
+  return FALSE;
+}
+
 GtkWidget *
 dictate_settings_page_new (GtkWidget *window, const DictateSettingsHooks *hooks)
 {
@@ -578,6 +593,13 @@ dictate_settings_page_new (GtkWidget *window, const DictateSettingsHooks *hooks)
   for (guint i = 0; i < n; i++)
     if (dictate_tools_area_has_tools (access[i].key))
       switch_row (p, cards, _(access[i].title), NULL, access[i].key);
+
+  /* making apps: off until the user turns it on (docs/developer/architecture.md, A13) */
+  if (dev_tools_installed ()) {
+    vibeos_card_list_add_group (VIBEOS_CARD_LIST (cards), _("Development"));
+    switch_row (p, cards, _("Vibe Dev mode"), _("Make, build and publish apps for VibeOS with Vibe and a coding agent"),
+                "dev-mode");
+  }
 
   /* the conversation kept on the screen, which is what Vibe remembers */
   vibeos_card_list_add_group (VIBEOS_CARD_LIST (cards), _("Conversation"));
