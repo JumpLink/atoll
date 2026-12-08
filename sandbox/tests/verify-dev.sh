@@ -151,6 +151,69 @@ else
   echo "skip  previews: no session bus tools here"
 fi
 
+# a coding agent's session (--setenv, --bus-call): settings of its own, and a session bus that lets through only the
+# calls named, from a filter (xdg-dbus-proxy) that is the sandbox's and leaves with it
+check "settings given" 'none 1 {"a":["/x"]}' \
+  "$("$VS" dev --setenv NO_COLOR 1 --setenv CFG '{"a":["/x"]}' -- sh -c 'echo "${DBUS_SESSION_BUS_ADDRESS:-none} $NO_COLOR $CFG"')"
+check "over the ones passed on" "dumb 1" "$(TERM=xterm "$VS" dev --setenv TERM dumb -- sh -c 'echo "$TERM $(env | grep -c ^TERM=)"')"
+for name in HOME PATH LD_PRELOAD DBUS_SESSION_BUS_ADDRESS lower 1X; do
+  "$VS" dev --setenv "$name" /x -- touch "$RAN" 2> /dev/null
+  check "a setting it cannot have ($name)" "125 notrun" "$? $([ -e "$RAN" ] && echo ran || echo notrun)"
+done
+for call in "org.example.X" ":1.4=*" "org.example.X=a b" "org.example.X=--talk=org.y"; do
+  "$VS" dev --bus-call "$call" -- touch "$RAN" 2> /dev/null
+  check "a bus call that is not one ($call)" "125 notrun" "$? $([ -e "$RAN" ] && echo ran || echo notrun)"
+done
+env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$T/runtime" "$VS" dev --bus-call org.example.X=* -- touch "$RAN" 2> /dev/null
+check "a bus call with no session bus: it does not run" "125 notrun" "$? $([ -e "$RAN" ] && echo ran || echo notrun)"
+
+if command -v dbus-run-session > /dev/null && command -v xdg-dbus-proxy > /dev/null && command -v gdbus > /dev/null &&
+   python3 -c 'from gi.repository import Gio' 2> /dev/null; then
+  mkdir -p "$T/runtime" && chmod 700 "$T/runtime"
+  # two names on the bus, each with a Ping; the sandbox may call one of them
+  cat > "$T/service.py" << 'PY'
+import sys
+from gi.repository import Gio, GLib
+XML = '<node><interface name="org.example.Probe1"><method name="Ping"><arg type="s" direction="out"/></method></interface></node>'
+loop = GLib.MainLoop()
+def call(conn, sender, path, iface, method, params, inv):
+    inv.return_value(GLib.Variant('(s)', ('pong',)))
+def acquired(conn, name):
+    conn.register_object('/org/example/Probe', Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], call, None, None)
+for name in sys.argv[1:]:
+    Gio.bus_own_name(Gio.BusType.SESSION, name, 0, acquired, None, None)
+GLib.timeout_add_seconds(60, loop.quit)
+loop.run()
+PY
+  ping () { echo "gdbus call --session --dest $1 --object-path /org/example/Probe --method org.example.Probe1.Ping 2>&1 | grep -c pong"; }
+  BUS_OUT=$(XDG_RUNTIME_DIR="$T/runtime" dbus-run-session -- sh -c '
+    python3 "$1" org.example.Allowed org.example.Denied & S=$!
+    for i in 1 2 3 4 5 6 7 8 9 10; do gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+      --method org.freedesktop.DBus.NameHasOwner org.example.Denied 2> /dev/null | grep -q true && break; sleep 0.3; done
+    "$2" dev --bus-call "org.example.Allowed=org.example.Probe1.Ping@/org/example/Probe" -- sh -c "
+      echo \$DBUS_SESSION_BUS_ADDRESS
+      cd /run && find . -mindepth 1 | sort | tr \"\\n\" \" \"; echo
+      $3; $4
+      gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.ListNames | grep -c Denied"
+    kill $S' sh "$T/service.py" "$VS" "$(ping org.example.Allowed)" "$(ping org.example.Denied)" 2> /dev/null)
+  check "the session bus is the filter's" "unix:path=/run/vibeos/bus" "$(sed -n 1p <<< "$BUS_OUT")"
+  check "and the only thing of /run" "./vibeos ./vibeos/bus" "$(sed -n 2p <<< "$BUS_OUT" | sed 's/ *$//')"
+  check "a call named goes through" "1" "$(sed -n 3p <<< "$BUS_OUT")"
+  check "a call not named does not" "0" "$(sed -n 4p <<< "$BUS_OUT")"
+  check "nor is that name seen" "0" "$(sed -n 5p <<< "$BUS_OUT")"
+  sleep 1
+  check "the filter leaves with the sandbox" "0" "$(pgrep -f -- "$T/runtime/vibeos-sandbox" | grep -cv "^$$\$")"
+  XDG_RUNTIME_DIR="$T/runtime" dbus-run-session -- "$VS" dev --bus-call org.example.X=* -- true 2> /dev/null
+  check "a filter's socket is swept once its sandbox is gone" "1" \
+    "$(ls "$T/runtime/vibeos-sandbox/dev-bus" | wc -l | tr -d ' ')"
+  # a socket left by an earlier sandbox that had this one's pid (the shell's, which it becomes)
+  check "and one left with its own pid" "ran" "$(XDG_RUNTIME_DIR="$T/runtime" dbus-run-session -- sh -c '
+    mkdir -p "$1/$$" && : > "$1/$$/bus" && exec "$2" dev --bus-call "org.example.X=*" -- echo ran' sh \
+    "$T/runtime/vibeos-sandbox/dev-bus" "$VS" 2> /dev/null)"
+else
+  echo "skip  the session bus filter: no dbus-run-session, xdg-dbus-proxy, gdbus or python3-gi here"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

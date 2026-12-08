@@ -1305,6 +1305,82 @@ test_dev_bind_order (void)
 }
 
 static void
+test_dev_session (void)
+{
+  /* a coding agent's session: settings of its own, and the filtered bus, the only thing of /run */
+  const char *rw[] = { "/home/u/.local/share/vibeos/projects/top.example.a", "/home/u/.agent", NULL };
+  const int rw_fds[] = { 11, 12, -1 };
+  const char *env[] = { "LANG=C.UTF-8", "TERM=xterm", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus",
+                        "HOME=/home/u", NULL };
+  const char *setenv[] = { "NO_COLOR=1", "TERM=dumb", "AGENT_CONFIG={\"mcp\":[\"/usr/libexec/vibeos-dev-mcp\"]}",
+                           NULL };
+  const char *command[] = { "agent", "-p", "make an app", NULL };
+  VsDevSandbox sb = { 0 };
+
+  sb.home = "/home/u";
+  sb.home_fd = -1;
+  sb.machine_id_fd = -1;
+  sb.rw = rw;
+  sb.rw_fds = rw_fds;
+  sb.env = env;
+  sb.setenv = setenv;
+  sb.command = command;
+  sb.network = TRUE;
+  sb.bus_socket = "/run/user/1000/vibeos-sandbox/dev-bus/77/bus";
+  sb.sync_fd = 14;
+
+  g_autoptr (GPtrArray) a = vs_dev_bwrap_args (&sb);
+  g_assert_true (has3 (a, "--bind", sb.bus_socket, VS_DEV_BUS));
+  g_assert_cmpint (index_of2 (a, "--sync-fd", "14"), >=, 0);
+  g_assert_false (has (a, "--unshare-net"));
+  /* of /run, the bus filter's socket only */
+  {
+    guint run = 0;
+
+    for (guint i = 0; i < a->len; i++)
+      run += g_str_has_prefix (a->pdata[i], "/run");
+    g_assert_cmpuint (run, ==, 2);
+  }
+  g_autoptr (GPtrArray) e = vs_dev_env (&sb);
+  g_assert_true (has (e, "NO_COLOR=1"));
+  g_assert_true (has (e, setenv[2]));
+  g_assert_true (has (e, "TERM=dumb"));
+  g_assert_false (has (e, "TERM=xterm"));
+  g_assert_true (has (e, "DBUS_SESSION_BUS_ADDRESS=unix:path=" VS_DEV_BUS));
+  g_assert_false (has (e, env[2]));
+  g_assert_true (has (e, "HOME=/home/u"));
+
+  /* without a bus, none, and nothing kept open */
+  sb.bus_socket = NULL;
+  sb.sync_fd = -1;
+  g_autoptr (GPtrArray) n = vs_dev_bwrap_args (&sb);
+  g_assert_false (has (n, "--sync-fd"));
+  g_assert_false (has_prefix (n, "/run"));
+  g_autoptr (GPtrArray) ne = vs_dev_env (&sb);
+  g_assert_false (has_prefix (ne, "DBUS_"));
+
+  /* what --setenv may set: not the sandbox's own, the bus's or the dynamic linker's */
+  for (const char *ok[] = { "NO_COLOR", "OPENCODE_CONFIG_CONTENT", "A1_B", "_X", NULL }, **n = ok; *n; n++)
+    g_assert_true (vs_dev_setenv_ok (*n));
+  for (const char *bad[] = { "", "1A", "home", "HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR",
+                             "DBUS_SESSION_BUS_ADDRESS", "DBUS_X", "LD_PRELOAD", "LD_LIBRARY_PATH", "A-B", "A=B",
+                             "A B", "Ä", NULL }, **n = bad; *n; n++)
+    g_assert_false (vs_dev_setenv_ok (*n));
+  g_assert_false (vs_dev_setenv_ok (NULL));
+
+  /* what --bus-call lets through: NAME=RULE, a well-known name, a rule of xdg-dbus-proxy's */
+  for (const char *ok[] = { "vibeos.Devd=vibeos.Devd1.Projects.*@/vibeos/Devd", "org.example.X=*",
+                            "org.example.X=org.example.X1.Get", "org.example.X=@/org/example/*", NULL },
+                  **c = ok; *c; c++)
+    g_assert_true (vs_dev_bus_call_ok (*c));
+  for (const char *bad[] = { ":1.5=*", "vibeos.Devd=", "=x", "vibeos.Devd", "vibeos=*", "vibeos.Devd=a b",
+                             "vibeos.Devd=x;y", "vibeos.Devd=x\ny", "vibeos.Devd=--talk=org.x", NULL },
+                  **c = bad; *c; c++)
+    g_assert_false (vs_dev_bus_call_ok (*c));
+  g_assert_false (vs_dev_bus_call_ok (NULL));
+}
+
+static void
 test_dev_paths (void)
 {
   g_assert_true (vs_dev_path_ok ("/home/u/.local/share/vibeos/projects/top.example.a"));
@@ -1351,6 +1427,7 @@ main (int argc, char **argv)
   g_test_add_func ("/bwrap/env", test_environment);
   g_test_add_func ("/dev/args", test_dev_args);
   g_test_add_func ("/dev/bind-order", test_dev_bind_order);
+  g_test_add_func ("/dev/session", test_dev_session);
   g_test_add_func ("/dev/paths", test_dev_paths);
   g_test_add_func ("/dev/host-root", test_dev_host_root);
   g_test_add_func ("/proxy/rules", test_proxy_rules);
