@@ -24,10 +24,12 @@
 //      told half the rows and columns and sent nothing else (no wheel, no click), the size kept in the settings;
 //      back together, back to the size it was.
 //   T  the button beside ⋮ puts the window full screen: over the whole screen, no bar, a grid of more rows, and no
-//      keyboard brought by the tap; two fingers scrolling, pinching or held do not take it out, nor does Escape,
-//      which goes to the program; a two-finger tap does (the program sent nothing: no click, no wheel; no
-//      keyboard), and out of full screen it does nothing. A Back key first ends a selection, then leaves full
-//      screen.
+//      keyboard brought by the tap (the terminal has its focus again a moment later); two fingers scrolling, pinching
+//      or held do not take it out, nor does Escape, which goes to the program; a two-finger tap does (the program sent
+//      nothing: no click, no wheel; no keyboard), and out of full screen it does nothing. A Back key first ends a
+//      selection, then leaves full screen. Full screen and turned sideways (as rotation.js turns the screen), it fills
+//      the sideways screen, a grid of more columns; out of it sideways, the window fits the sideways screen; upright
+//      again, it is as it was.
 //
 // touch.sh runs turn.js the same way (TOUCH_SCRIPT=turn.js): the keyboard and the screen turned, 20 times, against
 // the terminal's size.
@@ -174,6 +176,22 @@ async function keyCombo(modifiers, keyval) {
     keys.notify_keyval(now(), keyval, Clutter.KeyState.RELEASED);
     for (const m of [...modifiers].reverse())
         keys.notify_keyval(now(), m, Clutter.KeyState.RELEASED);
+}
+
+Gio._promisify(Gio.DBusConnection.prototype, 'call', 'call_finish');
+const displayConfig = (method, args) => Gio.DBus.session.call('org.gnome.Mutter.DisplayConfig',
+    '/org/gnome/Mutter/DisplayConfig', 'org.gnome.Mutter.DisplayConfig', method, args, null, Gio.DBusCallFlags.NONE,
+    -1, null);
+// the monitor turned to @transform (0 upright, 1 a quarter turn) at the scale it has, as rotation.js turns it
+async function turn(transform) {
+    const state = await displayConfig('GetCurrentState', null);
+    const serial = state.get_child_value(0).get_uint32();
+    const [[[connector], modes]] = state.get_child_value(1).deepUnpack();
+    const mode = modes.find(m => m[6]?.['is-current']?.deepUnpack()) ?? modes[0];
+    const scale = state.get_child_value(2).deepUnpack()[0][2];
+    const config = GLib.Variant.parse(null, `(uint32 ${serial}, uint32 1, [(0, 0, ${scale.toFixed(1)}, ` +
+        `uint32 ${transform}, true, [('${connector}', '${mode[0]}', @a{sv} {})])], @a{sv} {})`, null, null);
+    await displayConfig('ApplyMonitorsConfig', config);
 }
 
 const type = text => Main.inputMethod.commit(text);
@@ -631,17 +649,19 @@ export async function run() {
     // (66.5 / 3 dp) from its end, on the 64 dp bar's middle
     const fullAt = [frame0.x + frame0.width - 66.5 / 3 - 48, frame0.y + 64 / 2];
     const whole = () => {
-        const r = win.get_frame_rect();
-        return r.x === monitor.x && r.y === monitor.y && r.width === monitor.width && r.height === monitor.height;
+        const r = win.get_frame_rect(), m = Main.layoutManager.primaryMonitor;
+        return r.x === m.x && r.y === m.y && r.width === m.width && r.height === m.height;
     };
     const full = () => win.is_fullscreen() && whole();
     const tapLog = `${DIR}/tap2.log`;
     await closeKeyboard();
     await tap(...fullAt);
     await until(full, 5000);
-    await sleep(1000);
+    // (the button takes the terminal's focus for a second: past the shell's watch of the tap, it has it back)
+    await sleep(1500);
     check('T: the button puts the window full screen, over the whole screen', full(), state());
     check('T: the button brings no keyboard', !Main.keyboard.visible, state());
+    check('T: and the terminal has its focus again', terminalFocused(), state());
     await shot('7-full-screen');
     await closeKeyboard();
     const [rowsFull, columnsFull] = await ttySize();
@@ -703,6 +723,61 @@ export async function run() {
     const [rowsBack, columnsBack] = await ttySize();
     check('T: and the grid is the window\'s again', rowsBack === rows0 && columnsBack === columns0,
         `${rowsFull}x${columnsFull} -> ${rowsBack}x${columnsBack}`);
+
+    // T, turned: full screen upright, then sideways
+    await closeKeyboard();
+    await tap(...fullAt);
+    await until(full, 5000);
+    await sleep(1000);
+    await closeKeyboard();
+    await turn(1);
+    await until(() => Main.layoutManager.primaryMonitor.width > Main.layoutManager.primaryMonitor.height && full(),
+        10000);
+    await sleep(1500);
+    check('T: turned sideways, full screen fills the sideways screen', full(), state());
+    await shot('8-full-screen-sideways');
+    const [rowsSide, columnsSide] = await ttySize();
+    check('T: sideways, a grid of more columns and fewer rows', columnsSide > columns0 && rowsSide < rowsFull,
+        `${rowsFull}x${columnsFull} -> ${rowsSide}x${columnsSide}`);
+    const side = Main.layoutManager.primaryMonitor;
+    await tap2(side.x + side.width / 2, side.y + side.height / 2);
+    await until(() => !win.is_fullscreen(), 5000);
+    await sleep(2000);
+    const work = Main.layoutManager.getWorkAreaForMonitor(win.get_monitor());
+    const fits = () => {
+        const r = win.get_frame_rect();
+        return r.x === work.x && r.y === work.y && r.width === work.width && r.height === work.height;
+    };
+    await until(fits, 5000);
+    check('T: out of full screen sideways, the window fits the sideways screen', !win.is_fullscreen() && fits(),
+        `${state()} work=${work.x},${work.y} ${work.width}x${work.height}`);
+    await shot('9-sideways');
+    await turn(0);
+    await until(() => sameFrame(), 10000);
+    await sleep(1500);
+    check('T: upright again, the window as it was', sameFrame(), state());
+
+    // T, the other way: full screen sideways, turned upright and taken out of it there (mutter puts a window leaving
+    // full screen back at the size it went full screen at: the Video Player's fit_window ())
+    const sideways = () => Main.layoutManager.primaryMonitor.width > Main.layoutManager.primaryMonitor.height;
+    await turn(1);
+    await until(() => sideways() && win.get_frame_rect().width > win.get_frame_rect().height, 10000);
+    await sleep(1500);
+    const sideFrame = win.get_frame_rect();
+    await tap(sideFrame.x + sideFrame.width - 66.5 / 3 - 48, sideFrame.y + 64 / 2);
+    await until(full, 5000);
+    await sleep(1500);
+    check('T: sideways, the button puts the window full screen', full(), state());
+    await closeKeyboard();
+    await turn(0);
+    await until(() => !sideways() && full(), 10000);
+    await sleep(1500);
+    const upright = Main.layoutManager.primaryMonitor;
+    await tap2(upright.x + upright.width / 2, upright.y + upright.height / 3);
+    await until(() => !win.is_fullscreen() && sameFrame(), 5000);
+    await sleep(1000);
+    check('T: full screen sideways, turned upright and out of it there: the window as it was upright', sameFrame(),
+        state());
 
     proc.force_exit();
     touchFocus.destroy();
