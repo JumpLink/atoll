@@ -39,6 +39,7 @@ Build-Depends: debhelper-compat (= 13),
                libdrm-dev,
                libgmp-dev,
                libsqlite3-dev,
+               libyaml-dev,
                libudev-dev,
                libecal2.0-dev (>= 3.62),
                libebook1.2-dev (>= 3.62),
@@ -842,3 +843,54 @@ Description: terminal for VibeOS
  finger or two scrolls the history and flings it; and a pinch zooms the
  text. In less, man or vim scrolling sends the cursor keys, and to a program
  that takes the mouse, such as htop or mc, the mouse wheel, as a wheel would.
+
+Package: vibeos-devd
+Architecture: any
+# the sandbox's developer profile (vibeos-sandbox dev) is as new as the daemon; systemd-run comes with systemd
+Depends: vibeos-sandbox (>= ${source:Version}),
+         bubblewrap (>= 0.8),
+         systemd,
+         meson (>= 1.0),
+         ninja-build,
+         ${shlibs:Depends},
+         ${misc:Depends},
+Recommends: vibeos-sdk-templates (>= ${source:Version}),
+Suggests: git,
+Description: development daemon for apps made on VibeOS
+ vibeos-devd keeps the user's app projects, makes new ones from templates,
+ checks their manifests, builds them and runs what they built, for vibe-sdk,
+ App Studio and the coding agents' adapter, over D-Bus. The session bus starts
+ it at the first call; it leaves when nothing has called it for a while.
+ .
+ A project's code never runs with the user's rights: a build runs in
+ vibeos-sandbox's developer sandbox (the project read-only, no network, none of
+ the user's other files), a project's Meson wraps are fetched by Meson alone in
+ a step of their own before it, and a run is the app as an installed one runs,
+ with the permissions its manifest declares. Each step has a memory, task and
+ processor limit in a scope of the user's systemd. One build runs at a time.
+
+Package: vibeos-sdk-templates
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends},
+Description: project templates for apps made on VibeOS
+ The templates vibe-sdk and App Studio make new app projects from: a manifest,
+ a Meson build, the app's desktop file, metainfo and icon, and the notes a
+ coding agent reads first. basic-gtk is a GTK 4 app with libvibeos's widgets.
+
+Package: vibeos-sdk
+Architecture: any
+# 1:0.1.8+N publishes only what it changes: libvibeos-dev is 0.1.8's
+Depends: vibeos-devd (>= ${binary:Version}),
+         vibeos-sdk-templates (>= ${source:Version}),
+         gcc | c-compiler,
+         pkgconf,
+         libvibeos-dev (>= 1:0.1.8),
+         ${shlibs:Depends},
+         ${misc:Depends},
+Description: tools to make VibeOS apps on the phone
+ vibe-sdk makes a new app project from a template, checks its manifest,
+ builds it and runs it, showing the build's and the app's output, all through
+ vibeos-devd. This package also brings what the templates' apps are built
+ with: the C compiler, pkg-config, Meson and the libvibeos and GTK 4
+ development files.

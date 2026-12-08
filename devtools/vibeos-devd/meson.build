@@ -17,10 +17,12 @@ devd_core = static_library('devd-core',
 # the resource is linked into the program itself: out of a static library its start-up code would be left out
 devd_exe = executable('vibeos-devd', 'src/devd-main.c', devd_resources,
   link_with: devd_core, include_directories: include_directories('src'),
-  dependencies: [glib, gio, gio_unix, sqlite, manifest_dep], install: true)
+  dependencies: [glib, gio, gio_unix, sqlite, manifest_dep], install: true, install_dir: get_option('libexecdir'))
 
+# (in libexec: nobody runs it by hand, the session bus starts it)
 configure_file(input: 'data/vibeos.Devd.service.in', output: 'vibeos.Devd.service',
-               configuration: {'bindir': prefix / get_option('bindir')}, install_dir: datadir / 'dbus-1/services')
+               configuration: {'libexecdir': prefix / get_option('libexecdir')},
+               install_dir: datadir / 'dbus-1/services')
 install_data('dbus/vibeos.Devd1.xml', install_dir: datadir / 'dbus-1/interfaces')
 
 # the daemon and the command line together, on a private session bus. VIBEOS_SANDBOX in the environment names the
