@@ -13,6 +13,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {KeyboardShell} from './keyboardshell.js';
+
 // the modules that need nothing of VibeOS's look; see docs/projects/vibeos-fork.md in werkstatt
 const MODULES = {
     componentsync: 'componentsync.js',
@@ -94,6 +96,18 @@ export default class AtollExtension extends Extension {
                 this._parts.push(new componentsync.ComponentSync(Main.componentManager, Main.sessionMode));
         } catch (e) {
             console.error(`Atoll: the shell's components kept to the session mode: ${e}`);
+        }
+        // vibeos.Shell's keyboard members, for apps that make room for the keys themselves (JumpLink/atoll#1). The slides
+        // are VibeOS's keyboard/motion.js (pulpoff/vibeos#58) where the installed shell@vibeos has it
+        try {
+            const motion = await import(`${VIBEOS}/keyboard/motion.js`).catch(e => {
+                console.log(`Atoll: no keyboard slides from VibeOS (${e.message}): KeyboardOverlap only`);
+                return null;
+            });
+            if (this._enabled)
+                this._parts.push(new KeyboardShell(motion));
+        } catch (e) {
+            console.error(`Atoll: vibeos.Shell's keyboard members: ${e}`);
         }
         let m;
         try {
