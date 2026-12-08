@@ -710,6 +710,13 @@ card_hint (Window *self)
   if (self->countdown_s)
     dictate_stage_set_hint (DICTATE_STAGE (self->stage), listening ? _("Say “cancel” to stop")
                                                                    : _("Tap Cancel to stop it"));
+  else if (listening && dictate_action_get_tap_only (card->action))
+    {
+      /* TRANSLATORS: under a proposed action only its button runs (building, running or installing an app), while
+       * Vibe listens; %s is the button's label */
+      hint = g_strdup_printf (_("Tap “%s” to go ahead, or say “cancel”"), dictate_action_get_button (card->action));
+      dictate_stage_set_hint (DICTATE_STAGE (self->stage), hint);
+    }
   else if (listening)
     dictate_stage_set_hint (DICTATE_STAGE (self->stage), _("Say “send” or “cancel”"));
   else
@@ -865,6 +872,13 @@ card_said (Window *self, const char *said, GBytes *audio)
   switch (dictate_offline_confirm_word (dictate_engine_get_language (self->engine), said))
     {
     case DICTATE_CONFIRM_WORD_CONFIRM:
+      if (dictate_action_get_tap_only (card->action))
+        {
+          /* a card only its button runs: "yes" does not, and goes to no one; the card says so and waits */
+          g_message ("window: \"send\" said to a card only a tap runs: it waits");
+          card_hint (self);
+          return TRUE;
+        }
       g_message ("window: \"send\" said to the card");
       card_running (self, widget);
       dictate_talk_confirm_async (self->talk, card->action, audio, DICTATE_ASK_NONE, NULL, on_card_confirmed,

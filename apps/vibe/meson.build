@@ -51,10 +51,14 @@ download = static_library('download', dictate / 'src/dictate-download.c', dictat
 
 brain_sources = ['src/dictate-brain.c', 'src/dictate-remote.c', 'src/dictate-device.c', 'src/dictate-debuglog.c']
 # what the model can use on the phone (dictate-tools.h): Contacts and Calendar through EDS, the call log and the
-# messages from their apps' SQLite stores, the calls from the Phone's call service; and the fixed grammar that runs
-# them when the model cannot be reached
+# messages from their apps' SQLite stores, the calls from the Phone's call service, the app projects through
+# vibeos-devd (Vibe Dev mode); and the fixed grammar that runs them when the model cannot be reached
 tools_sources = ['src/dictate-tools.c', 'src/dictate-tools-phone.c', 'src/dictate-tools-device.c',
-                 'src/dictate-actions.c', 'src/dictate-offline.c', 'src/dictate-calls.c', 'src/dictate-output.c']
+                 'src/dictate-tools-dev.c', 'src/dictate-actions.c', 'src/dictate-offline.c', 'src/dictate-calls.c',
+                 'src/dictate-output.c']
+# vibeos-devd's D-Bus interface, which the tests' stand-in for it serves (tests/dev-mock.c)
+devd_xml = meson.current_source_dir() / '../../devtools/vibeos-devd/dbus/vibeos.Devd1.xml'
+devd_args = ['-DDEVD_XML="@0@"'.format(devd_xml)]
 # (and the sound server, asked where a reply would play for private mode)
 tools_deps = [dependency('libebook-1.2'), dependency('libecal-2.0'), dependency('sqlite3'), dependency('libpulse'),
               dependency('libsoup-3.0'), dependency('json-glib-1.0'), cc.find_library('m')]
@@ -136,10 +140,10 @@ executable('agent-say', 'tests/agent-say.c', dictate / 'src/dictate-gst.c', 'src
 
 # the tools' test set: questions in a private copy of the phone's data (fixtures made by it, the phone's services
 # stood in for on a private bus), each answer scored (tests/agent-eval.c, tests/agent-eval/)
-executable('agent-eval', 'tests/agent-eval.c', 'tests/agent-eval-mock.c', dictate / 'src/dictate-gst.c',
-           'src/dictate-talk.c', 'tests/agent-eval-voice.c', 'src/dictate-access.c', voice_sources,
-           brain_sources, tools_sources,
-           include_directories: inc, c_args: args,
+executable('agent-eval', 'tests/agent-eval.c', 'tests/agent-eval-mock.c', 'tests/dev-mock.c',
+           dictate / 'src/dictate-gst.c', 'src/dictate-talk.c', 'tests/agent-eval-voice.c', 'src/dictate-access.c',
+           voice_sources, brain_sources, tools_sources,
+           include_directories: inc, c_args: args + devd_args,
            dependencies: [dependency('gio-2.0'), dependency('gstreamer-1.0'), dependency('gstreamer-app-1.0'),
                           dependency('json-glib-1.0'), cc.find_library('m'), cc.find_library('dl')] + agent_deps
                           + remote_deps + tools_deps)
@@ -176,6 +180,13 @@ test('access', executable('test-access', 'tests/test-access.c', 'src/dictate-acc
 test('tools', executable('test-tools', 'tests/test-tools.c', 'src/dictate-access.c', 'src/dictate-device.c',
                          tools_sources, include_directories: inc, c_args: args,
                          dependencies: [dependency('gio-2.0')] + tools_deps))
+
+# Vibe Dev mode's tools against vibeos-devd stood in for on a private bus: off is not offered and refused, a card does
+# nothing until its button is tapped, the reading tools, a hostile project as it is (the settings in memory)
+test('dev', executable('test-dev', 'tests/test-dev.c', 'tests/dev-mock.c', 'src/dictate-access.c',
+                       'src/dictate-device.c', tools_sources, include_directories: inc, c_args: args + devd_args,
+                       dependencies: [dependency('gio-2.0')] + tools_deps),
+     depends: schemas, env: ['GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir(), 'GSETTINGS_BACKEND=memory'])
 
 # what Vibe says when a call rings, and when it may (the settings in memory)
 test('calls', executable('test-calls', 'tests/test-calls.c', 'src/dictate-calls.c', include_directories: inc,

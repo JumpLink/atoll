@@ -12,6 +12,11 @@
  *    proposes it, as a DictateAction the user sees on the screen with what exactly will happen, and it runs only
  *    when the user taps its button (dictate_action_run ()). The model's word alone never does it.
  *
+ * Vibe Dev mode's tools (dictate-tools-dev.c) are a gate of the areas' kind (DICTATE_DEV_MODE, dictate-access.h): they
+ * read the user's app projects through vibeos-devd at once, and propose creating, building, running, packaging and
+ * installing one, and asking a coding agent to work on one, each run by its button alone
+ * (dictate_action_get_tap_only ()).
+ *
  * Calls run on the brain's thread (dictate-talk.c); a proposal is handed to `propose`, which takes it to the main
  * thread. With DICTATE_TEST_DRY_RUN set, an action says in the log that it would run, without its content, and does
  * nothing. */
@@ -81,6 +86,9 @@ typedef struct {
 const DictateActionField *dictate_action_get_fields (DictateAction *self);
 /* it deletes, or cannot be undone: its button says so */
 gboolean             dictate_action_get_destructive (DictateAction *self);
+/* only its button runs it (Vibe Dev mode's build, run, install…: they run code): no countdown, and "send" said to it
+ * or a run other than by its button is refused, the card still waiting */
+gboolean             dictate_action_get_tap_only (DictateAction *self);
 /* it goes to someone, a message or a call; certain: to whom was not guessed (a number given, or the contact's own
  * name), only then may it count down */
 gboolean             dictate_action_get_outward  (DictateAction *self);
