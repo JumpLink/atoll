@@ -67,10 +67,11 @@ gboolean    vd_app_id_is_valid  (const char *id);
 /* an app's name: 1 to 64 characters, no control or invisible formatting characters (vd_char_is_invisible), quotes,
  * backslashes or < > & (it goes into a desktop file, an AppStream file, a C string and a manifest as it is) */
 gboolean    vd_app_name_is_valid (const char *name);
-/* a character no text of a manifest may have (but newlines in the description): Unicode's control characters (Cc),
+/* a character no text of a manifest may have (but newlines in the description, and the zero-width non-joiner and
+ * joiner between two characters that show: a Persian word, an emoji sequence): Unicode's control characters (Cc),
  * format characters (Cf: the bidi marks, embeddings, overrides and isolates, the zero-width ones, the soft hyphen,
  * the byte order mark, the tags) and line and paragraph separators (Zl, Zp). A U+202E in a name shows the rest of
- * it backwards, a zero-width one makes a name that looks like another. */
+ * it backwards, a zero-width one makes a name that looks like another. A path may have none of them. */
 gboolean    vd_char_is_invisible (gunichar c);
 /* the object path of an app id: "top.vibeos.notes" is "/top/vibeos/notes" (NULL for an id that is not valid) */
 char       *vd_app_id_to_path   (const char *id);

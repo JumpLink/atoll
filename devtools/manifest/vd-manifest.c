@@ -343,19 +343,50 @@ typedef enum {
   T_NO_MARKUP = 1 << 2,      /* no quotes, backslashes, < > & */
 } TextFlags;
 
+#define ZWNJ 0x200c
+#define ZWJ  0x200d
+
+/* a character that shows: not a control, format or separator character (Cc, Cf, Zs, Zl, Zp). A letter, a mark (a
+ * variation selector is one) or a symbol (an emoji) is. */
+static gboolean
+shows (gunichar c)
+{
+  switch (g_unichar_type (c)) {
+  case G_UNICODE_CONTROL:
+  case G_UNICODE_FORMAT:
+  case G_UNICODE_SPACE_SEPARATOR:
+  case G_UNICODE_LINE_SEPARATOR:
+  case G_UNICODE_PARAGRAPH_SEPARATOR:
+    return FALSE;
+  default:
+    return TRUE;
+  }
+}
+
 /* the first character of `text` that may not be there, 0 when there is none: no control or format character (a bidi
  * override in a name shows it backwards; a zero-width one makes two names that look the same), no newline but in
- * multiline text, no markup's characters where it says so */
+ * multiline text, no markup's characters where it says so. The zero-width non-joiner and joiner are the exception,
+ * as IDNA's CONTEXTJ has them, simpler: each between two characters that show (Persian writes words with the
+ * non-joiner, emoji sequences are made with the joiner), so never first or last, nor next to another. */
 static gunichar
 unclean_char (const char *text, TextFlags flags)
 {
+  gunichar before = 0;
+
   for (const char *p = text; *p; p = g_utf8_next_char (p)) {
     gunichar c = g_utf8_get_char (p);
 
-    if (c == '\n' && (flags & T_MULTILINE))
-      continue;
-    if (vd_char_is_invisible (c) || (flags & T_NO_MARKUP && c < 0x80 && strchr ("\"\\<>&", (int) c)))
+    if (c == ZWNJ || c == ZWJ) {
+      const char *next = g_utf8_next_char (p);
+
+      if (!before || !shows (before) || !*next || !shows (g_utf8_get_char (next)))
+        return c;
+    } else if (c == '\n' && (flags & T_MULTILINE)) {
+      /* allowed */
+    } else if (vd_char_is_invisible (c) || (flags & T_NO_MARKUP && c < 0x80 && strchr ("\"\\<>&", (int) c))) {
       return c;
+    }
+    before = c;
   }
   return 0;
 }
@@ -407,7 +438,10 @@ read_text (VdManifest *m, YNode *map, const char *where, const char *key, TextFl
     gunichar c = unclean_char (n->text, flags);
 
     /* (said by its code point: the character itself would do in the message what it does in the field) */
-    if (vd_char_is_invisible (c))
+    if (c == ZWNJ || c == ZWJ)
+      problem (m, "%s: has U+%04X, a zero-width joiner or non-joiner, which is allowed only between two characters "
+               "that show (line %d)", name, c, n->line);
+    else if (vd_char_is_invisible (c))
       problem (m, "%s: has U+%04X, a control or invisible formatting character, which is not allowed (line %d)", name,
                c, n->line);
     else

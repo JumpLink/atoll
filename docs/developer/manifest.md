@@ -56,8 +56,10 @@ market:
 
 No text in a manifest has a control or invisible formatting character (Unicode's Cc and Cf, and the line and
 paragraph separators): no bidi override, embedding or isolate (a U+202E shows the rest of a name backwards), no
-zero-width space, joiner or non-joiner, no soft hyphen, no byte order mark. A newline is allowed in `app.description`
-only. The problem names such a character by its code point (`U+202E`).
+zero-width space, no soft hyphen, no byte order mark. A newline is allowed in `app.description` only. The zero-width
+non-joiner and joiner (U+200C, U+200D) are allowed between two characters that show (letters, marks, symbols: not a
+control, format or space character), as Persian words and emoji sequences need them, so never first or last, nor two
+together; a path has none. The problem names such a character by its code point (`U+202E`).
 
 Anything else is a problem: an unknown key, a key twice, a list where text goes. The file is at most 256 KiB, nested
 at most 8 deep, with at most 2000 values, and has no YAML anchors, aliases or second document. A manifest is never

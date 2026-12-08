@@ -322,9 +322,9 @@ test_ids_and_paths (void)
 static void
 test_invisible (void)
 {
-  /* RLO, LRE, PDF, RLI, PDI, LRM, ALM, ZWSP, ZWNJ, ZWJ, WORD JOINER, BOM, SOFT HYPHEN, C1 NEL, C1 CSI, DEL, LINE
-   * SEPARATOR, PARAGRAPH SEPARATOR, a TAG, INTERLINEAR ANNOTATION ANCHOR */
-  const gunichar bad[] = { 0x202e, 0x202a, 0x202c, 0x2067, 0x2069, 0x200e, 0x061c, 0x200b, 0x200c, 0x200d, 0x2060,
+  /* RLO, LRE, PDF, RLI, PDI, LRM, ALM, ZWSP, WORD JOINER, BOM, SOFT HYPHEN, C1 NEL, C1 CSI, DEL, LINE SEPARATOR,
+   * PARAGRAPH SEPARATOR, a TAG, INTERLINEAR ANNOTATION ANCHOR (the joiners: test_joiners) */
+  const gunichar bad[] = { 0x202e, 0x202a, 0x202c, 0x2067, 0x2069, 0x200e, 0x061c, 0x200b, 0x2060,
                            0xfeff, 0x00ad, 0x0085, 0x009b, 0x007f, 0x2028, 0x2029, 0xe0041, 0xfff9 };
   const char *fields[] = { "name", "summary", "description", "publisher" };
 
@@ -353,7 +353,8 @@ test_invisible (void)
         else
           text = g_strdup_printf ("schema: 1\napp:\n  id: top.example.notes\n  name: \"%s\"\n  version: 1\n"
                                   "  summary: \"%s\"\n  description: \"%s\"\n",
-                                  !strcmp (fields[f], "name") ? value : "N", !strcmp (fields[f], "summary") ? value : "S",
+                                  !strcmp (fields[f], "name") ? value : "N",
+                                  !strcmp (fields[f], "summary") ? value : "S",
                                   !strcmp (fields[f], "description") ? value : "D");
         m = vd_manifest_parse (text, strlen (text), &error);
         if (raw && !m) {
@@ -391,7 +392,8 @@ test_invisible (void)
   /* what is text: letters of any script, symbols, a newline in the description */
   {
     const char *good = "schema: 1\napp:\n  id: top.example.notes\n"
-                       "  name: \"Caf\xc3\xa9 \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d "
+                       "  name: \"Caf\xc3\xa9 \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 "
+                       "\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d "
                        "\xe6\x97\xa5\xe6\x9c\xac \xe2\x98\x95\"\n"
                        "  version: 1\n  summary: \"\xce\x9a\xce\xb1\xce\xbb\xce\xb7\xce\xbc\xce\xad\xcf\x81\xce\xb1 "
                        "\xf0\x9f\x98\x80\"\n  description: |\n    One line.\n    Two lines.\n";
@@ -408,6 +410,68 @@ test_invisible (void)
   }
 }
 
+static VdManifest *
+with_texts (const char *name, const char *summary, const char *description)
+{
+  g_autofree char *text = g_strdup_printf ("schema: 1\napp:\n  id: top.example.notes\n  name: \"%s\"\n  version: 1\n"
+                                           "  summary: \"%s\"\n  description: \"%s\"\n", name, summary, description);
+
+  return parse (text);
+}
+
+/* the zero-width non-joiner and joiner: between two characters that show, and nowhere else */
+static void
+test_joiners (void)
+{
+  /* Persian "notes", یادداشت‌ها, with its non-joiner; a family and a heart on fire, emoji joined, one with a
+   * variation selector (a mark) before the joiner; a skin tone (a modifier symbol) before one */
+  const char *persian = "\xdb\x8c\xd8\xa7\xd8\xaf\xd8\xaf\xd8\xa7\xd8\xb4\xd8\xaa\xe2\x80\x8c\xd9\x87\xd8\xa7";
+  const char *family = "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7";
+  const char *fire = "\xe2\x9d\xa4\xef\xb8\x8f\xe2\x80\x8d\xf0\x9f\x94\xa5";
+  const char *cook = "\xf0\x9f\xa7\x91\xf0\x9f\x8f\xbd\xe2\x80\x8d\xf0\x9f\x8d\xb3";
+  const char *good[] = { persian, family, fire, cook, NULL };
+
+  for (guint i = 0; good[i]; i++) {
+    g_autofree char *summary = g_strconcat ("Notes ", good[i], " for you", NULL);
+    g_autofree char *description = g_strconcat (good[i], "\\n", good[i], NULL);
+    g_autoptr (VdManifest) m = with_texts (good[i], summary, description);
+
+    if (!vd_manifest_is_valid (m))
+      dump (m);
+    g_assert_true (vd_manifest_is_valid (m));
+    g_assert_cmpstr (m->name, ==, good[i]);
+    g_assert_true (vd_app_name_is_valid (good[i]));
+  }
+  /* they are still not shown themselves, and no path has them */
+  g_assert_true (vd_char_is_invisible (0x200c));
+  g_assert_true (vd_char_is_invisible (0x200d));
+  g_assert_false (vd_path_is_safe ("assets/a\xe2\x80\x8d" "b.png"));
+
+  /* first, last, two together, next to a space, a newline, a tab, another format character or a separator */
+  for (const char *j[] = { "\\u200C", "\\u200D", NULL }, **joiner = j; *joiner; joiner++) {
+    const char *patterns[] = { "%sab", "ab%s", "a%s%sb", "a %sb", "a%s b", "a\\n%sb", "a%s\\nb", "a\\t%sb",
+                               "a\\u202E%sb", "a%s\\uFEFFb", "a\\u2028%sb", "a%s\\u00A0b", "%s" };
+    const char *code = !strcmp (*joiner, "\\u200C") ? "U+200C" : "U+200D";
+
+    for (guint i = 0; i < G_N_ELEMENTS (patterns); i++) {
+      g_autofree char *other = g_strdup (!strcmp (*joiner, "\\u200C") ? "\\u200D" : "\\u200C");
+      /* (where the pattern has two, the second is the other joiner) */
+      g_autofree char *value = g_strdup_printf (patterns[i], *joiner, other);
+      const char *fields[] = { "name", "summary", "description" };
+
+      for (guint f = 0; f < G_N_ELEMENTS (fields); f++) {
+        g_autoptr (VdManifest) m = with_texts (f == 0 ? value : "N", f == 1 ? value : "S", f == 2 ? value : "D");
+
+        if (vd_manifest_is_valid (m))
+          g_printerr ("accepted: %s in %s\n", value, fields[f]);
+        g_assert_false (vd_manifest_is_valid (m));
+        g_assert_true (has_problem (m, fields[f]));
+        g_assert_true (has_problem (m, code) || has_problem (m, "U+"));
+      }
+    }
+  }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -421,5 +485,6 @@ main (int argc, char **argv)
   g_test_add_func ("/manifest/load", test_load);
   g_test_add_func ("/manifest/ids-and-paths", test_ids_and_paths);
   g_test_add_func ("/manifest/invisible", test_invisible);
+  g_test_add_func ("/manifest/joiners", test_joiners);
   return g_test_run ();
 }
