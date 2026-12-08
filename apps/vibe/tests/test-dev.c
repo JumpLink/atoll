@@ -11,7 +11,8 @@
  *
  * With VIBEOS_TEST_DEVD naming a built vibeos-devd (and VIBEOS_TEST_SDK_TEMPLATES its templates), /dev/real-devd does
  * the hostile project with the real daemon instead (its sandbox and caps off, its files in the test's directory),
- * and builds it from the card's tap. */
+ * and builds it from the card's tap. The manifest refuses a name that hides characters, so there the card shows the
+ * app by its id with devd's problem; Vibe's own cleaning (/dev/hostile) is for a devd that lets one through. */
 #include "dev-mock.h"
 #include "dictate-access.h"
 #include "dictate-tools.h"
@@ -962,19 +963,22 @@ test_real_devd (void)
   info = call (&v, "dev_project_info", "{\"project\":\"top.vibeos.settings\"}");
   g_assert_true (contains (info, "VibeOS's own namespace"));
   g_assert_true (contains (info, "It asks for every permission"));
+  /* the manifest refuses the name (devd's problem says which character, by its code point) */
+  g_assert_true (contains (info, "app.name: has U+202E"));
   g_assert_false (contains (info, "\u202E"));
   g_assert_false (contains (info, root));
 
-  /* the run card, all of it as devd has it */
+  /* the run card, all of it as devd has it: the name refused, so the app is shown by its id, with devd's problem */
   run = call (&v, "dev_propose_run", "{\"project\":\"top.vibeos.settings\"}");
   g_assert_true (contains (run, "not built yet"));
   build = call (&v, "dev_propose_build", "{\"project\":\"top.vibeos.settings\"}");
   g_assert_nonnull (v.action);
-  g_assert_cmpstr (field (v.action, "App", 0), ==, "Notes\uFFFDgnp.exe");
+  g_assert_cmpstr (field (v.action, "App", 0), ==, "top.vibeos.settings");
   g_assert_cmpstr (field (v.action, "Version", 0), ==, "9.9.9");
   g_assert_cmpstr (field (v.action, "Sandbox", 0), ==, "Off: it runs with all your rights");
+  g_assert_true (g_str_has_prefix (field (v.action, "Problems", 0), "app.name: has U+202E"));
   g_assert_cmpstr (field (v.action, "Note", 0), ==, "Its id is in VibeOS's own namespace");
-  g_assert_cmpstr (field (v.action, "Note", 1), ==, "Its name has hidden characters, shown as �");
+  g_assert_null (field (v.action, "Note", 1));
   {
     g_autofree char *nothing = call (&v, "dev_job_status", "{\"project\":\"top.vibeos.settings\"}");
 
