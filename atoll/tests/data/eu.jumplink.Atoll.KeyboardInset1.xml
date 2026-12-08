@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Pascal Garber -->
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+  "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!--
+  The on-screen keyboard's area, published by a shell on the session bus.
+
+  Bus name:    eu.jumplink.Atoll
+  Object path: /eu/jumplink/Atoll/KeyboardInset
+  Interface:   eu.jumplink.Atoll.KeyboardInset1
+
+  A shell that does not own the name is not an error: a client does nothing. The interface is
+  shaped so a Wayland inset protocol can replace it: one height, one animation (start, duration,
+  curve) and one opt-out. Decision: docs/decisions/0010-keyboard-inset-dbus.md
+-->
+<node>
+  <interface name="eu.jumplink.Atoll.KeyboardInset1">
+
+    <!--
+      Height: the keyboard's height in logical pixels once it has settled, 0 while it is hidden.
+      It changes in the same moment as an Animation is emitted, to the animation's target. The
+      signal is emitted first, then PropertiesChanged.
+    -->
+    <property name="Height" type="u" access="read">
+      <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="true"/>
+    </property>
+
+    <!--
+      Animation: the keyboard moves from From to To (logical pixels; To > From shows it, To < From
+      hides it).
+        StartTime  CLOCK_MONOTONIC in microseconds, the clock of g_get_monotonic_time () and of
+                   GdkFrameClock's frame time. It may lie a little in the past or the future.
+        Duration   milliseconds.
+        Curve      a CSS cubic-bezier (x1, y1, x2, y2) from (0,0) to (1,1); linear is
+                   (0, 0, 1, 1).
+      A client that is already animating continues from where it stands to the new To.
+    -->
+    <signal name="Animation">
+      <arg name="from" type="u"/>
+      <arg name="to" type="u"/>
+      <arg name="start_time" type="x"/>
+      <arg name="duration" type="u"/>
+      <arg name="curve" type="(dddd)"/>
+    </signal>
+
+    <!--
+      Register: the caller's windows of this application handle the keyboard themselves. The shell
+      neither translates nor resizes them. AppId is the Wayland app_id, which for a GApplication
+      is its application id. Registrations count per caller: each Register needs one Unregister,
+      and all of a caller's registrations end when its bus connection closes.
+    -->
+    <method name="Register">
+      <arg name="app_id" type="s" direction="in"/>
+    </method>
+    <method name="Unregister">
+      <arg name="app_id" type="s" direction="in"/>
+    </method>
+
+  </interface>
+</node>

@@ -13,6 +13,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {KeyboardInset} from './keyboardinset.js';
+
 // the modules that need nothing of VibeOS's look; see docs/projects/vibeos-fork.md in werkstatt
 const MODULES = {
     componentsync: 'componentsync.js',
@@ -73,6 +75,12 @@ export default class AtollExtension extends Extension {
         this._parts = [];
         this._enabled = true;
         this._restoreOverviewGesture = layOutBeforeOverviewGesture();
+        // the keyboard makes room instead of covering the app (JumpLink/atoll#1); nothing of VibeOS's is needed
+        try {
+            this._parts.push(new KeyboardInset());
+        } catch (e) {
+            console.error(`Atoll: the keyboard's inset: ${e}`);
+        }
         // locked first, before anything awaits: on a shell without holdStartup() a lock that came after the startup
         // animation had begun left that animation unfinished, and the startup never completed (Debian's gnome-shell
         // 51 in CI, 2026-12-06). Fails closed: locked even when nothing of VibeOS's can be imported

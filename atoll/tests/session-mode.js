@@ -99,6 +99,11 @@ export async function run() {
         vibeos ? stateName(vibeos.state) : 'not found');
     const parts = await until(() => (atoll?.stateObj?._parts?.length ?? 0) > 0, 30000);
     check("shell@atoll runs VibeOS's modules", parts, `${atoll?.stateObj?._parts?.length ?? 0} running`);
+    // the keyboard's inset (JumpLink/atoll#1): the shell owns the name Priel's clients look for, with Height 0
+    const inset = Gio.DBus.session.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+        'GetNameOwner', new GLib.Variant('(s)', ['eu.jumplink.Atoll']), null, Gio.DBusCallFlags.NONE, 5000, null)
+        .deepUnpack()[0];
+    check('the shell owns eu.jumplink.Atoll (the keyboard inset)', inset === Gio.DBus.session.get_unique_name(), `owner ${inset}`);
     say(failures ? `${failures} FAILED` : 'ALL PASSED');
     Meta.exit(failures ? Meta.ExitCode.ERROR : Meta.ExitCode.SUCCESS);
 }

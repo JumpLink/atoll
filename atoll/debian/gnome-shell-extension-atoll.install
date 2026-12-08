@@ -1,2 +1,4 @@
 shell-atoll/extension.js usr/share/gnome-shell/extensions/shell@atoll
 shell-atoll/metadata.json usr/share/gnome-shell/extensions/shell@atoll
+shell-atoll/keyboardinset.js usr/share/gnome-shell/extensions/shell@atoll
+shell-atoll/keyboardinset-service.js usr/share/gnome-shell/extensions/shell@atoll

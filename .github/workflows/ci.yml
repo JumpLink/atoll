@@ -36,6 +36,8 @@ jobs:
           # GNOME Shell has a lock screen, which Atoll's session starts on, only on a systemd system
           mkdir -p /run/systemd/seats
           sh atoll/tests/session-mode.sh
+      - name: keyboard-inset-service.sh (the keyboard inset's D-Bus service)
+        run: sh atoll/tests/keyboard-inset-service.sh
       - name: flatpak-remotes.sh --online
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: sh atoll/tests/flatpak-remotes.sh --online
