@@ -194,8 +194,8 @@ and a run of the real agents against the server (that needs the owner's accounts
 | A10 | Packaging and snapshot: `vibe-sdk package` (deb), source snapshot (`.vibeosignore`, secret detection, hashes, zstd, file preview) | A4 | A deb that App Installer installs; a snapshot that excludes secrets and is byte-stable. **The deb: done** (devd's `Packages`, `vibe-sdk package`/`install`, `vibe_package_*`); the snapshot is next |
 | A11 | App Studio (GTK 4, libvibeos): Home, Project, Agent, Build, Preview, Permissions, Publish | A4, A9, A10 | A user creates, builds and launches an app without a terminal |
 | A12 | Submission client in devd (`Packages`/market interface): resumable chunked upload, status. The publisher is the Software app's store account (decision 6); devd does not keep its token, and where it gets it for an upload (the keyring item Software already keeps, read when the user confirms, or the token handed over by Software or App Studio with the request) is decided here | A10, B2 | Upload survives a dropped connection; no token in devd's files |
-| A13a | Vibe Dev mode switch in Vibe's settings (`vibeos.Dictate dev-mode`, default off, shown only where vibeos-devd is installed) | | **Done** (the row and the key); nothing reads the key yet |
-| A13b | Vibe's dev tools: reading (projects, a job's state and log) and proposals (create, build, run) through devd, offered to the model only while `dev-mode` is on | A4, A13a | Off: no dev tool is offered, and one called anyway is refused. On: "make a notes app" creates, builds and runs it, each step on a card the user confirms |
+| A13a | Vibe Dev mode switch in Vibe's settings (`vibeos.Dictate dev-mode`, default off, shown only where vibeos-devd is installed) | | **Done** (the row and the key); Vibe's dev tools (A13b) and devd's sessions (A13c) read the key |
+| A13b | Vibe's dev tools through devd, offered to the model only while `dev-mode` is on and devd is installed: reading (`dev_list_projects`, `dev_project_info`, `dev_job_status`, `dev_job_log`, `dev_session_status`) and proposals (`dev_propose_create`, `_build`, `_run`, `_package`, `_install`, and `_session`, which asks a coding agent) | A4, A13a, A13c's D-Bus surface | Off: no dev tool is offered, and one called anyway is refused. On: "make a notes app" creates, builds and runs it, each step on a card the user confirms. **Done** on x86-64 (`apps/vibe/tests/test-dev.c`, against a stand-in for devd on a private bus and against devd itself, under AddressSanitizer and UBSan), not yet on a device: each card runs only by its button (no countdown, and a spoken "yes" does not); installing hands the package to App Installer through devd, and App Installer asks for the password itself; the agent's card shows the task word for word and which provider gets it with the project; the switch's row shows devd's texts (A13e) and asks before it turns on. Found on the way: the manifest lets `app.name` hold format characters such as a right-to-left override, which `vd-manifest` should refuse; Vibe shows them as U+FFFD, with a note on the card |
 | A13c | Coding-agent sessions in devd (`Sessions`), in the project, under the developer sandbox, with the MCP adapter. An agent is a **profile**, data and not code: its command, the provider it talks to, the disclosure text naming that provider, and the environment it needs (never a key: the agent keeps its own login). Claude Code and Codex first, then DeepSeek and z.ai (GLM) through OpenCode (decision 5); a new provider is a new profile | A8, A9, A13b | Each profile builds an app through devd from a sentence typed in Vibe; turning the switch off stops every session |
 | A13d | Approvals and submission: devd's `Approvals`, Vibe's `dev_submit` card, the snapshot preview, the upload | A10, A12, B1, B2, A13b | Nothing is uploaded until the user taps Submit on the card; the agent and the model cannot do it themselves |
 | A13e | The disclosure at first switch-on, and what turning it off does | A13c | The text names the agent's provider; off ends sessions and removes every dev tool |
@@ -250,9 +250,20 @@ Rules:
 1. **The switch is the gate.** `vibeos.Dictate dev-mode`, default false. Off: Vibe offers its model no dev tool, refuses
    one called anyway, starts no session. Turning it off ends every session. The row is shown only where
    `vibeos-devd` is installed (its D-Bus service file), so a phone without the developer tools has no dead switch.
-2. **Reading is free, doing is proposed.** Reading tools (projects, a job's state and log) run at once. Create, build,
-   run, "ask the agent" and submit are proposals: a card says what will happen, and it happens when the user taps.
-   Building and running execute code, so they are not "undoable at once" in the sense of an alarm.
+   In Vibe it is a gate of the areas' kind but not one of the areas (`dictate-access.c`, `dictate-tools.c`): a bit of
+   its own, on only while the key is on and devd is installed. `request_access` never offers it; only the user turns
+   it on, in Vibe's settings under Development, after a dialog with what it means in devd's words (A13e).
+2. **Reading is free, doing is proposed.** Reading tools (projects, a job's state and log, a session's state and the
+   end of what the agent wrote) run at once. Create, build, run, package, install, "ask the agent" and submit are
+   proposals: a card says what will happen, to which app (its name and id, the permissions it declares, whether its
+   code runs in the developer sandbox, what is wrong with it, as devd says), and it happens when the user taps its
+   button. A spoken "yes" and a countdown do not run these cards: they run code the user may not have read, so they
+   are not "undoable at once" in the sense of an alarm. What a project says of itself (its name, its problems, its
+   log, what an agent wrote) is shown as it is, but a character that would hide or reorder the text around it is
+   shown as U+FFFD, and the model is told it is data. Installing is App Installer's own flow: devd hands it the
+   package, and App Installer shows it again and asks for the password. Asking an agent shows the task word for word
+   and where it goes with the project (the agent's provider, in devd's sentence); devd starts the session only when
+   Vibe calls it after the tap.
 3. **Submitting is never done by the model or the agent.** `dev_submit` makes devd prepare the source snapshot (A10),
    then the card shows the app's name, id and version, the publisher, the permissions it declares, and the files
    that would be uploaded with anything that looks like a secret flagged (plan §8.4: a file-by-file preview and an
@@ -267,9 +278,12 @@ Rules:
    network for the agent's provider, the build isolated from the session. A8 is done; sessions still wait for the MCP
    adapter (A9) and A13c, and until then A13b's tools work on the developer's own projects as `vibe-sdk` does.
 6. **Tested without a model.** `apps/vibe/tests/agent-eval-mock.c` already drives the tools with scripted replies; the
-   dev tools get cases there: off means not offered and refused, on means a proposal that does nothing until confirmed,
-   `dev_submit` cannot run without the tap, and a hostile project (a secret in the tree, a manifest asking for every
-   permission) shows up on the card.
+   dev tools get cases there (`tests/agent-eval/dev.json`, devd stood in for by `tests/dev-mock.c`), and
+   `tests/test-dev.c` checks them with no model at all: off means not offered and refused, on means a proposal that
+   does nothing until its button is tapped, the reading tools, and a hostile project (a manifest asking for every
+   permission, a name that hides characters, an id in VibeOS's own namespace, problems that give orders) shows up on
+   the card as it is. Still to come with A13d and A10: `dev_submit` cannot run without the tap, and a secret in the
+   tree is flagged.
 
 Needs from other tracks: the publisher account, which is the Software app's store account
 (`apps/software/src/sw-account.c`, decision 6), and a way for devd to use its token without keeping it (A12); the

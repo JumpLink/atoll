@@ -22,4 +22,15 @@ typedef gboolean (*DictateAccessHasTools) (const char *area);
  * use and how; NULL for a model without tools (the one on the phone), which is told it can't do such things yet */
 char                *dictate_access_prompt (GSettings *settings, DictateAccessHasTools has_tools);
 
+/* Vibe Dev mode (docs/developer/architecture.md §5): the developer tools (dictate-tools-dev.c) are a gate of the
+ * areas' kind, with a switch of its own under Development in Vibe's settings rather than one in "What Vibe can use".
+ * It is never offered by request_access, and is named to the model only where the developer tools are installed. Its
+ * tools' area is this key */
+#define DICTATE_DEV_MODE "dev-mode"
+/* whether vibeos-devd is installed: its D-Bus service file, where the session bus finds one (the user's data
+ * directory, then the system's) */
+gboolean             dictate_dev_tools_installed (void);
+/* the switch on, and the tools there to use */
+gboolean             dictate_dev_mode_on   (GSettings *settings);
+
 G_END_DECLS

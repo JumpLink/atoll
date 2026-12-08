@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dictate\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 01:10+0100\n"
+"POT-Creation-Date: 2026-12-08 23:59+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -39,12 +39,12 @@ msgid "Messages"
 msgstr "Повідомлення"
 
 # android: Framework keyboard_shortcut_group_applications_contacts (short)
-#: src/dictate-access.c
+#: src/dictate-access.c src/dictate-tools-dev.c
 msgid "Contacts"
 msgstr "Контакти"
 
 # android: Framework permgrouplab_calendar (short)
-#: src/dictate-access.c
+#: src/dictate-access.c src/dictate-tools-dev.c
 msgid "Calendar"
 msgstr "Календар"
 
@@ -68,7 +68,7 @@ msgid "Files"
 msgstr "Файли"
 
 # android: Framework permgrouplab_camera (short)
-#: src/dictate-access.c
+#: src/dictate-access.c src/dictate-tools-dev.c
 msgid "Camera"
 msgstr "Камера"
 
@@ -289,7 +289,7 @@ msgid "Time"
 msgstr "Час"
 
 # android: Framework permgrouplab_phone (several translations, short)
-#: src/dictate-debuglog-page.c
+#: src/dictate-debuglog-page.c src/dictate-tools-dev.c
 msgid "Phone"
 msgstr "Телефон"
 
@@ -909,6 +909,29 @@ msgstr "Більше, якщо цього потребує запитання"
 msgid "Off"
 msgstr "Вимкнено"
 
+#: src/dictate-settings.c
+msgid "Make, build and publish apps for VibeOS with Vibe and a coding agent"
+msgstr ""
+"Створюйте, збирайте й публікуйте застосунки для VibeOS з Vibe та агентом-"
+"програмістом"
+
+#: src/dictate-settings.c
+msgid "Turn on Vibe Dev mode?"
+msgstr "Увімкнути режим розробника Vibe?"
+
+# android: Framework personal_apps_suspended_turn_profile_on (short)
+#: src/dictate-settings.c src/vibe-window.c
+msgid "Turn on"
+msgstr "Увімкнути"
+
+#: src/dictate-settings.c
+msgid "Development"
+msgstr "Розробка"
+
+#: src/dictate-settings.c
+msgid "Vibe Dev mode"
+msgstr "Режим розробника Vibe"
+
 # android: SettingsLib tts_default_rate_title (short)
 #: src/dictate-settings.c
 msgid "Speech rate"
@@ -1156,6 +1179,208 @@ msgstr "Це задовго, щоб відповісти"
 #: src/dictate-talk.c
 msgid "The language model could not answer"
 msgstr "Мовна модель не змогла відповісти"
+
+#: src/dictate-tools-dev.c
+msgid "The developer tools cannot be reached"
+msgstr "Інструменти розробника недоступні"
+
+#: src/dictate-tools-dev.c
+msgid "The developer tools here cannot do this yet"
+msgstr "Інструменти розробника тут поки цього не вміють"
+
+#: src/dictate-tools-dev.c
+msgid "Network"
+msgstr "Мережа"
+
+#: src/dictate-tools-dev.c
+msgid "Location"
+msgstr "Місцезнаходження"
+
+#: src/dictate-tools-dev.c
+msgid "Microphone"
+msgstr "Мікрофон"
+
+#: src/dictate-tools-dev.c
+msgid "SMS"
+msgstr "SMS"
+
+#: src/dictate-tools-dev.c
+msgid "Files and media"
+msgstr "Файли й медіафайли"
+
+#: src/dictate-tools-dev.c
+msgid "Run in the background"
+msgstr "Працювати у фоновому режимі"
+
+#: src/dictate-tools-dev.c
+msgid "None"
+msgstr "Немає"
+
+#: src/dictate-tools-dev.c
+msgid "App"
+msgstr "Застосунок"
+
+#: src/dictate-tools-dev.c
+msgid "App id"
+msgstr "ID застосунку"
+
+#: src/dictate-tools-dev.c
+msgid "Version"
+msgstr "Версія"
+
+#: src/dictate-tools-dev.c
+msgid "Note"
+msgstr "Увага"
+
+#: src/dictate-tools-dev.c
+msgid "Its id is in VibeOS's own namespace"
+msgstr "Його ID — у власному просторі імен VibeOS"
+
+#: src/dictate-tools-dev.c
+msgid "Its name has hidden characters, shown as �"
+msgstr "У назві є приховані символи, їх показано як �"
+
+#: src/dictate-tools-dev.c
+msgid "It asks for every permission"
+msgstr "Запитує всі дозволи"
+
+#: src/dictate-tools-dev.c
+msgid "Problems"
+msgstr "Проблеми"
+
+#: src/dictate-tools-dev.c
+msgid "On: it gets only the permissions above"
+msgstr "Увімк.: лише дозволи вище"
+
+#: src/dictate-tools-dev.c
+msgid "On: it sees only its own project, and compiles offline"
+msgstr "Увімк.: бачить лише свій проєкт і збирається без мережі"
+
+#: src/dictate-tools-dev.c
+msgid "Off: it runs with all your rights"
+msgstr "Вимк.: працює з усіма вашими правами"
+
+#: src/dictate-tools-dev.c
+msgid "Missing: the developer tools will refuse it"
+msgstr "Відсутня: інструменти розробника відмовлять"
+
+#: src/dictate-tools-dev.c
+msgid "New app"
+msgstr "Новий застосунок"
+
+#: src/dictate-tools-dev.c
+msgid "Create"
+msgstr "Створити"
+
+#: src/dictate-tools-dev.c
+msgid "Created"
+msgstr "Створено"
+
+#: src/dictate-tools-dev.c
+msgid "Template"
+msgstr "Шаблон"
+
+#: src/dictate-tools-dev.c
+msgid "Build"
+msgstr "Зібрати"
+
+#: src/dictate-tools-dev.c
+msgid "Build started"
+msgstr "Збирання запущено"
+
+#: src/dictate-tools-dev.c
+msgid "Run"
+msgstr "Запустити"
+
+#: src/dictate-tools-dev.c
+msgid "Started"
+msgstr "Запущено"
+
+#: src/dictate-tools-dev.c
+msgid "Make package"
+msgstr "Створити пакет"
+
+#: src/dictate-tools-dev.c
+msgid "Packaging started"
+msgstr "Створення пакета запущено"
+
+#: src/dictate-tools-dev.c
+msgid "Permissions"
+msgstr "Дозволи"
+
+#: src/dictate-tools-dev.c
+msgid "Sandbox"
+msgstr "Пісочниця"
+
+#: src/dictate-tools-dev.c
+msgid "Install"
+msgstr "Установити"
+
+#: src/dictate-tools-dev.c
+msgid "Handed to App Installer"
+msgstr "Передано Установнику додатків"
+
+#: src/dictate-tools-dev.c
+msgid "Package"
+msgstr "Пакет"
+
+#: src/dictate-tools-dev.c
+msgid "Next"
+msgstr "Далі"
+
+#: src/dictate-tools-dev.c
+msgid "App Installer asks you once more, with your password"
+msgstr "Установник додатків запитає ще раз, з вашим паролем"
+
+#. TRANSLATORS: on the card asking a coding agent, when the agent has no sentence of its own; %s is its provider:
+#. * Anthropic
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "%s gets this app's files and the task"
+msgstr "%s отримає файли цього застосунку й завдання"
+
+#. TRANSLATORS: a card's title; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "Ask %s"
+msgstr "Попросити %s"
+
+#: src/dictate-tools-dev.c
+msgid "Ask"
+msgstr "Попросити"
+
+#: src/dictate-tools-dev.c
+msgid "Agent"
+msgstr "Агент"
+
+#: src/dictate-tools-dev.c
+msgid "Task"
+msgstr "Завдання"
+
+#: src/dictate-tools-dev.c
+msgid "Goes on"
+msgstr "Продовжує"
+
+#: src/dictate-tools-dev.c
+msgid "With its last conversation about this app"
+msgstr "Свою останню розмову про цей застосунок"
+
+#: src/dictate-tools-dev.c
+msgid "Sent to"
+msgstr "Одержувач"
+
+#: src/dictate-tools-dev.c
+msgid "Can change"
+msgstr "Може змінювати"
+
+#: src/dictate-tools-dev.c
+msgid "This app's files and the agent's own settings, nothing else of yours"
+msgstr ""
+"Файли цього застосунку й власні налаштування агента, більше нічого вашого"
+
+#: src/dictate-tools-dev.c
+msgid "Anything of yours: the sandbox is off"
+msgstr "Усе ваше: пісочницю вимкнено"
 
 # android: Settings zen_mode_icon_options_descriptions[7]
 #: src/dictate-tools-device.c
@@ -1850,9 +2075,57 @@ msgstr "Відхилення…"
 msgid "declined a call"
 msgstr "відхилено дзвінок"
 
+#: src/dictate-tools-phone.c
+msgid "Checking your app projects…"
+msgstr "Перевірка проєктів застосунків…"
+
+#: src/dictate-tools-phone.c
+msgid "looked at the app projects"
+msgstr "переглянуто проєкти застосунків"
+
+#: src/dictate-tools-phone.c
+msgid "Reading the log…"
+msgstr "Читання журналу…"
+
+#: src/dictate-tools-phone.c
+msgid "read a log"
+msgstr "прочитано журнал"
+
+#: src/dictate-tools-phone.c
+msgid "Getting it ready…"
+msgstr "Підготовка…"
+
+#: src/dictate-tools-phone.c
+msgid "a new app project, on a card"
+msgstr "показано картку нового проєкту застосунку"
+
+#: src/dictate-tools-phone.c
+msgid "an app's build, on a card"
+msgstr "показано картку збирання застосунку"
+
+#: src/dictate-tools-phone.c
+msgid "an app's run, on a card"
+msgstr "показано картку запуску застосунку"
+
+#: src/dictate-tools-phone.c
+msgid "an app's package, on a card"
+msgstr "показано картку пакета застосунку"
+
+#: src/dictate-tools-phone.c
+msgid "an app's install, on a card"
+msgstr "показано картку встановлення застосунку"
+
+#: src/dictate-tools-phone.c
+msgid "a task for a coding agent, on a card"
+msgstr "показано картку завдання для агента-програміста"
+
 #: src/dictate-tools.c
 msgid "That was already done"
 msgstr "Це вже зроблено"
+
+#: src/dictate-tools.c
+msgid "Tap its button to go ahead"
+msgstr "Натисніть кнопку на картці, щоб продовжити"
 
 #: src/dictate-voicematch-page.c
 msgid "Lenient"
@@ -2275,6 +2548,13 @@ msgstr "Скажіть «скасувати», щоб зупинити"
 msgid "Tap Cancel to stop it"
 msgstr "Натисніть «Скасувати», щоб зупинити"
 
+#. TRANSLATORS: under a proposed action only its button runs (building, running or installing an app), while
+#. * Vibe listens; %s is the button's label
+#: src/vibe-window.c
+#, c-format
+msgid "Tap “%s” to go ahead, or say “cancel”"
+msgstr "Натисніть «%s», щоб продовжити, або скажіть «скасувати»"
+
 #: src/vibe-window.c
 msgid "Say “send” or “cancel”"
 msgstr "Скажіть «надіслати» або «скасувати»"
@@ -2614,11 +2894,6 @@ msgstr ""
 #: src/vibe-window.c
 msgid "Leave it off"
 msgstr "Не вмикати"
-
-# android: Framework personal_apps_suspended_turn_profile_on (short)
-#: src/vibe-window.c
-msgid "Turn on"
-msgstr "Увімкнути"
 
 # android: Settings security_settings_fingerprint_enroll_dialog_try_again (several translations, short)
 #: src/vibe-window.c

@@ -4380,6 +4380,97 @@ static const DictateTool TOOLS[] = {
     "\"text\":{\"type\":\"string\",\"description\":\"A message to send the caller, only if the user said one.\"}"
     "}}", decline_call,
     DICTATE_TIER_UNDOABLE, N_("declined a call"), FALSE },
+
+  /* Vibe Dev mode (dictate-tools-dev.c): offered only while it is on and vibeos-devd is installed */
+#define DEV_PROJECT "\"project\":{\"type\":\"string\",\"description\":\"The project's app id, as dev_list_projects " \
+                    "gives it: top.example.notes.\"}"
+#define DEV_JOB "\"job\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"A job's number, as dev_project_info or " \
+                "dev_job_status gave it; leave it out for the project's newest.\"}"
+  { "dev_list_projects", DICTATE_DEV_MODE, N_("Checking your app projects…"),
+    "The user's app projects on this phone (Vibe Dev mode): each one's app id, name and version, the templates a "
+    "new one can be made from, and the coding agents (Claude Code, Codex, OpenCode) and whether each is installed.",
+    "{\"type\":\"object\",\"properties\":{}}", tool_dev_list_projects,
+    DICTATE_TIER_READ, N_("looked at the app projects"), TRUE },
+  { "dev_project_info", DICTATE_DEV_MODE, N_("Checking your app projects…"),
+    "One app project: its name, version and summary, whether it is built and valid, the problems with it, the "
+    "permissions it declares, whether its code runs in the developer sandbox here, its newest jobs (builds, runs, "
+    "packages, installs) and its package.",
+    "{\"type\":\"object\",\"properties\":{" DEV_PROJECT "},\"required\":[\"project\"]}", tool_dev_project_info,
+    DICTATE_TIER_READ, N_("looked at the app projects"), TRUE },
+  { "dev_job_status", DICTATE_DEV_MODE, N_("Checking your app projects…"),
+    "How a project's build, run, package or install is going or went: running, succeeded, failed or cancelled, its "
+    "exit status, when, and the end of its log when it failed. For \"did it build?\" and \"how did it go?\".",
+    "{\"type\":\"object\",\"properties\":{" DEV_PROJECT "," DEV_JOB ","
+    "\"kind\":{\"type\":\"string\",\"enum\":[\"build\",\"run\",\"package\",\"validate\",\"install\",\"session\"],"
+    "\"description\":\"Without job: the newest job of this kind.\"}"
+    "},\"required\":[\"project\"]}", tool_dev_job_status,
+    DICTATE_TIER_READ, N_("looked at the app projects"), TRUE },
+  { "dev_job_log", DICTATE_DEV_MODE, N_("Reading the log…"),
+    "A job's output (the compiler's messages, the app's output, what a coding agent wrote): its last bytes, or from "
+    "an offset (the next_offset of the last read) for more. At most 16384 bytes a read.",
+    "{\"type\":\"object\",\"properties\":{" DEV_PROJECT "," DEV_JOB ","
+    "\"offset\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"Where to start, in bytes; leave it out for the "
+    "end of the log.\"},"
+    "\"max_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":16384,\"description\":\"Default 4096.\"}"
+    "},\"required\":[\"project\"]}", tool_dev_job_log,
+    DICTATE_TIER_READ, N_("read a log"), TRUE },
+  { "dev_propose_create", DICTATE_DEV_MODE, N_("Getting it ready…"),
+    "Prepares a new app project from a template: shows the user a card with the app's name, its id and the template. "
+    "It is made only when the user taps Create; this tool never makes it by itself. The new app is the template's, "
+    "under the new name.",
+    "{\"type\":\"object\",\"properties\":{"
+    "\"name\":{\"type\":\"string\",\"description\":\"The app's name, as people will see it: Notes.\"},"
+    "\"app_id\":{\"type\":\"string\",\"description\":\"Reverse DNS, letters, digits and underscores: "
+    "top.example.notes. Only if the user gave one; else it is top.example. and the name.\"},"
+    "\"template\":{\"type\":\"string\",\"description\":\"A template from dev_list_projects; basic-gtk when left "
+    "out.\"}"
+    "},\"required\":[\"name\"]}", tool_dev_propose_create,
+    DICTATE_TIER_CONFIRMED, N_("a new app project, on a card"), FALSE },
+  { "dev_propose_build", DICTATE_DEV_MODE, N_("Getting it ready…"),
+    "Prepares a build of an app project: shows the user a card with the app and how its build runs (in the developer "
+    "sandbox, offline). It starts only when the user taps Build; then dev_job_status says how it went.",
+    "{\"type\":\"object\",\"properties\":{" DEV_PROJECT "},\"required\":[\"project\"]}", tool_dev_propose_build,
+    DICTATE_TIER_CONFIRMED, N_("an app's build, on a card"), TRUE },
+  { "dev_propose_run", DICTATE_DEV_MODE, N_("Getting it ready…"),
+    "Prepares running a built app as a preview: shows the user a card with the app and the permissions it gets. It "
+    "starts only when the user taps Run. Build it first.",
+    "{\"type\":\"object\",\"properties\":{" DEV_PROJECT "},\"required\":[\"project\"]}", tool_dev_propose_run,
+    DICTATE_TIER_CONFIRMED, N_("an app's run, on a card"), TRUE },
+  { "dev_propose_package", DICTATE_DEV_MODE, N_("Getting it ready…"),
+    "Prepares making an app project into an installable package: shows the user a card with the app and the "
+    "permissions the package declares. It is made only when the user taps Make package; nothing is installed.",
+    "{\"type\":\"object\",\"properties\":{" DEV_PROJECT "},\"required\":[\"project\"]}", tool_dev_propose_package,
+    DICTATE_TIER_CONFIRMED, N_("an app's package, on a card"), TRUE },
+  { "dev_propose_install", DICTATE_DEV_MODE, N_("Getting it ready…"),
+    "Prepares installing an app's package on this phone: shows the user a card with the app, its package and the "
+    "permissions it gets. When the user taps Install, App Installer asks them once more, with their password; this "
+    "tool never installs anything by itself. Package it first.",
+    "{\"type\":\"object\",\"properties\":{" DEV_PROJECT "},\"required\":[\"project\"]}", tool_dev_propose_install,
+    DICTATE_TIER_CONFIRMED, N_("an app's install, on a card"), TRUE },
+  { "dev_propose_session", DICTATE_DEV_MODE, N_("Getting it ready…"),
+    "Prepares asking a coding agent (Claude Code, Codex, OpenCode) to change an app project's code: shows the user a "
+    "card with the agent, the task word for word, and where the app's files and the task go (the agent's own "
+    "provider). It starts only when the user taps Ask; then the agent works on its own, and dev_session_status says "
+    "how it goes. For \"add a dark mode to my notes app\". Write the task in the user's words, plainly.",
+    "{\"type\":\"object\",\"properties\":{" DEV_PROJECT ","
+    "\"task\":{\"type\":\"string\",\"maxLength\":2000,\"description\":\"What the agent should do, as the user "
+    "said it: Add a dark mode.\"},"
+    "\"agent\":{\"type\":\"string\",\"description\":\"An agent's id from dev_list_projects: claude-code. Leave it "
+    "out when only one is installed.\"},"
+    "\"continue\":{\"type\":\"boolean\",\"description\":\"Go on with the agent's last conversation about this app, "
+    "only when the user asks for that.\"}"
+    "},\"required\":[\"project\",\"task\"]}", tool_dev_propose_session,
+    DICTATE_TIER_CONFIRMED, N_("a task for a coding agent, on a card"), TRUE },
+  { "dev_session_status", DICTATE_DEV_MODE, N_("Checking your app projects…"),
+    "How a coding agent's work on an app goes or went: running, succeeded, failed or cancelled, why it stopped, "
+    "and the end of what it wrote. Without session and project: the newest of all.",
+    "{\"type\":\"object\",\"properties\":{" DEV_PROJECT ","
+    "\"session\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"A session's number; leave it out for the "
+    "newest.\"}"
+    "}}", tool_dev_session_status,
+    DICTATE_TIER_READ, N_("looked at the app projects"), TRUE },
+#undef DEV_PROJECT
+#undef DEV_JOB
 };
 
 const DictateTool *

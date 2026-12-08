@@ -43,7 +43,9 @@
  * --fixtures --debug-log: each turn is also recorded whole in the private phone's debug log (dictate-debuglog.h),
  * as the app records it with its "Debug log" switch on; the directory is printed at the end.
  *
- * Instead of "phone", CASES.json may have "phone_from": a file beside it whose "phone" the cases use.
+ * Instead of "phone", CASES.json may have "phone_from": a file beside it whose "phone" the cases use. Its own "dev"
+ * (vibeos-devd's projects, jobs and coding agents, stood in for: dev-mock.h) is added to that phone, and a case with
+ * "dev": true has Vibe Dev mode on (agent-eval/dev.json).
  *
  * The server allows a phone 30 requests a minute (a burst of 10); a turn is one request per step of the model.
  * --rate (requests a minute, 20) paces the turns below that. A turn the server turned away (429) is the harness's
@@ -1026,6 +1028,7 @@ start_case (Eval *e)
   dictate_talk_reset (e->talk);
   for (guint i = 0; i < n; i++)
     g_settings_set_boolean (e->settings, access[i].key, !in_array (off, access[i].key));
+  g_settings_set_boolean (e->settings, DICTATE_DEV_MODE, member_bool (e->kase, "dev"));
   if (!e->real)
     {
       mock_services_reset ();
@@ -1202,6 +1205,8 @@ main (int argc, char **argv)
             }
           phone = json_object_get_object_member (json_node_get_object (json_parser_get_root (phone_parser)), "phone");
         }
+      if (phone && json_object_has_member (root, "dev"))
+        json_object_set_object_member (phone, "dev", json_object_ref (json_object_get_object_member (root, "dev")));
       mock_fixtures_write (phone);
       mock_services_start ();
       {

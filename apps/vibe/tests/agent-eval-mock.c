@@ -11,8 +11,11 @@
  *    bus). Turning Wi-Fi or Bluetooth off, setting or removing an alarm or a timer change only these;
  *  - the Weather app's last place and forecast, in the private cache directory, so that the weather is read from
  *    there and never fetched;
- *  - the Phone's call service on a mock modem, on buses of its own, for the in-call and incoming-call cases. */
+ *  - the Phone's call service on a mock modem, on buses of its own, for the in-call and incoming-call cases;
+ *  - vibeos-devd, for Vibe Dev mode's cases, when the fixtures have "dev" (dev-mock.h): its projects, jobs and coding
+ *    agents, and its service file in the private data directory, so that Vibe finds it installed. */
 #include "agent-eval-mock.h"
+#include "dev-mock.h"
 
 #include <glib/gstdio.h>
 #include <libebook/libebook.h>
@@ -25,6 +28,7 @@
 #include <sys/prctl.h>
 
 static JsonObject *fixture;     /* the fixtures' "phone" */
+static DevMock *devd;           /* vibeos-devd stood in for, when the fixtures have "dev" */
 
 /* ---------------- the services ---------------- */
 
@@ -742,6 +746,17 @@ mock_services_start (void)
   own (system, "org.freedesktop.ModemManager1");
   own (session, "vibeos.Clock.Alarms");
   own (session, "vibeos.Shell");
+  /* (a card's tap is a dry run here, so nothing changes devd's state between cases) */
+  if (member_object (fixture, "dev"))
+    {
+      g_autofree char *dir = g_build_filename (g_get_user_data_dir (), "dbus-1", "services", NULL);
+      g_autofree char *file = g_build_filename (dir, "vibeos.Devd.service", NULL);
+
+      devd = dev_mock_new (session, member_object (fixture, "dev"));
+      if (g_mkdir_with_parents (dir, 0700) != 0
+          || !g_file_set_contents (file, "[D-BUS Service]\nName=vibeos.Devd\nExec=/bin/false\n", -1, NULL))
+        g_error ("mock: vibeos-devd's service file could not be written");
+    }
   search_start ();
   /* both connections stay open for the rest of the run */
   g_object_ref (session);
