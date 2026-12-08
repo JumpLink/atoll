@@ -14,6 +14,7 @@ import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Keyboard} from 'resource:///org/gnome/shell/ui/keyboard.js';
 
 export const BUS_NAME = 'vibeos.Shell';
 export const OBJECT_PATH = '/vibeos/Shell';
@@ -49,6 +50,17 @@ export class KeyboardShell {
         this._sizedKeyboard = null;
         this._sizedWindow = null;
         this._motion = null;
+        // GNOME Shell Mobile's keyboard fits a maximized window above the keys (patches/gnome-shell/0003 of VibeOS), so
+        // the window ends where the keys begin and there is nothing for an overlay app to make room for (CI, 2026-12-08:
+        // KeyboardOverlap 0 with the keys up). VibeOS's own keyboard leaves such a window as it is (keyboard.js
+        // _animateWindow); here the stock one does, for the apps that say overlay and for no other.
+        this._animateWindow = Keyboard.prototype._animateWindow;
+        const original = this._animateWindow;
+        Keyboard.prototype._animateWindow = function (window, show) {
+            if (window && !window.__keyboardMoved && keyboardOverlays(window))
+                return undefined;
+            return original.call(this, window, show);
+        };
         Main.keyboard.connectObject('visibility-changed', () => this._updateOverlap(), this);
         global.display.connectObject('notify::focus-window', () => this._updateOverlap(), this);
         this._impl = Gio.DBusExportedObject.wrapJSObject(interfaceXml(!!Motion), this);
@@ -103,6 +115,7 @@ export class KeyboardShell {
         this._sizedKeyboard?.disconnectObject(this);
         this._sizedWindow?.disconnectObject(this);
         this._motion?.destroy();
+        Keyboard.prototype._animateWindow = this._animateWindow;
         Gio.bus_unown_name(this._nameId);
         this._impl.unexport();
     }
