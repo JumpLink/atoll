@@ -1,10 +1,12 @@
 # vibeos-lib.sh: what the VibeOS system zip and the device zips share, sourced by their install.sh in LineageOS
-# recovery (mksh and toybox: arithmetic is 32-bit, so byte counts over 2 GiB go through expr or stay strings).
+# recovery (mksh and toybox: arithmetic is 32-bit, so byte counts over 2 GiB go through expr or stay strings; and
+# never through an expr comparison, which an older toybox (TWRP's) makes on the difference cut to 32 bits).
 #
 # The contract between the two zips: the system zip writes the root file system (ext4, label vibeos, shrunk to its
 # content) to one of
 #   part    a GPT partition named "linux" or "vibeos" (an earlier install's, or a new one carved from the end of
-#           userdata, or userdata itself for a whole-device install)
+#           userdata, or userdata itself for a whole-device install; the Tab S5e's keeps the name userdata, its root
+#           labelled gts4lv_root instead of vibeos: see system-install.sh)
 #   nested  the Linux root partition inside the GPT a partition named "linux" carries (the POCO's layout: ESP +
 #           root, 4096-byte sectors)
 #   image   a file in Android's data, /data/lost+found/vibeos/rootfs.img (ext4 data only)
@@ -43,6 +45,13 @@ for n in userdata linux vibeos recovery; do
 	done
 done
 part() { [ -n "$BY" ] && [ -e "$BY/$1" ] && readlink -f "$BY/$1"; }
+# A/B: NSL, the slot this recovery runs in (_a or _b; TWRP started with fastboot boot: the active one, which ABL starts
+# next), and NOT, the other one. The Xiaomi Pad 5's one-zip writes VibeOS's boot into boot$NSL and changes no slot:
+# ABL's set_active also moves the UFS boot LUN (XBL's), which a recovery cannot, and slot b with the LUN still on
+# slot a's XBL stopped in fastboot (2026-12-08)
+NSL=$(getprop ro.boot.slot_suffix 2>/dev/null)
+[ -n "$NSL" ] || NSL=$(tr ' ' '\n' < /proc/cmdline 2>/dev/null | sed -n 's/^androidboot.slot_suffix=//p' | tail -n 1)
+NOT=_a; [ "$NSL" != _a ] || NOT=_b
 # sysname DEV: its name in /sys/class/block (by major:minor for a node of our own, such as /tmp/vibeos-loop4)
 sysname() {
 	d=$(readlink -f "$1"); n=$(basename "$d")
@@ -123,11 +132,14 @@ u32() { set -- $(od -An -tu4 -j "$2" -N 4 "$1" 2>/dev/null); echo "${1:-}"; }
 # The backup half is everything from the backup's entries up to its header, as it is: a disk may leave sectors
 # between them (the POCO's: 32 entries, one 4 KiB sector, right after the last usable sector, then 3 sectors of
 # zeros, then the header), so it is not always as long as the primary's entries and header.
-# gpt_stash PART puts both, as one 4 KiB text block and the table, 4 MiB into PART (the partition the root's goes
-# into, before the table changes; that place survives the GPT the POCO's "linux" gets, its cleared first and last
-# MiB and the ESP at 8 MiB) and reads them back; gpt_unstash PART takes them out again (a later run, after a restart)
+# gpt_stash PART [AT] puts both, as one 4 KiB text block and the table, AT 4 KiB blocks into PART, and reads them
+# back; gpt_unstash PART [AT] takes them out again (a later run, after a restart). The POCO: 4 MiB into the partition
+# the root goes into, before the table changes (that place survives the GPT the POCO's "linux" gets, its cleared first
+# and last MiB and the ESP at 8 MiB). The Tab S5e, whose root starts at its partition's first byte: the last 512 KiB
+# of the recovery partition (gpt_tail_at), past the boot images there
 GPTB=$T-gpt-before
 GPT_AT=1024	# 4 KiB blocks: 4 MiB
+gpt_tail_at() { echo $(($(blocks4k "$1") - 128)); }	# PART: its last 512 KiB, in 4 KiB blocks
 gpt_save() {
 	rm -f $GPTB.bin $GPTB.txt
 	_gs=
@@ -162,7 +174,7 @@ gpt_save() {
 		echo "# gpt-before.bin: the protective MBR, the primary header and entries (sectors 0 to $((_pc - 1))), then the"
 		echo "# backup entries and header (sectors $_bpe to $_alt), in sectors of $_gs bytes. To put it back from"
 		echo "# LineageOS recovery: adb push gpt-before.bin /tmp/, then in adb shell the two dd lines below; then"
-		echo "# Advanced, Reboot to recovery, and Factory reset, Format data."
+		echo "# ${GPT_AGAIN:-Advanced, Reboot to recovery}, and Factory reset, Format data."
 		echo "disk $1"
 		echo "sector $_gs"
 		echo "primary 0 $_pc"
@@ -181,15 +193,20 @@ gpt_check() {
 	[ "$(stat -c %s $GPTB.bin)" = "$(sed -n 's/^bytes //p' $GPTB.txt)" ] &&
 		[ "$(sha256sum < $GPTB.bin | cut -d' ' -f1)" = "$(sed -n 's/^sha256 //p' $GPTB.txt)" ]
 }
+# GST_X: one more line for the text block, after its END (gpt_unstash reads up to END): the Xiaomi Pad 5's
+# "before bootX SIZE SHA256", boot as it was before the stash went into its end (device-install.sh, check)
 gpt_stash() {
 	gpt_check || return 1
-	dd if=/dev/zero of=$T-gst bs=4096 count=1 2>/dev/null && dd if=$GPTB.txt of=$T-gst conv=notrunc 2>/dev/null &&
+	_ga=${2:-$GPT_AT}
+	{ cat $GPTB.txt; [ -z "${GST_X:-}" ] || echo "$GST_X"; } > $T-gsx && [ $(stat -c %s $T-gsx) -lt 4096 ] || return 1
+	dd if=/dev/zero of=$T-gst bs=4096 count=1 2>/dev/null && dd if=$T-gsx of=$T-gst conv=notrunc 2>/dev/null &&
 		dd if=$GPTB.bin bs=4096 conv=sync >> $T-gst 2>/dev/null || return 1
 	_gn=$(($(stat -c %s $T-gst) / 4096))
-	dd if=$T-gst of="$1" bs=4096 seek=$GPT_AT conv=notrunc,fsync 2>/dev/null || return 1
+	[ $((_ga + _gn)) -le $(blocks4k "$1") ] || return 1
+	dd if=$T-gst of="$1" bs=4096 seek=$_ga conv=notrunc,fsync 2>/dev/null || return 1
 	dio "$1"	# (below)
 	[ -n "$DIO" ] || blockdev --flushbufs "$1" 2>/dev/null
-	[ "$(dd if="$1" bs=1048576 iflag=skip_bytes,count_bytes$DIO skip=$((GPT_AT * 4096)) count=$((_gn * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1)" = \
+	[ "$(dd if="$1" bs=1048576 iflag=skip_bytes,count_bytes$DIO skip=$((_ga * 4096)) count=$((_gn * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1)" = \
 		"$(sha256sum < $T-gst | cut -d' ' -f1)" ]
 }
 # gpt_to_esp DEV OFFSET BYTES: $GPTB.bin and .txt into the FAT file system (the ESP) at byte OFFSET of DEV, BYTES
@@ -212,12 +229,13 @@ gpt_to_esp() {
 }
 gpt_unstash() {
 	rm -f $GPTB.bin $GPTB.txt
-	dd if="$1" bs=4096 skip=$GPT_AT count=1 2>/dev/null | tr -d '\000' > $T-gsh
+	_ga=${2:-$GPT_AT}
+	dd if="$1" bs=4096 skip=$_ga count=1 2>/dev/null | tr -d '\000' > $T-gsh
 	[ "$(head -n 1 $T-gsh)" = "VIBEOS-GPT-BEFORE 1" ] && grep -qx END $T-gsh || return 1
 	sed -n '1,/^END$/p' $T-gsh > $GPTB.txt
 	_gb=$(sed -n 's/^bytes //p' $GPTB.txt)
 	[ -n "$_gb" ] && [ "$_gb" -gt 0 ] && [ "$_gb" -le 1048576 ] || return 1
-	dd if="$1" bs=4096 iflag=skip_bytes,count_bytes skip=$(((GPT_AT + 1) * 4096)) count=$_gb of=$GPTB.bin 2>/dev/null
+	dd if="$1" bs=4096 iflag=skip_bytes,count_bytes skip=$(((_ga + 1) * 4096)) count=$_gb of=$GPTB.bin 2>/dev/null
 	gpt_check || { rm -f $GPTB.bin $GPTB.txt; return 1; }
 }
 # nested DEV: "SS FIRST LAST" (sector size, first and last sector) of the Linux root partition in the GPT that DEV
@@ -580,9 +598,9 @@ wipe_ends() {
 dtbo_for() { case $1 in boot|boot_a|boot_b) part dtbo${1#boot} > /dev/null && echo dtbo${1#boot} ;; esac; }
 # zero DEV: DEV all zeros, read back
 zero() {
-	nz=$(($(blocks4k "$1") * 4096))
-	dd if=/dev/zero of="$1" bs=4096 count=$((nz / 4096)) conv=notrunc 2>/dev/null || return 1
+	nz=$(blocks4k "$1")	# in 4 KiB blocks: in bytes it would pass 2 GiB on a large partition
+	dd if=/dev/zero of="$1" bs=4096 count=$nz conv=notrunc 2>/dev/null || return 1
 	sync
 	blockdev --flushbufs "$1" 2>/dev/null
-	[ "$(head -c $nz "$1" | sha256sum | cut -d' ' -f1)" = "$(head -c $nz /dev/zero | sha256sum | cut -d' ' -f1)" ]
+	[ "$(dd if="$1" bs=4096 count=$nz 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$(dd if=/dev/zero bs=4096 count=$nz 2>/dev/null | sha256sum | cut -d' ' -f1)" ]
 }

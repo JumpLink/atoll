@@ -27,12 +27,19 @@
 #            The POCO X3 NFC's partition is "linux" with a GPT of its own inside (kind nested: the ESP, then the root),
 #            made new in all of it: an earlier "linux" with that GPT, or one without (a restart cut the install short
 #            after the table was written), is used again, all it holds erased.
+#            The Galaxy Tab S5e's root goes into userdata itself, under its own name (inplace): the partition table is
+#            never written there. Its eMMC ignores writes to the primary table: r3's rename of userdata to "linux"
+#            (2026-12-08) reached the backup table only, the tablet started with the old one, and its initramfs never
+#            found a "linux". That initramfs also boots a userdata whose ext4 label is gts4lv_root: finish gives the
+#            root that label, last, after pointing its /etc/fstab at it. A "linux" there and no userdata (an install
+#            whose rename did stick) is used again (existing)
 #   The POCO X3 NFC asks nothing: a partition "linux" that carries its own GPT (an earlier install's) is used
 #            as it is (existing: only the root in it is replaced, the table and Android's data are not touched); with
 #            none, all of userdata becomes "linux" (whole) and gets that GPT, as the POCO's U-Boot boots it: Android
 #            and its data are gone. A "linux" without a GPT of its own (an install cut short between the two) gets it.
-#   prepare  new, whole: unmount Android's data (refused while something reads from it, such as this zip on the
-#            internal storage), then carve or take over the partition; image: make room for the file, the Tab S5e's
+#   prepare  new, whole, inplace: unmount Android's data (refused while something reads from it, such as this zip on
+#            the internal storage), then carve or take over the partition (inplace: userdata as it is, a map or mount
+#            over it let go of first); image: make room for the file, the Tab S5e's
 #            extent list at the end of recovery cleared first (clear_extents: it names the old file's blocks). Points
 #            /tmp/vibeos-root at where the root goes (a partition, or the root partition inside a "linux" that
 #            carries its own GPT, through a loop device) and clears its first and last MiB (wipe_ends: an earlier
@@ -53,7 +60,8 @@
 #   abort    SELinux, the vm settings and the memory log as prepare found them
 #   finish   every part read back right (write), e2fsck the root, record where it went (/etc/vibeos/installed-to
 #            in it, /tmp/vibeos.prop for the device zip); image: the file grown to its size and pinned (chattr +i);
-#            new: Android's data and /metadata formatted as LineageOS's "Format data" does.
+#            new: Android's data and /metadata formatted as LineageOS's "Format data" does; inplace: the root's fstab
+#            and then its label gts4lv_root, read back.
 #
 # Writes nothing to efs, sec_efs, cpefs, radio, modem or persist, and prints no IMEI, serial, MAC or BD address.
 ACTION=${1:-} PART=${2:-}
@@ -73,8 +81,12 @@ AUTO= PNAME=linux
 case $DEVICE in
 beyond0lte|beyond0) KINDS="existing new whole" ;;
 surya|karna)        KINDS="nested"; AUTO=1; DIO_CACHED=1 ;;	# no questions (owner, 2026-11-23): see choose. LineageOS 22.2's recovery: dio
-gts4lvwifi|gts4lv)  KINDS="image" ;;
+gts4lvwifi|gts4lv)  KINDS="image"; DIO_CACHED=1 ;;	# LineageOS 22.2's recovery: dio. The one-zip: inplace (auto)
 r8s|r8sxx)          KINDS="existing whole"; PNAME=vibeos ;;
+# the Xiaomi Pad 5: its initramfs (in the active slot's boot, boot$NSL) boots the partition named linux; dio. Never
+# written besides the per-unit ones: persistbak, the other slot's boot and dtbo, vendor_boot, vbmeta, super
+nabu)               KINDS="existing whole"; DIO_CACHED=1
+                    NEVER="$NEVER persistbak boot$NOT dtbo$NOT vendor_boot_a vendor_boot_b vbmeta_a vbmeta_b vbmeta_system_a vbmeta_system_b super" ;;
 *)                  KINDS="existing nested new image whole" ;;
 esac
 # the GPT tool's --name only where the name is not its own default (every call as before elsewhere)
@@ -88,11 +100,70 @@ S20READY=/tmp/vibeos-ready-s20
 S20WAIT=
 case $DEVICE in r8s|r8sxx) grep -qx device=s20 $S20READY 2>/dev/null || S20WAIT=1 ;; esac
 can() { case " $KINDS " in *" $1 "*) return 0 ;; esac; return 1; }
+# A one-zip install that keeps the partition table from before it, for the way back (gpt_save): the POCO's, the
+# Tab S5e's and the Xiaomi Pad 5's, whose makers' firmware is not known to put it back. GPTDOC: the zip's INSTALL file
+# that says how. gpt_where: the place of that copy, GSP (partition) and GSA (4 KiB block): the POCO's 4 MiB into the
+# partition the root goes into (NAME, or $BY/userdata before the table changes), the Tab S5e's the last 512 KiB of
+# recovery, the Xiaomi Pad 5's the last 512 KiB of boot$NSL (the active slot's boot, which the zip writes)
+GPTDOC=
+# GPT_AGAIN (gpt-before.txt): how to start recovery again; the Tab S5e's "Reboot to recovery" starts Android's BOOT
+case $DEVICE in
+surya|karna) GPTDOC=INSTALL-poco.txt ;;
+gts4lvwifi|gts4lv) GPTDOC=INSTALL-s5e.txt GPT_AGAIN="Advanced, Power off, LineageOS recovery from the boot menu (Volume Down at power-on)" ;;
+nabu) GPTDOC=INSTALL-nabu.txt ;;
+esac
+gpt_where() {
+	case $DEVICE in
+	gts4lvwifi|gts4lv) GSP=$(part recovery) || die "no recovery partition"; guard "$GSP"; GSA=$(gpt_tail_at "$GSP") ;;
+	nabu) GSP=$(part boot$NSL) || die "no boot$NSL partition"; guard "$GSP"; GSA=$(gpt_tail_at "$GSP") ;;
+	*) GSP=$1 GSA=$GPT_AT ;;
+	esac
+}
+# again2 WHY: the Xiaomi Pad 5's one-zip, where the kernel could not take the new partition table in this run
+# (something still holds Android's data: drop_maps could not take TWRP's map over it down). The table is written,
+# and the second run, after a restart, finishes the install in the partition linux. Its message comes without
+# "ERROR" (again=1: see build-zips.sh)
+again2() {
+	put again 1
+	pmsg "prepare: stop for the restart: $1"
+	die "Step 1 of 2 is done (not an error): the partition table is written, and the tablet must restart before the rest. In TWRP tap Reboot, then Bootloader; on the computer start TWRP again (fastboot boot with the TWRP image), tap Advanced, ADB Sideload, and sideload the same zip. The second run installs VibeOS."
+}
+# drop_maps DEV: the device-mapper maps over DEV taken down (TWRP's decryption of Android's data on the Xiaomi Pad 5),
+# a map over a map first, each one's mounts first (prepare has unmounted Android's data already), so that the kernel
+# takes the new partition table in this same run; 0 when nothing holds DEV any more
+# umount_mm MAJ:MIN: every mount of that device (the deepest first), by its number in /proc/self/mountinfo
+umount_mm() {
+	for _m in $(while read -r _x _y _d _r _p _z; do [ "$_d" != "$1" ] || echo "$_p"; done < /proc/self/mountinfo | sort -r); do
+		umount $_m 2> /dev/null || umount -l $_m 2> /dev/null
+	done
+}
+drop_maps() {
+	_dn=$(sysname "$1") _i=0
+	# the partition itself mounted: ArKT-7's TWRP mounts an existing "linux" at /linux (2026-12-08: BLKPG could not
+	# delete it, "Device or resource busy", and the install needed Step 1 of 2)
+	umount_mm "$(cat /sys/class/block/$_dn/dev 2> /dev/null)"
+	while [ $_i -lt 4 ]; do
+		_l=$(ls /sys/class/block/$_dn/holders 2> /dev/null)
+		[ -n "$_l" ] || return 0
+		for _h in $_l; do
+			_t=$_h
+			while _u=$(ls /sys/class/block/$_t/holders 2> /dev/null | head -n 1) && [ -n "$_u" ]; do _t=$_u; done
+			umount_mm "$(cat /sys/class/block/$_t/dev 2> /dev/null)"
+			_nm=$(cat /sys/class/block/$_t/dm/name 2> /dev/null) && dmsetup remove "$_nm" >> $T-dm.err 2>&1 &&
+				pmsg "prepare: device-mapper map $_nm ($_t) over $_dn taken down"
+		done
+		_i=$((_i + 1))
+	done
+	[ -z "$(ls /sys/class/block/$_dn/holders 2> /dev/null)" ]
+}
 ESP_MIB=480	# the POCO's ESP, as its k22 image has it (blocks 2048-124927 of 4 KiB): the device zip writes esp.img there
 VP=$T-part
 # the root file system's size in the zip, as a string (over 2 GiB)
 RB=$(grep '^rootfs ' $SUMS 2>/dev/null | cut -d' ' -f2)
-fits() { [ "$(expr "$1" \>= "$RB")" = 1 ]; }	# fits BYTES
+# fits BYTES: compared in MiB (BYTES rounded down, the root up), never in bytes: mksh's arithmetic and test are
+# 32-bit, and TWRP's toybox expr (2020) compares two numbers by their difference cut to 32 bits, so there
+# 114712231936 \>= 4965000000 is 0 (the Xiaomi Pad 5, 2026-12-08: "has room for 109399 MiB, the system needs 4735")
+fits() { [ "$(expr "$1" / 1048576)" -ge "$(expr \( "$RB" + 1048575 \) / 1048576)" ]; }
 # partition N of DISK: sda31, mmcblk0p31, loop0p31
 pdev() { case $DISK in *[0-9]) echo ${DISK}p$1 ;; *) echo $DISK$1 ;; esac; }
 unmount_android() {
@@ -179,6 +250,18 @@ nest_root() {
 	KIND=nested DEVP=$1
 	open_root
 }
+# part_45 RC: the GPT tool found, reading the table back from the storage, that its primary half did not take the write
+# (4: it put the backup back, the table is as it was) or is neither table (5)
+part_45() {
+	[ "$1" != 4 ] || die "$(sed 's/^error: //' $T-part.err)"
+	[ "$1" != 5 ] || die "the partition table is damaged: $(sed 's/^error: //' $T-part.err). Do not restart before it is put back$( [ -z "$GPTDOC" ] || [ ! -s $GPTB.txt ] || echo " from the copy taken before ($GPTDOC, GOING BACK)")"
+}
+# gpt_primary_is DISK: DISK's protective MBR, primary header and entries are the ones in $GPTB.bin
+gpt_primary_is() {
+	set -- "$1" "$(sed -n 's/^sector //p' $GPTB.txt)" "$(sed -n 's/^primary 0 //p' $GPTB.txt)"
+	[ -n "$2" ] && [ -n "$3" ] &&
+		[ "$(dd if="$1" bs=$2 count=$3 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$(head -c $(($2 * $3)) $GPTB.bin | sha256sum | cut -d' ' -f1)" ]
+}
 gbytes() {	# literal byte counts (mksh math is 32-bit)
 	case $1 in
 	10) echo 10737418240 ;; 20) echo 21474836480 ;; 30) echo 32212254720 ;; 40) echo 42949672960 ;;
@@ -192,23 +275,48 @@ auto)
 	chmod 755 $VP
 	[ -n "$BY" ] || die "no partitions by name (no userdata, linux or recovery)"
 	[ -s $SUMS ] && [ -n "$RB" ] || die "the zip's sums are missing"
+	INPLACE=
 	case $DEVICE in
-	beyond0lte|beyond0|r8s|r8sxx) FK=part ;;
+	beyond0lte|beyond0|r8s|r8sxx|nabu) FK=part ;;
+	gts4lvwifi|gts4lv) FK=part INPLACE=1 ;;	# userdata itself (see the top)
 	surya|karna) FK=nested ;;
-	*) die "the one-zip install is for the Galaxy S10e, the Galaxy S20 FE and the POCO X3 NFC, not ${DEVICE:-this device}. Nothing was changed" ;;
+	*) die "the one-zip install is for the Galaxy S10e, the Galaxy S20 FE, the Galaxy Tab S5e, the POCO X3 NFC and the Xiaomi Pad 5, not ${DEVICE:-this device}. Nothing was changed" ;;
 	esac
 	say " "
 	say "VibeOS for: $DEVICE. It takes the whole phone."
 	existing
-	if [ -e $BY/userdata ]; then
+	if [ -e $BY/userdata ] && [ -n "$INPLACE" ]; then
+		# the Tab S5e: the root into userdata itself; the partition table is kept as it is (a copy goes along, for the record)
+		[ -z "$EX" ] || die "a partition named '$EX' is there beside userdata: this tablet starts '$EX' before a VibeOS in userdata. Nothing was changed"
+		UB=$(expr $(sectors512 $BY/userdata) \* 512)
+		fits $UB || die "userdata has room for $(expr $UB / 1048576) MiB, the system needs $(expr $RB / 1048576) MiB. Nothing was changed"
+		DISK=$(disk_of $BY/userdata)
+		printf 'mode=inplace\nkind=part\nname=userdata\nfull=1\n' >> $P
+		if [ -n "$GPTDOC" ]; then
+			# an install again: the copy an earlier one kept in the end of recovery stays the one from before VibeOS while
+			# the storage's primary half is still the one it holds (r3's rename, 2026-12-08, reached only the backup half,
+			# which that copy can put back); else the table as it is now
+			gpt_where $BY/userdata
+			if gpt_unstash "$GSP" $GSA && gpt_primary_is $DISK; then
+				say "The partition table from before VibeOS is still kept in the end of recovery (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...)."
+				pmsg "auto: partition table from before found in the end of recovery: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
+			else
+				gpt_save $DISK 2> $T-gpt.err || die "cannot read this tablet's partition table to keep a copy of it: $(cat $T-gpt.err). Nothing was changed"
+				say "The partition table as it is now is kept (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...), for the way back: $GPTDOC, GOING BACK."
+				pmsg "auto: partition table of $DISK saved: $(grep -E '^(sector|primary|backup|bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
+			fi
+		fi
+		say "Android's data partition (userdata) becomes VibeOS's, the whole storage. The partition table is not changed."
+		say "Android, its apps and ALL data on the internal storage are ERASED."
+	elif [ -e $BY/userdata ]; then
 		[ -z "$EX" ] || [ $EX = $PNAME ] || die "a partition named '$EX' is there beside userdata: this phone boots only one named '$PNAME'. Nothing was changed"
 		DISK=$(disk_of $BY/userdata)
 		$VP $NAMEOPT plan-whole $DISK > $T-whole.txt 2> $T-whole.err || die "VibeOS cannot take this phone's userdata: $(cat $T-whole.err | tr '\n' ' '). Nothing was changed"
 		printf 'mode=whole\nkind=%s\nname=%s\nfull=1\n' $FK $PNAME >> $P
-		if [ $FK = nested ]; then
-			# the POCO: its partition table as it is now, kept for the way back (see gpt_save)
+		if [ -n "$GPTDOC" ]; then
+			# the POCO, the Tab S5e: its partition table as it is now, kept for the way back (see gpt_save)
 			gpt_save $DISK 2> $T-gpt.err || die "cannot read this phone's partition table to keep a copy of it: $(cat $T-gpt.err). Nothing was changed"
-			say "The partition table as it is now is kept (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...), for the way back: INSTALL-poco.txt, GOING BACK."
+			say "The partition table as it is now is kept (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...), for the way back: $GPTDOC, GOING BACK."
 			pmsg "auto: partition table of $DISK saved: $(grep -E '^(sector|primary|backup|bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
 		fi
 		if grep -q ', over userdata$' $T-whole.txt; then
@@ -221,14 +329,16 @@ auto)
 		say "Android, its apps and ALL data on the internal storage are ERASED."
 	elif [ -n "$EX" ]; then
 		[ $EX = $PNAME ] || die "a partition named '$EX' is there: this phone boots only one named '$PNAME'. Nothing was changed"
-		if [ $FK = nested ]; then
-			# the copy of the partition table the first run kept inside it, if it is there
+		if [ -n "$GPTDOC" ]; then
+			# the copy of the partition table the first run kept (inside it; the Tab S5e's in recovery), if it is there
 			rm -f $GPTB.bin $GPTB.txt
-			if gpt_unstash "$(part $EX)"; then
-				say "The partition table from before VibeOS is still kept in '$EX' (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...)."
-				pmsg "auto: partition table from before found in $EX: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
+			gpt_where "$(part $EX)"
+			GSN="'$EX'"; [ "$GSP" = "$(part $EX)" ] || case $DEVICE in nabu) GSN="the end of boot$NSL" ;; *) GSN="the end of recovery" ;; esac
+			if gpt_unstash "$GSP" $GSA; then
+				say "The partition table from before VibeOS is still kept in $GSN (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...)."
+				pmsg "auto: partition table from before found in $GSN: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
 			else
-				say "(No copy of a partition table from before VibeOS in '$EX'.)"
+				say "(No copy of a partition table from before VibeOS in $GSN.)"
 			fi
 		fi
 		if [ $FK = nested ] && [ $EXK = part ]; then
@@ -339,6 +449,14 @@ prepare)
 			NAME=$EX KIND=$EXK
 			open_root
 			guard "$ODEV"
+			# no mount of the partition while the root goes in: ArKT-7's TWRP mounts an existing ext4 "linux" (an
+			# earlier VibeOS) at /linux, and would write its old superblock and journal back over the new root
+			if [ "$KIND" = part ]; then
+				_mm=$(cat /sys/class/block/$(sysname "$ODEV")/dev 2> /dev/null)
+				umount_mm "$_mm"
+				[ -z "$_mm" ] || ! grep -q "^[0-9]* [0-9]* $_mm " /proc/self/mountinfo ||
+					die "the partition $NAME is still mounted in this recovery. Nothing was written"
+			fi
 		fi
 		;;
 	new)
@@ -347,6 +465,7 @@ prepare)
 		OUT=$($VP $NAMEOPT apply $DISK $(get size) 2> $T-part.err)
 		RC=$?
 		[ $RC = 3 ] && die "$(cat $T-part.err). The new partition is in the table: restart into recovery, Format data, then install again and choose the existing partition"
+		part_45 $RC
 		[ $RC = 0 ] || die "partitioning failed ($RC): $(cat $T-part.err)"
 		set -- $(echo "$OUT" | tail -n 1)
 		[ "${1:-}" = created ] || die "the partition tool said: $OUT"
@@ -355,18 +474,33 @@ prepare)
 	whole)
 		DISK=$(disk_of $BY/userdata)
 		unmount_android
-		if [ "$(get full)" = 1 ] && [ "$(get kind)" = nested ]; then
-			# the POCO: the copy of its partition table auto made goes 4 MiB into what becomes "linux" (userdata, or
-			# the VibeOS partition in front of it), where a run after a restart finds it again; read back
+		if [ "$(get full)" = 1 ] && [ -n "$GPTDOC" ]; then
+			# the copy of its partition table auto made goes where a run after a restart finds it again, read back:
+			# the POCO's 4 MiB into what becomes "linux" (userdata, or the VibeOS partition in front of it), the Tab
+			# S5e's into the last 512 KiB of recovery (its root starts at the first byte of "linux")
 			if grep -q ', over userdata$' $T-whole.txt; then GP=$(part $(get name)); else GP=$BY/userdata; fi
-			gpt_stash "$GP" || die "cannot keep the copy of the partition table in $GP. The partition table was not changed"
-			pmsg "prepare: the partition table's copy is 4 MiB into $GP"
+			gpt_where "$GP"
+			# the Xiaomi Pad 5: boot$NSL's sha from before goes along, so that a second run can take the copy out of
+			# its own copy of boot$NSL again and check it (device-install.sh, check)
+			GST_X=; [ $DEVICE != nabu ] || GST_X=$(sed -n "s/^boot$NSL /before boot$NSL /p" $T-before.txt 2> /dev/null)
+			gpt_stash "$GSP" $GSA || die "cannot keep the copy of the partition table in $GSP. The partition table was not changed"
+			if [ "$GSP" = "$GP" ]; then pmsg "prepare: the partition table's copy is 4 MiB into $GP"
+			else pmsg "prepare: the partition table's copy is in the last 512 KiB of $GSP (block $GSA)"; fi
 		fi
+		# the Xiaomi Pad 5: TWRP's map over Android's data (unmounted above) taken down, and TWRP's mount of an earlier
+		# "linux" behind it, so that the kernel takes the new table now (BLKPG) and no restart is needed; where that
+		# fails, again2 below
+		[ $DEVICE != nabu ] || for _dp in userdata linux; do
+			[ -e $BY/$_dp ] || continue
+			drop_maps $BY/$_dp || pmsg "prepare: something still holds $_dp: $(ls /sys/class/block/$(sysname $BY/$_dp)/holders 2> /dev/null | tr '\n' ' ')$(lastlines $T-dm.err 2> /dev/null)"
+		done
 		OUT=$($VP $NAMEOPT whole $DISK 2> $T-part.err)
 		RC=$?
+		[ $RC = 3 ] && [ "$(get full)" = 1 ] && [ $DEVICE = nabu ] && again2 "$(cat $T-part.err)"
 		[ $RC = 3 ] && [ -n "$AUTO" ] && die "$(cat $T-part.err). userdata is \"linux\" in the table now: restart into recovery and install again"
 		[ $RC = 3 ] && [ "$(get full)" = 1 ] && die "$(cat $T-part.err). \"$PNAME\" reaches to the end of the storage in the table now: restart into recovery and install this zip again"
 		[ $RC = 3 ] && die "$(cat $T-part.err). userdata is \"$PNAME\" in the table now: restart into recovery, install again and choose the existing partition"
+		part_45 $RC
 		[ $RC = 0 ] || die "partitioning failed ($RC): $(cat $T-part.err)"
 		set -- $(echo "$OUT" | grep '^whole ')
 		[ "${1:-}" = whole ] || die "the partition tool said: $OUT"
@@ -378,6 +512,28 @@ prepare)
 			NAME=linux
 			guard "$RDEV"
 			nest_root "$RDEV"
+		fi
+		;;
+	inplace)
+		# the Tab S5e (auto): the root into userdata itself, the partition table not written. Android's data unmounted,
+		# then any map or mount over userdata let go of (drop_maps: a recovery's decryption, its /data), so that nothing
+		# writes there behind the root; then the copy of the table into the last 512 KiB of recovery, as whole keeps it
+		[ "$(get name)" = userdata ] && [ -e $BY/userdata ] || die "the partition chosen is gone"
+		unmount_android
+		RDEV=$(part userdata)
+		guard "$RDEV"
+		# (a map that goes by itself just after the unmount, as the test harness's stand-in for /data does: a few seconds)
+		_dw=0	# (not _i: drop_maps counts in that)
+		until drop_maps "$RDEV"; do
+			[ $_dw -lt 5 ] || die "Android's data is still mapped over userdata ($(holders "$RDEV")): restart into recovery and install again. Nothing was written"
+			sleep 1; _dw=$((_dw + 1))
+		done
+		_mm=$(cat /sys/class/block/$(sysname "$RDEV")/dev 2> /dev/null)
+		[ -z "$_mm" ] || ! grep -q "^[0-9]* [0-9]* $_mm " /proc/self/mountinfo || die "userdata is still mounted in this recovery. Nothing was written"
+		if [ -n "$GPTDOC" ]; then
+			gpt_where $BY/userdata
+			gpt_stash "$GSP" $GSA || die "cannot keep the copy of the partition table in $GSP. Nothing else was written"
+			pmsg "prepare: the partition table's copy is in the last 512 KiB of $GSP (block $GSA)"
 		fi
 		;;
 	image)
@@ -407,6 +563,8 @@ prepare)
 		# new partition is userdata's, still under it, and nothing could check or mount the root there. The table is
 		# written; after a restart the map is gone (there is no userdata any more) and the existing partition is chosen
 		HELD=$(holders "$RDEV")
+		[ -z "$HELD" ] || [ "$(get full)" != 1 ] || [ $DEVICE != nabu ] || again2 "Android's data is still mapped over $RDEV ($HELD)"
+		[ -z "$HELD" ] || [ "$MODE" != inplace ] || die "Android's data is still mapped over $RDEV ($HELD). Nothing was written: restart into recovery and install again"
 		[ -z "$HELD" ] || die "Android's data is still mapped over $RDEV ($HELD): recovery keeps that map after /data is unmounted, and the root cannot be checked under it. The partition table is written: restart into recovery$( { [ -n "$AUTO" ] || [ "$(get full)" = 1 ]; } && echo ' and install again' || echo ', install again and choose the existing partition')"
 		wipe_ends "$RDEV"
 		ln -sf $RDEV $T-root || die "cannot link $RDEV"
@@ -545,9 +703,24 @@ finish)
 	{ echo "kind=$KIND"; echo "name=$NAME"; echo "mode=$MODE"; echo "size=$(get size)"
 	  echo "image=$( [ $KIND = image ] && echo $IMG)"; echo "device=$DEVICE"; } > $ROOT/etc/vibeos/installed-to ||
 		fail "cannot write /etc/vibeos/installed-to"
+	if [ "$MODE" = inplace ]; then
+		# the Tab S5e: the root mounted by the label its initramfs finds it by, which it gets below
+		sed -i 's|^LABEL=vibeos\([[:space:]][[:space:]]*/[[:space:]]\)|LABEL=gts4lv_root\1|' $ROOT/etc/fstab &&
+			grep -q '^LABEL=gts4lv_root[[:space:]][[:space:]]*/[[:space:]]' $ROOT/etc/fstab && ! grep -q '^LABEL=vibeos[[:space:]]' $ROOT/etc/fstab ||
+			fail "cannot point /etc/fstab at the label gts4lv_root"
+		pmsg "finish: /etc/fstab mounts / by LABEL=gts4lv_root"
+	fi
 	sync
 	umount -D $ROOT || die "cannot unmount the root file system"
 	fsck_root $RDEV
+	if [ "$MODE" = inplace ]; then
+		# last: the label that makes the Tab S5e's initramfs boot userdata (until here a stopped install leaves it in the
+		# initramfs, never in a root without its fstab), read back from the storage
+		tune2fs -L gts4lv_root $RDEV > $T-label.log 2>&1 || die "cannot label the root gts4lv_root: $(lastlines $T-label.log)"
+		blockdev --flushbufs $RDEV 2>/dev/null
+		[ "$(dd if=$RDEV bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')" = gts4lv_root ] || die "the root's label did not change to gts4lv_root"
+		pmsg "finish: the root in userdata labelled gts4lv_root"
+	fi
 	devsync $RDEV $(get wdev)
 	close_root
 	if [ $KIND = image ]; then
@@ -577,7 +750,7 @@ finish)
 	vm_restore
 	loops_off
 	put done 1
-	say "  the system is in: $(case $KIND in image) echo "$IMG" ;; nested) echo "the root inside '$NAME'" ;; *) echo "partition '$NAME'" ;; esac)"
+	say "  the system is in: $(case $KIND in image) echo "$IMG" ;; nested) echo "the root inside '$NAME'" ;; *) echo "partition '$NAME'$( [ "$MODE" != inplace ] || echo ', labelled gts4lv_root')" ;; esac)"
 	;;
 *) die "usage: install.sh choose|auto|prepare|chunks|write N|flush N|finish|abort" ;;
 esac

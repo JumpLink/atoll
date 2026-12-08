@@ -17,6 +17,11 @@
 #   stale    a list that holds, mapping blocks with no file system (the old file's, now Android's)
 #   Blocks no list vouches for may be Android's: these three must stay, say to install the device zip, and never
 #   check (e2fsck), mount or grow anything; outside must not even map
+# The Tab S5e's root as the partition "linux" (the whole-tablet zip, 0.1.8 on: userdata renamed, no userdata left):
+#   linux    an ext4 file system there: it must check it (e2fsck -p), start Mobian from it, map nothing, and leave
+#            /run/gts4lv-root "linux" and no dual-boot marker (/run/gts4lv/dualboot: Android's app and the
+#            keep-Linux-the-default-boot unit start on it)
+#   nofs     no ext4 file system there: it must stay, say to install the zip again, and never check, mount or map
 # The Galaxy S20 FE's initramfs is built into its kernel: its tree (s20/build-initramfs.sh's OUT, with root/init) is
 # tested here, the same tree the kernel builds in. Its cases (s20/init; U-Boot's entries as in its environment):
 #   plain     VibeOS: it must start VibeOS's root (r8s.root=vibeos), and start no shell
@@ -79,7 +84,8 @@ prep_s5e() {	# DIR CASE
 	}
 	SH
 	mkdir -p "$1/sys/class/udc/a600000.usb" "$1/sys/class/block/sda17" "$1/sys/class/block/sda15"
-	printf 'MAJOR=8\nMINOR=17\nDEVNAME=sda17\nDEVTYPE=partition\nPARTNAME=userdata\n' > "$1/sys/class/block/sda17/uevent"
+	PN=userdata; case $2 in linux|nofs) PN=linux ;; esac
+	printf 'MAJOR=8\nMINOR=17\nDEVNAME=sda17\nDEVTYPE=partition\nPARTNAME=%s\n' $PN > "$1/sys/class/block/sda17/uevent"
 	printf 'MAJOR=8\nMINOR=15\nDEVNAME=sda15\nDEVTYPE=partition\nPARTNAME=recovery\n' > "$1/sys/class/block/sda15/uevent"
 	# the recovery partition: 1 MiB here, its last 512 KiB where the device zip writes the extent list
 	echo 2048 > "$1/sys/class/block/sda15/size"
@@ -112,11 +118,16 @@ prep_s5e() {	# DIR CASE
 	PY
 	if [ -s "$1/dev/sda17" ]; then
 		:	# the image layout, written above
+	elif [ $PN = linux ]; then
+		# the partition linux: an ext4 superblock labelled vibeos (linux), or zeros (nofs)
+		python3 -I -c "import struct, sys; b=bytearray(4096)
+if sys.argv[2] == 'linux': struct.pack_into('<H', b, 1080, 0xEF53); b[1144:1150]=b'vibeos'
+open(sys.argv[1],'wb').write(b)" "$1/dev/sda17" $2
 	else
 		# the whole-tablet layout: userdata carries the ext4 label gts4lv_root (1024 + 120)
 		python3 -I -c "import sys; b=bytearray(4096); b[1144:1155]=b'gts4lv_root'; open(sys.argv[1],'wb').write(b)" "$1/dev/sda17"
 	fi
-	case $2 in plain|imgok|nolist|outside|stale) ;; *) false ;; esac || printf 'gts4lv-init: up\ngts4lv-init: GTS4LV-SWITCHROOT\n' > "$1/sys/fs/pstore/console-ramoops-0"
+	case $2 in plain|imgok|nolist|outside|stale|linux|nofs) ;; *) false ;; esac || printf 'gts4lv-init: up\ngts4lv-init: GTS4LV-SWITCHROOT\n' > "$1/sys/fs/pstore/console-ramoops-0"
 }
 prep_s20() {	# DIR CASE
 	# devmem (PMU registers), blockdev (the read-only guard), watchdog and killall (which would reach this user's
@@ -174,7 +185,21 @@ moved = [l for l in d['stublog'] if l.startswith('mount --move ') and '/mnt/root
 booted = d.get('init_exit') is not None and moved and not d['left_running']
 stayed = d.get('init_exit') is None and d['running_at_end'] and any('staying' in l for l in d['kmsg'])
 last = (d['kmsg'] or ['(no kernel log)'])[-1].strip()
-if case in ('nolist', 'outside', 'stale'):
+if case == 'nofs':
+    touched = [l for l in d['stublog'] if l.startswith(('e2fsck', 'resize2fs', 'dmlinear')) or (l.startswith('mount ') and ' ext4 ' in l)]
+    said = any('install the zip again' in l for l in d['kmsg'])
+    if stayed and said and not touched:
+        print('ok stays, says to install the zip again, maps and checks nothing')
+    else:
+        print('bad', 'did not stay: ' + last if not stayed else 'touched the disk: ' + '; '.join(touched[:3]) if touched else 'stays, but no word of installing again: ' + last)
+elif case == 'linux':
+    fsck = [l for l in d['stublog'] if l.startswith('e2fsck ')]
+    mapped = [l for l in d['stublog'] if l.startswith('dmlinear')]
+    if booted and fsck == ['e2fsck -p /dev/sda17'] and not mapped:
+        print('ok starts Mobian from the partition linux (%s), checked first (%s), nothing mapped' % (moved[-1], fsck[0]))
+    else:
+        print('bad', 'did not start Mobian: ' + last if not booted else 'checks: %s; maps: %s' % (fsck, mapped))
+elif case in ('nolist', 'outside', 'stale'):
     touched = [l for l in d['stublog'] if l.startswith(('e2fsck', 'resize2fs')) or (l.startswith('mount ') and ' ext4 ' in l)
                or (case != 'stale' and l.startswith('dmlinear'))]
     said = any('device zip' in l.lower() for l in d['kmsg'])
@@ -217,7 +242,7 @@ EOF
 	fi
 	echo "== $DEV ($DD): /init $(sha256sum < "$T/rd/init" | cut -c1-16)"
 	[ -x "$T/rd/bin/busybox" ] || { bad "no busybox in the initramfs"; rm -rf "${T:?}"; continue; }
-	CASES="plain marker rescue"; [ $DEV != s5e ] || CASES="$CASES imgok nolist outside stale"
+	CASES="plain marker rescue"; [ $DEV != s5e ] || CASES="$CASES imgok nolist outside stale linux nofs"
 	[ $DEV != s20 ] || CASES="plain debugroot rescue oldrescue noroot"
 	for c in $CASES; do
 		D=$T/$c; cp -a "$T/rd" "$D"
@@ -234,6 +259,14 @@ EOF
 			{ bad "$c: the case did not run: $(tail -n 2 "$T/$c.err" | tr '\n' ' ')"; continue; }
 		if [ $DEV = s20 ]; then R=$(verdict_s20 "$T/$c.json" $c); else R=$(verdict "$T/$c.json" $c); fi
 		if [ "${R%% *}" = ok ]; then ok "$c: ${R#* }"; else bad "$c: ${R#* }"; fi
+		# what the Tab S5e's system reads of the root's kind (the init's /run, moved onto the root's)
+		case $DEV-$c in
+		s5e-linux) [ "$(cat "$D/run/gts4lv-root" 2>/dev/null)" = linux ] && [ ! -e "$D/run/gts4lv/dualboot" ] &&
+			ok "$c: /run/gts4lv-root says linux, no dual-boot marker" ||
+			bad "$c: /run/gts4lv-root '$(cat "$D/run/gts4lv-root" 2>/dev/null)'$([ -e "$D/run/gts4lv/dualboot" ] && echo ', a dual-boot marker')" ;;
+		s5e-imgok) [ "$(cat "$D/run/gts4lv-root" 2>/dev/null)" = image ] && [ -x "$D/run/gts4lv/dualboot" ] &&
+			ok "$c: /run/gts4lv-root says image, the dual-boot marker there" || bad "$c: /run/gts4lv-root or the dual-boot marker" ;;
+		esac
 	done
 	rm -rf "${T:?}"
 done

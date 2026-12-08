@@ -2,9 +2,13 @@
 # setup-test.sh DEVICE [DEVDIR]: the first boot's vibeos-device-setup, run for real on a copy of the system image
 # with DEVICE's payload.tar unpacked into it and its debs in /var/lib/vibeos/device/debs, as the device zip leaves
 # them: in a chroot (qemu-user), offline, NOREBOOT=1. Checks that every deb installs, that nothing was removed or
-# downloaded, the holds (none on the device package or on VibeOS's builds, +vibeosN), the device's name, and that no
+# downloaded, the holds (none on the device package, VibeOS's builds (+vibeosN) and own packages (1:0.1.*), the
+# fingerprint stack, or what /etc/vibeos/zip-nohold.list names; both lists shown), the device's name, and that no
 # initramfs was made (the POCO's modem dies with one built here). Works on a copy in work/test; the system image
 # itself is only read.
+# RELDEBS=DIR: the release device folder's debs/ (for a one-zip that adds debs to them, full-device.sh's
+# FULL_ADD_DEBS): each of its packages must be held or not as the 0.1.8 setup held it (all but the device package
+# and +vibeosN builds held).
 # OLD=DIR: an upgrade, as when a device zip is sideloaded alone onto a phone already on VibeOS: DIR's device folder
 # (an earlier build) is set up first, as its own first boot did it, then DEVDIR's payload and debs go in as its zip
 # puts them, and the setup runs for real but for the restart (a systemctl wrapper records it): the new versions
@@ -284,17 +288,38 @@ ok "$(ls "$D"/debs/*.deb | wc -l) packages checked"
 GONE=$(awk '{print $2}' "$W/pkgs-before.txt" | while read -r p; do grep -q " $p " "$W/pkgs-after.txt" || echo "$p"; done)
 [ -z "$GONE" ] && ok "nothing removed" || bad "removed: $GONE"
 grep -q "^hi" "$W/pkgs-after.txt" && ok "held: $(grep '^hi' "$W/pkgs-after.txt" | cut -d' ' -f3 | tr '\n' ' ')"
-# the holds: every package of debs/ held but the device package and VibeOS's builds of system packages (+vibeosN),
-# which the VibeOS archive updates; with OLD, a hold its setup left on such a package is gone
-n=0
+# the holds: every package of debs/ held but the device package, VibeOS's builds of system packages (+vibeosN) and
+# its own packages (1:0.1.*), which the VibeOS archive updates, the fingerprint stack, and the Debian packages a
+# one-zip added (/etc/vibeos/zip-nohold.list); with OLD, a hold its setup left on such a package is gone
+NH=$M/etc/vibeos/zip-nohold.list
+want() {	# P V: hi (held) or ii
+	case $1=$2 in
+	vibeos-device-*|*+vibeos[0-9]*|*=1:0.1.*) echo ii ;;
+	libfprint-2-2=*+surya[0-9]*|qsee-supplicant=*|vibeos-fingerprint-qsee=*|fprintd=*|libpam-fprintd=*) echo ii ;;
+	*) if [ -f "$NH" ] && grep -qxF "$1" "$NH"; then echo ii; else echo hi; fi ;;
+	esac
+}
+n=0 HL= UL=
 for f in "$D"/debs/*.deb; do
 	p=$(dpkg-deb -f "$f" Package) v=$(dpkg-deb -f "$f" Version)
-	case $p=$v in vibeos-device-*|*+vibeos[0-9]*) w=ii ;; *) w=hi ;; esac
+	w=$(want "$p" "$v")
 	awk -v p="$p" -v w="$w" '$1 == w && ($2 == p || $2 == p ":arm64") {f = 1} END {exit !f}' "$W/pkgs-after.txt" ||
 		{ bad "$p $v: $(awk -v p="$p" '$2 == p || $2 == p ":arm64" {print $1}' "$W/pkgs-after.txt"), not $w"; n=1; }
+	if [ $w = hi ]; then HL="$HL $p"; else UL="$UL $p"; fi
 done
-[ $n = 0 ] && ok "holds: every package of debs/ but vibeos-device-$DEV and VibeOS's builds ($(for f in "$D"/debs/*.deb; do
-	case $(dpkg-deb -f "$f" Version) in *+vibeos[0-9]*) dpkg-deb -f "$f" Package ;; esac; done | tr '\n' ' ' | sed 's/ $//'))"
+[ $n = 0 ] && ok "holds: held ($(echo $HL | wc -w)):$HL"
+[ $n = 0 ] && ok "holds: not held ($(echo $UL | wc -w)):$UL"
+[ ! -f "$NH" ] || echo "  (zip-nohold.list: $(grep -v '^#' "$NH" | tr '\n' ' '))"
+if [ -n "${RELDEBS:-}" ]; then
+	n=0
+	for f in "$RELDEBS"/*.deb; do
+		p=$(dpkg-deb -f "$f" Package) v=$(dpkg-deb -f "$f" Version)
+		case $p=$v in vibeos-device-*|*+vibeos[0-9]*) w=ii ;; *) w=hi ;; esac	# the 0.1.8 setup's rule
+		awk -v p="$p" -v w="$w" '$1 == w && ($2 == p || $2 == p ":arm64") {f = 1} END {exit !f}' "$W/pkgs-after.txt" ||
+			{ bad "$p $v (the release's): $(awk -v p="$p" '$2 == p || $2 == p ":arm64" {print $1}' "$W/pkgs-after.txt"), not $w as the 0.1.8 setup had it"; n=1; }
+	done
+	[ $n = 0 ] && ok "the release's $(ls "$RELDEBS"/*.deb | wc -l) debs: held or not as the 0.1.8 setup had them"
+fi
 [ "$(cat "$M/etc/hostname")" != vibeos ] && ok "hostname $(cat "$M/etc/hostname")" || bad "hostname still vibeos"
 ls "$M/var/lib/initramfs-tools" > /dev/null 2>&1 && bad "an initramfs-tools state appeared: $(ls "$M/var/lib/initramfs-tools")" || ok "no initramfs state"
 ls "$M"/boot/initrd.img-* > /dev/null 2>&1 && bad "an initrd in /boot: update-initramfs would rebuild it on the device" || ok "no initrd in /boot (update-initramfs has nothing to rebuild)"

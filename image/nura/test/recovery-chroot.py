@@ -1,13 +1,25 @@
 #!/usr/bin/python3 -I
 """recovery-chroot.py RECOVERY.img DIR: a LineageOS recovery image's ramdisk unpacked into DIR (new), for running
-a zip's update-binary under qemu-user as recovery would. Paths are kept inside DIR; nothing is executed."""
-import gzip, os, stat, subprocess, sys
+a zip's update-binary under qemu-user as recovery would. Paths are kept inside DIR; nothing is executed.
+RECOVERY.img may be a vendor_boot image (header v3, as the Xiaomi Pad 5's vendor_boot_a, whose ramdisk holds
+LineageOS's recovery): its vendor ramdisk then."""
+import gzip, os, stat, struct, subprocess, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
 import bootimg, cpio
 
 img, R = sys.argv[1], os.path.abspath(sys.argv[2])
-h = bootimg.parse(open(img, 'rb').read())
-rd = h['ramdisk']
+data = open(img, 'rb').read()
+if data[:8] == b'VNDRBOOT':
+    # vendor_boot header v3: magic, version, page size, kernel and ramdisk addresses, the vendor ramdisk's size,
+    # cmdline[2048], tags address, name[16], header size; the ramdisk at the first page after the header
+    ver, page, _, _, rsize = struct.unpack_from('<5I', data, 8)
+    hsize, = struct.unpack_from('<I', data, 8 + 20 + 2048 + 4 + 16)
+    if ver != 3:
+        sys.exit('%s: vendor_boot header v%d (only v3)' % (img, ver))
+    at = (hsize + page - 1) // page * page
+    rd = data[at:at + rsize]
+else:
+    rd = bootimg.parse(data)['ramdisk']
 if rd[:2] == b'\x1f\x8b':
     rd = gzip.decompress(rd)
 elif rd[:4] == b'\x02\x21\x4c\x18':

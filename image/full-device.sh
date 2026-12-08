@@ -4,7 +4,16 @@
 # debs/, payload.tar, boot/, SHA256SUMS.
 #   FULL_DEB      the archive's vibeos-device-DEVICE .deb (its version is the release's)
 #   GNSS_DEBS     optional: a folder with vibeos-gnss_*.deb and vibeos-gnss-box-DEVICE_*.deb (the 0.1.6 zips'), into debs/
-#   FULL_BOOT     a folder with the boot pieces: uboot.img (S10e) or boot.img (S20 FE), s10e-logo, boot-logo/*.jpg
+#   FULL_DEBS     (the Tab S5e, the Xiaomi Pad 5) the release device folder's debs/: FULL_DEB and the device's own
+#                 builds and picks beside it (libcamera, hexagonrpcd, ...), every one into debs/
+#   FULL_BOOT     a folder with the boot pieces: uboot.img (S10e) or boot.img (S20 FE), s10e-logo, boot-logo/*.jpg;
+#                 the Tab S5e's: recovery.img and uboot.img (s5e/recovery-whole.sh) and keepmisc, no logos (its
+#                 U-Boot logo and the initramfs's first frame become VibeOS's here: s5e/boot-logo.py); the
+#                 Xiaomi Pad 5's: boot_b.img (the release's, slot b's boot image), no logos
+#   FULL_DCONF    optional: dconf databases (space-separated names, such as "local gdm") compiled from their keyfile
+#                 folders in the payload (/etc/dconf/db/NAME.d: the package's and the overlay's) to /etc/dconf/db/NAME,
+#                 as dconf update would on the device (the Tab S5e: the package ships keyfiles but runs no dconf
+#                 update, so without its database a keyfile the overlay adds would not take effect)
 #   FULL_OVERLAY  optional: a root tree the zip adds over the package's files (newer copies, firmware, unit masks:
 #                 what the release's phones run and the package lacks). A path the package ships too goes into
 #                 /etc/vibeos/zip-divert.list, and vibeos-zip-divert (zip/full/, ordered before the first boot's
@@ -32,6 +41,12 @@
 #                 dtbo.img, vbmeta.img, oldrecovery.sum), checked against its SHA256SUMS and copied as it is, but
 #                 for boot.img's U-Boot logo: VibeOS's instead of Debian's swirl (poco/uboot-logo.py, with POCO_AVB:
 #                 the folder with avbtool.py)
+#   FULL_ADD_DEBS optional: a folder of .debs for debs/ beside the release's, which the first boot's dpkg -i takes
+#                 with them (the fingerprint stack and the Debian packages it needs that the system image lacks):
+#                 checked against its SHA256SUMS, which lists every one; no package the release's debs/ has, none
+#                 twice, no path in two debs, no forbidden name in their files. Its file nohold (optional, in its
+#                 SHA256SUMS) names those of them that are Debian's own, added because the system image lacks them:
+#                 they go to /etc/vibeos/zip-nohold.list in payload.tar, and vibeos-device-setup holds none of them
 #   FULL_OVERLAY  optional: appended to payload.tar. No path in it may be in payload.tar or in the device package
 #                 (no diversions of the device package here), so the first boot's dpkg -i replaces nothing of it
 #   FULL_SYSDIVERT, FULL_ROOTFS as above (vibeos-zip-divert and its list appended to payload.tar too)
@@ -44,13 +59,13 @@
 # image's is not (dirs_ok). The POCO's payload.tar is the release's as it is: it is only checked.
 set -eu
 umask 022
-DEV=${1:?s10e|s20|poco} OUT=${2:?OUT}
+DEV=${1:?s10e|s20|s5e|poco|nabu} OUT=${2:?OUT}
 RI=${FULL_ROOTFS:?FULL_ROOTFS: the release's rootfs.img (the payload's directories take its modes)}
 [ -s "$RI" ] || { echo "no $RI" >&2; exit 1; }
 T=$(cd "$(dirname "$0")" && pwd)
 [ ! -f "$T/local.conf" ] || . "$T/local.conf"
 FORBID="gsm2sip waydroid ${FORBID_EXTRA:-}"
-case $DEV in s10e) BP=uboot.img ;; s20) BP=boot.img ;; poco) BP= ;; *) echo "DEVICE: s10e, s20 or poco" >&2; exit 1 ;; esac
+case $DEV in s10e) BP=uboot.img ;; s20) BP=boot.img ;; nabu) BP=boot_b.img ;; s5e|poco) BP= ;; *) echo "DEVICE: s10e, s20, s5e, poco or nabu" >&2; exit 1 ;; esac
 # merge_ov: the FULL_OVERLAY trees into one, $W/ov (OV then names it)
 merge_ov() {
 	[ -n "$OV" ] || return 0
@@ -171,9 +186,39 @@ if [ $DEV = poco ]; then
 	DEB=$1
 	(cd "$SRC" && sha256sum --quiet -c SHA256SUMS) || { echo "$SRC does not match its SHA256SUMS" >&2; exit 1; }
 	W=$(mktemp -d "${TMPDIR:-/tmp}/full-device.XXXXXX")
-	trap 'rm -rf "${W:?}"' EXIT
+	trap 'st=$?; if [ $st = 0 ]; then rm -rf "${W:?}"; else echo "full-device.sh stopped: its work folder stays, $W" >&2; fi' EXIT	# (removed only after success)
 	mkdir "$W/o"
 	cp -r "$SRC/debs" "$SRC/boot" "$W/o/"; cp "$SRC/payload.tar" "$W/o/payload.tar"
+	if [ -n "${FULL_ADD_DEBS:-}" ]; then
+		AD=$FULL_ADD_DEBS
+		(cd "$AD" && sha256sum --quiet -c SHA256SUMS) || { echo "$AD does not match its SHA256SUMS" >&2; exit 1; }
+		set -- "$AD"/*.deb
+		[ -f "$1" ] && [ $# = "$(grep -c '\.deb$' "$AD/SHA256SUMS")" ] || { echo "$AD: its .debs are not the ones its SHA256SUMS lists" >&2; exit 1; }
+		for f in "$W"/o/debs/*.deb; do dpkg-deb -f "$f" Package; done | LC_ALL=C sort > "$W/relpk.txt"
+		for f; do dpkg-deb -f "$f" Package; done | LC_ALL=C sort > "$W/addpk.txt"
+		if LC_ALL=C comm -12 "$W/relpk.txt" "$W/addpk.txt" | grep . || uniq -d "$W/addpk.txt" | grep .; then
+			echo "FULL_ADD_DEBS: packages the release's debs/ has already, or two of one (above)" >&2; exit 1
+		fi
+		for f; do dpkg-deb -c "$f"; done > "$W/addfiles.txt"
+		if for w in $FORBID; do grep -i "$w" "$W/addfiles.txt"; done | grep .; then echo "forbidden names in FULL_ADD_DEBS (above)" >&2; exit 1; fi
+		cp -n "$@" "$W/o/debs/"
+		echo "debs/: $# added from FULL_ADD_DEBS: $(for f; do basename "$f"; done | tr '\n' ' ')"
+		for f in "$W"/o/debs/*.deb; do dpkg-deb -c "$f" | awk '$1 !~ /^d/ { n = $6; sub(/^\./, "", n); print n }'; done | LC_ALL=C sort | uniq -d > "$W/shared.txt"
+		[ ! -s "$W/shared.txt" ] || { echo "paths in more than one deb: $(head -n 3 "$W/shared.txt" | tr '\n' ' ')" >&2; exit 1; }
+		if [ -e "$AD/nohold" ]; then
+			grep -qx "[0-9a-f]\{64\}  nohold" "$AD/SHA256SUMS" || { echo "$AD/nohold is not in its SHA256SUMS" >&2; exit 1; }
+			grep -v '^#' "$AD/nohold" | grep . | LC_ALL=C sort -u > "$W/nohold.txt"
+			[ -s "$W/nohold.txt" ] || { echo "$AD/nohold names nothing" >&2; exit 1; }
+			if LC_ALL=C comm -23 "$W/nohold.txt" "$W/addpk.txt" | grep .; then echo "$AD/nohold: not packages of FULL_ADD_DEBS (above)" >&2; exit 1; fi
+			! tar -tf "$W/o/payload.tar" | grep -qx '\./etc/vibeos/zip-nohold\.list\|etc/vibeos/zip-nohold\.list' || { echo "payload.tar has a zip-nohold.list already" >&2; exit 1; }
+			mkdir -p "$W/nh/etc/vibeos"
+			{ echo "# vibeos-device-setup holds none of these: Debian's packages this one-zip added because the system image lacks them"
+			  cat "$W/nohold.txt"; } > "$W/nh/etc/vibeos/zip-nohold.list"
+			chmod 644 "$W/nh/etc/vibeos/zip-nohold.list"
+			(cd "$W/nh" && tar --owner=0 --group=0 --numeric-owner -rf "$W/o/payload.tar" ./etc/vibeos/zip-nohold.list)
+			echo "/etc/vibeos/zip-nohold.list appended to payload.tar (never held): $(tr '\n' ' ' < "$W/nohold.txt")"
+		fi
+	fi
 	# the logo U-Boot shows at power-on: VibeOS's (Plymouth's own picture where it draws), not Debian's red swirl;
 	# nothing else of u-boot.bin changes, packed again as mkrecovery.py made the release's boot.img
 	mkdir "$W/logo"
@@ -228,21 +273,54 @@ BOOTD=${FULL_BOOT:?FULL_BOOT: the boot pieces}
 OV=${FULL_OVERLAY:-} RM=${FULL_REMOVE:-}
 [ "$(dpkg-deb -f "$DEB" Package)" = vibeos-device-$DEV ] || { echo "$DEB is not vibeos-device-$DEV" >&2; exit 1; }
 [ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
-for f in "$BOOTD/$BP" "$BOOTD/s10e-logo" "$BOOTD/boot-logo/logo.jpg" "$BOOTD/boot-logo/svb_orange.jpg" "$BOOTD/boot-logo/booting_warning.jpg"; do
-	[ -s "$f" ] || { echo "no $f" >&2; exit 1; }
-done
+if [ $DEV = s5e ]; then
+	# the whole tablet's boot pieces: BOOT gets recovery.img's first 4 MiB (U-Boot), which must leave the recovery
+	# partition's (72744960 bytes) last 512 KiB free, for the copy of the partition table
+	BF="recovery.img uboot.img keepmisc"
+	for f in $BF; do [ -s "$BOOTD/$f" ] || { echo "no $BOOTD/$f" >&2; exit 1; }; done
+	[ "$(head -c 4194304 "$BOOTD/recovery.img" | sha256sum)" = "$(sha256sum < "$BOOTD/uboot.img")" ] ||
+		{ echo "$BOOTD/uboot.img is not recovery.img's first 4 MiB" >&2; exit 1; }
+	[ $(stat -c %s "$BOOTD/recovery.img") -le $((72744960 - 524288)) ] && [ $(($(stat -c %s "$BOOTD/recovery.img") % 4096)) = 0 ] ||
+		{ echo "$BOOTD/recovery.img: not 4 KiB blocks that leave the recovery partition's last 512 KiB" >&2; exit 1; }
+	DD=${FULL_DEBS:?FULL_DEBS: debs/ of the release device folder}
+	cmp -s "$DEB" "$DD/$(basename "$DEB")" || { echo "FULL_DEBS: no copy of $(basename "$DEB") there" >&2; exit 1; }
+elif [ $DEV = nabu ]; then
+	# slot b's boot image, which must leave boot_b's (128 MiB) last 512 KiB free, for the copy of the partition table
+	BF=$BP
+	[ -s "$BOOTD/$BP" ] || { echo "no $BOOTD/$BP" >&2; exit 1; }
+	[ $(stat -c %s "$BOOTD/$BP") -le $((134217728 - 524288)) ] && [ $(($(stat -c %s "$BOOTD/$BP") % 4096)) = 0 ] ||
+		{ echo "$BOOTD/$BP: not 4 KiB blocks that leave boot_b's last 512 KiB" >&2; exit 1; }
+	[ "$(head -c 8 "$BOOTD/$BP")" = ANDROID! ] || { echo "$BOOTD/$BP is no Android boot image" >&2; exit 1; }
+	DD=${FULL_DEBS:?FULL_DEBS: debs/ of the release device folder}
+	cmp -s "$DEB" "$DD/$(basename "$DEB")" || { echo "FULL_DEBS: no copy of $(basename "$DEB") there" >&2; exit 1; }
+else
+	BF="$BP s10e-logo"
+	for f in "$BOOTD/$BP" "$BOOTD/s10e-logo" "$BOOTD/boot-logo/logo.jpg" "$BOOTD/boot-logo/svb_orange.jpg" "$BOOTD/boot-logo/booting_warning.jpg"; do
+		[ -s "$f" ] || { echo "no $f" >&2; exit 1; }
+	done
+fi
 W=$(mktemp -d "${TMPDIR:-/tmp}/full-device.XXXXXX")
-trap 'rm -rf "${W:?}"' EXIT
-mkdir -p "$W/debs" "$W/boot/boot-logo" "$W/x"
+trap 'st=$?; if [ $st = 0 ]; then rm -rf "${W:?}"; else echo "full-device.sh stopped: its work folder stays, $W" >&2; fi' EXIT	# (removed only after success)
+mkdir -p "$W/debs" "$W/boot" "$W/x"
 cp "$DEB" "$W/debs/"
+[ -z "${FULL_DEBS:-}" ] || cp "$FULL_DEBS"/*.deb "$W/debs/"
 if [ -n "${GNSS_DEBS:-}" ]; then
 	set -- "$GNSS_DEBS"/vibeos-gnss_*.deb; [ $# = 1 ] && [ -f "$1" ] || { echo "$GNSS_DEBS: not one vibeos-gnss" >&2; exit 1; }
 	cp "$1" "$W/debs/"
 	set -- "$GNSS_DEBS"/vibeos-gnss-box-${DEV}_*.deb; [ $# = 1 ] && [ -f "$1" ] || { echo "$GNSS_DEBS: not one vibeos-gnss-box-$DEV" >&2; exit 1; }
 	cp "$1" "$W/debs/"
 fi
-cp "$BOOTD/$BP" "$BOOTD/s10e-logo" "$W/boot/"
-cp "$BOOTD"/boot-logo/logo.jpg "$BOOTD"/boot-logo/svb_orange.jpg "$BOOTD"/boot-logo/booting_warning.jpg "$W/boot/boot-logo/"
+for f in $BF; do cp "$BOOTD/$f" "$W/boot/"; done
+if [ $DEV = s5e ]; then
+	# the picture from power-on until Plymouth: VibeOS's logo (Plymouth's own picture of the panel) in U-Boot and in
+	# the initramfs's first frame, not Debian's red swirl; nothing else of recovery.img changes
+	python3 -I "$T/s5e/boot-logo.py" "$W/boot/recovery.img" "$T/splash/vibeos/s5e/boot.png" "$W/logo"
+	cp "$W/logo/recovery.img" "$W/logo/uboot.img" "$W/boot/"
+fi
+if [ $DEV != s5e ] && [ $DEV != nabu ]; then
+	mkdir "$W/boot/boot-logo"
+	cp "$BOOTD"/boot-logo/logo.jpg "$BOOTD"/boot-logo/svb_orange.jpg "$BOOTD"/boot-logo/booting_warning.jpg "$W/boot/boot-logo/"
+fi
 # no path in two of the debs (dpkg -i of them all at once would stop)
 for f in "$W"/debs/*.deb; do dpkg-deb -c "$f" | awk '$1 !~ /^d/ { n = $6; sub(/^\./, "", n); print n }'; done | LC_ALL=C sort | uniq -d > "$W/shared.txt"
 [ ! -s "$W/shared.txt" ] || { echo "paths in more than one deb: $(head -n 3 "$W/shared.txt" | tr '\n' ' ')" >&2; exit 1; }
@@ -271,6 +349,13 @@ if [ -n "$OV" ]; then
 	echo "overlay: $(wc -l < "$W/ov-files.txt") paths, $(($(wc -l < "$W/ov-files.txt") - $(wc -l < "$W/divert.txt"))) the package does not have"
 fi
 [ ! -s "$W/remove.txt" ] || echo "left out (diverted with a rename): $(tr '\n' ' ' < "$W/remove.txt")"
+for d in ${FULL_DCONF:-}; do
+	[ -d "$X/etc/dconf/db/$d.d" ] && [ ! -e "$X/etc/dconf/db/$d" ] || { echo "FULL_DCONF: no $d.d, or a database $d there already" >&2; exit 1; }
+	! grep -qxF "/etc/dconf/db/$d" "$W/deb-files.txt" || { echo "FULL_DCONF: $DEB ships /etc/dconf/db/$d" >&2; exit 1; }
+	dconf compile "$X/etc/dconf/db/$d" "$X/etc/dconf/db/$d.d" || { echo "FULL_DCONF: dconf compile $d failed" >&2; exit 1; }
+	chmod 644 "$X/etc/dconf/db/$d"
+	echo "dconf database $d compiled from $(ls "$X/etc/dconf/db/$d.d" | tr '\n' ' ')($(sha256sum < "$X/etc/dconf/db/$d" | cut -c1-16))"
+done
 sysdivert "$X"
 if [ -s "$W/divert.txt" ] || [ -s "$W/remove.txt" ]; then
 	zip_divert "$X"
