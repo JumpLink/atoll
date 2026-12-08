@@ -192,10 +192,13 @@ gpt_check() {
 	[ "$(stat -c %s $GPTB.bin)" = "$(sed -n 's/^bytes //p' $GPTB.txt)" ] &&
 		[ "$(sha256sum < $GPTB.bin | cut -d' ' -f1)" = "$(sed -n 's/^sha256 //p' $GPTB.txt)" ]
 }
+# GST_X: one more line for the text block, after its END (gpt_unstash reads up to END): the Xiaomi Pad 5's
+# "before bootX SIZE SHA256", boot as it was before the stash went into its end (device-install.sh, check)
 gpt_stash() {
 	gpt_check || return 1
 	_ga=${2:-$GPT_AT}
-	dd if=/dev/zero of=$T-gst bs=4096 count=1 2>/dev/null && dd if=$GPTB.txt of=$T-gst conv=notrunc 2>/dev/null &&
+	{ cat $GPTB.txt; [ -z "${GST_X:-}" ] || echo "$GST_X"; } > $T-gsx && [ $(stat -c %s $T-gsx) -lt 4096 ] || return 1
+	dd if=/dev/zero of=$T-gst bs=4096 count=1 2>/dev/null && dd if=$T-gsx of=$T-gst conv=notrunc 2>/dev/null &&
 		dd if=$GPTB.bin bs=4096 conv=sync >> $T-gst 2>/dev/null || return 1
 	_gn=$(($(stat -c %s $T-gst) / 4096))
 	[ $((_ga + _gn)) -le $(blocks4k "$1") ] || return 1

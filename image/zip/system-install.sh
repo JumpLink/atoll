@@ -123,18 +123,24 @@ again2() {
 # drop_maps DEV: the device-mapper maps over DEV taken down (TWRP's decryption of Android's data on the Xiaomi Pad 5),
 # a map over a map first, each one's mounts first (prepare has unmounted Android's data already), so that the kernel
 # takes the new partition table in this same run; 0 when nothing holds DEV any more
+# umount_mm MAJ:MIN: every mount of that device (the deepest first), by its number in /proc/self/mountinfo
+umount_mm() {
+	for _m in $(while read -r _x _y _d _r _p _z; do [ "$_d" != "$1" ] || echo "$_p"; done < /proc/self/mountinfo | sort -r); do
+		umount $_m 2> /dev/null || umount -l $_m 2> /dev/null
+	done
+}
 drop_maps() {
 	_dn=$(sysname "$1") _i=0
+	# the partition itself mounted: ArKT-7's TWRP mounts an existing "linux" at /linux (2026-12-08: BLKPG could not
+	# delete it, "Device or resource busy", and the install needed Step 1 of 2)
+	umount_mm "$(cat /sys/class/block/$_dn/dev 2> /dev/null)"
 	while [ $_i -lt 4 ]; do
 		_l=$(ls /sys/class/block/$_dn/holders 2> /dev/null)
 		[ -n "$_l" ] || return 0
 		for _h in $_l; do
 			_t=$_h
 			while _u=$(ls /sys/class/block/$_t/holders 2> /dev/null | head -n 1) && [ -n "$_u" ]; do _t=$_u; done
-			_mm=$(cat /sys/class/block/$_t/dev 2> /dev/null)
-			for _m in $(while read -r _x _y _d _r _p _z; do [ "$_d" != "$_mm" ] || echo "$_p"; done < /proc/self/mountinfo | sort -r); do
-				umount $_m 2> /dev/null || umount -l $_m 2> /dev/null
-			done
+			umount_mm "$(cat /sys/class/block/$_t/dev 2> /dev/null)"
 			_nm=$(cat /sys/class/block/$_t/dm/name 2> /dev/null) && dmsetup remove "$_nm" >> $T-dm.err 2>&1 &&
 				pmsg "prepare: device-mapper map $_nm ($_t) over $_dn taken down"
 		done
@@ -420,13 +426,20 @@ prepare)
 			# S5e's into the last 512 KiB of recovery (its root starts at the first byte of "linux")
 			if grep -q ', over userdata$' $T-whole.txt; then GP=$(part $(get name)); else GP=$BY/userdata; fi
 			gpt_where "$GP"
+			# the Xiaomi Pad 5: boot$NSL's sha from before goes along, so that a second run can take the copy out of
+			# its own copy of boot$NSL again and check it (device-install.sh, check)
+			GST_X=; [ $DEVICE != nabu ] || GST_X=$(sed -n "s/^boot$NSL /before boot$NSL /p" $T-before.txt 2> /dev/null)
 			gpt_stash "$GSP" $GSA || die "cannot keep the copy of the partition table in $GSP. The partition table was not changed"
 			if [ "$GSP" = "$GP" ]; then pmsg "prepare: the partition table's copy is 4 MiB into $GP"
 			else pmsg "prepare: the partition table's copy is in the last 512 KiB of $GSP (block $GSA)"; fi
 		fi
-		# the Xiaomi Pad 5: TWRP's map over Android's data (unmounted above) taken down, so that the kernel takes the
-		# new table now (BLKPG) and no restart is needed; where that fails, again2 below
-		[ $DEVICE != nabu ] || drop_maps $BY/userdata || pmsg "prepare: something still holds userdata: $(ls /sys/class/block/$(sysname $BY/userdata)/holders 2> /dev/null | tr '\n' ' ')$(lastlines $T-dm.err 2> /dev/null)"
+		# the Xiaomi Pad 5: TWRP's map over Android's data (unmounted above) taken down, and TWRP's mount of an earlier
+		# "linux" behind it, so that the kernel takes the new table now (BLKPG) and no restart is needed; where that
+		# fails, again2 below
+		[ $DEVICE != nabu ] || for _dp in userdata linux; do
+			[ -e $BY/$_dp ] || continue
+			drop_maps $BY/$_dp || pmsg "prepare: something still holds $_dp: $(ls /sys/class/block/$(sysname $BY/$_dp)/holders 2> /dev/null | tr '\n' ' ')$(lastlines $T-dm.err 2> /dev/null)"
+		done
 		OUT=$($VP $NAMEOPT whole $DISK 2> $T-part.err)
 		RC=$?
 		[ $RC = 3 ] && [ "$(get full)" = 1 ] && [ $DEVICE = nabu ] && again2 "$(cat $T-part.err)"

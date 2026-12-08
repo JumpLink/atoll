@@ -149,24 +149,32 @@ Nothing else of `recovery.img` changes: proved as `recovery-whole.sh` proves its
 it worked out by a copy of U-Boot's BMP decoder and by Pillow's. The U-Boot's source is not in this repository, so it
 is a swap, not a build.
 
-On the Xiaomi Pad 5 (A/B, virtual A/B, its recovery in `vendor_boot_a`) userdata becomes `linux` as on the Tab S5e
-(an earlier `linux` behind it, the dual-boot install's, goes too) and Android goes. The zip runs only in slot a's
-LineageOS recovery (`ro.boot.slot_suffix`), and only with no virtual A/B update waiting to merge
-(`/metadata/ota/snapshots` empty: its COW data lives in userdata). It writes `boot_b`: the release's `boot_b.img`
-(header v0: the kernel, its DTB and VibeOS's initramfs, which boots the partition named `linux`), zeros up to the
-last 512 KiB, each read back, and there the copy of the partition table (`gpt_tail_at`, as the Tab S5e's in
-`recovery`). It writes neither slot a (`boot_a`, `vendor_boot_a` with the recovery, `dtbo_a`, `vbmeta_a`: on its
-never-written list with `persistbak`, `super` and slot b's other images) nor the slot attributes: switching slots
-also switches the UFS boot LUN, beside the bootloader, and is not tried from recovery. The zip ends in fastboot mode
-(`reboot,bootloader`) with "Almost done. The tablet now restarts into fastboot. On the computer run: fastboot
-set_active b, then fastboot reboot" as its last line; ABL's `set_active b` is the step proven on the tablet. Its
-recovery always keeps a dm-default-key map over the encrypted userdata (metadata encryption), so on a tablet with
-Android's data the first run stops by design once the table is written: `prepare` leaves `again=1`, and the
-updater-script shows "Step 1 of 2 is done (not an error)", with "tap Advanced, then Reboot to recovery", without
-"ERROR". The second run takes `existing`. The device folder comes from `full-device.sh nabu OUT` with `FULL_DEBS`
-(the release folder's `debs/`: hexagonrpcd, qrtr, rmtfs, tqftpserv, qbootctl among them) and `FULL_BOOT` (`boot_b.img`);
-`FULL_REMOVE` takes out the restart into LineageOS (`/etc/vibeos/android`, the Android app's entry), which has no
-data left. INSTALL-nabu.txt's GOING BACK gives the restore.
+On the Xiaomi Pad 5 (A/B, virtual A/B) userdata becomes `linux` as on the Tab S5e (an earlier `linux` behind it,
+the dual-boot install's, goes too) and Android goes. The zip runs in TWRP (ArKT-7's, started with `fastboot boot`;
+LineageOS's user-build recovery refuses unsigned zips), only with no virtual A/B update waiting to merge
+(`/metadata/ota/snapshots` empty), and installs into the ACTIVE slot, the one its recovery runs in
+(`ro.boot.slot_suffix`, else `androidboot.slot_suffix`: `NSL`, the other `NOT`). It writes `boot$NSL`: the release's
+`boot_b.img` (header v0: the kernel, its DTB and VibeOS's initramfs, which boots the partition named `linux`; the
+name stays the SUMS key), zeros up to the last 512 KiB and there the copy of the partition table (`gpt_tail_at`), and
+it zeroes `dtbo$NSL`, each read back: ABL lays the slot's dtbo over the boot image's DTB when it holds a DTBO table,
+and VibeOS's DTB has no `__symbols__`, so an Android DTBO there stops the start (2026-12-08: slot a with LineageOS's
+DTBO fell back to slot b; zeroed, it started). No slot attribute changes: ABL's `set_active` also moves the UFS boot
+LUN, which a recovery cannot, and slot b with the LUN on slot a's XBL stopped in fastboot. The other slot, both
+`vendor_boot`s, the `vbmeta`s and `super` are on its never-written list with `persistbak`. Before anything is
+written, `check` keeps `boot$NSL` and `dtbo$NSL` whole in the recovery's /tmp, and `install` puts them into
+`/var/lib/vibeos/install/` (`boot$NSL-before.img`, `dtbo$NSL-before.img`, `boot-dtbo-before.txt`) with
+`gpt-before.*`. TWRP keeps a dm-default-key map over an encrypted userdata and mounts an earlier `linux` at /linux,
+so `prepare` unmounts both partitions (by major:minor) and takes the map down first (`drop_maps`); the kernel then
+takes the new table in the same run. Where it still cannot, the first run stops once the table is written
+(`again=1`, "Step 1 of 2 is done (not an error)", without "ERROR"), and the second run, after TWRP's Reboot,
+Bootloader and `fastboot boot`, takes `existing`. That run finds the table's copy over 9 blocks of `boot$NSL`; the
+first run put `boot$NSL`'s sha from before into that copy's text block (after END: `GST_X`), so `check` zeroes those
+blocks in its copy again and keeps it only when the sha matches (else no boot copy, and `boot-dtbo-before.txt` points
+to the ROM's boot.img). At the end the zip copies TWRP's log and its own into `/var/lib/vibeos/install/logs-*/`
+(`dinstall.sh logs`) and restarts the tablet into VibeOS. The device folder comes from `full-device.sh nabu OUT`
+with `FULL_DEBS` (the release folder's `debs/`: hexagonrpcd, qrtr, rmtfs, tqftpserv, qbootctl among them) and
+`FULL_BOOT` (`boot_b.img`); `FULL_REMOVE` takes out the restart into LineageOS (`/etc/vibeos/android`, the Android
+app's entry), which has no data left. INSTALL-nabu.txt's GOING BACK gives the restore.
 
 The device folder such a zip is built from (`DEV_DIR`) comes from `full-device.sh DEVICE OUT`: the release's device
 package as the archive has it (`FULL_DEB`, not built again), the GNSS packages (`GNSS_DEBS`), the boot pieces
@@ -412,7 +420,7 @@ from 0.8.12: LineageOS 23's recovery has it, and 22.2's (0.8.11) does not.
 | Galaxy S20 FE | LineageOS 23 or newer | 24.0 | stops at its first step, nothing changed |
 | POCO X3 NFC | LineageOS 22.2-20261102 (its dtbo and vbmeta too), or newer | not yet (sandbox: 22.2) | writes through the page cache (22.2 is its own) |
 | Galaxy Tab S5e Wi-Fi | LineageOS 22.2 or newer (the zip puts 22.2-20261021's in RECOVERY) | not yet (sandbox: 22.2) | writes through the page cache (22.2 is its own) |
-| Xiaomi Pad 5 | LineageOS's, in slot a (`vendor_boot_a`) | not yet (sandbox: its 22.1) | writes through the page cache (22.1 is its own) |
+| Xiaomi Pad 5 | TWRP (ArKT-7's V4 for Linux, `fastboot boot`; LineageOS's user-build recovery refuses unsigned zips) | yes, 2026-12-08 (TWRP) | writes through the page cache |
 
 The S10e's and S20 FE's check step (`device-install.sh check`, the one-zip's first) probes first, read only: one
 4 KiB read of BOOT with `iflag=direct` into `/dev/null` (`dio_check` in `vibeos-lib.sh`; never `oflag=direct` on

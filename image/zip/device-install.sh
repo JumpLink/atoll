@@ -149,15 +149,30 @@ check)
 			dd if=$b of=$T-before-boot.img bs=1048576 2>/dev/null && dd if=$d of=$T-before-dtbo.img bs=1048576 2>/dev/null &&
 				[ "$(stat -c %s $T-before-boot.img)" = $(($(blocks4k $b) * 4096)) ] && [ "$(stat -c %s $T-before-dtbo.img)" = $(($(blocks4k $d) * 4096)) ] ||
 				die "cannot keep a copy of boot$NSL and dtbo$NSL in this recovery's /tmp. Nothing was changed"
+			# a second run (after Step 1 of 2's restart) finds the first run's copy of the partition table over 9
+			# blocks of boot$NSL's last 512 KiB, and with it the first run's sha of boot$NSL as it was: zeros back
+			# over those blocks of the copy, kept only when that gives boot$NSL as it was (else the ROM's boot.img)
+			ta=$(gpt_tail_at $b) BW=
+			if [ "$(dd if=$b bs=4096 skip=$ta count=1 2>/dev/null | head -n 1)" = "VIBEOS-GPT-BEFORE 1" ]; then
+				dd if=$b bs=4096 skip=$ta count=1 2>/dev/null | tr -d '\000' > $T-bst
+				BW=$(sed -n "s/^before boot$NSL [0-9]* //p" $T-bst) gb=$(sed -n 's/^bytes //p' $T-bst)
+				[ -n "$gb" ] && dd if=/dev/zero of=$T-before-boot.img bs=4096 seek=$ta count=$((1 + (gb + 4095) / 4096)) conv=notrunc 2>/dev/null &&
+					[ -n "$BW" ] && [ "$(sha256sum < $T-before-boot.img | cut -d' ' -f1)" = "$BW" ] || { rm -f $T-before-boot.img; BW=no; }
+			fi
 			{
 				echo "# boot$NSL and dtbo$NSL of this tablet before VibeOS's install ($(date -u +%Y-%m-%d)), whole. To put them back:"
 				echo "# in fastboot, fastboot flash boot$NSL boot$NSL-before.img and fastboot flash dtbo$NSL dtbo$NSL-before.img"
 				echo "# (INSTALL-nabu.txt, GOING BACK)"
-				# a second run (after Step 1 of 2's restart) finds the first run's copy of the partition table there
-				[ "$(dd if=$b bs=4096 skip=$(gpt_tail_at $b) count=1 2>/dev/null | head -n 1)" != "VIBEOS-GPT-BEFORE 1" ] ||
-					echo "# boot$NSL's last 512 KiB here hold VibeOS's copy of the partition table, not Android's AVB footer"
+				case $BW in
+				'') ;;
+				no) echo "# NO copy of boot$NSL: the first run's copy of the partition table is in its last 512 KiB, and boot$NSL"
+					echo "# as it was could not be made again. For the way back, flash your Android's own boot.img (the one its"
+					echo "# install guide flashes) to boot$NSL instead" ;;
+				*) echo "# (a second run: the first run's copy of the partition table was taken out of boot$NSL's copy again;"
+					echo "# it is boot$NSL as it was, the sha256 the first run recorded)" ;;
+				esac
 				echo "slot ${NSL#_}"
-				echo "boot$NSL $(stat -c %s $T-before-boot.img) $(sha256sum < $T-before-boot.img | cut -d' ' -f1)"
+				[ ! -f $T-before-boot.img ] || echo "boot$NSL $(stat -c %s $T-before-boot.img) $(sha256sum < $T-before-boot.img | cut -d' ' -f1)"
 				echo "dtbo$NSL $(stat -c %s $T-before-dtbo.img) $(sha256sum < $T-before-dtbo.img | cut -d' ' -f1)"
 			} > $T-before.txt
 			pmsg "check: kept boot$NSL and dtbo$NSL: $(grep -E '^(boot|dtbo)' $T-before.txt | cut -c1-40 | tr '\n' ' ')"
@@ -240,11 +255,15 @@ install)
 	fi
 	# the Xiaomi Pad 5: boot$NSL and dtbo$NSL from before (check), read back
 	if [ $DEV = nabu ] && [ -s $T-before.txt ]; then
-		mkdir -p $GI && cp $T-before-boot.img $GI/boot$NSL-before.img && cp $T-before-dtbo.img $GI/dtbo$NSL-before.img &&
-			cp $T-before.txt $GI/boot-dtbo-before.txt && chmod 644 $GI/boot$NSL-before.img $GI/dtbo$NSL-before.img $GI/boot-dtbo-before.txt ||
-			fail "cannot write /var/lib/vibeos/install/boot$NSL-before.img"
+		mkdir -p $GI && cp $T-before.txt $GI/boot-dtbo-before.txt && chmod 644 $GI/boot-dtbo-before.txt ||
+			fail "cannot write /var/lib/vibeos/install/boot-dtbo-before.txt"
+		for f in boot dtbo; do
+			[ ! -f $T-before-$f.img ] || { cp $T-before-$f.img $GI/$f$NSL-before.img && chmod 644 $GI/$f$NSL-before.img; } ||
+				fail "cannot write /var/lib/vibeos/install/$f$NSL-before.img"
+		done
 		sync; echo 3 > /proc/sys/vm/drop_caches
 		for f in boot dtbo; do
+			[ -f $T-before-$f.img ] || continue
 			[ "$(sha256sum < $GI/$f$NSL-before.img | cut -d' ' -f1)" = "$(sed -n "s/^$f$NSL [0-9]* //p" $T-before.txt)" ] ||
 				fail "/var/lib/vibeos/install/$f$NSL-before.img was not copied correctly"
 		done
