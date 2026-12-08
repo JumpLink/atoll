@@ -75,11 +75,10 @@ beyond0lte|beyond0) KINDS="existing new whole" ;;
 surya|karna)        KINDS="nested"; AUTO=1; DIO_CACHED=1 ;;	# no questions (owner, 2026-11-23): see choose. LineageOS 22.2's recovery: dio
 gts4lvwifi|gts4lv)  KINDS="image"; DIO_CACHED=1 ;;	# LineageOS 22.2's recovery: dio
 r8s|r8sxx)          KINDS="existing whole"; PNAME=vibeos ;;
-# the Xiaomi Pad 5: its initramfs (in boot_b) boots the partition named linux; LineageOS 22.1's recovery: dio. Never
-# written besides the per-unit ones: persistbak, and slot a (its boot and vendor_boot are LineageOS's recovery),
-# vendor_boot_b, dtbo, vbmeta, super
+# the Xiaomi Pad 5: its initramfs (in the active slot's boot, boot$NSL) boots the partition named linux; dio. Never
+# written besides the per-unit ones: persistbak, the other slot's boot and dtbo, vendor_boot, vbmeta, super
 nabu)               KINDS="existing whole"; DIO_CACHED=1
-                    NEVER="$NEVER persistbak boot_a vendor_boot_a dtbo_a vbmeta_a vbmeta_system_a vendor_boot_b dtbo_b vbmeta_b vbmeta_system_b super" ;;
+                    NEVER="$NEVER persistbak boot$NOT dtbo$NOT vendor_boot_a vendor_boot_b vbmeta_a vbmeta_b vbmeta_system_a vbmeta_system_b super" ;;
 *)                  KINDS="existing nested new image whole" ;;
 esac
 # the GPT tool's --name only where the name is not its own default (every call as before elsewhere)
@@ -97,7 +96,7 @@ can() { case " $KINDS " in *" $1 "*) return 0 ;; esac; return 1; }
 # Tab S5e's and the Xiaomi Pad 5's, whose makers' firmware is not known to put it back. GPTDOC: the zip's INSTALL file
 # that says how. gpt_where: the place of that copy, GSP (partition) and GSA (4 KiB block): the POCO's 4 MiB into the
 # partition the root goes into (NAME, or $BY/userdata before the table changes), the Tab S5e's the last 512 KiB of
-# recovery, the Xiaomi Pad 5's the last 512 KiB of boot_b (slot b's boot, which the zip writes)
+# recovery, the Xiaomi Pad 5's the last 512 KiB of boot$NSL (the active slot's boot, which the zip writes)
 GPTDOC=
 # GPT_AGAIN (gpt-before.txt): how to start recovery again; the Tab S5e's "Reboot to recovery" starts Android's BOOT
 case $DEVICE in
@@ -108,17 +107,40 @@ esac
 gpt_where() {
 	case $DEVICE in
 	gts4lvwifi|gts4lv) GSP=$(part recovery) || die "no recovery partition"; guard "$GSP"; GSA=$(gpt_tail_at "$GSP") ;;
-	nabu) GSP=$(part boot_b) || die "no boot_b partition"; guard "$GSP"; GSA=$(gpt_tail_at "$GSP") ;;
+	nabu) GSP=$(part boot$NSL) || die "no boot$NSL partition"; guard "$GSP"; GSA=$(gpt_tail_at "$GSP") ;;
 	*) GSP=$1 GSA=$GPT_AT ;;
 	esac
 }
-# again2 WHY: the Xiaomi Pad 5's first run of the one-zip ends here by design: its recovery keeps a map over
-# Android's encrypted data, which goes only with a restart, and the partition table is written. Its message comes
-# without "ERROR" (again=1: see build-zips.sh), and the second run finishes the install in the partition linux
+# again2 WHY: the Xiaomi Pad 5's one-zip, where the kernel could not take the new partition table in this run
+# (something still holds Android's data: drop_maps could not take TWRP's map over it down). The table is written,
+# and the second run, after a restart, finishes the install in the partition linux. Its message comes without
+# "ERROR" (again=1: see build-zips.sh)
 again2() {
 	put again 1
 	pmsg "prepare: stop for the restart: $1"
-	die "Step 1 of 2 is done (not an error): the partition table is written. Now restart into recovery and install this zip again: tap Advanced, then Reboot to recovery; then Apply update, Apply from ADB, and sideload the same zip. The second run installs VibeOS."
+	die "Step 1 of 2 is done (not an error): the partition table is written, and the tablet must restart before the rest. In TWRP tap Reboot, then Bootloader; on the computer start TWRP again (fastboot boot with the TWRP image), tap Advanced, ADB Sideload, and sideload the same zip. The second run installs VibeOS."
+}
+# drop_maps DEV: the device-mapper maps over DEV taken down (TWRP's decryption of Android's data on the Xiaomi Pad 5),
+# a map over a map first, each one's mounts first (prepare has unmounted Android's data already), so that the kernel
+# takes the new partition table in this same run; 0 when nothing holds DEV any more
+drop_maps() {
+	_dn=$(sysname "$1") _i=0
+	while [ $_i -lt 4 ]; do
+		_l=$(ls /sys/class/block/$_dn/holders 2> /dev/null)
+		[ -n "$_l" ] || return 0
+		for _h in $_l; do
+			_t=$_h
+			while _u=$(ls /sys/class/block/$_t/holders 2> /dev/null | head -n 1) && [ -n "$_u" ]; do _t=$_u; done
+			_mm=$(cat /sys/class/block/$_t/dev 2> /dev/null)
+			for _m in $(while read -r _x _y _d _r _p _z; do [ "$_d" != "$_mm" ] || echo "$_p"; done < /proc/self/mountinfo | sort -r); do
+				umount $_m 2> /dev/null || umount -l $_m 2> /dev/null
+			done
+			_nm=$(cat /sys/class/block/$_t/dm/name 2> /dev/null) && dmsetup remove "$_nm" >> $T-dm.err 2>&1 &&
+				pmsg "prepare: device-mapper map $_nm ($_t) over $_dn taken down"
+		done
+		_i=$((_i + 1))
+	done
+	[ -z "$(ls /sys/class/block/$_dn/holders 2> /dev/null)" ]
 }
 ESP_MIB=480	# the POCO's ESP, as its k22 image has it (blocks 2048-124927 of 4 KiB): the device zip writes esp.img there
 VP=$T-part
@@ -260,7 +282,7 @@ auto)
 			# the copy of the partition table the first run kept (inside it; the Tab S5e's in recovery), if it is there
 			rm -f $GPTB.bin $GPTB.txt
 			gpt_where "$(part $EX)"
-			GSN="'$EX'"; [ "$GSP" = "$(part $EX)" ] || case $DEVICE in nabu) GSN="the end of boot_b" ;; *) GSN="the end of recovery" ;; esac
+			GSN="'$EX'"; [ "$GSP" = "$(part $EX)" ] || case $DEVICE in nabu) GSN="the end of boot$NSL" ;; *) GSN="the end of recovery" ;; esac
 			if gpt_unstash "$GSP" $GSA; then
 				say "The partition table from before VibeOS is still kept in $GSN (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...)."
 				pmsg "auto: partition table from before found in $GSN: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
@@ -402,6 +424,9 @@ prepare)
 			if [ "$GSP" = "$GP" ]; then pmsg "prepare: the partition table's copy is 4 MiB into $GP"
 			else pmsg "prepare: the partition table's copy is in the last 512 KiB of $GSP (block $GSA)"; fi
 		fi
+		# the Xiaomi Pad 5: TWRP's map over Android's data (unmounted above) taken down, so that the kernel takes the
+		# new table now (BLKPG) and no restart is needed; where that fails, again2 below
+		[ $DEVICE != nabu ] || drop_maps $BY/userdata || pmsg "prepare: something still holds userdata: $(ls /sys/class/block/$(sysname $BY/userdata)/holders 2> /dev/null | tr '\n' ' ')$(lastlines $T-dm.err 2> /dev/null)"
 		OUT=$($VP $NAMEOPT whole $DISK 2> $T-part.err)
 		RC=$?
 		[ $RC = 3 ] && [ "$(get full)" = 1 ] && [ $DEVICE = nabu ] && again2 "$(cat $T-part.err)"

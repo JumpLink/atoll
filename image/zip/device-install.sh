@@ -32,11 +32,11 @@ poco) KINDS=nested; DIO_CACHED=1 ;;	# U-Boot (in BOOT) boots the GPT inside the 
 s5e)  KINDS=image; DIO_CACHED=1	# LineageOS 22.2's recovery: dio. The initramfs maps the image file in Android's data by
       [ "$(get full)" != 1 ] || KINDS=part ;;	# its extents, or boots the partition named linux (the whole tablet: the one-zip install)
 s20)  KINDS=part ;;		# the initramfs (in the kernel U-Boot starts from BOOT) boots the partition named vibeos
-# the Xiaomi Pad 5 (a one-zip install only): ABL starts slot b's boot (VibeOS's kernel), whose initramfs boots the
-# partition named linux. LineageOS 22.1's recovery (slot a's vendor_boot): dio. Never written besides the per-unit
-# ones: persistbak, and slot a (its boot and vendor_boot are LineageOS's recovery), vendor_boot_b, dtbo, vbmeta, super
+# the Xiaomi Pad 5 (a one-zip install only): ABL starts the active slot's boot, boot$NSL (VibeOS's kernel), whose
+# initramfs boots the partition named linux; dtbo$NSL is cleared (an Android DTBO there stops VibeOS's start). Never
+# written besides the per-unit ones: persistbak, the other slot's boot and dtbo, vendor_boot, vbmeta, super
 nabu) KINDS=part; DIO_CACHED=1
-      NEVER="$NEVER persistbak boot_a vendor_boot_a dtbo_a vbmeta_a vbmeta_system_a vendor_boot_b dtbo_b vbmeta_b vbmeta_system_b super" ;;
+      NEVER="$NEVER persistbak boot$NOT dtbo$NOT vendor_boot_a vendor_boot_b vbmeta_a vbmeta_b vbmeta_system_a vbmeta_system_b super" ;;
 esac
 # the power-on logo (s10e-logo: up_param's logo.jpg and the two unlocked-bootloader warnings from boot-logo/, every
 # other picture kept; never a reason to fail): the S10e's and the S20's
@@ -87,7 +87,11 @@ open_image_raw() {
 case "$ACTION" in
 check)
 	[ -n "$BY" ] || die "no partitions by name"
-	BN=boot; [ $DEV != nabu ] || BN=boot_b
+	BN=boot
+	if [ $DEV = nabu ]; then
+		case $NSL in _a|_b) ;; *) die "this recovery does not say which slot it runs in (ro.boot.slot_suffix). Nothing was changed" ;; esac
+		BN=boot$NSL
+	fi
 	b=$(part $BN) || die "no $BN partition. Nothing was changed"
 	guard $b
 	case $DEV in s10e|s5e) BP=uboot ;; s20|poco) BP=boot ;; nabu) BP=boot_b ;; *) die "no one-zip install for $DEV" ;; esac
@@ -119,21 +123,47 @@ check)
 		[ -b $BY/misc ] || die "no misc partition. Nothing was changed"
 	fi
 	if [ $DEV = nabu ]; then
-		# The Xiaomi Pad 5: this zip writes slot b's boot from slot a's recovery (LineageOS's, in vendor_boot_a), and
-		# never the slot it runs in. Android's data, which it takes, must hold no virtual A/B snapshot of
-		# LineageOS's system (an update not merged yet: /metadata/ota/snapshots). Read only
-		SL=$(getprop ro.boot.slot_suffix)
-		[ "$SL" = _a ] || die "this recovery runs in slot '${SL#_}', not a: power off, start fastboot (Volume Down + Power), and on the computer run fastboot set_active a, then fastboot reboot recovery (INSTALL-nabu.txt). Nothing was changed"
-		[ -z "$(ls -A /metadata/ota/snapshots 2>/dev/null)" ] || die "LineageOS has an update that is not merged yet (/metadata/ota/snapshots): start LineageOS once and let it finish, then install again. Nothing was changed"
-		say "  slot a's recovery; no LineageOS update waiting to merge"
+		# The Xiaomi Pad 5: this zip writes the boot and dtbo of the slot its recovery runs in (TWRP from fastboot
+		# boot: the active one, which ABL starts next) and changes no slot. Android's data, which it takes, must hold
+		# no virtual A/B snapshot of Android's system (an update not merged yet: /metadata/ota/snapshots). Read only
+		[ -z "$(ls -A /metadata/ota/snapshots 2>/dev/null)" ] || die "Android has an update that is not merged yet (/metadata/ota/snapshots): start Android once and let it finish, then install again. Nothing was changed"
+		say "  the active slot: ${NSL#_} (VibeOS's kernel goes to boot$NSL); no Android update waiting to merge"
 	fi
 	IB=$(grep "^$BP " $SUMS | cut -d' ' -f2)
 	[ -n "$IB" ] && [ $((IB % 4096)) = 0 ] || die "no sum for $BP"
 	[ $(($(blocks4k $b) * 4096)) -ge $IB ] || die "the boot partition is smaller than the zip's $BP image ($IB bytes). Nothing was changed"
-	# the Xiaomi Pad 5's boot_b takes the copy of the partition table in its last 512 KiB too
-	[ $DEV != nabu ] || [ $((IB / 4096)) -le $(gpt_tail_at $b) ] || die "boot_b ($(blocks4k $b) blocks) has no room for the boot image ($IB bytes) and 512 KiB. Nothing was changed"
+	# the Xiaomi Pad 5's boot$NSL takes the copy of the partition table in its last 512 KiB too
+	[ $DEV != nabu ] || [ $((IB / 4096)) -le $(gpt_tail_at $b) ] || die "$BN ($(blocks4k $b) blocks) has no room for the boot image ($IB bytes) and 512 KiB. Nothing was changed"
 	case $DEV in poco|nabu) ;; *) [ -b $BY/up_param ] || say "  (no up_param: the power-on logo will stay as it is)" ;; esac
 	say "  the boot partition has room for VibeOS's boot loader"
+	if [ $DEV = nabu ]; then
+		# boot$NSL and dtbo$NSL as they are (Android's kernel and DTBO, each ending in its AVB footer), whole, for the
+		# way back: into RAM here, before prepare puts the copy of the partition table into boot$NSL's last 512 KiB;
+		# install copies them into the system (/var/lib/vibeos/install/). Not when boot$NSL holds a VibeOS kernel
+		# already (a boot image of header version 0; Android's on this tablet are 3 or 4). Read only
+		rm -f $T-before-boot.img $T-before-dtbo.img $T-before.txt
+		if [ "$(dd if=$b bs=8 count=1 2>/dev/null)" = "ANDROID!" ] && [ "$(u32 $b 40)" = 0 ]; then
+			say "  boot$NSL holds a VibeOS kernel already: no Android boot image there to keep"
+		else
+			d=$(part dtbo$NSL) || die "no dtbo$NSL partition. Nothing was changed"
+			dd if=$b of=$T-before-boot.img bs=1048576 2>/dev/null && dd if=$d of=$T-before-dtbo.img bs=1048576 2>/dev/null &&
+				[ "$(stat -c %s $T-before-boot.img)" = $(($(blocks4k $b) * 4096)) ] && [ "$(stat -c %s $T-before-dtbo.img)" = $(($(blocks4k $d) * 4096)) ] ||
+				die "cannot keep a copy of boot$NSL and dtbo$NSL in this recovery's /tmp. Nothing was changed"
+			{
+				echo "# boot$NSL and dtbo$NSL of this tablet before VibeOS's install ($(date -u +%Y-%m-%d)), whole. To put them back:"
+				echo "# in fastboot, fastboot flash boot$NSL boot$NSL-before.img and fastboot flash dtbo$NSL dtbo$NSL-before.img"
+				echo "# (INSTALL-nabu.txt, GOING BACK)"
+				# a second run (after Step 1 of 2's restart) finds the first run's copy of the partition table there
+				[ "$(dd if=$b bs=4096 skip=$(gpt_tail_at $b) count=1 2>/dev/null | head -n 1)" != "VIBEOS-GPT-BEFORE 1" ] ||
+					echo "# boot$NSL's last 512 KiB here hold VibeOS's copy of the partition table, not Android's AVB footer"
+				echo "slot ${NSL#_}"
+				echo "boot$NSL $(stat -c %s $T-before-boot.img) $(sha256sum < $T-before-boot.img | cut -d' ' -f1)"
+				echo "dtbo$NSL $(stat -c %s $T-before-dtbo.img) $(sha256sum < $T-before-dtbo.img | cut -d' ' -f1)"
+			} > $T-before.txt
+			pmsg "check: kept boot$NSL and dtbo$NSL: $(grep -E '^(boot|dtbo)' $T-before.txt | cut -c1-40 | tr '\n' ' ')"
+			say "  boot$NSL and dtbo$NSL as they are now: kept, for the way back"
+		fi
+	fi
 	;;
 find)
 	[ -n "$BY" ] || die "no partitions by name"
@@ -176,7 +206,7 @@ install)
 	say "  checking the system"
 	fsck_root $RDEV
 	# room for the payload and the debs, and 256 MiB (the first boot grows it to the whole partition or file)
-	K=0; for k in $(du -sk $T-payload.tar $T-debs | cut -f1); do K=$((K + k)); done
+	K=0; for k in $(du -sk $T-payload.tar $T-debs $(ls $T-before-*.img 2>/dev/null) | cut -f1); do K=$((K + k)); done
 	grow $RDEV $((K / 4 + 65536))
 	mkdir -p $ROOT
 	# noinit_itable: as in the system zip (no lazy inode-table zeroing while it is mounted here)
@@ -207,6 +237,18 @@ install)
 		mkdir -p $GI && cp $GPTB.bin $GI/gpt-before.bin && cp $GPTB.txt $GI/gpt-before.txt &&
 			chmod 644 $GI/gpt-before.bin $GI/gpt-before.txt || fail "cannot write /var/lib/vibeos/install/gpt-before.*"
 		say "  the partition table from before VibeOS: /var/lib/vibeos/install/gpt-before.bin"
+	fi
+	# the Xiaomi Pad 5: boot$NSL and dtbo$NSL from before (check), read back
+	if [ $DEV = nabu ] && [ -s $T-before.txt ]; then
+		mkdir -p $GI && cp $T-before-boot.img $GI/boot$NSL-before.img && cp $T-before-dtbo.img $GI/dtbo$NSL-before.img &&
+			cp $T-before.txt $GI/boot-dtbo-before.txt && chmod 644 $GI/boot$NSL-before.img $GI/dtbo$NSL-before.img $GI/boot-dtbo-before.txt ||
+			fail "cannot write /var/lib/vibeos/install/boot$NSL-before.img"
+		sync; echo 3 > /proc/sys/vm/drop_caches
+		for f in boot dtbo; do
+			[ "$(sha256sum < $GI/$f$NSL-before.img | cut -d' ' -f1)" = "$(sed -n "s/^$f$NSL [0-9]* //p" $T-before.txt)" ] ||
+				fail "/var/lib/vibeos/install/$f$NSL-before.img was not copied correctly"
+		done
+		say "  boot$NSL and dtbo$NSL from before VibeOS: /var/lib/vibeos/install/"
 	fi
 	sync
 	umount -D $ROOT || die "cannot unmount the system"
@@ -352,40 +394,51 @@ boot)
 		check $b boot $SUMS
 		;;
 	nabu)
-		# The Xiaomi Pad 5: slot b's boot, which ABL starts once slot b is the active one (header v0: the kernel, its
-		# DTB and VibeOS's initramfs, which boots the partition named linux): the boot image where it differs, zeros
-		# up to boot_b's last 512 KiB, read back; there the copy of the partition table from before, read back. Not
-		# written: slot a (LineageOS's boot, and vendor_boot with its recovery, dtbo, vbmeta: the way to install again
-		# and back), the slot attributes and the UFS boot LUN. The zip ends in fastboot instead, where
-		# "fastboot set_active b" (ABL's own, proven on this tablet) makes slot b the one that starts
-		b=$(part boot_b) || die "no boot_b partition"
+		# The Xiaomi Pad 5: the active slot's boot, boot$NSL, which ABL starts next (header v0: the kernel, its DTB and
+		# VibeOS's initramfs, which boots the partition named linux): the boot image where it differs, zeros up to its
+		# last 512 KiB, read back; there the copy of the partition table from before, read back. dtbo$NSL: zeros,
+		# read back (ABL lays the slot's DTBO over the kernel's DTB, and an Android DTBO there stops VibeOS's start:
+		# 2026-12-08, slot a with LineageOS's DTBO fell back to slot b). check kept both as they were. Not written:
+		# the other slot, the slot attributes and the UFS boot LUN (XBL's: ABL's set_active moves it, a recovery
+		# cannot, and a slot that does not match it stops in fastboot), vendor_boot, vbmeta
+		b=$(part boot$NSL) || die "no boot$NSL partition"
 		guard $b
+		d=$(part dtbo$NSL) || die "no dtbo$NSL partition"
+		guard $d
 		IB=$(grep '^boot_b ' $SUMS | cut -d' ' -f2)
-		[ -n "$IB" ] && [ $((IB % 4096)) = 0 ] || die "no sum for boot_b"
-		IN=$((IB / 4096)) TA=$(gpt_tail_at $b)
-		[ $IN -le $TA ] || die "boot_b ($(blocks4k $b) blocks) has no room for the boot image ($IB bytes) and 512 KiB"
-		bsum() {	# AT COUNT: sha256 of COUNT 4 KiB blocks of boot_b at block AT (dio, or its cache dropped first)
-			dio $b; [ -n "$DIO" ] || blockdev --flushbufs $b 2>/dev/null
-			dd if=$b bs=1048576 iflag=skip_bytes,count_bytes$DIO skip=$(($1 * 4096)) count=$(($2 * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1
+		[ -n "$IB" ] && [ $((IB % 4096)) = 0 ] || die "no sum for the boot image"
+		IN=$((IB / 4096)) TA=$(gpt_tail_at $b) DN=$(blocks4k $d)
+		[ $IN -le $TA ] || die "boot$NSL ($(blocks4k $b) blocks) has no room for the boot image ($IB bytes) and 512 KiB"
+		bsum() {	# DEV AT COUNT: sha256 of COUNT 4 KiB blocks of DEV at block AT (dio, or its cache dropped first)
+			dio $1; [ -n "$DIO" ] || blockdev --flushbufs $1 2>/dev/null
+			dd if=$1 bs=1048576 iflag=skip_bytes,count_bytes$DIO skip=$(($2 * 4096)) count=$(($3 * 4096)) 2>/dev/null | sha256sum | cut -d' ' -f1
 		}
 		zsum() { dd if=/dev/zero bs=4096 count=$1 2>/dev/null | sha256sum | cut -d' ' -f1; }	# (a dd that fails is not zeros)
 		w=
-		if [ "$(bsum 0 $IN)" != "$(grep '^boot_b ' $SUMS | cut -d' ' -f3)" ]; then
-			dd if=$T-boot_b.img of=$b bs=1048576 conv=notrunc,fsync 2> $T-dd.err || die "cannot write boot_b: $(lastlines $T-dd.err)"
+		if [ "$(bsum $d 0 $DN)" != "$(zsum $DN)" ]; then
+			dd if=/dev/zero of=$d bs=4096 count=$DN conv=notrunc,fsync 2> $T-dd.err || die "cannot clear dtbo$NSL: $(lastlines $T-dd.err)"
+			w=" written"
+		fi
+		[ "$(bsum $d 0 $DN)" = "$(zsum $DN)" ] || die "dtbo$NSL did not clear"
+		if [ -n "$w" ]; then say "  dtbo$NSL cleared (Android's DTBO would stop VibeOS's start)"; else say "  dtbo$NSL: clear already"; fi
+		pmsg "boot: dtbo$NSL${w:- as it was} zeros, read back right"
+		w=
+		if [ "$(bsum $b 0 $IN)" != "$(grep '^boot_b ' $SUMS | cut -d' ' -f3)" ]; then
+			dd if=$T-boot_b.img of=$b bs=1048576 conv=notrunc,fsync 2> $T-dd.err || die "cannot write boot$NSL: $(lastlines $T-dd.err)"
 			w=" written"
 		fi
 		c=$((TA - IN))
-		if [ $c -gt 0 ] && [ "$(bsum $IN $c)" != "$(zsum $c)" ]; then
-			dd if=/dev/zero of=$b bs=4096 seek=$IN count=$c conv=notrunc,fsync 2> $T-dd.err || die "cannot clear boot_b: $(lastlines $T-dd.err)"
+		if [ $c -gt 0 ] && [ "$(bsum $b $IN $c)" != "$(zsum $c)" ]; then
+			dd if=/dev/zero of=$b bs=4096 seek=$IN count=$c conv=notrunc,fsync 2> $T-dd.err || die "cannot clear boot$NSL: $(lastlines $T-dd.err)"
 			w=" written"
 		fi
 		check $b boot_b $SUMS
-		[ $c = 0 ] || [ "$(bsum $IN $c)" = "$(zsum $c)" ] || die "boot_b was not cleared up to its last 512 KiB"
-		if [ -n "$w" ]; then say "  VibeOS's kernel to boot_b (slot b)"; else say "  VibeOS's kernel in boot_b (slot b): there already"; fi
-		pmsg "boot: boot_b${w:- as it was}, read back right"
+		[ $c = 0 ] || [ "$(bsum $b $IN $c)" = "$(zsum $c)" ] || die "boot$NSL was not cleared up to its last 512 KiB"
+		if [ -n "$w" ]; then say "  VibeOS's kernel to boot$NSL (slot ${NSL#_}, the active one)"; else say "  VibeOS's kernel in boot$NSL (slot ${NSL#_}): there already"; fi
+		pmsg "boot: boot$NSL${w:- as it was}, read back right"
 		if gpt_check; then
-			gpt_stash $b $TA || die "the copy of the partition table did not go into the end of boot_b"
-			say "  the partition table from before VibeOS: also in the last 512 KiB of boot_b"
+			gpt_stash $b $TA || die "the copy of the partition table did not go into the end of boot$NSL"
+			say "  the partition table from before VibeOS: also in the last 512 KiB of boot$NSL"
 		fi
 		;;
 	s5e)
@@ -502,6 +555,28 @@ bcb)
 	[ "$(dd if=$m bs=4096 count=1 2>/dev/null | tail -c +833 | sha256sum | cut -d' ' -f1)" = "$MR" ] ||
 		die "misc changed behind its bootloader message"
 	;;
-*) die "usage: install.sh check|find|install|boot|bcb" ;;
+logs)
+	# The Xiaomi Pad 5's one-zip restarts the tablet itself, and TWRP's adb serves only the sideload meanwhile: this
+	# recovery's log (/tmp/recovery.log) and the zip's own (the prop file, the progress log, the tools' errors) go
+	# into the system first, /var/lib/vibeos/install/logs-DATE/, so that VibeOS shows how its install went. Best
+	# effort: updater-script goes on whatever this returns
+	[ $DEV = nabu ] || die "logs: only the Xiaomi Pad 5's one-zip keeps the recovery's log"
+	KIND=$(get kind) NAME=$(get name) DEVP=$(get dev)
+	open_root
+	mkdir -p $ROOT
+	if mount -t ext4 -o noatime $RDEV $ROOT 2> /dev/null; then
+		L=$ROOT/var/lib/vibeos/install/logs-$(date -u +%Y%m%d-%H%M%S)
+		mkdir -p $L
+		for f in /tmp/recovery.log $MEMLOG $P $T-*.err; do [ ! -f $f ] || cp $f $L/ 2> /dev/null; done
+		chmod -R go-w $L 2> /dev/null
+		sync
+		umount -D $ROOT
+		say "  this install's logs: /var/lib/vibeos/install/${L##*/}"
+	else
+		say "  (the install's logs could not go into the system)"
+	fi
+	close_root
+	;;
+*) die "usage: install.sh check|find|install|boot|bcb|logs" ;;
 esac
 exit 0

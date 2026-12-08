@@ -44,6 +44,13 @@ for n in userdata linux vibeos recovery; do
 	done
 done
 part() { [ -n "$BY" ] && [ -e "$BY/$1" ] && readlink -f "$BY/$1"; }
+# A/B: NSL, the slot this recovery runs in (_a or _b; TWRP started with fastboot boot: the active one, which ABL starts
+# next), and NOT, the other one. The Xiaomi Pad 5's one-zip writes VibeOS's boot into boot$NSL and changes no slot:
+# ABL's set_active also moves the UFS boot LUN (XBL's), which a recovery cannot, and slot b with the LUN still on
+# slot a's XBL stopped in fastboot (2026-12-08)
+NSL=$(getprop ro.boot.slot_suffix 2>/dev/null)
+[ -n "$NSL" ] || NSL=$(tr ' ' '\n' < /proc/cmdline 2>/dev/null | sed -n 's/^androidboot.slot_suffix=//p' | tail -n 1)
+NOT=_a; [ "$NSL" != _a ] || NOT=_b
 # sysname DEV: its name in /sys/class/block (by major:minor for a node of our own, such as /tmp/vibeos-loop4)
 sysname() {
 	d=$(readlink -f "$1"); n=$(basename "$d")

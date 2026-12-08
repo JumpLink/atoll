@@ -212,8 +212,9 @@ package_extract_dir("boot-logo", "/tmp/vibeos-boot-logo");'
 run_program("/system/bin/setprop", "sys.powerctl", "reboot");'
 		BOOTF="boot.img s10e-logo boot-logo" ;;
 	nabu)
-		# (a one-zip install only) slot b's boot: the boot image ABL starts there (header v0: the kernel, its DTB and
-		# VibeOS's initramfs, which boots the partition named linux); slot a stays LineageOS's, its recovery with it
+		# (a one-zip install only) the boot image for the active slot's boot (dinstall.sh writes boot_a or boot_b, the
+		# slot TWRP runs in; the file keeps the name boot_b.img): header v0, the kernel, its DTB and VibeOS's initramfs,
+		# which boots the partition named linux
 		NAME="Xiaomi Pad 5" CODES=nabu
 		ASSERT='getprop("ro.product.device") == "nabu" || getprop("ro.build.product") == "nabu"'
 		cp "$D/boot/boot_b.img" "$W/"
@@ -276,12 +277,12 @@ endif;' ;;
 	# BOOT and RECOVERY both start U-Boot (uboot.img: recovery.img's first 4 MiB), which starts Linux from RECOVERY;
 	# keepmisc holds "boot-recovery" until the restart, so that the first boot takes RECOVERY's path, the dual-boot
 	# install's
-	# the Xiaomi Pad 5: slot a, LineageOS's, stays the active one (the zip runs in its recovery and writes no slot
-	# attributes), so the zip ends in fastboot, where the user makes slot b, VibeOS's, the active one. Its recovery
-	# shows the newest line: the last one says what to do. The sleep leaves it on the screen before the restart
-	nabu) DONE='ui_print("Almost done. The tablet now restarts into fastboot. On the computer run: fastboot set_active b, then fastboot reboot");
-run_program("/system/bin/sleep", "15");
-run_program("/system/bin/setprop", "sys.powerctl", "reboot,bootloader");' ;;
+	# the Xiaomi Pad 5: VibeOS is in the active slot (boot and dtbo; no slot changed), so a plain restart starts it.
+	# First TWRP's log and the zip's go into the system (dinstall.sh logs; TWRP's adb serves only the sideload)
+	nabu) DONE='run_program("/system/bin/sh", "/tmp/vibeos-dinstall.sh", "logs");
+ui_print("The tablet now restarts into VibeOS.");
+run_program("/system/bin/sleep", "5");
+run_program("/system/bin/setprop", "sys.powerctl", "reboot");' ;;
 	s5e) [ -s "$D/boot/uboot.img" ] && [ "$(head -c 4194304 "$D/boot/recovery.img" | sha256sum)" = "$(sha256sum < "$D/boot/uboot.img")" ] ||
 			{ echo "full s5e: no $D/boot/uboot.img that is recovery.img's first 4 MiB (full-device.sh s5e)" >&2; exit 1; }
 		cp "$D/boot/uboot.img" "$W/"; sum uboot "$W/uboot.img" >> "$W/device-sums.txt"
@@ -293,9 +294,9 @@ run_program("/system/bin/setprop", "sys.powerctl", "reboot");'
 		BOOTF="recovery.img uboot.img keepmisc" ;;
 	esac
 	script "$Z/full/updater-script.in" "$SV"
-	# the Xiaomi Pad 5's first run stops by design where its recovery keeps its map over Android's data (prepare
-	# leaves again=1): that message, not an error, goes to the screen without "ERROR: ". Its end is not "Done": the
-	# step in fastboot is left (DONE)
+	# the Xiaomi Pad 5's first run stops where the kernel cannot take the new partition table (something still holds
+	# Android's data; prepare leaves again=1): that message, not an error, goes to the screen without "ERROR: ". Its
+	# "Done" says that VibeOS is written: the restart (DONE) follows
 	[ $FDEV != nabu ] || python3 -I - "$W/META-INF/com/google/android/updater-script" <<'PYEOF'
 import sys
 p = sys.argv[1]; s = open(p).read()
