@@ -69,6 +69,51 @@ mkdir -p "$T/proj/out"
 check "an inner writable directory" "y" "$(cat "$T/proj/out/f" 2> /dev/null)"
 [ -e "$T/proj/g" ] && bad "the outer directory was written" || ok "the outer directory stayed read-only"
 
+# bound by descriptor: what is bound is the directory vibeos-sandbox opened, never a link put in its place, and the
+# command holds none of the descriptors
+check "no descriptor of the host's directories inside" "0" \
+  "$(dev -- sh -c "ls -l /proc/\$\$/fd/ | grep -c '$T'" | tr -d ' ')"
+mkdir -p "$T/swap/subprojects" "$T/outside" "$T/outside2" "$T/race/sub"
+ln -s "$T/other" "$T/proj/link"
+"$VS" dev --bind "$T/proj/link" -- touch "$T/ran-link" 2> /dev/null
+check "a link to bind writable is refused" "125 notrun" "$? $([ -e "$T/ran-link" ] && echo ran || echo notrun)"
+"$VS" dev --ro-bind "$T/proj/link" -- touch "$T/ran-link" 2> /dev/null
+check "and read-only" "125 notrun" "$? $([ -e "$T/ran-link" ] && echo ran || echo notrun)"
+# swapped for a link while the command runs (a fetch step, its project's subprojects/): what it writes stays in the
+# directory that was bound, or goes nowhere
+"$VS" dev --ro-bind "$T/swap" --bind "$T/swap/subprojects" --chdir "$T/swap" -- \
+  sh -c 'echo up > subprojects/started; while [ ! -e go ]; do sleep 0.05; done; echo escaped > subprojects/w' \
+  2> /dev/null &
+STEP=$!
+for _ in $(seq 100); do [ -e "$T/swap/subprojects/started" ] && break; sleep 0.05; done
+mv "$T/swap/subprojects" "$T/swap/moved" && ln -s "$T/outside" "$T/swap/subprojects" && touch "$T/swap/go"
+wait "$STEP"
+check "swapped for a link while it runs: nothing written outside" "0" "$(ls -A "$T/outside" | wc -l | tr -d ' ')"
+# and while it starts: a directory and a link to outside exchanged as fast as they can be, against many starts
+ln -s "$T/outside2" "$T/race/link"
+python3 -I - "$T/race/sub" "$T/race/link" <<'PY' &
+import ctypes, sys
+libc = ctypes.CDLL(None, use_errno=True)
+a, b = (p.encode() for p in sys.argv[1:3])
+while True:
+    libc.renameat2(-100, a, -100, b, 2)  # AT_FDCWD, RENAME_EXCHANGE
+PY
+SWAPPER=$!
+REFUSED=0
+STARTED=0
+for i in $(seq 300); do
+  "$VS" dev --ro-bind "$T/race" --bind "$T/race/sub" -- sh -c "echo x > $T/race/sub/w$i" 2> /dev/null
+  if [ $? = 125 ]; then REFUSED=$((REFUSED + 1)); else STARTED=$((STARTED + 1)); fi
+done
+kill "$SWAPPER"
+wait "$SWAPPER" 2> /dev/null
+check "a link exchanged with it as it starts: nothing written outside" "0" "$(ls -A "$T/outside2" | wc -l | tr -d ' ')"
+if [ "$REFUSED" -gt 0 ] && [ "$STARTED" -gt 0 ]; then
+  ok "the exchange met both ($REFUSED starts saw the link and were refused, $STARTED started)"
+else
+  bad "the exchange did not race the starts ($REFUSED refused, $STARTED started)"
+fi
+
 # refused, never run
 RAN="$T/ran"
 for refused in / /proc /dev /sys /run /run/user/1000 relative "$T/proj/../other" "$T/proj/"; do

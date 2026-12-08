@@ -2,19 +2,25 @@
  * (docs/developer/architecture.md, A8). Not an installed app's (vs-bwrap.h): no Wayland, no session bus, no portals,
  * no GPU, no sound, nothing of the user's but what is named.
  *
- *   vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR]… [--home DIR] [--chdir DIR] [--network]
+ *   vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR|FILE]… [--home DIR] [--chdir DIR] [--network]
  *                      [--max-file-size BYTES] -- COMMAND…
  *
  * Inside, the command sees:
  *   /usr, /etc, /opt    the system's, read-only (/etc/machine-id is empty: no device identity for a build to read)
  *   its home            at the user's own path, but an empty temporary directory, or the directory --home names
- *   --bind DIRs         the host's, writable, at the same path; --ro-bind DIRs the same, read-only
+ *   --bind DIRs         the host's, writable, at the same path; --ro-bind DIRs (or FILEs) the same, read-only
  *   /tmp, /var/tmp      its own, empty
  *   /proc, /dev         its own processes only, the basic devices (null, zero, random, a terminal) and nothing else
  *   the network         only with --network (otherwise a loopback of its own, down)
  * and nothing else: not the user's other files, not /run (no sockets, no buses, no agents), no GPU, no cameras, no
  * microphone, no other process. It is the user, not root, and cannot make a user namespace of its own where
  * bubblewrap can stop it. Its process limits: no core files, files of at most --max-file-size bytes (4 GiB).
+ *
+ * Each directory is bound by a descriptor vibeos-sandbox opens without following a link at its end (O_PATH,
+ * O_NOFOLLOW), and bubblewrap binds that descriptor, not the path: a directory swapped for a link after the caller
+ * checked it is refused, and one swapped after it was opened does not change what is bound. The directories above it
+ * are the caller's to trust (vibeos-devd's own: a project's parent is not in any sandbox). bubblewrap closes the
+ * descriptors before the command starts, so nothing inside holds one.
  *
  * It fails closed: the command never runs outside the sandbox. A directory that may not be bound, or no bubblewrap,
  * ends vibeos-sandbox with status 125 and a message; a bubblewrap that cannot make the sandbox (no user namespaces
@@ -27,9 +33,11 @@ G_BEGIN_DECLS
 
 typedef struct {
   const char *home;             /* the path HOME is at inside: the user's own */
-  const char *home_dir;         /* the host directory that is it, writable; NULL: an empty temporary one */
+  int home_fd;                  /* the host directory that is it, writable, by descriptor; -1: an empty temporary one */
   const char *const *rw;        /* host directories bound writable, at the same path */
-  const char *const *ro;        /* … read-only */
+  const int *rw_fds;            /* … each by a descriptor of it (O_PATH): what is bound is what was opened */
+  const char *const *ro;        /* … read-only (directories or files) */
+  const int *ro_fds;
   const char *chdir;            /* where the command starts; NULL: the home */
   gboolean network;
   const char *resolv_conf;      /* where /etc/resolv.conf points when that is outside /etc: bound with the network */

@@ -3,6 +3,7 @@
 #include "vs-dev.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -108,6 +109,7 @@ vs_dev_env (const VsDevSandbox *sb)
 
 typedef struct {
   const char *path;
+  int         fd;
   gboolean    writable;
 } Bind;
 
@@ -187,9 +189,11 @@ vs_dev_bwrap_args (const VsDevSandbox *sb)
 
   /* the home: empty, or the directory it was given; the directories asked for go in after it, so that those under
    * the home (a project in ~/.local/share) are there, and the rest of it is not */
-  if (sb->home_dir)
-    add3 (a, "--bind", sb->home_dir, sb->home);
-  else {
+  if (sb->home_fd >= 0) {
+    add (a, "--bind-fd");
+    g_ptr_array_add (a, g_strdup_printf ("%d", sb->home_fd));
+    add (a, sb->home);
+  } else {
     add (a, "--tmpfs");
     add (a, sb->home);
   }
@@ -199,12 +203,12 @@ vs_dev_bwrap_args (const VsDevSandbox *sb)
     g_autoptr (GArray) binds = g_array_new (FALSE, FALSE, sizeof (Bind));
 
     for (guint i = 0; sb->rw && sb->rw[i]; i++) {
-      Bind bind = { sb->rw[i], TRUE };
+      Bind bind = { sb->rw[i], sb->rw_fds[i], TRUE };
 
       g_array_append_val (binds, bind);
     }
     for (guint i = 0; sb->ro && sb->ro[i]; i++) {
-      Bind bind = { sb->ro[i], FALSE };
+      Bind bind = { sb->ro[i], sb->ro_fds[i], FALSE };
 
       g_array_append_val (binds, bind);
     }
@@ -212,7 +216,9 @@ vs_dev_bwrap_args (const VsDevSandbox *sb)
     for (guint i = 0; i < binds->len; i++) {
       Bind *bind = &g_array_index (binds, Bind, i);
 
-      add3 (a, bind->writable ? "--bind" : "--ro-bind", bind->path, bind->path);
+      add (a, bind->writable ? "--bind-fd" : "--ro-bind-fd");
+      g_ptr_array_add (a, g_strdup_printf ("%d", bind->fd));
+      add (a, bind->path);
     }
   }
 
@@ -249,12 +255,43 @@ bwrap_has (const char *option)
   return strstr (help, option) != NULL;
 }
 
-static gboolean
-is_dir (const char *path)
+/* a descriptor of `path` for bubblewrap to bind (inherited across the exec), opened without following a link at its
+ * end: a directory, or (`file_ok`) a regular file; -1 and a message otherwise */
+static int
+open_bind (const char *path, gboolean file_ok)
 {
   struct stat st;
+  int fd = open (path, O_PATH | O_NOFOLLOW);
 
-  return stat (path, &st) == 0 && S_ISDIR (st.st_mode);
+  if (fd < 0) {
+    g_printerr ("vibeos-sandbox: dev: %s: %s\n", path, g_strerror (errno));
+    return -1;
+  }
+  if (fstat (fd, &st) == 0 && (S_ISDIR (st.st_mode) || (file_ok && S_ISREG (st.st_mode))))
+    return fd;
+  if (S_ISLNK (st.st_mode))
+    g_printerr ("vibeos-sandbox: dev: %s is a link, not a directory\n", path);
+  else
+    g_printerr ("vibeos-sandbox: dev: %s is not a directory\n", path);
+  close (fd);
+  return -1;
+}
+
+static int *
+open_binds (const char *const *paths, gboolean file_ok)
+{
+  guint n = paths ? g_strv_length ((char **) paths) : 0;
+  int *fds = g_new (int, n + 1);
+
+  for (guint i = 0; i < n; i++)
+    if ((fds[i] = open_bind (paths[i], file_ok)) < 0) {
+      for (guint j = 0; j < i; j++)
+        close (fds[j]);
+      g_free (fds);
+      return NULL;
+    }
+  fds[n] = -1;
+  return fds;
 }
 
 int
@@ -267,7 +304,9 @@ vs_dev_run (const char *const *rw, const char *const *ro, const char *home_dir, 
   VsDevSandbox sb = { 0 };
   struct rlimit lim;
   const char *const *lists[] = { rw, ro, NULL };
-  int machine_id;
+  g_autofree int *rw_fds = NULL;
+  g_autofree int *ro_fds = NULL;
+  int machine_id, home_fd = -1;
 
   if (!command || !command[0]) {
     g_printerr ("vibeos-sandbox: dev: no command\n");
@@ -279,12 +318,8 @@ vs_dev_run (const char *const *rw, const char *const *ro, const char *home_dir, 
         g_printerr ("vibeos-sandbox: dev: %s cannot be bound in\n", lists[l][i]);
         return 125;
       }
-      if (!is_dir (lists[l][i])) {
-        g_printerr ("vibeos-sandbox: dev: %s is not a directory\n", lists[l][i]);
-        return 125;
-      }
     }
-  if (home_dir && (!vs_dev_path_ok (home_dir) || !is_dir (home_dir))) {
+  if (home_dir && !vs_dev_path_ok (home_dir)) {
     g_printerr ("vibeos-sandbox: dev: %s cannot be the home\n", home_dir);
     return 125;
   }
@@ -292,6 +327,11 @@ vs_dev_run (const char *const *rw, const char *const *ro, const char *home_dir, 
     g_printerr ("vibeos-sandbox: dev: %s cannot be the working directory\n", chdir_to);
     return 125;
   }
+  /* what is bound is what is opened here, whatever the paths are by the time bubblewrap mounts them */
+  if (!(rw_fds = open_binds (rw, FALSE)) || !(ro_fds = open_binds (ro, TRUE)))
+    return 125;
+  if (home_dir && (home_fd = open_bind (home_dir, FALSE)) < 0)
+    return 125;
 
   /* bubblewrap reads it from this descriptor, which it inherits across the exec */
   machine_id = memfd_create ("machine-id", 0);
@@ -301,9 +341,11 @@ vs_dev_run (const char *const *rw, const char *const *ro, const char *home_dir, 
   }
   sb.machine_id_fd = machine_id;
   sb.home = g_get_home_dir ();
-  sb.home_dir = home_dir;
+  sb.home_fd = home_fd;
   sb.rw = rw;
+  sb.rw_fds = rw_fds;
   sb.ro = ro;
+  sb.ro_fds = ro_fds;
   sb.chdir = chdir_to;
   sb.network = network;
   sb.resolv_conf = resolv_real && !g_str_has_prefix (resolv_real, "/etc/") && !g_str_has_prefix (resolv_real, "/usr/")

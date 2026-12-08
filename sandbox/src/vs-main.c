@@ -3,7 +3,7 @@
  *   vibeos-sandbox run [--file-forwarding] APP-ID -- COMMAND…   run COMMAND as the app, in its sandbox
  *   vibeos-sandbox run [--ro-bind DIR]… [--declared LIST] [--chdir DIR] APP-ID -- COMMAND…
  *                                                               a developer's preview of an app not installed
- *   vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR]… [--home DIR] [--chdir DIR] [--network]
+ *   vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR|FILE]… [--home DIR] [--chdir DIR] [--network]
  *                      [--max-file-size BYTES] -- COMMAND…     run COMMAND in the developer's sandbox (vs-dev.h)
  *   vibeos-sandbox add [--origin=store|file] PACKAGE…           sandbox the apps of installed packages
  *   vibeos-sandbox remove PACKAGE…                              stop sandboxing them (their files stay)
@@ -38,7 +38,7 @@ usage (void)
   g_printerr ("Usage:\n"
               "  vibeos-sandbox run [--file-forwarding] APP-ID -- COMMAND…\n"
               "  vibeos-sandbox run [--ro-bind DIR]… [--declared LIST] [--chdir DIR] APP-ID -- COMMAND…\n"
-              "  vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR]… [--home DIR] [--chdir DIR] [--network]\n"
+              "  vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR|FILE]… [--home DIR] [--chdir DIR] [--network]\n"
               "                     [--max-file-size BYTES] -- COMMAND…\n"
               "  vibeos-sandbox add [--origin=store|file] PACKAGE…\n"
               "  vibeos-sandbox remove PACKAGE…\n"

@@ -112,10 +112,12 @@ docs/developer/               this file, the manifest reference, the agents' gui
   enough, because the offline build cannot unpack into a read-only project). No project code runs in it: Meson reads
   the `.wrap` files, downloads, checks each `source_hash` and unpacks. The configure after it gets
   `--wrap-mode=nodownload`. A `subprojects` that is a link or not the project's own directory is refused, and is
-  checked again right before the step starts. That check and the bind are by path, so a process that can write the
-  project could swap `subprojects/` for a link between them; today only the developer writes it, and a bind by
-  descriptor in `vibeos-sandbox` closes the race before anything else can (a prerequisite of A9). A
-  project without wraps builds exactly as before.
+  checked again right before the step starts. What is bound is not looked up by path again: `vibeos-sandbox dev`
+  opens each directory it binds without following a link at its end (`O_PATH|O_NOFOLLOW`) and bubblewrap mounts that
+  descriptor (`--bind-fd`), then closes it before the command starts. So a `subprojects/` swapped for a link after
+  devd's check is refused, and one swapped after it was opened changes nothing that is bound (tested: a link put in
+  its place between devd's check and the step, a link exchanged with it hundreds of times against the starts, and a
+  swap while the step runs). A project without wraps builds exactly as before.
 - **Resource caps**: every step runs through `systemd-run --user --scope` with `MemoryMax`, `MemorySwapMax`,
   `TasksMax` and `CPUWeight=20` (the user's other programs have 100), sized for a phone (plan §5.7) and measured on
   one (A8 status below). systemd-run makes the scope before it becomes the command, so nothing of the project runs
@@ -175,10 +177,9 @@ A9 and A10's package are done and tested on x86-64 the same way (8 December 2026
 private bus, as a client talks to it (both handshakes, a project from creation through build, preview, cancel, logs,
 package and install, hostile input), packages (what they hold, the permissions they declare, what is refused, a
 project's code that tries to reach the package, validation) and installs through a stand-in for App Installer.
-Built and tested on arm64 in a build chroot, not yet on a device. Not done: the fetch step's `subprojects/` bound by
-descriptor (the race in §3; it matters once an agent runs sandboxed with only its project writable, A13c: an agent the
-user starts with their own rights, as today, can already write wherever the fetch step could), A10's source snapshot,
-and a run of the real agents against the server (that needs the owner's accounts).
+Built and tested on arm64 in a build chroot, not yet on a device. A9's prerequisite, the fetch step's `subprojects/`
+bound by descriptor (§3), is done. Not done: A10's source snapshot, and a run of the real agents against the server
+(that needs the owner's accounts).
 
 | # | Sub-task | Needs | Done when |
 |---|---|---|---|
@@ -190,7 +191,7 @@ and a run of the real agents against the server (that needs the owner's accounts
 | A6 | Tests wired into meson | A2-A5 | `meson test` green on x86-64 and arm64 |
 | A7 | Packaging: `vibeos-sdk-*`, `vibeos-devd` in `debian/control`, `debian/rules`, changelog | A6 | `dpkg-buildpackage` produces them; the session does not start devd (D-Bus activation only) |
 | A8 | Developer sandbox: builds and previews through `vibeos-sandbox` with a developer profile; fail closed; the fetch step for Meson wraps; resource caps in a systemd user scope (§3) | A4 | **Done**: a project cannot read `~` outside itself; no root; preview uses the app's declared permissions; the build is offline; a build over its caps is stopped |
-| A9 | `vibeos-dev-mcp` (stdio MCP over GDBus) and `AGENTS.md`/`CLAUDE.md`/`CODEX.md`. First, before an agent can write a project: the fetch step's `subprojects/` bound by descriptor, not by path, in `vibeos-sandbox` (§3, the race between devd's check and the bind) | A8 | Claude Code and Codex each create, build and run an app through it; swapping a project's `subprojects/` for a link while it builds cannot make the fetch step write outside the project |
+| A9 | `vibeos-dev-mcp` (stdio MCP over GDBus) and `AGENTS.md`/`CLAUDE.md`/`CODEX.md`. First, before an agent can write a project: the fetch step's `subprojects/` bound by descriptor, not by path, in `vibeos-sandbox` (§3, the race between devd's check and the bind; **done**) | A8 | Claude Code and Codex each create, build and run an app through it; swapping a project's `subprojects/` for a link while it builds cannot make the fetch step write outside the project |
 | A10 | Packaging and snapshot: `vibe-sdk package` (deb), source snapshot (`.vibeosignore`, secret detection, hashes, zstd, file preview) | A4 | A deb that App Installer installs; a snapshot that excludes secrets and is byte-stable. **The deb: done** (devd's `Packages`, `vibe-sdk package`/`install`, `vibe_package_*`); the snapshot is next |
 | A11 | App Studio (GTK 4, libvibeos): Home, Project, Agent, Build, Preview, Permissions, Publish | A4, A9, A10 | A user creates, builds and launches an app without a terminal |
 | A12 | Submission client in devd (`Packages`/market interface): resumable chunked upload, status. The publisher is the Software app's store account (decision 6); devd does not keep its token, and where it gets it for an upload (the keyring item Software already keeps, read when the user confirms, or the token handed over by Software or App Studio with the request) is decided here | A10, B2 | Upload survives a dropped connection; no token in devd's files |

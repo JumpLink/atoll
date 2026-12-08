@@ -11,6 +11,7 @@ VIBEOS_SANDBOX names the vibeos-sandbox to test with (the build tree's); without
 namespaces, in a chroot) the jobs run with VIBEOS_DEVD_SANDBOX=off and the sandbox's own tests are skipped. The caps
 need the user's systemd (systemd-run, a user manager with the memory, pids and cpu controllers); without it they are
 off and their own tests are skipped. VIBEOS_DEVD_TEST_KEEP=1 keeps each test's directory for a look afterwards."""
+import ctypes
 import functools
 import hashlib
 import http.server
@@ -805,6 +806,37 @@ class Wraps(unittest.TestCase):
         self.assertIn('not a directory of the project\'s own', p.stderr)
         self.assertEqual(os.listdir(elsewhere), ['greet.wrap'])
         self.assertEqual(self.server.requests, [])
+
+    @unittest.skipUnless(SANDBOX, NO_SANDBOX)
+    def test_subprojects_swapped_for_a_link_after_the_check_is_not_bound(self):
+        """the race between devd's check of subprojects/ and the fetch step's bind, made certain: vibeos-sandbox is
+        started through a wrapper that puts a link to a directory with the same wrap in it in place of subprojects/,
+        after devd has checked it and before the sandbox binds it. vibeos-sandbox opens what it binds without
+        following a link, so the step is refused and nothing is written outside the project."""
+        e = self.e
+        self.wrap_project('top.example.swapped')
+        src = e.project('top.example.swapped')
+        sub = os.path.join(src, 'subprojects')
+        elsewhere = os.path.join(e.base, 'elsewhere')
+        os.mkdir(elsewhere)
+        shutil.copy(os.path.join(sub, 'greet.wrap'), elsewhere)
+        wrapper = os.path.join(e.base, 'swapping-sandbox')
+        with open(wrapper, 'w') as f:
+            f.write('#!/bin/sh\n'
+                    'case " $* " in *" --network "*)\n'
+                    '  if [ ! -L "$SWAP_SUB" ]; then mv "$SWAP_SUB" "$SWAP_SUB.moved" && '
+                    'ln -s "$SWAP_TO" "$SWAP_SUB"; fi ;;\n'
+                    'esac\n'
+                    'exec "$SWAP_REAL" "$@"\n')
+        os.chmod(wrapper, 0o755)
+        e.stop()
+        e.start(VIBEOS_SANDBOX=wrapper, SWAP_SUB=sub, SWAP_TO=elsewhere, SWAP_REAL=SANDBOX)
+        p = e.sdk('build', 'top.example.swapped', timeout=180)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertTrue(os.path.islink(sub), 'the wrapper did not swap')
+        self.assertEqual(sorted(os.listdir(elsewhere)), ['greet.wrap'], 'the fetch wrote outside the project')
+        self.assertEqual(self.server.requests, [])
+        self.assertIn('is a link, not a directory', p.stdout + p.stderr, p.stdout[-2000:])
 
 
 # ---- resource caps -----------------------------------------------------------------------------------------------
