@@ -163,35 +163,43 @@ docs/developer/               this file, the manifest reference, the agents' gui
   project's files (the agent's own file tools do) and none publishes: a `vibe_market_*` call is refused.
 - **Sessions** (A13c, `devd-sessions.c`, D-Bus `vibeos.Devd1.Sessions` in `dbus/vibeos.Devd1.xml`): a coding agent
   working on one project from one prompt, non-interactively, as the user's own agent with its own sign-in. An agent is
-  a **profile**, a key file in `/usr/share/vibeos-sdk/agents/<id>.profile` and never code: its name, the program and
-  the places it is looked for besides `PATH`, the arguments for a prompt (and to continue), how vibeos-dev-mcp is
-  registered with it for the session (an argument or an environment variable, never the user's own configuration),
-  the provider and the disclosure sentence that names it, its own configuration and sign-in directories, its model,
-  how to install it and how to sign in, and environment settings that are not secrets (a name that looks like a key,
-  token, secret or password is refused: devd never stores, passes or proxies a login). Four ship: Claude Code
-  (Anthropic), Codex (OpenAI), and OpenCode with `deepseek` and with `zai-coding-plan` (decision 5). A session is a job
+  a **profile**, a key file in `/usr/share/vibeos-sdk/agents/<id>.profile` and never code: its name, the vendor's
+  installer, where that puts the program in the agent's home, its sign-in command and the file that means it is
+  signed in, the arguments for a prompt (and to continue), how vibeos-dev-mcp is registered with it for the session
+  (an argument or an environment variable), the provider and the disclosure sentence that names it, its model, and
+  environment settings that are not secrets (a name that looks like a key, token, secret or password is refused:
+  devd never stores, passes or proxies a login). Four ship: Claude Code (Anthropic), Codex (OpenAI), and OpenCode
+  with `deepseek` and with `zai-coding-plan` (decision 5). **The agent never runs outside the developer sandbox**:
+  devd installs it (`InstallAgent`, a session of kind `install`: the vendor's installer with the network on and the
+  agent's own home, `~/.local/share/vibeos/agents/<profile>`, as the sandbox's home and the only thing writable),
+  signs it in (`SignIn`, kind `sign-in`: its sign-in command on a pty of devd's, the home writable but for the
+  program, links reported as `SessionLink`, a pasted code taken by `SendInput`) and starts it (kind `agent`). Nothing
+  on `PATH` or in the user's `~/.local/bin` is used. A session is a job
   of kind `session` (so `GetJob`, `GetJobLog`, `CancelJob` and the job signals work for it), started at once and not in
-  the builds' queue, one at a time, stopped after an hour. It runs as `vibeos-sandbox dev`: the project read and write,
-  the profile's own directories read and write (each bound only for its own profile), the agent's program read-only,
-  the network on, an empty home otherwise, not root, every bind by descriptor; its session bus is an
+  the builds' queue, one at a time (of any kind), stopped after an hour (an install or a sign-in after 15 minutes). It
+  runs as `vibeos-sandbox dev`: the project read and write, the agent's own home as the home (`--home`), its program
+  read-only in it (`--ro-home`, opened beneath the home with no link followed), the network on, not root, every bind
+  by descriptor; its session bus is an
   `xdg-dbus-proxy` that lets through only devd's tool calls (Projects, Builds, Runtime, Packages, Sdk, by method;
   never Sessions), and devd answers a call that comes through a session's proxy (it knows the caller by its process
   group) for the session's own project only. **The gate**: devd reads `vibeos.Dictate dev-mode`; while it is off
   `StartSession` is `DevModeOff`, and turning it off stops every session at once (`stopped-by` `dev-mode`). Without
-  the key (no Vibe) it is off. **Missing agent** (decision 5 is open): not found on `PATH` or in the profile's places
-  is `NotInstalled`, whose message is the profile's install text; devd installs nothing and downloads nothing.
+  the key (no Vibe) it is off. **Missing agent**: one devd has not installed is `NotInstalled`, one not signed in
+  `NotSignedIn`; Vibe offers the install and sign-in cards.
   **Texts** (A13e): `GetDevMode` gives what turning the switch on means and what turning it off does, and each profile
   its disclosure, so Vibe and App Studio show them as they are. The D-Bus surface: `GetDevMode`, `DevModeChanged`,
-  `ListProfiles`, `StartSession (project, profile, prompt, options) -> session`, `StopSession`, `GetSession`,
+  `ListProfiles`, `StartSession (project, profile, prompt, options) -> session`, `InstallAgent (profile, options) ->
+  session`, `SignIn (profile, options) -> session`, `SendInput (session, text)`, `StopSession`, `GetSession`,
   `ListSessions`, `ReadOutput (session, offset) -> (data, next)`, `SessionChanged (session, state, stopped_by)`,
-  `SessionOutput (session, size)`.
+  `SessionOutput (session, size)`, `SessionLink (session, url)`.
   How it is built: `devd-profiles.c` reads the profiles (a bad one is left out with the reason in the journal: a
-  setting whose name looks like a secret, a directory that is the home, holds it or is the user's keys, keyrings,
-  dconf or devd's own files, arguments without `{prompt}` as an argument of its own); `devd-sessions.c` watches the
+  setting whose name looks like a secret, a program or a directory that is not `~/…` in the agent's home, an
+  installer that is not an absolute program, arguments without `{prompt}` as an argument of its own); the program is
+  found by following its links inside the agent's home (one to the user's home's path is to the agent's, which is
+  mounted there), never out of it; `devd-sessions.c` watches the
   key (its change signal, and a look every quarter second while a session runs) and starts the session through
-  `vibeos-sandbox dev` with `--bind` for the project and the profile's directories (made 0700 when missing; a link is
-  refused), `--ro-bind` for an agent installed outside `/usr` and `/opt` (its file, the `node_modules` it is in, its
-  `ProgramDirs`) and for vibeos-dev-mcp, `--network`, `--setenv` for the profile's settings and `NO_COLOR=1`, and
+  `vibeos-sandbox dev` with `--home` the agent's home (made 0700 when missing; a link is refused), `--ro-home` for
+  its `ProgramDirs`, `--bind` for the project, `--ro-bind` for vibeos-dev-mcp when it is outside `/usr`, `--network`, `--setenv` for the profile's settings and `NO_COLOR=1`, and
   `--bus-call vibeos.Devd=vibeos.Devd1.<interface>.*@/vibeos/Devd` for the five tool interfaces. vibeos-sandbox starts
   that bus filter, xdg-dbus-proxy, in the sandbox's process group, binds its socket at `/run/vibeos/bus` (the only
   thing of `/run`) and keeps it with `--sync-fd`, so it leaves with the sandbox; it fails closed without a session
@@ -341,9 +349,9 @@ Rules:
    goes only to VibeOS's model server. A coding agent is different: its prompts and the project's files go to its
    provider, under the user's own account with it (devd never stores or proxies that login; plan §6.2). So the
    settings and the first switch-on say so (A13e), and every session shows which agent it is.
-5. **Sessions run under the developer sandbox** (A8): the project read/write, the agent's own configuration and
-   sign-in directories, no other files, no root, outbound network for the agent's provider, the build isolated from
-   the session (builds are devd's jobs, in sandboxes of their own). Their D-Bus surface is `vibeos.Devd1.Sessions`
+5. **Sessions run under the developer sandbox** (A8): the project read/write, the agent's own home (devd's, where devd
+   installed it and signed it in, also in the sandbox), no other files, no root, outbound network for the agent's
+   provider, the build isolated from the session (builds are devd's jobs, in sandboxes of their own). Their D-Bus surface is `vibeos.Devd1.Sessions`
    (§3, Sessions).
 6. **Tested without a model.** `apps/vibe/tests/agent-eval-mock.c` already drives the tools with scripted replies; the
    dev tools get cases there (`tests/agent-eval/dev.json`, devd stood in for by `tests/dev-mock.c`), and

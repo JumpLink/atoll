@@ -17,6 +17,10 @@ resources, prompts or sampling.
 
 ## Registering it
 
+On a VibeOS phone, don't register it yourself: a coding agent runs only in devd's sessions (below), which install
+the agent, sign it in and register vibeos-dev-mcp for each session, all inside the developer sandbox. An agent you
+start in a terminal has all of your files. What follows is how each client registers an MCP server, for reference.
+
 Each client keeps its own list of MCP servers. What follows is from each client's documentation as it stood on
 8 December 2026; it has not been run against the clients themselves, which need the user's own account.
 
@@ -124,44 +128,71 @@ The usual loop:
 ## Sessions: the agent started for the user
 
 With Vibe Dev mode on (Vibe's settings, the `vibeos.Dictate` key `dev-mode`), Vibe and App Studio can have
-vibeos-devd start the user's own coding agent on a project, from one prompt, with nobody at a terminal
-(`vibeos.Devd1.Sessions`, architecture.md §3). devd registers vibeos-dev-mcp with the agent for that session only,
-by an argument or an environment variable: the user's own MCP configuration is not read or changed. One session runs
-at a time, for an hour at most; turning Vibe Dev mode off stops it at once.
+vibeos-devd start a coding agent on a project, from one prompt, with nobody at a terminal (`vibeos.Devd1.Sessions`,
+architecture.md §3). devd registers vibeos-dev-mcp with the agent for that session only, by an argument or an
+environment variable. One session runs at a time, for an hour at most; turning Vibe Dev mode off stops it at once.
+docs/developer/try-it.md is the user's walk-through.
 
-The user installs the agent and signs in to it, once, in a terminal; devd does neither, downloads nothing and never
-sees the sign-in. Each agent is a profile in `/usr/share/vibeos-sdk/agents/`, which says how to install it and sign
-in, and the sentence that names who gets the prompts and the project's files:
+**The agent never runs outside the developer sandbox**, not even to install it or to sign in. devd installs it
+(`InstallAgent`: the vendor's own installer, in the sandbox, network on), signs it in (`SignIn`: its sign-in command
+on a terminal of devd's, in the sandbox) and starts it (`StartSession`). In all three the sandbox's home is the
+agent's own home, `~/.local/share/vibeos/agents/<profile>/`, which is devd's: the installer writes nothing else, the
+sign-in stays there, and a session has that home and its project, nothing else of the user's. An agent the user
+installed in a terminal, on `PATH` or in `~/.local/bin`, is never used.
 
-| Profile | Started as | Its own directories | Provider |
-|---|---|---|---|
-| `claude-code` | `claude -p PROMPT --mcp-config '{"mcpServers":{"vibeos":…}}' --strict-mcp-config --permission-mode acceptEdits --allowedTools 'mcp__vibeos__*'` (`-c` to go on) | `~/.claude` | Anthropic |
-| `codex` | `codex exec --skip-git-repo-check --sandbox danger-full-access -c approval_policy="never" -c cli_auth_credentials_store="file" -c mcp_servers.vibeos.command="…" -c mcp_servers.vibeos.required=true PROMPT` (`resume --last` to go on) | `~/.codex` | OpenAI |
-| `opencode-deepseek` | `opencode run --standalone --auto --model deepseek/deepseek-v4-pro PROMPT`, the MCP server in `OPENCODE_CONFIG_CONTENT` (`--continue` to go on) | `~/.config/opencode`, `~/.local/share/opencode`, `~/.cache/opencode` | DeepSeek |
-| `opencode-zai` | the same with `--model zai-coding-plan/glm-5.4` | the same | Z.ai |
+| Profile | Installed with | Signed in with | Started as | Provider |
+|---|---|---|---|---|
+| `claude-code` | `curl -fsSL https://claude.ai/install.sh \| bash` (`~/.local/bin/claude` → `~/.local/share/claude/versions/<v>`) | `claude auth login` (a link; a code pasted back if the page shows one); `~/.claude/.credentials.json` | `claude -p PROMPT --mcp-config '{"mcpServers":{"vibeos":…}}' --strict-mcp-config --permission-mode acceptEdits --allowedTools 'mcp__vibeos__*'` (`-c` to go on) | Anthropic |
+| `codex` | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` (`~/.local/bin/codex` → `~/.codex/packages/standalone/current/bin/codex`) | `codex login` (a link; the page comes back to `localhost:1455`); `~/.codex/auth.json` | `codex exec --skip-git-repo-check --sandbox danger-full-access -c approval_policy="never" -c cli_auth_credentials_store="file" -c mcp_servers.vibeos.command="…" -c mcp_servers.vibeos.required=true PROMPT` (`resume --last` to go on) | OpenAI |
+| `opencode-deepseek` | `curl -fsSL https://opencode.ai/v2/install \| bash` (`~/.opencode/bin/opencode`) | `opencode auth login deepseek` (the API key, pasted); `~/.local/share/opencode/auth.json` | `opencode run --standalone --auto --model deepseek/deepseek-v4-pro PROMPT`, the MCP server in `OPENCODE_CONFIG_CONTENT` (`--continue` to go on) | DeepSeek |
+| `opencode-zai` | the same | `opencode auth login zai-coding-plan` | the same with `--model zai-coding-plan/glm-5.4` | Z.ai |
 
-What a session has: the project, read and write, and starting there; the profile's own directories, read and write,
-which no other profile's session has; the agent's program, read-only, when it is not the system's; the system's
-programs and libraries; the network; an empty home and `/tmp` otherwise; not root. Its session bus reaches devd's
-tool calls only, for its own project: a new project, another project or the Sessions interface is refused, through
-the MCP server and on the bus alike. Codex's own sandbox is off in a session (`danger-full-access`): it would be
-bubblewrap again, inside the session's.
+Both vendors' installers check the SHA-256 of what they download (Anthropic's against its release manifest,
+OpenAI's against its release's checksums). Running `InstallAgent` again updates the agent; in a session its
+auto-updater is off and its program read-only.
 
-From each agent's documentation, as it stood on 8 December 2026, and not yet run with a real sign-in (that needs the
-owner's accounts): that `claude -p` signs in from `~/.claude/.credentials.json` when the rest of the home is empty
-(`~/.claude.json` is not kept between sessions); that `codex exec` runs MCP tools without asking under
-`approval_policy="never"`, that `resume --last` takes the options given before it, and that its sign-in has to be in
-a file (`codex login -c 'cli_auth_credentials_store="file"'`), as a session cannot reach the keyring; that OpenCode 2
-reads `OPENCODE_CONFIG_CONTENT` and its `mcp` shape, which are documented for OpenCode 1 (2's migration notes say it
-reads that shape). The tests start a stand-in agent instead (`vibeos-devd/tests/stand-in-agent.py`), which drives
-vibeos-dev-mcp from inside its session as an agent does.
+What a session has: the project, read and write, and starting there; the agent's own home, read and write, but for
+its program (the profile's `ProgramDirs`, read-only, bound beneath the home without following any link); the
+system's programs and libraries; the network; its own `/tmp`; not root. Its session bus reaches devd's tool calls
+only, for its own project: a new project, another project or the Sessions interface is refused, through the MCP
+server and on the bus alike. Codex's own sandbox is off in a session (`danger-full-access`): it would be bubblewrap
+again, inside the session's. An install or a sign-in has no project and no session bus at all.
 
-A new agent, or a new provider for one, is a new profile: a key file, group `[Profile]`, with `Name`, `Agent`,
-`Provider`, `Model`, `Disclosure`, `Install`, `SignIn` (the last three can be localized, `Disclosure[de]=`),
-`Program` and `Places` (where to look besides `PATH`), `ProgramDirs`, `Arguments` and `ContinueArguments` (with
-`{prompt}` as an argument of its own, `{mcp-server}` and `{model}`), `ConfigDirs` (under `~`) and `Environment`
-(`NAME=VALUE`, never a key: a name with KEY, TOKEN, SECRET, PASSWORD or CREDENTIAL in it is refused). The keys are
-described in `vibeos-devd/src/devd-profiles.h`.
+The sign-in runs on a pty of devd's, 1000 columns wide so that a link is one line, with the terminal's escapes taken
+out of its output. devd reports each https link it writes (`SessionLink`, and `links` in `GetSession`), and Vibe
+shows it for the user to open: the browser comes back to the agent on localhost, as the sandbox shares the phone's
+network. A sign-in that shows a code takes it from `SendInput`. One that has signed in and does not end by itself is
+stopped a few seconds after its sign-in file appears, and ends `succeeded`.
+
+Checked on 9 December 2026 on x86-64: both real installers, run through `InstallAgent` in the sandbox, installed
+Claude Code 2.1.340 and Codex 0.174.0 into the agent's home. Both started there with their program read-only
+(`claude --version`, `claude auth status`, `codex --version`, `codex login status`). `claude auth login`, through
+`SignIn`, wrote its `https://claude.ai/oauth/authorize?…` link, which devd reported, and waited for a code; `codex
+login` wrote its `https://auth.openai.com/oauth/authorize?…` link and listened on `localhost:1455`. No sign-in was
+completed and no real session has run: those need the owner's accounts. Still from the documentation only:
+- that `claude -p` works with `~/.claude/.credentials.json` and a `~/.claude.json` of its own;
+- that `codex exec` runs the MCP tools without asking under `approval_policy="never"`. Codex cancels approval
+  requests in `exec`, and a tool marked destructive (`vibe_job_cancel`) always asks;
+- that OpenCode 2 reads `OPENCODE_CONFIG_CONTENT`, and that its `auth login` takes a typed key.
+
+The tests use a stand-in agent, installer and sign-in instead (`vibeos-devd/tests/stand-in-agent.py`).
+
+A new agent, or a new provider for one, is a new profile: a key file, group `[Profile]`, with these keys.
+
+- **Texts:** `Name`, `Agent`, `Provider`, `Model`, and `Disclosure`, `Install` and `SignIn`. The last three can be
+  localized (`Disclosure[de]=`).
+- **Installer:** the vendor's installer, as a command with an absolute program first. `{agents}` is the SDK's
+  agents directory.
+- **Program:** where the installer puts the program, as `~/…` in the agent's home. Links are followed inside that
+  home.
+- **ProgramDirs:** read-only in sign-ins and sessions.
+- **SignInArguments and SignedIn:** the sign-in command's arguments, and the files in the home that mean it is
+  signed in.
+- **Arguments and ContinueArguments:** with `{prompt}` as an argument of its own, `{mcp-server}` and `{model}`.
+- **Environment:** `NAME=VALUE`, never a key. A name with KEY, TOKEN, SECRET, PASSWORD or CREDENTIAL in it is
+  refused.
+
+The keys are described in `vibeos-devd/src/devd-profiles.h`.
 
 ## Packages
 
