@@ -39,12 +39,13 @@ gboolean devd_jobs_stop       (guint job, const char *by, GError **error);
 
 /* a coding agent's session (devd-sessions.h): `argv` is the whole command, in its sandbox already. The job is made,
  * not started: devd_jobs_session_begin starts it at once (not in the builds' queue), and it is stopped after
- * `timeout_s` (0: never). `terminal`: it runs on a terminal of devd's (a pty, 1000 columns, so that a long link is
- * one line), what it writes goes to its output with the terminal's escapes taken out, and devd_jobs_input types into
- * it; otherwise its input is /dev/null. */
-guint    devd_jobs_session    (const char *project, char **argv, const char *cwd, int timeout_s, gboolean terminal,
-                               GError **error);
-/* types `text` into a running job's terminal, each "\n" as the Enter key */
+ * `timeout_s` (0: never). `what` names it in its log ("agent", "install", "sign-in"). `terminal`: it runs on a
+ * terminal of devd's (a pty, 1000 columns, so that a long link is one line), what it writes goes to its output with
+ * the terminal's escapes taken out, and devd_jobs_input types into it; otherwise its input is /dev/null. */
+guint    devd_jobs_session    (const char *project, const char *what, char **argv, const char *cwd, int timeout_s,
+                               gboolean terminal, GError **error);
+/* types `text` into a running job's terminal as it is, then the Enter key unless it ends in "\n" (which is sent as
+ * the Enter key) */
 gboolean devd_jobs_input      (guint job, const char *text, GError **error);
 void     devd_jobs_session_begin (guint job);
 /* the process group of a running job's process (its leader's pid), 0 when it has none */

@@ -26,6 +26,10 @@ devd_profile_free (DevdProfile *p)
   g_free (p->disclosure);
   g_free (p->install);
   g_free (p->sign_in);
+  g_free (p->install_what);
+  g_free (p->install_from);
+  g_strfreev (p->sign_in_domains);
+  g_free (p->sign_in_code_pattern);
   g_free (p->program);
   g_strfreev (p->program_dirs);
   g_strfreev (p->installer);
@@ -209,6 +213,45 @@ load_one (const char *file, const char *id, char **why)
     *why = g_strdup ("Installer: the command starts with a program's absolute path");
     return NULL;
   }
+  for (guint i = 0; i < 2; i++) {
+    const char *key = i ? "InstallFrom" : "InstallWhat";
+    char **field = i ? &p->install_from : &p->install_what;
+
+    g_clear_error (&error);
+    if (!(*field = string (k, key, TRUE, &error))) {
+      if (!g_error_matches (error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_KEY_NOT_FOUND)) {
+        *why = g_strdup_printf ("%s: %s", key, error->message);
+        return NULL;
+      }
+      *field = g_strdup ("");
+    }
+  }
+  p->sign_in_domains = list (k, "SignInDomains");
+  for (guint i = 0; p->sign_in_domains[i]; i++) {
+    const char *d = p->sign_in_domains[i];
+
+    for (const char *c = d; *c; c++)
+      if (!(g_ascii_islower (*c) || g_ascii_isdigit (*c) || *c == '-' || *c == '.'))
+        goto bad_domain;
+    if (!*d || d[0] == '.' || g_str_has_suffix (d, ".") || !strchr (d, '.') || strstr (d, ".."))
+      goto bad_domain;
+    continue;
+bad_domain:
+    *why = g_strdup_printf ("SignInDomains: %s is not a host name", d);
+    return NULL;
+  }
+  p->sign_in_code = g_key_file_get_boolean (k, GROUP, "SignInCode", NULL);
+  p->sign_in_shows_code = g_key_file_get_boolean (k, GROUP, "SignInShowsCode", NULL);
+  if (p->sign_in_shows_code) {
+    g_autoptr (GRegex) re = NULL;
+
+    p->sign_in_code_pattern = g_key_file_get_string (k, GROUP, "SignInCodePattern", NULL);
+    if (!p->sign_in_code_pattern || !(re = g_regex_new (p->sign_in_code_pattern, G_REGEX_OPTIMIZE, 0, NULL)) ||
+        g_regex_get_capture_count (re) < 1) {
+      *why = g_strdup ("SignInShowsCode without a SignInCodePattern that has a group for the code");
+      return NULL;
+    }
+  }
   p->sign_in_arguments = g_key_file_get_string_list (k, GROUP, "SignInArguments", NULL, NULL);
   if (p->sign_in_arguments && !p->signed_in[0]) {
     *why = g_strdup ("SignInArguments without SignedIn: devd could not tell that it is signed in");
@@ -380,6 +423,31 @@ devd_profile_signed_in (const DevdProfile *p, const char *home)
     g_autofree char *f = devd_profile_resolve (home, p->signed_in[i], FALSE);
 
     if (f)
+      return TRUE;
+  }
+  return FALSE;
+}
+
+gboolean
+devd_profile_sign_in_link (const DevdProfile *p, const char *url)
+{
+  g_autofree char *host = NULL;
+  const char *start, *end;
+
+  if (!g_str_has_prefix (url, "https://"))
+    return FALSE;
+  start = url + strlen ("https://");
+  end = start + strcspn (start, "/?#");
+  if (memchr (start, '@', end - start))
+    return FALSE;              /* "https://claude.ai:x@elsewhere": not claude.ai */
+  if (memchr (start, ':', end - start))
+    end = memchr (start, ':', end - start);
+  host = g_ascii_strdown (start, end - start);
+  for (guint i = 0; p->sign_in_domains[i]; i++) {
+    const char *d = p->sign_in_domains[i];
+    gsize hl = strlen (host), dl = strlen (d);
+
+    if (!strcmp (host, d) || (hl > dl && host[hl - dl - 1] == '.' && !strcmp (host + hl - dl, d)))
       return TRUE;
   }
   return FALSE;

@@ -24,7 +24,8 @@
 #define LIST_LIMIT         50
 #define KEEP_ENDED         64         /* ended sessions whose callers are still known (and refused) */
 #define MAX_CALLERS        4096
-#define SETUP_TIMEOUT_S    900        /* an install or a sign-in: 15 minutes */
+#define INSTALL_TIMEOUT_S  900        /* an install: 15 minutes */
+#define SIGN_IN_TIMEOUT_S  600        /* a sign-in: 10 minutes, then it is taken as abandoned */
 #define MAX_TYPED          4096
 #define MAX_LINKS          16
 #define MAX_LINK           4096
@@ -68,6 +69,10 @@ typedef struct {
   guint64  scanned;
   GString *carry;
   gint64   signed_in;
+  DevdProfile *p;      /* its profile, as it was when it started */
+  char    *starter;    /* the unique bus name of who started it: the only one that sees what it writes */
+  guint    watch;      /* … watched: a sign-in whose starter leaves is stopped */
+  char    *code;       /* the code a device flow shows, once seen */
 } Session;
 
 static struct {
@@ -106,6 +111,11 @@ session_free (Session *s)
   g_clear_pointer (&s->links, g_ptr_array_unref);
   if (s->carry)
     g_string_free (s->carry, TRUE);
+  if (s->watch)
+    g_bus_unwatch_name (s->watch);
+  g_clear_pointer (&s->p, devd_profile_free);
+  g_free (s->starter);
+  g_free (s->code);
   g_free (s);
 }
 
@@ -242,12 +252,14 @@ scan_links (Session *s)
       len--;
     link = g_strndup (at, len);
     at = e;
+    /* only a link to the provider's own sign-in (its SignInDomains): not one to anywhere a program printed */
     if (len <= strlen ("https://") + 3 || len > MAX_LINK || s->links->len >= MAX_LINKS ||
+        !s->p || !devd_profile_sign_in_link (s->p, link) ||
         g_ptr_array_find_with_equal_func (s->links, link, g_str_equal, NULL))
       continue;
     g_ptr_array_add (s->links, g_strdup (link));
-    if (S.events && S.events->session_link)
-      S.events->session_link (s->id, link, S.data);
+    if (S.events && S.events->session_link && s->starter)
+      S.events->session_link (s->id, link, s->starter, S.data);
   }
   /* what is left to look at again: from the link that may go on, or the last few bytes */
   if (at && at > s->carry->str)
@@ -258,15 +270,40 @@ scan_links (Session *s)
     g_string_truncate (s->carry, 0);
 }
 
+/* the code a device flow shows (SignInCodePattern's first group), from the start of its output */
+static void
+scan_code (Session *s)
+{
+  g_autoptr (GRegex) re = NULL;
+  g_autoptr (GMatchInfo) match = NULL;
+  g_autoptr (GBytes) chunk = NULL;
+  g_autofree char *text = NULL;
+  guint64 next;
+  gsize n;
+  const char *data;
+
+  if (s->code || !s->p || !s->p->sign_in_shows_code ||
+      !(re = g_regex_new (s->p->sign_in_code_pattern, 0, 0, NULL)) ||
+      !(chunk = devd_jobs_log_read (s->id, 0, &next)))
+    return;
+  data = g_bytes_get_data (chunk, &n);
+  text = g_utf8_make_valid (data, n);
+  if (g_regex_match (re, text, 0, &match)) {
+    g_autofree char *code = g_match_info_fetch (match, 1);
+
+    if (code && *code && strlen (code) <= 64)
+      s->code = g_steal_pointer (&code);
+  }
+}
+
 /* a sign-in that has signed in: stopped, when its program does not end by itself */
 static void
 check_signed_in (Session *s)
 {
-  g_autoptr (DevdProfile) p = devd_profile_get (s->profile, NULL);
   g_autofree char *home = devd_agent_home (s->profile);
   gint64 now = g_get_monotonic_time ();
 
-  if (!p || !devd_profile_signed_in (p, home))
+  if (!s->p || !devd_profile_signed_in (s->p, home))
     return;
   if (!s->signed_in)
     s->signed_in = now;
@@ -300,6 +337,7 @@ on_output (gpointer data)
     }
     if (!strcmp (s->kind, KIND_SIGN_IN)) {
       scan_links (s);
+      scan_code (s);
       check_signed_in (s);
     }
   }
@@ -349,6 +387,18 @@ profile_info (const DevdProfile *p)
   add (&b, "signed-in", g_variant_new_boolean (program && devd_profile_signed_in (p, home)));
   add (&b, "can-install", g_variant_new_boolean (p->installer != NULL));
   add (&b, "can-sign-in", g_variant_new_boolean (p->sign_in_arguments != NULL));
+  add (&b, "sign-in-domains", g_variant_new_strv ((const char *const *) p->sign_in_domains, -1));
+  add (&b, "sign-in-code", g_variant_new_boolean (p->sign_in_code));
+  add (&b, "sign-in-shows-code", g_variant_new_boolean (p->sign_in_shows_code));
+  add (&b, "install-what", g_variant_new_string (p->install_what));
+  add (&b, "install-from", g_variant_new_string (p->install_from));
+  {
+    g_autofree char *to = g_str_has_prefix (home, g_get_home_dir ()) && home[strlen (g_get_home_dir ())] == '/'
+                            ? g_strconcat ("~", home + strlen (g_get_home_dir ()), NULL)
+                            : g_strdup (home);
+
+    add (&b, "install-to", g_variant_new_string (to));
+  }
   add (&b, "install", g_variant_new_string (p->install));
   add (&b, "sign-in", g_variant_new_string (p->sign_in));
   add (&b, "writable", g_variant_new_strv (writable, -1));
@@ -497,7 +547,7 @@ begin (const char *kind, const char *project, const DevdProfile *p, char **comma
                                        (const char *const *) env, calls, error);
   if (!wrapped)
     return 0;
-  if (!(id = devd_jobs_session (project, wrapped, chdir ? chdir : home, timeout_s, terminal, error)))
+  if (!(id = devd_jobs_session (project, kind, wrapped, chdir ? chdir : home, timeout_s, terminal, error)))
     return 0;
   devd_db_session_add (id, kind, p->id, p->name, p->provider);
   devd_db_audit (!strcmp (kind, KIND_AGENT) ? "session" : kind, project, p->id);
@@ -635,12 +685,24 @@ devd_sessions_install (const char *profile, GVariant *options, GError **error)
     g_ptr_array_add (ro, g_strdup (agents));
   g_ptr_array_add (none, NULL);
   env = environment (NULL, NULL);
-  return begin (KIND_INSTALL, "", p, command, home, none, ro, rw, NULL, env, no_calls, SETUP_TIMEOUT_S, FALSE,
+  return begin (KIND_INSTALL, "", p, command, home, none, ro, rw, NULL, env, no_calls, INSTALL_TIMEOUT_S, FALSE,
                 error);
 }
 
+/* the one that started a sign-in left the bus: nobody is there to finish it */
+static void
+on_starter_gone (GDBusConnection *bus, const char *name, gpointer data)
+{
+  guint id = GPOINTER_TO_UINT (data);
+  Session *s = S.sessions ? g_hash_table_lookup (S.sessions, data) : NULL;
+
+  if (s && !s->ended && devd_jobs_is_running (id))
+    devd_jobs_stop (id, "abandoned", NULL);
+}
+
 guint
-devd_sessions_sign_in (const char *profile, GVariant *options, GError **error)
+devd_sessions_sign_in (const char *profile, GVariant *options, GDBusConnection *bus, const char *starter,
+                       GError **error)
 {
   static const char *const no_calls[] = { NULL };
   g_autoptr (DevdProfile) p = NULL;
@@ -650,6 +712,8 @@ devd_sessions_sign_in (const char *profile, GVariant *options, GError **error)
   g_autofree char *home = NULL;
   g_auto (GStrv) command = NULL;
   g_auto (GStrv) env = NULL;
+  Session *s;
+  guint id;
 
   if (!(p = devd_profile_get (profile, error)) || !may_start (error))
     return 0;
@@ -661,15 +725,40 @@ devd_sessions_sign_in (const char *profile, GVariant *options, GError **error)
     return 0;
   ro_home = program_dirs (p, home);
   env = environment (p, NULL);
-  return begin (KIND_SIGN_IN, "", p, command, home, ro_home, ro, rw, NULL, env, no_calls, SETUP_TIMEOUT_S, TRUE,
-                error);
+  id = begin (KIND_SIGN_IN, "", p, command, home, ro_home, ro, rw, NULL, env, no_calls, SIGN_IN_TIMEOUT_S, TRUE,
+              error);
+  if (id && (s = g_hash_table_lookup (S.sessions, GUINT_TO_POINTER (id)))) {
+    s->p = g_steal_pointer (&p);
+    s->starter = g_strdup (starter);
+    if (!s->ended && bus && starter)
+      s->watch = g_bus_watch_name_on_connection (bus, starter, G_BUS_NAME_WATCHER_FLAGS_NONE, NULL, on_starter_gone,
+                                                 GUINT_TO_POINTER (id), NULL);
+  }
+  return id;
 }
 
 gboolean
-devd_sessions_input (guint session, const char *text, GError **error)
+devd_sessions_may_see (guint session, const char *sender)
+{
+  g_autoptr (DevdSessionRow) row = devd_db_session_get (session);
+  Session *s;
+
+  if (!row || strcmp (row->kind, KIND_SIGN_IN) != 0)
+    return TRUE;
+  s = S.sessions ? g_hash_table_lookup (S.sessions, GUINT_TO_POINTER (session)) : NULL;
+  return s && s->starter && sender && !strcmp (s->starter, sender);
+}
+
+gboolean
+devd_sessions_input (guint session, const char *text, const char *sender, GError **error)
 {
   Session *s = S.sessions ? g_hash_table_lookup (S.sessions, GUINT_TO_POINTER (session)) : NULL;
 
+  if (s && !s->ended && !strcmp (s->kind, KIND_SIGN_IN) && !devd_sessions_may_see (session, sender)) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED,
+                 "session %u is a sign-in that another program started: only it types into it", session);
+    return FALSE;
+  }
   if (!s || s->ended || strcmp (s->kind, KIND_SIGN_IN) != 0) {
     g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS,
                  "session %u is not a sign-in that is running: only a sign-in takes what is typed", session);
@@ -727,8 +816,13 @@ devd_sessions_job_completed (guint job, const char *state)
   if (!s || s->ended)
     return;
   s->ended = TRUE;
-  if (!strcmp (s->kind, KIND_SIGN_IN))
+  if (s->watch)
+    g_bus_unwatch_name (s->watch);
+  s->watch = 0;
+  if (!strcmp (s->kind, KIND_SIGN_IN)) {
     scan_links (s);
+    scan_code (s);
+  }
   g_queue_push_tail (&S.ended, GUINT_TO_POINTER (job));
   size = devd_jobs_log_size (job);
   if (size != s->size && S.events && S.events->session_output)
@@ -743,7 +837,7 @@ devd_sessions_job_completed (guint job, const char *state)
 /* ---- what is asked of one ---- */
 
 static GVariant *
-info (guint id)
+info (guint id, const char *sender)
 {
   g_autoptr (DevdSessionRow) row = devd_db_session_get (id);
   g_autoptr (DevdJobRow) job = row ? devd_db_job_get (id) : NULL;
@@ -768,35 +862,44 @@ info (guint id)
   add (&b, "output-size", g_variant_new_uint64 (devd_jobs_log_size (id)));
   {
     Session *s = S.sessions ? g_hash_table_lookup (S.sessions, GUINT_TO_POINTER (id)) : NULL;
+    gboolean own = devd_sessions_may_see (id, sender);
     GVariantBuilder links;
 
+    /* a sign-in's links and code are its starter's only */
     g_variant_builder_init (&links, G_VARIANT_TYPE ("as"));
-    for (guint i = 0; s && s->links && i < s->links->len; i++)
+    for (guint i = 0; own && s && s->links && i < s->links->len; i++)
       g_variant_builder_add (&links, "s", (const char *) s->links->pdata[i]);
     add (&b, "links", g_variant_builder_end (&links));
+    add (&b, "code", g_variant_new_string (own && s && s->code ? s->code : ""));
   }
   return g_variant_builder_end (&b);
 }
 
 GVariant *
-devd_sessions_info (guint session, GError **error)
+devd_sessions_info (guint session, const char *sender, GError **error)
 {
-  GVariant *v = info (session);
+  GVariant *v;
 
+  if (!devd_sessions_may_see (session, sender)) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED,
+                 "session %u is a sign-in that another program started: only it sees it", session);
+    return NULL;
+  }
+  v = info (session, sender);
   if (!v)
     g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FILE_NOT_FOUND, "there is no session %u", session);
   return v;
 }
 
 GVariant *
-devd_sessions_list (const char *project)
+devd_sessions_list (const char *project, const char *sender)
 {
   g_autoptr (GArray) ids = devd_db_sessions_of (project && *project ? project : NULL, LIST_LIMIT);
   GVariantBuilder b;
 
   g_variant_builder_init (&b, G_VARIANT_TYPE ("aa{sv}"));
   for (guint i = 0; i < ids->len; i++) {
-    GVariant *v = info (g_array_index (ids, guint, i));
+    GVariant *v = info (g_array_index (ids, guint, i), sender);
 
     if (v)
       g_variant_builder_add_value (&b, v);

@@ -1502,6 +1502,8 @@ STAND_IN_PROFILE = {
     'Installer': '/usr/bin/python3;-I;{agents}/stand-in-agent.py;--install;http://127.0.0.1:9;[];',
     'Program': '~/.local/bin/vibeos-test-agent', 'ProgramDirs': '~/.local/share/standin;~/.local/bin;~/.nothing;',
     'SignInArguments': '--sign-in;', 'SignedIn': '~/.standin/credentials.json;',
+    'SignInDomains': 'sign-in.example;', 'SignInCode': 'true',
+    'InstallWhat': 'The stand-in, one script', 'InstallFrom': 'a local server',
     'Arguments': '--mcp-server;{mcp-server};--model;{model};{prompt};',
     'ContinueArguments': '--continue;--mcp-server;{mcp-server};--model;{model};{prompt};',
     'Environment': 'STANDIN_SETTING=x {model} y;STANDIN_SERVER={mcp-server};',
@@ -1659,6 +1661,71 @@ class SessionEnv(Env):
         return json.loads(lines[-1][len('RESULT '):])
 
 
+class BusClient:
+    """a connection of its own to the session bus (Gio): its calls, and the SessionLink signals it gets"""
+
+    def __init__(self, Gio, GLib):
+        self.Gio, self.GLib = Gio, GLib
+        address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
+        self.c = Gio.DBusConnection.new_for_address_sync(
+            address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+            None, None)
+        self.links = []
+        self.c.signal_subscribe(None, 'vibeos.Devd1.Sessions', 'SessionLink', '/vibeos/Devd', None,
+                                Gio.DBusSignalFlags.NONE, self.on_link)
+
+    def on_link(self, conn, sender, path, iface, signal, params):
+        self.links.append(tuple(params.unpack()))
+
+    def pump(self):
+        time.sleep(0.5)
+        while self.GLib.MainContext.default().iteration(False):
+            pass
+
+    def call(self, method, signature='', *args, iface='vibeos.Devd1.Sessions'):
+        params = self.GLib.Variant('(%s)' % signature, args) if signature else None
+        reply = self.c.call_sync('vibeos.Devd', '/vibeos/Devd', iface, method, params, None,
+                                 self.Gio.DBusCallFlags.NONE, 30000, None)
+        return reply.unpack()
+
+    def error(self, call):
+        try:
+            call()
+        except self.GLib.Error as e:
+            return e.message
+        raise AssertionError('it succeeded')
+
+    def output(self, session):
+        text, offset = b'', 0
+        while True:
+            data, offset = self.call('ReadOutput', 'ut', session, offset)
+            if not data:
+                return text.decode(errors='replace')
+            text += bytes(data)
+
+    def wait_output(self, session, text, timeout=60):
+        end = time.time() + timeout
+        while time.time() < end:
+            if text in self.output(session):
+                return
+            time.sleep(0.2)
+        raise AssertionError('session %d never said %r: %s' % (session, text, self.output(session)[-2000:]))
+
+    def wait_session(self, session, timeout=120, mine=True):
+        end = time.time() + timeout
+        while time.time() < end:
+            info = (self.call('GetSession', 'u', session)[0] if mine else
+                    {s['id']: s for s in self.call('ListSessions', 's', '')[0]}[session])
+            if info['state'] != 'running':
+                return info
+            time.sleep(0.2)
+        raise AssertionError('session %d never ended' % session)
+
+    def close(self):
+        if not self.c.is_closed():
+            self.c.close_sync(None)
+
+
 @unittest.skipUnless(not NO_SESSIONS, NO_SESSIONS)
 class Sessions(unittest.TestCase):
     def env(self, **kw):
@@ -1684,6 +1751,10 @@ class Sessions(unittest.TestCase):
             'signed-in-outside': dict(SignedIn='/etc/passwd;'),
             'no-signed-in': dict(SignedIn=None),
             'relative-installer': dict(Installer='python3;x;'),
+            'bad-domain': dict(SignInDomains='sign-in.example/x;'),
+            'top-level-domain': dict(SignInDomains='example;'),
+            'shows-no-pattern': dict(SignInShowsCode='true'),
+            'pattern-no-group': dict(SignInShowsCode='true', SignInCodePattern='code: [A-Z]+'),
             'no-prompt': dict(Arguments='--go;'),
             'two-prompts': dict(Arguments='{prompt};{prompt};'),
             'glued-prompt': dict(Arguments='--p={prompt};'),
@@ -1726,6 +1797,10 @@ class Sessions(unittest.TestCase):
         self.assertIs(p['signed-in'], True)
         self.assertEqual(p['writable'], [e.agent_home()])
         self.assertEqual((p['can-install'], p['can-sign-in'], p['can-continue']), (True, True, True))
+        self.assertEqual((p['install-what'], p['install-from'], p['install-to']),
+                         ('The stand-in, one script', 'a local server', '~/.local/share/vibeos/agents/stand-in'))
+        self.assertEqual((p['sign-in-domains'], p['sign-in-code'], p['sign-in-shows-code']),
+                         (['sign-in.example'], True, False))
         m = profiles['missing']
         self.assertEqual((m['installed'], m['program'], m['signed-in']), (False, '', False))
         self.assertEqual((m['can-install'], m['can-sign-in'], m['can-continue']), (False, False, False))
@@ -1777,6 +1852,13 @@ class Sessions(unittest.TestCase):
             self.assertTrue(p['install'] and p['sign-in'])
             self.assertEqual((p['installed'], p['signed-in']), (False, False))
             self.assertEqual((p['can-install'], p['can-sign-in'], p['can-continue']), (True, True, True))
+            self.assertTrue(p['install-what'] and p['install-from'])
+            self.assertEqual(p['install-to'], '~/.local/share/vibeos/agents/' + id)
+            self.assertIs(p['sign-in-shows-code'], False)
+        self.assertEqual([profiles[id]['sign-in-domains'] for id in sorted(expected)],
+                         [['claude.ai', 'claude.com', 'anthropic.com'], ['openai.com', 'chatgpt.com'], ['deepseek.com'],
+                          ['z.ai']])
+        self.assertEqual([profiles[id]['sign-in-code'] for id in sorted(expected)], [True, False, True, True])
         # the texts of the switch itself
         mode = e.sessions('GetDevMode')
         self.assertIn('coding agent', mode['disclosure'])
@@ -1854,17 +1936,27 @@ class Sessions(unittest.TestCase):
             self.assertEqual(f.read(), g.read())
         self.assertEqual(processes_under(e.base), [])
 
-    def sign_in(self, e, typed=None, stay=False):
-        session = e.sessions('SignIn', 'sa{sv}', 'stand-in', 0)
+    def client(self):
+        """a connection of its own to the session bus, as Vibe has: what it starts is its own"""
+        try:
+            import gi
+            gi.require_version('Gio', '2.0')
+            from gi.repository import Gio, GLib
+        except (ImportError, ValueError):
+            self.skipTest('no python3-gi here')
+        return BusClient(Gio, GLib)
+
+    def sign_in(self, e, c, typed=None, profile='stand-in'):
+        session = c.call('SignIn', 'sa{sv}', profile, {})[0]
         end = time.time() + 60
-        while time.time() < end and not e.sessions('GetSession', 'u', session)['links']:
+        while time.time() < end and not c.call('GetSession', 'u', session)[0]['links']:
             time.sleep(0.2)
-        links = e.sessions('GetSession', 'u', session)['links']
-        self.assertEqual(len(links), 1, e.output(session))
+        links = c.call('GetSession', 'u', session)[0]['links']
+        self.assertEqual(len(links), 1, c.output(session))
         port = int(re.search(r'port=(\d+)', links[0]).group(1))
         if typed:
-            e.wait_output(session, 'paste the code here')
-            e.sessions('SendInput', 'us', session, typed + '\n')
+            c.wait_output(session, 'paste the code here')
+            c.call('SendInput', 'us', session, typed)
         else:
             with urllib.request.urlopen('http://127.0.0.1:%d/callback?code=from-the-browser' % port, timeout=30) as r:
                 self.assertEqual(r.read(), b'signed in\n')
@@ -1875,22 +1967,30 @@ class Sessions(unittest.TestCase):
         os.remove(os.path.join(e.agent_home(), '.standin', 'credentials.json'))
         e.profile('stays', SignInArguments='--sign-in;--stay;')
         e.install_stand_in('stays')
+        e.profile('shows', SignInArguments='--sign-in;--show-code;', SignInShowsCode='true',
+                  SignInCodePattern='enter this code: ([A-Z0-9-]+)')
+        e.install_stand_in('shows')
         e.start()
         e.sdk('init', 'top.example.si', check=0)
         credentials = os.path.join(e.agent_home(), '.standin', 'credentials.json')
+        c, other = self.client(), self.client()
+        self.addCleanup(c.close)
+        self.addCleanup(other.close)
 
         # the browser's way: the link, and the page coming back to localhost
-        session, link = self.sign_in(e)
-        info = e.wait_session(session)
-        out = e.output(session)
-        self.assertEqual((info['state'], info['kind'], info['project'], info['stopped-by']),
-                         ('succeeded', 'sign-in', '', ''), out[-3000:])
+        session, link = self.sign_in(e, c)
+        info = c.wait_session(session)
+        out = c.output(session)
+        self.assertEqual((info['state'], info['kind'], info['project'], info['stopped-by'], info['code']),
+                         ('succeeded', 'sign-in', '', '', ''), out[-3000:])
         self.assertTrue(link.startswith('https://sign-in.example/authorize?port=') and link.endswith('&state=x1'), link)
+        # only the link on the provider's own domain: not the others it wrote
         self.assertEqual(info['links'], [link])
+        self.assertIn('https://elsewhere.example/help', out)
         # its output is the terminal's text: no escapes, the link on a line of its own words
         self.assertNotIn('\x1b', out)
-        self.assertIn('Sign in\nOpen this page: ' + link + '\n', out)
-        r = e.result(session)
+        self.assertIn('\nOpen this page: ' + link + '\n', out)
+        r = json.loads([line for line in out.splitlines() if line.startswith('RESULT ')][-1][len('RESULT '):])
         # on a terminal, its own program read-only, the sign-in in its own home only
         self.assertEqual((r['via'], r['tty']), ('browser', True))
         self.assertTrue(r['program'].startswith('denied'), r['program'])
@@ -1898,25 +1998,61 @@ class Sessions(unittest.TestCase):
             self.assertEqual(json.load(f), {'via': 'browser', 'code': 'from-the-browser'})
         self.assertFalse(os.path.exists(os.path.join(e.home, '.standin')))
         self.assertIs({p['id']: p for p in e.sessions('ListProfiles')}['stand-in']['signed-in'], True)
-        time.sleep(0.5)
-        self.assertIn("(uint32 %d, '%s')" % (session, link), e.seen('SessionLink'))
-        self.assertIn('InvalidArgs', e.refused('SendInput', 'uint32 %d' % session, 'x'))
+        c.pump()
+        self.assertEqual(c.links, [(session, link)])
+        # what it wrote is its starter's only: not another caller's, on the bus or through the jobs
+        other.pump()
+        self.assertEqual(other.links, [])
+        for call in (lambda: other.call('GetSession', 'u', session), lambda: other.call('ReadOutput', 'ut', session, 0),
+                     lambda: other.call('GetJobLog', 'ut', session, 0, iface='vibeos.Devd1.Builds')):
+            self.assertIn('AccessDenied', other.error(call))
+        self.assertIn('AccessDenied', e.refused('GetSession', 'uint32 %d' % session))
+        listed = {s['id']: s for s in other.call('ListSessions', 's', '')[0]}
+        self.assertEqual((listed[session]['links'], listed[session]['code']), ([], ''))
+        self.assertIn('InvalidArgs', c.error(lambda: c.call('SendInput', 'us', session, 'x')))
 
-        # the code typed in, as a page that shows a code asks
+        # the code typed in, as a page that shows a code asks: as given, then Enter; and only by its starter
         os.remove(credentials)
-        session, _ = self.sign_in(e, typed='typed-code-123')
-        info = e.wait_session(session)
-        self.assertEqual(info['state'], 'succeeded', e.output(session))
+        session, _ = self.sign_in(e, c, typed='typed-code-123')
+        info = c.wait_session(session)
+        self.assertEqual(info['state'], 'succeeded', c.output(session))
         with open(credentials) as f:
             self.assertEqual(json.load(f), {'via': 'typed', 'code': 'typed-code-123'})
-        self.assertEqual(e.result(session)['via'], 'typed')
+        os.remove(credentials)
+        session = c.call('SignIn', 'sa{sv}', 'stand-in', {})[0]
+        c.wait_output(session, 'paste the code here')
+        self.assertIn('AccessDenied', other.error(lambda: other.call('SendInput', 'us', session, 'not-yours')))
+        c.call('SendInput', 'us', session, 'ends-in-enter\n')
+        self.assertEqual(c.wait_session(session)['state'], 'succeeded', c.output(session))
+        with open(credentials) as f:
+            self.assertEqual(json.load(f)['code'], 'ends-in-enter')
+
+        # a code it shows for the website (a device flow): its starter sees it
+        session = c.call('SignIn', 'sa{sv}', 'shows', {})[0]
+        c.wait_output(session, 'paste the code here')
+        end = time.time() + 10
+        while time.time() < end and not c.call('GetSession', 'u', session)[0]['code']:
+            time.sleep(0.2)
+        self.assertEqual(c.call('GetSession', 'u', session)[0]['code'], 'ABCD-1234')
+        self.assertEqual({s['id']: s for s in other.call('ListSessions', 's', '')[0]}[session]['code'], '')
+        c.call('StopSession', 'u', session)
+        c.wait_session(session)
 
         # a sign-in that does not end by itself is stopped once it has signed in
-        stays = e.sessions('SignIn', 'sa{sv}', 'stays', 0)
-        e.wait_output(stays, 'paste the code here')
-        e.sessions('SendInput', 'us', stays, 'stay-code\n')
-        info = e.wait_session(stays, timeout=30)
-        self.assertEqual((info['state'], info['stopped-by']), ('succeeded', 'signed-in'), e.output(stays))
+        stays = c.call('SignIn', 'sa{sv}', 'stays', {})[0]
+        c.wait_output(stays, 'paste the code here')
+        c.call('SendInput', 'us', stays, 'stay-code')
+        info = c.wait_session(stays, timeout=30)
+        self.assertEqual((info['state'], info['stopped-by']), ('succeeded', 'signed-in'), c.output(stays))
+
+        # one whose starter leaves the bus is abandoned: stopped at once
+        third = self.client()
+        gone = third.call('SignIn', 'sa{sv}', 'stays', {})[0]
+        third.wait_output(gone, 'paste the code here')
+        third.close()
+        info = c.wait_session(gone, timeout=30, mine=False)
+        self.assertEqual((info['state'], info['stopped-by']), ('cancelled', 'abandoned'))
+        self.assertIn('went away', info['message'])
 
         # only a sign-in takes what is typed, and only text
         session = e.start_session('top.example.si', '{"mode": "wait"}')

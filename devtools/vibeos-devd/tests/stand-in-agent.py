@@ -6,7 +6,7 @@ but the MCP server it was given and the session bus it has.
 
 Usage: stand-in-agent.py [--continue] --mcp-server PATH --model MODEL PROMPT
        stand-in-agent.py --install URL WRITES
-       stand-in-agent.py --sign-in [--stay]
+       stand-in-agent.py --sign-in [--stay] [--show-code]
 
 --install is a stand-in for a vendor's installer, run as a profile's Installer: it downloads URL/agent, checks it
 against URL/agent.sha256, puts it where Anthropic's installer puts Claude Code (~/.local/share/standin/versions/1.0.0,
@@ -14,7 +14,8 @@ linked from ~/.local/bin/vibeos-test-agent by its absolute path) and tries to wr
 paths), as RESULT. --sign-in is a stand-in for a sign-in: it says a link with the port of a server of its own on
 localhost, and takes a code from either a browser coming back to http://127.0.0.1:PORT/callback?code=CODE or a line
 typed in; it writes ~/.standin/credentials.json, tries to write its own program, and says RESULT; with --stay it
-does not end by itself.
+does not end by itself; with --show-code it shows a code to enter on the website, as a device flow does. It also
+writes links elsewhere, which devd must not report.
 
 The prompt is JSON, {"mode": ...} (one that is not is "echo"):
   echo  prints its arguments and environment, as RESULT
@@ -200,7 +201,7 @@ def install(url, writes):
     return out
 
 
-def sign_in(stay):
+def sign_in(stay, show_code):
     import http.server
     import threading
     home = os.environ['HOME']
@@ -224,7 +225,10 @@ def sign_in(stay):
     port = server.server_address[1]
     # (a terminal program's way: colour, a cursor moved, a line erased; devd takes them out)
     sys.stdout.write('\x1b[1mSign in\x1b[0m\r\n')
+    sys.stdout.write('Help: https://elsewhere.example/help and https://sign-in.example:x@elsewhere.example/a\r\n')
     sys.stdout.write('Open this page: \x1b[4mhttps://sign-in.example/authorize?port=%d&state=x1\x1b[0m\r\n' % port)
+    if show_code:
+        sys.stdout.write('Then enter this code: \x1b[1mABCD-1234\x1b[0m\r\n')
     sys.stdout.write('\x1b[2K\x1b[1AOr paste the code here: ')
     sys.stdout.flush()
     sel = selectors.DefaultSelector()
@@ -257,7 +261,7 @@ def main():
         say('RESULT ' + json.dumps(install(args[1], json.loads(args[2]))))
         return
     if args[:1] == ['--sign-in']:
-        sign_in(args[1:] == ['--stay'])
+        sign_in('--stay' in args, '--show-code' in args)
         return
     continued = args[:1] == ['--continue']
     if continued:
