@@ -698,7 +698,9 @@ Description: app installer for VibeOS
 
 Package: vibeos-software
 Architecture: any
-Depends: vibeos-installer (>= ${source:Version}),
+# 1:0.1.8+4 publishes Software but not App Installer, which stays 0.1.8's: named at 1:0.1.8, as vibeos names what
+# is not rebuilt
+Depends: vibeos-installer (>= 1:0.1.8),
          vibeos-archive-keyring,
          webp-pixbuf-loader,
          ${shlibs:Depends},
