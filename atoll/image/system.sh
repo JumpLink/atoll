@@ -27,13 +27,20 @@ mv "$O/base.img" "$O/system/rootfs.img"
 rm -rf "$O/kit"
 sh "$here/make-kit.sh" "$O/kit"
 
+# atoll-flatpak-defaults conflicts with gnome-software-plugin-deb (PackageKit's apt plugin: the System update does
+# apt's work), which the base has; build-system.sh allows no other removal in its plan, so it goes first
+M=$(mktemp -d)
+trap 'umount "$M" 2>/dev/null || true; rmdir "$M"' EXIT
+mount -o loop "$O/system/rootfs.img" "$M"
+chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive \
+	apt-get -y -q remove gnome-software-plugin-deb
+umount "$M"
+
 VIBEOS_OUT=$O SYSTEM_VERSION=${SYSTEM_VERSION:-0.1.8} VDEBS=$IN/vdebs MUTTER=$IN/mutter SPEECH=$IN/speech WEBKIT=$IN/webkit \
 	MOBILE_DEB=$1 EXTRA_DEBS=$IN/extra KIT=$O/kit \
 	"$repo/image/build-system.sh" "$O/system/rootfs.img"
 
 # the default session: build-system.sh writes vibeos
-M=$(mktemp -d)
-trap 'umount "$M" 2>/dev/null || true; rmdir "$M"' EXIT
 mount -o loop "$O/system/rootfs.img" "$M"
 [ -f "$M/usr/share/wayland-sessions/$SESSION.desktop" ] || [ -f "$M/usr/share/xsessions/$SESSION.desktop" ] ||
 	{ echo "no session $SESSION in the image" >&2; exit 1; }
