@@ -1,0 +1,7 @@
+PRETTY_NAME="Atoll"
+NAME="Atoll"
+ID=atoll
+ID_LIKE=debian
+HOME_URL="https://github.com/JumpLink/atoll"
+BUG_REPORT_URL="https://github.com/JumpLink/atoll/issues"
+LOGO=atoll-logo

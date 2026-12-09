@@ -3,17 +3,20 @@
 %:
 	dh $@
 
-# the extension's words (metadata.json's gettext-domain atoll), one catalogue per po/<lang>.po
+# the extension's words (metadata.json's gettext-domain atoll), one catalogue per po/<lang>.po; the logo's PNG for
+# Plymouth from its SVG
 override_dh_auto_build:
 	for po in po/*.po; do \
 		l=$$(basename $$po .po); \
 		mkdir -p debian/locale/$$l/LC_MESSAGES; \
 		msgfmt --check -o debian/locale/$$l/LC_MESSAGES/atoll.mo $$po; \
 	done
+	mkdir -p build
+	rsvg-convert -w 256 -h 256 branding/atoll-logo.svg -o build/logo.png
 
 override_dh_clean:
 	dh_clean
-	rm -rf debian/locale
+	rm -rf debian/locale build
 
 override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
@@ -21,4 +24,5 @@ ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 	sh tests/archive-keyring.sh archive
 	sh tests/builds-pin.sh archive
 	sh tests/journald.sh system
+	sh tests/branding.sh branding
 endif

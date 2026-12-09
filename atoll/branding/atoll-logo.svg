@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Atoll</title>
+  <!-- An atoll from above and slightly from the front: a disc of sea on the circle guide of the GNOME app icon
+       template (112 px wide, 4 px front profile, bottom at y = 120), on it the pale reef shelf around the lagoon,
+       open at the pass on the lower right, and five sand islets with green tufts and three palms. Every islet is
+       one round-capped arc on the same ring, its darker shore the same arc moved 3 px towards the viewer. GNOME
+       palette, flat colours. -->
+  <circle cx="64" cy="64" r="56" fill="#1a5fb4"/>
+  <circle cx="64" cy="60" r="56" fill="#3584e4"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M75.12 96.24A36 36 0 1 1 98.24 73.12" stroke="#99c1f1" stroke-width="25"/>
+    <circle cx="64" cy="62" r="24" fill="#62a0ea"/>
+    <path d="M69.01 99.65A36 36 0 0 1 41.84 92.37M29.57 74.53A36 36 0 0 1 28.14 67.14M32.82 46A36 36 0 0 1 55.29 29.07M76.31 30.17A36 36 0 0 1 82 32.82M96.36 48.22A36 36 0 0 1 99.65 69.01" stroke="#e5a50a" stroke-width="13"/>
+    <path d="M69.01 96.65A36 36 0 0 1 41.84 89.37M29.57 71.53A36 36 0 0 1 28.14 64.14M32.82 43A36 36 0 0 1 55.29 26.07M76.31 27.17A36 36 0 0 1 82 29.82M96.36 45.22A36 36 0 0 1 99.65 66.01" stroke="#f9e98a" stroke-width="13"/>
+    <path d="M62.74 97.98A36 36 0 0 1 47.1 93.79M28.72 69.18A36 36 0 0 1 28.6 68.56M36.42 38.86A36 36 0 0 1 49.36 29.11M78.93 29.24A36 36 0 0 1 79.5 29.51M98.24 50.88A36 36 0 0 1 100 62" stroke="#26a269" stroke-width="6"/>
+    <path d="M62.74 95.98A36 36 0 0 1 47.1 91.79M28.72 67.18A36 36 0 0 1 28.6 66.56M36.42 36.86A36 36 0 0 1 49.36 27.11M78.93 27.24A36 36 0 0 1 79.5 27.51M98.24 48.88A36 36 0 0 1 100 60" stroke="#57e389" stroke-width="6"/>
+    <path d="M43.35 30.51Q44.25 23.31 40.65 17.01" stroke="#865e3c" stroke-width="3.15"/><path d="M40.65 17.01Q35.21 11.43 30.75 20.61M40.65 17.01Q46.1 11.43 50.55 20.61M40.65 17.01Q36.69 12.33 33.45 11.61M40.65 17.01Q44.61 12.33 47.85 11.61" stroke="#26a269" stroke-width="5.4"/><path d="M40.65 17.01Q35.21 11.43 30.75 20.61M40.65 17.01Q46.1 11.43 50.55 20.61M40.65 17.01Q36.69 12.33 33.45 11.61M40.65 17.01Q44.61 12.33 47.85 11.61" stroke="#57e389" stroke-width="2.7" transform="translate(0 -1.08)"/>
+    <path d="M99.65 54.99Q98.75 47.79 102.35 41.49" stroke="#865e3c" stroke-width="3.15"/><path d="M102.35 41.49Q96.9 35.91 92.45 45.09M102.35 41.49Q107.79 35.91 112.25 45.09M102.35 41.49Q98.39 36.81 95.15 36.09M102.35 41.49Q106.31 36.81 109.55 36.09" stroke="#26a269" stroke-width="5.4"/><path d="M102.35 41.49Q96.9 35.91 92.45 45.09M102.35 41.49Q107.79 35.91 112.25 45.09M102.35 41.49Q98.39 36.81 95.15 36.09M102.35 41.49Q106.31 36.81 109.55 36.09" stroke="#57e389" stroke-width="2.7" transform="translate(0 -1.08)"/>
+    <path d="M55.9 95.08Q54.9 87.08 58.9 80.08" stroke="#865e3c" stroke-width="3.5"/><path d="M58.9 80.08Q52.85 73.88 47.9 84.08M58.9 80.08Q64.95 73.88 69.9 84.08M58.9 80.08Q54.5 74.88 50.9 74.08M58.9 80.08Q63.3 74.88 66.9 74.08" stroke="#26a269" stroke-width="6"/><path d="M58.9 80.08Q52.85 73.88 47.9 84.08M58.9 80.08Q64.95 73.88 69.9 84.08M58.9 80.08Q54.5 74.88 50.9 74.08M58.9 80.08Q63.3 74.88 66.9 74.08" stroke="#57e389" stroke-width="3" transform="translate(0 -1.2)"/>
+  </g>
+</svg>

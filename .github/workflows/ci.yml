@@ -23,7 +23,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends build-essential debhelper lintian gpg systemd apt apt-utils flatpak binutils zstd xz-utils curl ca-certificates \
-            gnome-shell gjs libglib2.0-bin gsettings-desktop-schemas dbus dbus-daemon python3 gettext
+            librsvg2-bin libxml2-utils gnome-shell gjs libglib2.0-bin gsettings-desktop-schemas dbus dbus-daemon python3 gettext
       - name: Build
         working-directory: atoll
         run: dpkg-buildpackage -us -uc -b
@@ -37,6 +37,8 @@ jobs:
         run: sh atoll/tests/builds-pin.sh
       - name: journald.sh on the package
         run: sh atoll/tests/journald.sh "$(ls atoll-session_*_all.deb)"
+      - name: branding.sh on the packages
+        run: sh atoll/tests/branding.sh --deb "$(ls atoll-branding_*_all.deb)" "$(ls atoll-os-release_*_all.deb)"
       - name: software-center.sh (GNOME Software for Flatpaks only, apt's plan)
         run: sh atoll/tests/software-center.sh --apt
       - name: session-mode.sh (GNOME Shell in the atoll mode, with the tree's VibeOS extension)
