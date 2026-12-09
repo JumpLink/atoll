@@ -576,11 +576,14 @@ profiles_named (GVariant *profiles, gboolean installed_only)
   return g_strjoinv (", ", (char **) names->pdata);
 }
 
+static char *agents_needed (GVariant *profiles);
+
 /* the agents, for dev_list_projects: nothing when this devd has none */
 static void
 add_agents (JsonBuilder *b, ToolRun *run)
 {
   g_autoptr (GVariant) profiles = profiles_get (run, NULL);
+  g_autofree char *needed = NULL;
 
   if (!profiles)
     return;
@@ -605,6 +608,8 @@ add_agents (JsonBuilder *b, ToolRun *run)
       json_builder_end_object (b);
     }
   json_builder_end_array (b);
+  if ((needed = agents_needed (profiles)))
+    add_string (b, "agents_note", needed);
 }
 
 /* ---------------- reading ---------------- */
@@ -970,11 +975,12 @@ tool_dev_propose_create (JsonObject *args, ToolRun *run, GError **error)
 {
   const char *name = tool_arg_string (args, "name"), *id = tool_arg_string (args, "app_id");
   const char *template = tool_arg_string (args, "template");
-  g_autoptr (GVariant) templates = NULL, projects = NULL;
+  g_autoptr (GVariant) templates = NULL, projects = NULL, profiles = NULL;
   g_autoptr (JsonBuilder) b = json_builder_new ();
   g_autoptr (DictateAction) action = NULL;
   g_autofree const char **names = NULL;
-  g_autofree char *derived = NULL, *text = NULL, *about = NULL, *what = NULL;
+  g_autofree char *derived = NULL, *text = NULL, *about = NULL, *what = NULL, *created = NULL, *needed = NULL;
+  g_autofree char *then = NULL, *after = NULL;
 
   if (!name)
     {
@@ -1054,10 +1060,21 @@ tool_dev_propose_create (JsonObject *args, ToolRun *run, GError **error)
   }
   text = g_strdup_printf ("%s\n%s", template, name);
   about = g_strdup_printf ("the new app project %s (%s), from the %s template", name, id, template);
-  action = dictate_action_new ("create an app project", _("New app"), NULL, _("Create"), _("Created"), about,
+  /* TRANSLATORS: on a card, once an app project has been made; %s is its app id: top.example.notes */
+  created = g_strdup_printf (_("Created %s"), id);
+  action = dictate_action_new ("create an app project", _("New app"), NULL, _("Create"), created, about,
                                do_create, id, text);
   dictate_action_set_tap_only (action);
   dictate_action_set_log (action, "dev_propose_create", NULL);
+  /* what the model is to do once it is made: its build, or a coding agent's task, and whether an agent is ready for
+   * that, as devd has them now */
+  profiles = profiles_get (run, NULL);
+  needed = agents_needed (profiles);
+  then = g_strdup_printf ("Then propose the next card yourself: its build (dev_propose_build), to try the template's "
+                          "app as it is, or, for what the user wants the app to do, a coding agent's task "
+                          "(dev_propose_session), asking what that is if you do not know.%s%s",
+                          needed ? " " : "", needed ? needed : "");
+  dictate_action_set_carry_on (action, then);
   dictate_action_add_field (action, _("New app"), name);
   dictate_action_add_field (action, _("App id"), id);
   dictate_action_add_field (action, _("Template"), template);
@@ -1067,7 +1084,11 @@ tool_dev_propose_create (JsonObject *args, ToolRun *run, GError **error)
   add_string (b, "project", id);
   add_string (b, "name", name);
   add_string (b, "template", template);
-  card_status (b, what, "Create", "Once it is made, its build is the next card (dev_propose_build).");
+  if (needed)
+    after = g_strdup_printf ("You are told once it is made, and go on from there. The app's code is written by a "
+                             "coding agent, which needs setting up first: say that too, now. %s", needed);
+  card_status (b, what, "Create", after ? after : "You are told once it is made, and go on from there: its build "
+                                                  "(dev_propose_build), or a coding agent's task.");
   return finish (b);
 }
 
@@ -1083,7 +1104,7 @@ propose_job (JsonObject *args, ToolRun *run, CardKind kind, GError **error)
   g_autofree const char **permissions = NULL, **problems = NULL;
   g_autofree char *named = NULL, *about = NULL, *what = NULL, *perms = NULL;
   gboolean all = FALSE;
-  const char *button = NULL, *then = NULL;
+  const char *button = NULL, *then = NULL, *carry = NULL;
 
   if (!p)
     return NULL;
@@ -1099,6 +1120,8 @@ propose_job (JsonObject *args, ToolRun *run, CardKind kind, GError **error)
                                    p->id, NULL);
       button = "Build";
       then = "It takes a while: dev_job_status says how it went.";
+      carry = "The build runs on by itself and takes a while: say so, and that you can say how it went "
+              "(dev_job_status) when asked.";
       break;
     case CARD_RUN:
       if (!p->built)
@@ -1109,6 +1132,8 @@ propose_job (JsonObject *args, ToolRun *run, CardKind kind, GError **error)
       about = g_strdup_printf ("running %s as a preview", named);
       action = dictate_action_new ("run an app", _("Run"), NULL, _("Run"), _("Started"), about, do_run, p->id, NULL);
       button = "Run";
+      carry = "Then ask what the user would like changed in it: a change is a coding agent's task "
+              "(dev_propose_session).";
       break;
     case CARD_PACKAGE:
       /* devd packages only a valid project, and none of VibeOS's own */
@@ -1131,11 +1156,14 @@ propose_job (JsonObject *args, ToolRun *run, CardKind kind, GError **error)
                                    _("Packaging started"), about, do_package, p->id, NULL);
       button = "Make package";
       then = "Nothing is installed: installing it is a card of its own (dev_propose_install).";
+      carry = "Packaging runs on by itself: once dev_job_status says it succeeded, installing it is the next card "
+              "(dev_propose_install).";
       break;
     }
   dictate_action_set_tap_only (action);
   dictate_action_set_log (action, kind == CARD_BUILD ? "dev_propose_build"
                                   : kind == CARD_RUN ? "dev_propose_run" : "dev_propose_package", NULL);
+  dictate_action_set_carry_on (action, carry);
   card_project (action, p);
   /* a preview gets the permissions it declares; a package declares them for the installed app */
   if (kind != CARD_BUILD)
@@ -1218,6 +1246,8 @@ tool_dev_propose_install (JsonObject *args, ToolRun *run, GError **error)
                                about, do_install, p->id, NULL);
   dictate_action_set_tap_only (action);
   dictate_action_set_log (action, "dev_propose_install", NULL);
+  dictate_action_set_carry_on (action, "App Installer now shows it once more and asks for the password: say so; "
+                                       "that is the user's to answer, never yours.");
   dictate_action_add_field (action, _("App"), p->name);
   dictate_action_add_field (action, _("App id"), p->id);
   if (*version)
@@ -1532,6 +1562,38 @@ needs_sign_in (GVariant *profile)
   return !signed_in && can;
 }
 
+/* for the model, when no coding agent is ready to write an app's code (installed, and signed in to when it has a
+ * sign-in): each one and what it still needs, and what to do about it; NULL when one is ready */
+static char *
+agents_needed (GVariant *profiles)
+{
+  g_autoptr (GString) each = g_string_new (NULL);
+
+  /* (a devd with no agents at all: nothing to set up) */
+  if (!profiles || !g_variant_n_children (profiles))
+    return NULL;
+  for (gsize i = 0; i < g_variant_n_children (profiles) && i < AGENTS_MAX; i++)
+    {
+      g_autoptr (GVariant) profile = g_variant_get_child_value (profiles, i);
+      g_autofree char *name = clean (dict_string (profile, "name"), 40);
+      g_autofree char *provider = clean (dict_string (profile, "provider"), 40);
+      g_autofree char *id = clean (dict_string (profile, "id"), 40);
+      gboolean installed = dict_bool (profile, "installed");
+
+      /* one is ready: the model has nothing to set up */
+      if (installed && !needs_sign_in (profile))
+        return NULL;
+      g_string_append_printf (each, "%s%s (%s%s%s) %s", each->len ? "; " : "", name, id, *provider ? ", by " : "",
+                              provider, installed ? "is installed, but not signed in to"
+                                        : dict_bool (profile, "can-install") ? "is not installed"
+                                        : "is not installed, and cannot be installed here");
+    }
+  return g_strdup_printf ("No coding agent is ready to write an app's code yet: %s. Only a coding agent writes an "
+                          "app's code, never you: say so, name them with who makes them, and once the user has "
+                          "picked one, propose its install (dev_propose_agent_install) or its sign-in "
+                          "(dev_propose_agent_sign_in); the cards after it come on their own.", each->str);
+}
+
 /* ---- the page a sign-in gives */
 
 /* `host` is one of `domains`, or below one */
@@ -1821,6 +1883,10 @@ card_then (DictateAction *action, Agent *a)
     dictate_action_add_field (action, _("Then"), dictate_action_get_title (a->then));
 }
 
+/* what the model is to do once an agent's install or sign-in has ended with no card after it: the agent is ready */
+#define AGENT_READY_THEN "Then propose the agent's task (dev_propose_session) for what the user wants the app to do, " \
+                         "asking what that is if you do not know (dev_list_projects has the projects)."
+
 /* Install: devd installs the agent with its vendor's installer, in the sandbox; then its sign-in, or the task */
 static gboolean
 step_install (gpointer data, GCancellable *cancellable, DictateAction **next, GError **error)
@@ -1931,6 +1997,7 @@ install_card (Agent *a, GVariant *profile)
 
   dictate_action_set_tap_only (action);
   dictate_action_set_log (action, "dev_propose_agent_install", NULL);
+  dictate_action_set_carry_on (action, AGENT_READY_THEN);
   dictate_action_set_running (action, _("Installing…"));
   dictate_action_add_field (action, _("Agent"), a->name);
   /* what is downloaded, from whom, and where it goes, in devd's words (its sentence for all of it, from a devd that
@@ -1962,6 +2029,7 @@ sign_in_card (Agent *a, GVariant *profile)
 
   dictate_action_set_tap_only (action);
   dictate_action_set_log (action, "dev_propose_agent_sign_in", NULL);
+  dictate_action_set_carry_on (action, AGENT_READY_THEN);
   dictate_action_set_running (action, _("Starting the sign-in…"));
   dictate_action_add_field (action, _("Agent"), a->name);
   dictate_action_add_field (action, _("Account"), account);
@@ -1992,6 +2060,7 @@ page_card (Agent *a)
 
   dictate_action_set_tap_only (action);
   dictate_action_set_log (action, "dev_propose_agent_sign_in", NULL);
+  dictate_action_set_carry_on (action, AGENT_READY_THEN);
   dictate_action_set_running (action, _("Waiting for you to sign in…"));
   dictate_action_add_field (action, _("Agent"), a->name);
   dictate_action_add_field (action, _("Page"), a->host);
@@ -2272,6 +2341,9 @@ tool_dev_propose_session (JsonObject *args, ToolRun *run, GError **error)
                                     (GDestroyNotify) ask_free);
   dictate_action_set_tap_only (action);
   dictate_action_set_log (action, "dev_propose_session", NULL);
+  dictate_action_set_carry_on (action, "The agent works on its own now: say so, and that you can say how it goes "
+                                       "(dev_session_status) when asked; once it has finished, its build is the next "
+                                       "card (dev_propose_build).");
   dictate_action_add_field (action, _("Agent"), name);
   dictate_action_add_field (action, _("App"), p->name);
   dictate_action_add_field (action, _("App id"), p->id);

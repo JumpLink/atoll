@@ -341,6 +341,8 @@ tool_run_propose (ToolRun *run, DictateAction *action)
   if (!run->abandoned && run->ctx.propose)
     {
       dictate_action_set_countdown (action, run->ctx.countdown);
+      /* the journal has which tool proposed which kind of card, never to whom or what */
+      g_message ("action: %s proposed a card: %s", run->tool->name, dictate_action_kind (action));
       run->ctx.propose (action, run->ctx.data);
       run->proposed = TRUE;
     }
@@ -811,6 +813,8 @@ struct _DictateAction {
   char *input_label, *input_hint, *input_button;
   DictateActionInput input;
   DictateAction *next;
+  char *carry_on;               /* once run, the model is asked at once: what to do next; NULL: it waits for words */
+  gboolean carried;             /* and it has been */
 };
 
 DictateAction *
@@ -878,6 +882,7 @@ dictate_action_unref (DictateAction *self)
   g_free (self->input_button);
   if (self->next)
     dictate_action_unref (self->next);
+  g_free (self->carry_on);
   g_free (self);
 }
 
@@ -912,6 +917,17 @@ action_log (DictateAction *self, const char *outcome, gboolean went)
     dictate_actions_record (self->tool, DICTATE_TIER_CONFIRMED, outcome, sent, NULL, 0);
 }
 
+/* a card's outcome in the journal: its tool, its kind and how it ended, and the kind of the card it gave to come
+ * after it; never what it was for, to whom, why it failed or anything typed on it */
+static void
+journal (DictateAction *self, const char *outcome)
+{
+  g_message ("action: %s card %s: %s%s%s%s", self->tool ? self->tool : "a", self->kind, outcome,
+             self->by == DICTATE_ACTION_BY_COUNTDOWN ? " (countdown)" : self->by == DICTATE_ACTION_BY_VOICE
+                                                                        ? " (said)" : "",
+             self->next ? ", next card: " : "", self->next ? self->next->kind : "");
+}
+
 const char *dictate_action_get_title (DictateAction *self) { return self->title; }
 const char *const *dictate_action_get_lines (DictateAction *self) { return (const char *const *) self->lines; }
 const char *dictate_action_get_button (DictateAction *self) { return self->button; }
@@ -929,6 +945,20 @@ dictate_action_set_tap_only (DictateAction *self)
 {
   self->tap_only = TRUE;
   self->countdown = 0;
+}
+
+const char *dictate_action_kind (DictateAction *self) { return self->kind; }
+
+gboolean
+dictate_action_get_carries_on (DictateAction *self)
+{
+  return self->carry_on && !self->carried && (self->state == ACTION_DONE || self->state == ACTION_FAILED);
+}
+
+void
+dictate_action_set_carry_on (DictateAction *self, const char *then)
+{
+  g_free (self->carry_on), self->carry_on = g_strdup (then ? then : "");
 }
 
 static void
@@ -1098,6 +1128,7 @@ dictate_action_run_finish (DictateAction *self, GAsyncResult *result, GError **e
           /* a step stopped by the card's Cancel: as a card cancelled */
           self->state = ACTION_CANCELLED;
           action_log (self, "the user tapped it, then cancelled it while it ran", FALSE);
+          journal (self, "cancelled while it ran");
         }
       else if (self->state == ACTION_RUNNING)
         {
@@ -1106,11 +1137,13 @@ dictate_action_run_finish (DictateAction *self, GAsyncResult *result, GError **e
           self->state = ACTION_FAILED;
           g_free (self->failure), self->failure = g_strdup (failure->message);
           action_log (self, outcome, FALSE);
+          journal (self, "failed");
         }
       g_propagate_error (error, g_steal_pointer (&failure));
       return NULL;
     }
   self->state = ACTION_DONE;
+  journal (self, "done");
   {
     g_autofree char *outcome = g_strdup_printf (g_getenv ("DICTATE_TEST_DRY_RUN") ? "%s (a test: nothing was done)"
                                                                                  : "%s, and it was done",
@@ -1141,6 +1174,24 @@ dictate_action_outcome (DictateAction *self)
     }
 }
 
+char *
+dictate_action_carry_on (DictateAction *self)
+{
+  g_autofree char *outcome = NULL;
+
+  if (!dictate_action_get_carries_on (self))
+    return NULL;
+  self->carried = TRUE;
+  outcome = dictate_action_outcome (self);
+  if (self->state == ACTION_FAILED)
+    return g_strdup_printf ("(Just now, on the screen: %s The user has said nothing since: carry on by yourself. Say "
+                            "in one short sentence that it failed and why, and what can be done about it; propose a "
+                            "card for that only when one would help.)\n", outcome);
+  return g_strdup_printf ("(Just now, on the screen: %s The user has said nothing since: carry on by yourself. Say "
+                          "in one short sentence what was done.%s%s)\n", outcome, *self->carry_on ? " " : "",
+                          self->carry_on);
+}
+
 void
 dictate_action_cancel (DictateAction *self)
 {
@@ -1148,5 +1199,6 @@ dictate_action_cancel (DictateAction *self)
     {
       self->state = ACTION_CANCELLED;
       action_log (self, "the user cancelled it", FALSE);
+      journal (self, "cancelled");
     }
 }

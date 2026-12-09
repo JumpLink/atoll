@@ -804,6 +804,26 @@ card_settle (Window *self, GtkWidget *widget, const char *state, gboolean done)
   vibe_show (self);
 }
 
+/* a card that carries the conversation on (a step of making an app) has run, with no card after it: its exchange
+ * goes up with its outcome on it, and Vibe says what came of it and proposes what comes next, unasked
+ * (dictate_talk_carry_on ()). Not while the user speaks: what came of it is told with their words then */
+static void
+vibe_carry_on (Window *self, DictateAction *action)
+{
+  if (dictate_engine_get_state (self->engine) != DICTATE_IDLE || self->heard->len)
+    {
+      g_message ("window: a card has run while the user speaks: it is told with their words");
+      return;
+    }
+  vibe_archive (self);
+  self->answering = TRUE;
+  self->reply_failed = FALSE;
+  dictate_orb_set_look (dictate_stage_get_orb (DICTATE_STAGE (self->stage)), DICTATE_ORB_WORKING, NULL);
+  dictate_cue_play (self->settings, DICTATE_CUE_WORKING);
+  dictate_talk_carry_on (self->talk, dictate_engine_get_language (self->engine), action);
+  show_state (self);
+}
+
 static void
 on_card_done (GObject *source, GAsyncResult *result, gpointer data)
 {
@@ -835,6 +855,9 @@ on_card_done (GObject *source, GAsyncResult *result, gpointer data)
                done != NULL);
   if (current && next)
     dictate_talk_propose_next (self->talk, next);
+  /* the last of the steps for now (made, built, signed in, or failed): Vibe goes on by itself */
+  else if (current && dictate_action_get_carries_on (card->action))
+    vibe_carry_on (self, card->action);
 }
 
 /* the card's buttons go insensitive while it runs, but for the Cancel of a step that waits; its line says what goes

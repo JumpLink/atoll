@@ -62,6 +62,11 @@ char            *dictate_talk_confirm_finish (DictateTalk *self, GAsyncResult *r
 /* the card that came after one the user tapped (dictate_action_take_next ()): "propose" is emitted for it, and what
  * becomes of it is told to the model with the turn's other proposals. On the main thread */
 void             dictate_talk_propose_next   (DictateTalk *self, DictateAction *action);
+/* `action`, a card that carries the conversation on (dictate_action_get_carries_on ()), has run with no card after
+ * it: the model is asked again at once, told how it went and what to do next (dictate_action_carry_on ()), as a turn
+ * of its own with no words of the user's; its reply comes as any reply does. Nothing for a card that does not carry
+ * on, or was cancelled */
+void             dictate_talk_carry_on       (DictateTalk *self, const char *language, DictateAction *action);
 
 /* an exchange of the conversation as the screen keeps it */
 typedef struct {

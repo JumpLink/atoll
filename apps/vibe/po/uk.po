@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dictate\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-09 03:21+0100\n"
+"POT-Creation-Date: 2026-12-09 15:42+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Ukrainian\n"
@@ -1264,6 +1264,12 @@ msgstr "Вимк.: працює з усіма вашими правами"
 msgid "Missing: the developer tools will refuse it"
 msgstr "Відсутня: інструменти розробника відмовлять"
 
+#. TRANSLATORS: on a card, once an app project has been made; %s is its app id: top.example.notes
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "Created %s"
+msgstr "Створено: %s"
+
 #: src/dictate-tools-dev.c
 msgid "New app"
 msgstr "Новий застосунок"
@@ -1271,10 +1277,6 @@ msgstr "Новий застосунок"
 #: src/dictate-tools-dev.c
 msgid "Create"
 msgstr "Створити"
-
-#: src/dictate-tools-dev.c
-msgid "Created"
-msgstr "Створено"
 
 #: src/dictate-tools-dev.c
 msgid "Template"

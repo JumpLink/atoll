@@ -91,6 +91,11 @@ void      dictate_action_add_field       (DictateAction *self, const char *label
 void      dictate_action_set_destructive (DictateAction *self);
 /* only its button runs it (dictate_action_get_tap_only ()) */
 void      dictate_action_set_tap_only    (DictateAction *self);
+/* once it has run, the conversation carries on (dictate_action_carry_on ()): `then`, for the model, is what to do
+ * when it was done ("Then propose its build"); NULL or "" for nothing more than saying so */
+void      dictate_action_set_carry_on    (DictateAction *self, const char *then);
+/* its kind, for the logs: "create an app project" */
+const char *dictate_action_kind          (DictateAction *self);
 
 /* the phone's own tools (dictate-tools-device.c): the flashlight, the quick settings' switches, the volumes, the
  * brightness, what plays, where the phone is, the user's files */

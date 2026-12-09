@@ -591,6 +591,8 @@ test_create (void)
   shown = call (&v, "dev_propose_create", "{\"name\":\"Shopping List\"}");
   g_assert_true (contains (shown, "Not done yet"));
   g_assert_true (contains (shown, "taps Create"));
+  /* Claude Code is ready here: nothing to set up first */
+  g_assert_false (contains (shown, "No coding agent is ready"));
   g_assert_nonnull (v.action);
   g_assert_cmpstr (dictate_action_get_button (v.action), ==, "Create");
   g_assert_cmpstr (field (v.action, "New app", 0), ==, "Shopping List");
@@ -599,6 +601,7 @@ test_create (void)
   assert_tap_only (d, v.action, "CreateProject basic-gtk top.example.shopping_list Shopping List");
   list = call (&v, "dev_list_projects", "{}");
   g_assert_true (contains (list, "top.example.shopping_list"));
+  g_assert_false (contains (list, "agents_note"));
   g_clear_pointer (&v.action, dictate_action_unref);
 
   /* the zero-width joiners as the manifest has them: the name goes to devd as it was said */
@@ -1502,6 +1505,7 @@ test_agent_sign_in_key (void)
   Vibe v;
   g_autoptr (GError) error = NULL;
   g_autofree char *opened = NULL, *shown = NULL, *said = NULL, *sent = NULL, *outcome = NULL, *none = NULL;
+  g_autofree char *then = NULL;
   gboolean took = FALSE;
 
   install_devd ();
@@ -1524,6 +1528,10 @@ test_agent_sign_in_key (void)
   g_assert_false (g_file_test (opened, G_FILE_TEST_EXISTS));
   outcome = dictate_action_outcome (v.action);
   g_assert_false (contains (outcome, "sk-test-key"));
+  /* no card after it: Vibe goes on to the task, the key nowhere in what the model is told */
+  then = dictate_action_carry_on (v.action);
+  g_assert_true (contains (then, "dev_propose_session"));
+  g_assert_false (contains (then, "sk-test-key"));
   g_clear_pointer (&v.action, dictate_action_unref);
   none = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"claude-code\"}");
   g_assert_true (contains (none, "cannot be signed in to from Vibe"));
@@ -1568,6 +1576,9 @@ test_agent_cancel (void)
   g_assert_true (g_str_has_prefix (calls, "SignIn claude-code\nStopSession "));
   outcome = dictate_action_outcome (v.action);
   g_assert_true (contains (outcome, "The user cancelled it"));
+  /* cancelled: Vibe waits for the user's words */
+  g_assert_false (dictate_action_get_carries_on (v.action));
+  g_assert_null (dictate_action_carry_on (v.action));
   vibe_clear (&v);
   devd_stop (d);
 }
@@ -1839,6 +1850,107 @@ test_real_devd (void)
   g_subprocess_wait (devd, NULL, NULL);
 }
 
+/* the journal's lines while a test runs: Vibe's own (no log domain), at "message" */
+typedef struct {
+  GMutex lock;
+  GString *lines;
+} Journal;
+
+static void
+journal_line (const char *domain, GLogLevelFlags level, const char *message, gpointer data)
+{
+  Journal *j = data;
+
+  g_mutex_lock (&j->lock);
+  g_string_append_printf (j->lines, "%s\n", message);
+  g_mutex_unlock (&j->lock);
+  g_log_default_handler (domain, level, message, NULL);
+}
+
+/* once a card of making an app has run, Vibe goes on by itself: the model is told at once how it went and what comes
+ * next, and which coding agents still need setting up; once only, and not for a card not run yet or cancelled. The
+ * journal has a line for each card and how it ended, never the app's name or id */
+static void
+test_carry_on (void)
+{
+  Devd *d;
+  Vibe v;
+  Journal j = { .lines = g_string_new (NULL) };
+  guint handler;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (DictateAction) first = NULL, second = NULL;
+  g_autofree char *list = NULL, *shown = NULL, *again = NULL, *done = NULL, *then = NULL, *failed = NULL;
+  g_autofree char *other = NULL;
+
+  g_mutex_init (&j.lock);
+  handler = g_log_set_handler (NULL, G_LOG_LEVEL_MESSAGE, journal_line, &j);
+  install_devd ();
+  d = devd_start_with (agent_to_install);
+  vibe_init (&v, TRUE);
+
+  /* no agent ready: the model is told so when it plans, each one with who makes it and what it needs */
+  list = call (&v, "dev_list_projects", "{}");
+  g_assert_true (contains (list, "No coding agent is ready"));
+  g_assert_true (contains (list, "Claude Code (claude-code, by Anthropic) is not installed"));
+  g_assert_true (contains (list, "Codex (codex, by OpenAI) is not installed, and cannot be installed here"));
+  g_assert_true (contains (list, "dev_propose_agent_install"));
+  shown = call (&v, "dev_propose_create", "{\"name\":\"Hello World\"}");
+  g_assert_true (contains (shown, "taps Create"));
+  g_assert_true (contains (shown, "No coding agent is ready"));
+  g_assert_true (contains (shown, "say that too, now"));
+  first = dictate_action_ref (v.action);
+  g_assert_false (dictate_action_get_carries_on (first));
+  g_assert_null (dictate_action_carry_on (first));
+  /* the same app proposed twice, both cards still there */
+  again = call (&v, "dev_propose_create", "{\"name\":\"Hello World\"}");
+  second = dictate_action_ref (v.action);
+
+  /* made: the card says what, and the model is asked at once what came of it and what to propose next */
+  done = press (first, DICTATE_ACTION_BY_TAP, &error);
+  g_assert_no_error (error);
+  g_assert_cmpstr (done, ==, "Created top.example.hello_world");
+  g_assert_true (dictate_action_get_carries_on (first));
+  then = dictate_action_carry_on (first);
+  g_assert_true (contains (then, "The user tapped Create"));
+  g_assert_true (contains (then, "top.example.hello_world"));
+  g_assert_true (contains (then, "carry on by yourself"));
+  g_assert_true (contains (then, "dev_propose_build"));
+  g_assert_true (contains (then, "dev_propose_session"));
+  g_assert_true (contains (then, "No coding agent is ready"));
+  /* told once */
+  g_assert_false (dictate_action_get_carries_on (first));
+  g_assert_null (dictate_action_carry_on (first));
+
+  /* the second card fails (that app exists now): the model is told, and says why */
+  g_assert_null (press (second, DICTATE_ACTION_BY_TAP, &error));
+  g_assert_nonnull (error);
+  g_clear_error (&error);
+  g_assert_true (dictate_action_get_carries_on (second));
+  failed = dictate_action_carry_on (second);
+  g_assert_true (contains (failed, "it failed"));
+  g_assert_true (contains (failed, "carry on by yourself"));
+  g_clear_pointer (&v.action, dictate_action_unref);
+
+  /* cancelled before it ran: Vibe waits for the user's words */
+  other = call (&v, "dev_propose_create", "{\"name\":\"Other\"}");
+  dictate_action_cancel (v.action);
+  g_assert_false (dictate_action_get_carries_on (v.action));
+  g_assert_null (dictate_action_carry_on (v.action));
+
+  g_log_remove_handler (NULL, handler);
+  g_assert_true (contains (j.lines->str, "action: dev_propose_create proposed a card: create an app project\n"));
+  g_assert_true (contains (j.lines->str, "action: dev_propose_create card create an app project: done\n"));
+  g_assert_true (contains (j.lines->str, "action: dev_propose_create card create an app project: failed\n"));
+  g_assert_true (contains (j.lines->str, "action: dev_propose_create card create an app project: cancelled\n"));
+  g_assert_false (contains (j.lines->str, "Hello"));
+  g_assert_false (contains (j.lines->str, "hello_world"));
+  g_assert_false (contains (j.lines->str, "Other"));
+  g_string_free (j.lines, TRUE);
+  g_mutex_clear (&j.lock);
+  vibe_clear (&v);
+  devd_stop (d);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1872,6 +1984,7 @@ main (int argc, char **argv)
   g_test_add_func ("/dev/session-needs-agent", test_session_needs_agent);
   g_test_add_func ("/dev/session-signed-out", test_session_signed_out);
   g_test_add_func ("/dev/real-devd", test_real_devd);
+  g_test_add_func ("/dev/carry-on", test_carry_on);
   result = g_test_run ();
   g_test_dbus_down (bus);
   g_object_unref (bus);

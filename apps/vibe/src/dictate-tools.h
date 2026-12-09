@@ -17,7 +17,9 @@
  * installing one, and asking a coding agent to work on one, each run by its button alone
  * (dictate_action_get_tap_only ()). Installing a coding agent and signing in to it are cards that hand on to the next
  * (the sign-in page to open, then the code it gives typed in while Vibe waits): a step's tap may wait, take what the
- * user types while it does, and give the card that comes after it (dictate_action_take_next ()).
+ * user types while it does, and give the card that comes after it (dictate_action_take_next ()). Those cards carry
+ * the conversation on (dictate_action_carry_on ()): once one has run and no card comes after it, the model is told
+ * how it went at once, and says so and proposes the next, without waiting for the user to speak.
  *
  * Calls run on the brain's thread (dictate-talk.c); a proposal is handed to `propose`, which takes it to the main
  * thread. With DICTATE_TEST_DRY_RUN set, an action says in the log that it would run, without its content, and does
@@ -145,6 +147,12 @@ gboolean             dictate_action_send_input       (DictateAction *self, const
 /* once it ran: the card that comes after it (the sign-in page after the sign-in started), to show as a proposal of
  * the same turn's (dictate_talk_propose_next ()); NULL for none. Given once */
 DictateAction       *dictate_action_take_next   (DictateAction *self);
+/* a card that carries the conversation on (a step of making an app), once it has run (done, or failed): whether the
+ * model is to be asked at once, without the user's words; then what it is asked, how it went and what to do next
+ * (dictate_talk_carry_on ()). Given once; FALSE and NULL for a card that waits for the user to speak, one not run
+ * yet or cancelled, and once given */
+gboolean             dictate_action_get_carries_on (DictateAction *self);
+char                *dictate_action_carry_on    (DictateAction *self);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (DictateAction, dictate_action_unref)
 
