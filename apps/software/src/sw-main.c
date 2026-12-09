@@ -22,7 +22,9 @@
  * `vibeos-software --check-updates` opens no window: it asks the store for updates once and suggests the new ones in
  * a notification (sw-check.h), for the user timer vibeos-software-updates.timer. The notification's action, the app
  * action "show-updates", opens Software on Mine. The app action "show-system-update" (Settings > System > System
- * updates) opens it on the System update's page (sw-system.c). */
+ * updates) opens it on the System update's page (sw-system.c). The app actions "show-app" and "search", given an app's
+ * id in the store or what to search for, open it on that app's page or on the results (Vibe's settings, for the Vibe
+ * developer tools); installing is still the user's tap there. */
 #include "sw-account.h"
 #include "sw-check.h"
 #include "sw-device.h"
@@ -176,11 +178,30 @@ on_show_system_update (GSimpleAction *action, GVariant *parameter, gpointer data
   sw_window_push (GTK_WIDGET (window), sw_system_page_new ());
 }
 
+/* another app's way in: the window, with an app's page ("show-app", its id in the store) or a search's results
+ * ("search") over it */
+static void
+on_show (GSimpleAction *action, GVariant *parameter, gpointer data)
+{
+  GApplication *app = data;
+  const char *what = g_variant_get_string (parameter, NULL);
+  GtkWindow *window;
+
+  on_activate (app, NULL);
+  window = gtk_application_get_active_window (GTK_APPLICATION (app));
+  if (!window || !*what || strlen (what) > 200)
+    return;
+  if (!strcmp (g_action_get_name (G_ACTION (action)), "show-app"))
+    sw_window_open_app (GTK_WIDGET (window), what, NULL);
+  else
+    sw_window_push (GTK_WIDGET (window), sw_search_results_new (what, NULL));
+}
+
 int
 main (int argc, char **argv)
 {
   g_autoptr (GtkApplication) app = NULL;
-  g_autoptr (GSimpleAction) show_updates = NULL, show_system = NULL;
+  g_autoptr (GSimpleAction) show_updates = NULL, show_system = NULL, show_app = NULL, search = NULL;
   int status;
 
   setlocale (LC_ALL, "");
@@ -200,6 +221,12 @@ main (int argc, char **argv)
   show_system = g_simple_action_new ("show-system-update", NULL);
   g_signal_connect (show_system, "activate", G_CALLBACK (on_show_system_update), app);
   g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (show_system));
+  show_app = g_simple_action_new ("show-app", G_VARIANT_TYPE_STRING);
+  g_signal_connect (show_app, "activate", G_CALLBACK (on_show), app);
+  g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (show_app));
+  search = g_simple_action_new ("search", G_VARIANT_TYPE_STRING);
+  g_signal_connect (search, "activate", G_CALLBACK (on_show), app);
+  g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (search));
   status = g_application_run (G_APPLICATION (app), argc, argv);
   g_clear_object (&settings);
   return status;
