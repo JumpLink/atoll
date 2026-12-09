@@ -8,6 +8,10 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ExtensionState} from 'resource:///org/gnome/shell/misc/extensionUtils.js';
 
+// shell@atoll's parts, in the order it starts them (PARTS in shell-atoll/extension.js)
+const PARTS = ['componentsync', 'keyboardshell', 'displaychange', 'cutout', 'language', 'gc', 'mipmaps', 'framelog',
+    'oskfocus', 'sounds', 'keyhaptics'];
+
 const say = (...a) => console.log(['TEST', ...a].join(' '));
 let failures = 0;
 function check(name, ok, detail = '') {
@@ -97,8 +101,10 @@ export async function run() {
     check('shell@vibeos is installed (the test would prove nothing without it)', Boolean(vibeos));
     check('shell@vibeos is not active', vibeos?.state !== ExtensionState.ACTIVE,
         vibeos ? stateName(vibeos.state) : 'not found');
-    const parts = await until(() => (atoll?.stateObj?._parts?.length ?? 0) > 0, 30000);
-    check("shell@atoll runs VibeOS's modules", parts, `${atoll?.stateObj?._parts?.length ?? 0} running`);
+    await until(() => atoll?.stateObj?._started, 30000);
+    // every part of shell@atoll's table, each loaded from shell@vibeos and started (the test copies the whole extension)
+    const running = JSON.stringify(atoll?.stateObj?._running ?? []);
+    check("shell@atoll runs all its parts", running === JSON.stringify(PARTS), running);
     say(failures ? `${failures} FAILED` : 'ALL PASSED');
     Meta.exit(failures ? Meta.ExitCode.ERROR : Meta.ExitCode.SUCCESS);
 }

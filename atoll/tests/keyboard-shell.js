@@ -81,8 +81,8 @@ export async function run() {
     Main.screenShield.deactivate(false);
     await until(() => !Main.screenShield.locked && Main.sessionMode.currentMode === 'atoll', 30000);
     const atoll = () => Main.extensionManager.lookup('shell@atoll')?.stateObj;
-    await until(() => (atoll()?._parts?.length ?? 0) > 0, 30000);
-    check('shell@atoll running, shell@vibeos off', (atoll()?._parts?.length ?? 0) > 0 &&
+    await until(() => atoll()?._started, 30000);
+    check('shell@atoll running, shell@vibeos off', atoll()?._running?.includes('keyboardshell') &&
         Main.extensionManager.lookup('shell@vibeos')?.state !== 1);
 
     new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.applications'}).set_boolean('screen-keyboard-enabled', true);

@@ -7,6 +7,7 @@
 // modules by file URL. Each import is a module instance of its own, so with VibeOS's extension running too, a module
 // that registers a GObject class fails ("Type name Gjs_shell_vibeos_cutout_Cutout is already registered"). The two
 // extensions are never enabled together.
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -15,12 +16,61 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {KeyboardShell} from './keyboardshell.js';
 
-// the modules that need nothing of VibeOS's look; see docs/projects/vibeos-fork.md in werkstatt
-const MODULES = {
-    componentsync: 'componentsync.js',
-    cutout: 'cutout.js',
-    displaychange: 'displaychange.js',
-};
+// VibeOS's modules that need nothing of its look, in the order they start: [name, file in shell@vibeos, make]. make(m)
+// gets the imported module and returns the running part (anything with destroy()). A module that does not load or
+// start is logged and left out; the others run.
+//
+// Left out, and why:
+// - VibeOS's look, which GNOME Mobile's own UI replaces: home, service (vibeos.Shell takes Home), statusbar, shade,
+//   headsup, taskbar, keyguard, secret, authprompt, startcover, endmark, theme, contrast, gtkcss, keyboard/keyboard;
+// - built on that look: power, powermenu, chord, keylaunch, keys (Power and KeyLaunch take Keyguard, PowerMenu and the
+//   Shade), whenlocked, micprompt, pairdialog, bluetooth (their dialogs and the pairing agent take Keyguard),
+//   locksound, volume, notifysound (GNOME's own banner plays the sound), modalwatch;
+// - GNOME Mobile does it itself and two would fight: rotation (a VibeOS policy of its own over mutter's), closebutton
+//   (the title bars' ×);
+// - not on an Atoll phone yet: osk (Waydroid's keyboard), dock, tvhold, tvhome (a display plugged in);
+// - helpers the parts import themselves: units, l10n, haptics, chargepower, state, scanout.
+// Each coupled one comes in once it takes an interface instead of VibeOS's look (roadmap 1.4).
+const PARTS = [
+    // The shell's components kept to the session mode: GNOME Shell's ComponentManager left the keyring's prompter on
+    // under the lock screen, and a session that starts locked had GNOME's standalone gcr-prompter ask for the
+    // keyring's password in a window of its own, over the apps, with no keyboard (measured on the 6T, 2026-12-05: two
+    // prompts after the automatic login). componentsync.js turns the components the mode does not list off, has the
+    // shell's prompter (off: every prompt cancelled) own the name, and ends a standalone prompter.
+    ['componentsync', 'componentsync.js', m => new m.ComponentSync(Main.componentManager, Main.sessionMode)],
+    // vibeos.Shell's keyboard members, for apps that make room for the keys themselves (JumpLink/atoll#1). The slides
+    // are VibeOS's keyboard/motion.js (pulpoff/vibeos#58) where the installed shell@vibeos has it, else null
+    ['keyboardshell', 'keyboard/motion.js', m => new KeyboardShell(m), {optional: true}],
+    // the shell's "Keep these display settings?" on the built-in panel, where a finger can answer it
+    ['displaychange', 'displaychange.js', m => new m.DisplayChangeOnPanel()],
+    // the camera hole, for apps to keep clear of
+    ['cutout', 'cutout.js', m => new m.Cutout()],
+    // a new language from VibeOS's Settings: the shell's password prompt in it from the next one on
+    ['language', 'language.js', m => new m.LanguageFollow(Main.componentManager, Main.sessionMode)],
+    // GJS's collection of the whole heap moved to a moment the screen is still, out of the next gesture's animation
+    ['gc', 'gc.js', m => new m.CollectWhenStill()],
+    // windows drawn small (an app growing out of its icon, the overview's cards) with no mipmaps rebuilt at each frame
+    ['mipmaps', 'mipmaps.js', m => new m.NoWindowMipmaps()],
+    // frame times in the journal while $XDG_RUNTIME_DIR/vibeos-frame-log exists, to measure the session's animations
+    ['framelog', 'framelog.js', m => new m.FrameLog()],
+    // a tapped text field opens GNOME's on-screen keyboard also where the app never asks for it (a web page's fields,
+    // a browser's address bar), and a button tapped while it is up is not moved away from under the finger
+    ['oskfocus', 'oskfocus.js', m => new m.TouchFocusKeyboard()],
+    // the keys' click (vibeos.Shell keyboard-sounds: off on a phone with a motor), let go when the extension is disabled
+    ['sounds', 'sounds.js', m => ({destroy: () => m.destroySounds()})],
+    // GNOME's on-screen keyboard's keys tick under the finger. Nothing else in the session starts feedbackd (the
+    // shell's haptics only find it running), so it is started here, as VibeOS's extension does
+    ['keyhaptics', 'keyhaptics.js', m => {
+        startFeedbackd();
+        return new m.KeyHaptics();
+    }],
+];
+
+function startFeedbackd() {
+    Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+        'StartServiceByName', new GLib.Variant('(su)', ['org.sigxcpu.Feedback', 0]), null,
+        Gio.DBusCallFlags.NONE, -1, null, null);
+}
 
 // The session starts on GNOME's lock screen: GDM logs the owner in automatically, and without this the phone came up
 // unlocked (measured on the 6T, 2026-12-05). The stage stays hidden (holdStartup(), patches/gnome-shell/0004) until the
@@ -72,8 +122,10 @@ function layOutBeforeOverviewGesture() {
 
 export default class AtollExtension extends Extension {
     async enable() {
+        const run = this._run = {};
         this._parts = [];
-        this._enabled = true;
+        this._running = [];
+        this._started = false;
         this._restoreOverviewGesture = layOutBeforeOverviewGesture();
         // locked first, before anything awaits: on a shell without holdStartup() a lock that came after the startup
         // animation had begun left that animation unfinished, and the startup never completed (Debian's gnome-shell
@@ -82,56 +134,43 @@ export default class AtollExtension extends Extension {
         if (release)
             lockAtStartup(release);
         const VIBEOS = this.dir.get_parent().get_child('shell@vibeos').get_uri();
-        const load = async names => Object.fromEntries(await Promise.all(names
-            .map(async name => [name, await import(`${VIBEOS}/${MODULES[name]}`)])));
-        // The shell's components kept to the session mode: GNOME Shell's ComponentManager left the
-        // keyring's prompter on under the lock screen, and a session that starts locked had GNOME's standalone
-        // gcr-prompter ask for the keyring's password in a window of its own, over the apps, with no keyboard
-        // (measured on the 6T, 2026-12-05: two prompts after the automatic login). componentsync.js turns the
-        // components the mode does not list off, has the shell's prompter (off: every prompt cancelled) own the name,
-        // and ends a standalone prompter.
-        try {
-            const {componentsync} = await load(['componentsync']);
-            if (this._enabled)
-                this._parts.push(new componentsync.ComponentSync(Main.componentManager, Main.sessionMode));
-        } catch (e) {
-            console.error(`Atoll: the shell's components kept to the session mode: ${e}`);
+        // imported together, each started as soon as it and the ones before it are in: componentsync waits for none
+        const imports = PARTS.map(([name, file, , {optional} = {}]) =>
+            import(`${VIBEOS}/${file}`).catch(e => {
+                if (optional) {
+                    console.log(`Atoll: no ${file} in shell@vibeos (${e.message})`);
+                    return null;
+                }
+                console.error(`Atoll: ${name}: cannot import ${VIBEOS}/${file}: ${e}`);
+                return undefined;
+            }));
+        for (const [i, [name, , make]] of PARTS.entries()) {
+            const module = await imports[i];
+            // disable() may have run while the import was pending, and enable() again after it
+            if (this._run !== run)
+                return;
+            if (module === undefined)
+                continue;
+            try {
+                this._parts.push(make(module));
+                this._running.push(name);
+            } catch (e) {
+                console.error(`Atoll: ${name} did not start: ${e}`);
+            }
         }
-        // vibeos.Shell's keyboard members, for apps that make room for the keys themselves (JumpLink/atoll#1). The slides
-        // are VibeOS's keyboard/motion.js (pulpoff/vibeos#58) where the installed shell@vibeos has it
-        try {
-            const motion = await import(`${VIBEOS}/keyboard/motion.js`).catch(e => {
-                console.log(`Atoll: no keyboard slides from VibeOS (${e.message}): KeyboardOverlap only`);
-                return null;
-            });
-            if (this._enabled)
-                this._parts.push(new KeyboardShell(motion));
-        } catch (e) {
-            console.error(`Atoll: vibeos.Shell's keyboard members: ${e}`);
-        }
-        let m;
-        try {
-            m = await load(['cutout', 'displaychange']);
-        } catch (e) {
-            console.error(`Atoll: cannot import VibeOS's modules from ${VIBEOS}: ${e}`);
-            return;
-        }
-        // disable() may have run while the imports were pending
-        if (!this._enabled)
-            return;
-        // the shell's "Keep these display settings?" on the built-in panel, where a finger can answer it
-        this._parts.push(new m.displaychange.DisplayChangeOnPanel());
-        // the camera hole, for apps to keep clear of
-        this._parts.push(new m.cutout.Cutout());
-        console.log(`Atoll: ${this._parts.length} VibeOS modules running (${GLib.get_monotonic_time()})`);
+        this._started = true;
+        console.log(`Atoll: ${this._running.length} of ${PARTS.length} parts running: ${this._running.join(' ')} ` +
+            `(${GLib.get_monotonic_time()})`);
     }
 
     disable() {
-        this._enabled = false;
+        this._run = null;
         this._restoreOverviewGesture?.();
         this._restoreOverviewGesture = null;
         for (const part of this._parts?.reverse() ?? [])
             part.destroy();
         this._parts = [];
+        this._running = [];
+        this._started = false;
     }
 }

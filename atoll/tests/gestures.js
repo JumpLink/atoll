@@ -101,7 +101,7 @@ export async function run() {
     Main.screenShield.deactivate(false);
     await until(() => !Main.screenShield.locked && Main.sessionMode.currentMode === 'atoll', 30000);
     const withAtoll = Main.sessionMode.enabledExtensions.includes('shell@atoll');
-    const running = () => (Main.extensionManager.lookup('shell@atoll')?.stateObj?._parts?.length ?? 0) > 0;
+    const running = () => Main.extensionManager.lookup('shell@atoll')?.stateObj?._started === true;
     if (withAtoll)
         await until(running, 30000);
     check(`unlocked, ${withAtoll ? 'shell@atoll running' : 'no extension'}`, !Main.screenShield.locked &&
