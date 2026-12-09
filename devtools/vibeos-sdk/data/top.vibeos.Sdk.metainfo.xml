@@ -27,6 +27,7 @@
   <categories>
     <category>Development</category>
   </categories>
+  <icon type="stock">top.vibeos.Sdk</icon>
   <url type="homepage">https://github.com/pulpoff/vibeos</url>
   <content_rating type="oars-1.1"/>
   <releases>
