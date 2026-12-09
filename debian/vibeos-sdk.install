@@ -1,2 +1,4 @@
 usr/bin/vibe-sdk
 usr/libexec/vibeos-dev-mcp
+devtools/vibeos-sdk/data/top.vibeos.Sdk.metainfo.xml usr/share/metainfo
+devtools/vibeos-sdk/data/top.vibeos.Sdk.svg usr/share/icons/hicolor/scalable/apps
