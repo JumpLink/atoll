@@ -94,18 +94,42 @@ directly. Everything below still runs in the sandbox, with Vibe Dev mode on:
 busctl --user call vibeos.Devd /vibeos/Devd vibeos.Devd1.Sessions InstallAgent 'sa{sv}' claude-code 0
 vibe-sdk log --follow N
 
-# sign in: the link to open is in "links"
-busctl --user call vibeos.Devd /vibeos/Devd vibeos.Devd1.Sessions SignIn 'sa{sv}' claude-code 0
-gdbus call --session --dest vibeos.Devd --object-path /vibeos/Devd --method vibeos.Devd1.Sessions.GetSession N
-# a code the page shows, typed in
-busctl --user call vibeos.Devd /vibeos/Devd vibeos.Devd1.Sessions SendInput us N 'THE-CODE
-'
-
 # the agent at work on a project
 busctl --user call vibeos.Devd /vibeos/Devd vibeos.Devd1.Sessions StartSession 'sssa{sv}' \
   com.example.notes claude-code 'Make this a notes app: a list of notes, add and delete.' 0
 vibe-sdk log --follow N
 busctl --user call vibeos.Devd /vibeos/Devd vibeos.Devd1.Sessions StopSession u N
+```
+
+A sign-in belongs to the program that started it: only that program sees its link and can type into it, and devd
+stops it as soon as that program goes away (and after 10 minutes in any case). So `busctl` can't do it, as it ends
+right after its call. This holds it while you sign in (it needs `python3-gi`), prints the link to open, and sends in
+whatever you type, such as a code the page shows you, with Enter:
+
+```
+python3 -c '
+import sys, select
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+def call(method, sig, *args):
+    return bus.call_sync("vibeos.Devd", "/vibeos/Devd", "vibeos.Devd1.Sessions", method,
+                         GLib.Variant("(" + sig + ")", args), None, 0, 30000, None).unpack()
+session = call("SignIn", "sa{sv}", sys.argv[1], {})[0]
+shown = set()
+while True:
+    info = call("GetSession", "u", session)[0]
+    for item in info["links"] + [info["code"]] * bool(info["code"]):
+        if item not in shown:
+            shown.add(item)
+            print("Open:" if item.startswith("https://") else "Enter this code on the page:", item)
+    if info["state"] != "running":
+        print(info["state"], info["message"])
+        break
+    if select.select([sys.stdin], [], [], 1)[0]:
+        line = sys.stdin.readline()
+        if line:
+            call("SendInput", "us", session, line)
+' claude-code
 ```
 
 Use `codex` in place of `claude-code` for Codex.

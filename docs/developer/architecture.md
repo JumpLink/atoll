@@ -175,11 +175,13 @@ docs/developer/               this file, the manifest reference, the agents' gui
   devd installs it (`InstallAgent`, a session of kind `install`: the vendor's installer with the network on and the
   agent's own home, `~/.local/share/vibeos/agents/<profile>`, as the sandbox's home and the only thing writable),
   signs it in (`SignIn`, kind `sign-in`: its sign-in command on a pty of devd's, the home writable but for the
-  program, links reported as `SessionLink`, a pasted code taken by `SendInput`) and starts it (kind `agent`). Nothing
-  on `PATH` or in the user's `~/.local/bin` is used. A session is a job
+  program, links on the provider's `SignInDomains` reported as `SessionLink`, a pasted code taken by `SendInput`, a
+  shown code given as `code`; all of it, its output included, to the caller that started it only, and stopped when
+  that caller leaves the bus) and starts it (kind `agent`). Nothing on `PATH` or in the user's `~/.local/bin` is
+  used. A session is a job
   of kind `session` (so `GetJob`, `GetJobLog`, `CancelJob` and the job signals work for it), started at once and not in
-  the builds' queue, one at a time (of any kind), stopped after an hour (an install or a sign-in after 15 minutes). It
-  runs as `vibeos-sandbox dev`: the project read and write, the agent's own home as the home (`--home`), its program
+  the builds' queue, one at a time (of any kind), stopped after an hour (an install after 15 minutes, a sign-in after
+  10). It runs as `vibeos-sandbox dev`: the project read and write, the agent's own home as the home (`--home`), its program
   read-only in it (`--ro-home`, opened beneath the home with no link followed), the network on, not root, every bind
   by descriptor; its session bus is an
   `xdg-dbus-proxy` that lets through only devd's tool calls (Projects, Builds, Runtime, Packages, Sdk, by method;
@@ -392,6 +394,9 @@ submission API (B2); and the snapshot and upload in devd (A10, A12).
      stays possible for a user who has set that up, not a profile VibeOS ships.
 6. **The publisher account** is the Software app's store account. There is no separate publisher login. Where devd gets
    the token for an upload without storing it itself is a design point of A12.
+7. **Who installs the coding agents** (decided 9 December 2026, the owner): devd does, with the vendor's own
+   installer, in the developer sandbox, each agent in a home of its own; it signs them in there too (A13c). The user
+   never runs an agent outside the sandbox, not even to install it or sign in.
 
 ### Open (need the owner)
 
@@ -406,4 +411,3 @@ submission API (B2); and the snapshot and upload in devd (A10, A12).
 2. Name of the apt **component** for third-party apps, and where the signing keys live. Needed by B5.
 3. Which machine runs the **ARM64 build workers**, and whether the store's repository also holds the worker code.
 4. Whether the store's permission names are changed to the sandbox's, or the manifest keeps a mapping. Needed by B6.
-5. **Who installs the coding agents on the phone**: the user (and logs in), or the SDK installs them (A13c).

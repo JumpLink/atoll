@@ -8,12 +8,18 @@
  *   Model            the model asked for ({model}), empty for the agent's own default
  *   Disclosure       the sentence that says so, shown before a first session with it (localized: Disclosure[de]=…)
  *   Install, SignIn  one line each on what installing it and signing in to it do (localized)
+ *   InstallWhat      for the install card: what is installed, one line (localized)
+ *   InstallFrom      … and where from, one line (localized); where to is the agent's home
  *   Installer        the command that installs it (the vendor's own installer), run in the developer sandbox with the
  *                    agent's home as its home and nothing else writable; {agents} is the SDK's agents directory
  *   Program          where the installer puts its program, ~/ being the agent's home (links in it are followed, in it)
  *   ProgramDirs      its program's files in that home (~/…), read-only whenever the agent itself runs
  *   SignInArguments  the program's arguments for signing in (none: it has no sign-in of its own)
  *   SignedIn         files in its home (~/…) that are there once it is signed in, any of them
+ *   SignInDomains    the hosts (and their subdomains) its sign-in links are on: only those are reported
+ *   SignInCode       true when its sign-in may ask for a code (or a key) to be pasted in (SendInput)
+ *   SignInShowsCode  true when its sign-in shows a code the user enters on the website (a device flow);
+ *   SignInCodePattern … then a regular expression whose first group is that code in its output
  *   Arguments        the arguments for a prompt; ContinueArguments to go on with its last conversation (optional)
  *   Environment      NAME=VALUE settings for it (not secrets)
  *
@@ -34,6 +40,10 @@ typedef struct {
   char  *id;
   char  *name, *agent, *provider, *model;
   char  *disclosure, *install, *sign_in;
+  char  *install_what, *install_from;   /* "" when none */
+  char **sign_in_domains;
+  gboolean sign_in_code, sign_in_shows_code;
+  char  *sign_in_code_pattern;          /* NULL unless sign_in_shows_code */
   char  *program;               /* relative to the agent's home */
   char **program_dirs;          /* the same */
   char **installer;             /* the command; NULL: none */
@@ -60,6 +70,8 @@ char        *devd_profile_resolve (const char *home, const char *path, gboolean 
 char        *devd_profile_installed (const DevdProfile *p, const char *home);
 /* whether one of its SignedIn files is there */
 gboolean     devd_profile_signed_in (const DevdProfile *p, const char *home);
+/* whether `url` (https://HOST…) is on one of its SignInDomains */
+gboolean     devd_profile_sign_in_link (const DevdProfile *p, const char *url);
 /* its Installer with {agents} put in; NULL when it has none */
 char       **devd_profile_installer (const DevdProfile *p);
 /* the sign-in command: its program (at its path inside), then SignInArguments; NULL when it has none */

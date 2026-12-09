@@ -35,8 +35,9 @@ typedef struct {
   void (*session_changed)  (guint session, const char *state, const char *stopped_by, gpointer data);
   /* its output is `size` bytes now: at most four times a second */
   void (*session_output)   (guint session, guint64 size, gpointer data);
-  /* a sign-in wrote an https link (the page to sign in at): once each */
-  void (*session_link)     (guint session, const char *url, gpointer data);
+  /* a sign-in wrote an https link to its provider (the page to sign in at): once each, told to `to` only (its
+   * starter's unique bus name) */
+  void (*session_link)     (guint session, const char *url, const char *to, gpointer data);
 } DevdSessionEvents;
 
 /* reads Vibe Dev mode and watches it */
@@ -52,15 +53,21 @@ guint     devd_sessions_start    (const char *project, const char *profile, cons
                                   GError **error);
 /* InstallAgent: the profile's installer, in the sandbox with the agent's home as its home and nothing else writable */
 guint     devd_sessions_install  (const char *profile, GVariant *options, GError **error);
-/* SignIn: the profile's sign-in command on a terminal, in the sandbox with the agent's home (its program read-only) */
-guint     devd_sessions_sign_in  (const char *profile, GVariant *options, GError **error);
-/* SendInput: typed into a running sign-in's terminal */
-gboolean  devd_sessions_input    (guint session, const char *text, GError **error);
+/* SignIn: the profile's sign-in command on a terminal, in the sandbox with the agent's home (its program read-only);
+ * `starter` (a unique bus name on `bus`) is the only one that sees what it writes, and it is stopped when that one
+ * leaves the bus */
+guint     devd_sessions_sign_in  (const char *profile, GVariant *options, GDBusConnection *bus, const char *starter,
+                                  GError **error);
+/* SendInput: typed into a running sign-in's terminal, by its starter */
+gboolean  devd_sessions_input    (guint session, const char *text, const char *sender, GError **error);
+/* whether `sender` may see what session `session` wrote: a sign-in's is its starter's only (none once devd
+ * restarted); any other session's, or a job that is not a session, anyone's */
+gboolean  devd_sessions_may_see  (guint session, const char *sender);
 gboolean  devd_sessions_stop     (guint session, GError **error);
 /* GetSession's a{sv}, NULL with `error` (FileNotFound) when there is no such session */
-GVariant *devd_sessions_info     (guint session, GError **error);
+GVariant *devd_sessions_info     (guint session, const char *sender, GError **error);
 /* ListSessions' aa{sv}: a project's (NULL or "": every project's), the newest first */
-GVariant *devd_sessions_list     (const char *project);
+GVariant *devd_sessions_list     (const char *project, const char *sender);
 /* whether `job` is a session's */
 gboolean  devd_sessions_is_session (guint job);
 

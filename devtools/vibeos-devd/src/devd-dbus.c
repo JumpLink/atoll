@@ -145,8 +145,18 @@ call_projects (const char *method, GVariant *params, const char *own, GError **e
   return NULL;
 }
 
+static gboolean
+may_see (guint session, const char *sender, GError **error)
+{
+  if (devd_sessions_may_see (session, sender))
+    return TRUE;
+  g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED,
+               "%u is a sign-in that another program started: only it reads what it writes", session);
+  return FALSE;
+}
+
 static GVariant *
-call_builds (const char *method, GVariant *params, GError **error)
+call_builds (const char *sender, const char *method, GVariant *params, GError **error)
 {
   if (!strcmp (method, "StartBuild")) {
     const char *id;
@@ -201,6 +211,8 @@ call_builds (const char *method, GVariant *params, GError **error)
       g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FILE_NOT_FOUND, "there is no job %u", job);
       return NULL;
     }
+    if (!may_see (job, sender, error))
+      return NULL;
     data = devd_jobs_log_read (job, offset, &next);
     return g_variant_new ("(@ayt)",
                           g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, g_bytes_get_data (data, NULL),
@@ -287,7 +299,7 @@ call_sdk (const char *method, GVariant *params, GError **error)
 }
 
 static GVariant *
-call_sessions (const char *method, GVariant *params, GError **error)
+call_sessions (GDBusConnection *connection, const char *sender, const char *method, GVariant *params, GError **error)
 {
   if (!strcmp (method, "GetDevMode"))
     return g_variant_new ("(@a{sv})", devd_sessions_dev_mode ());
@@ -309,7 +321,7 @@ call_sessions (const char *method, GVariant *params, GError **error)
 
     g_variant_get (params, "(&s@a{sv})", &profile, &options);
     session = !strcmp (method, "InstallAgent") ? devd_sessions_install (profile, options, error)
-                                               : devd_sessions_sign_in (profile, options, error);
+                                               : devd_sessions_sign_in (profile, options, connection, sender, error);
     return session ? g_variant_new ("(u)", session) : NULL;
   }
   if (!strcmp (method, "SendInput")) {
@@ -317,7 +329,7 @@ call_sessions (const char *method, GVariant *params, GError **error)
     guint session;
 
     g_variant_get (params, "(u&s)", &session, &text);
-    return devd_sessions_input (session, text, error) ? g_variant_new ("()") : NULL;
+    return devd_sessions_input (session, text, sender, error) ? g_variant_new ("()") : NULL;
   }
   if (!strcmp (method, "StopSession")) {
     guint session;
@@ -330,7 +342,7 @@ call_sessions (const char *method, GVariant *params, GError **error)
     GVariant *info;
 
     g_variant_get (params, "(u)", &session);
-    info = devd_sessions_info (session, error);
+    info = devd_sessions_info (session, sender, error);
     return info ? g_variant_new ("(@a{sv})", info) : NULL;
   }
   if (!strcmp (method, "ListSessions")) {
@@ -343,7 +355,7 @@ call_sessions (const char *method, GVariant *params, GError **error)
       if (!path)
         return NULL;
     }
-    return g_variant_new ("(@aa{sv})", devd_sessions_list (project));
+    return g_variant_new ("(@aa{sv})", devd_sessions_list (project, sender));
   }
   if (!strcmp (method, "ReadOutput")) {
     guint session;
@@ -355,6 +367,8 @@ call_sessions (const char *method, GVariant *params, GError **error)
       g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FILE_NOT_FOUND, "there is no session %u", session);
       return NULL;
     }
+    if (!may_see (session, sender, error))
+      return NULL;
     data = devd_jobs_log_read (session, offset, &next);
     return g_variant_new ("(@ayt)",
                           g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, g_bytes_get_data (data, NULL),
@@ -443,13 +457,13 @@ on_method_call (GDBusConnection *connection, const char *sender, const char *pat
   else if (!strcmp (iface, IFACE_PROJECTS))
     result = call_projects (method, params, own, &error);
   else if (!strcmp (iface, IFACE_BUILDS))
-    result = call_builds (method, params, &error);
+    result = call_builds (sender, method, params, &error);
   else if (!strcmp (iface, IFACE_PACKAGES))
     result = call_packages (method, params, &error);
   else if (!strcmp (iface, IFACE_SDK))
     result = call_sdk (method, params, &error);
   else if (!strcmp (iface, IFACE_SESSIONS))
-    result = call_sessions (method, params, &error);
+    result = call_sessions (connection, sender, method, params, &error);
   else
     result = call_runtime (method, params, &error);
 
@@ -533,10 +547,17 @@ on_session_output (guint session, guint64 size, gpointer data)
   emit_on (IFACE_SESSIONS, "SessionOutput", g_variant_new ("(ut)", session, size));
 }
 
+/* to its starter only */
 static void
-on_session_link (guint session, const char *url, gpointer data)
+on_session_link (guint session, const char *url, const char *to, gpointer data)
 {
-  emit_on (IFACE_SESSIONS, "SessionLink", g_variant_new ("(us)", session, url));
+  GVariant *params = g_variant_ref_sink (g_variant_new ("(us)", session, url));
+
+  if (activity)
+    activity ();
+  if (bus && to)
+    g_dbus_connection_emit_signal (bus, to, DEVD_OBJECT_PATH, IFACE_SESSIONS, "SessionLink", params, NULL);
+  g_variant_unref (params);
 }
 
 const DevdSessionEvents *

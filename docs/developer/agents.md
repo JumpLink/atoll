@@ -159,10 +159,21 @@ server and on the bus alike. Codex's own sandbox is off in a session (`danger-fu
 again, inside the session's. An install or a sign-in has no project and no session bus at all.
 
 The sign-in runs on a pty of devd's, 1000 columns wide so that a link is one line, with the terminal's escapes taken
-out of its output. devd reports each https link it writes (`SessionLink`, and `links` in `GetSession`), and Vibe
-shows it for the user to open: the browser comes back to the agent on localhost, as the sandbox shares the phone's
-network. A sign-in that shows a code takes it from `SendInput`. One that has signed in and does not end by itself is
-stopped a few seconds after its sign-in file appears, and ends `succeeded`.
+out of its output. devd reports each https link it writes on the profile's `SignInDomains` (`SessionLink`, and
+`links` in `GetSession`); a link anywhere else is not reported. Vibe shows it for the user to open: the browser comes
+back to the agent on localhost, as the sandbox shares the phone's network. A code the user pastes (`SignInCode`) is
+typed in with `SendInput`: the text as given, then Enter unless it already ends in a newline. A code the sign-in
+shows for the website (`SignInShowsCode`, a device flow) is picked out of its output with `SignInCodePattern` and
+given as `code` in `GetSession`. One that has signed in and does not end by itself is stopped a few seconds after its
+sign-in file appears, and ends `succeeded`.
+
+A sign-in is its caller's own: only the unique bus name that called `SignIn` gets its `SessionLink`, reads its
+output (`ReadOutput`, `GetJobLog`), sees it with `GetSession` and types into it; anyone else is `AccessDenied`, and
+`ListSessions` shows them its state without its links and code. devd stops a sign-in that is abandoned: after 10
+minutes (`stopped-by` `timeout`), or at once when its caller leaves the bus (`abandoned`).
+
+For Vibe's cards a profile has `InstallWhat` and `InstallFrom` (one line each; where to is the agent's home,
+`install-to` in `ListProfiles`), `SignInDomains`, `SignInCode` and `SignInShowsCode`.
 
 Checked on 9 December 2026 on x86-64: both real installers, run through `InstallAgent` in the sandbox, installed
 Claude Code 2.1.340 and Codex 0.174.0 into the agent's home. Both started there with their program read-only

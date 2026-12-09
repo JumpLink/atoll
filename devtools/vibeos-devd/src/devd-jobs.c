@@ -500,17 +500,16 @@ gboolean
 devd_jobs_input (guint id, const char *text, GError **error)
 {
   Job *job = g_hash_table_lookup (J.jobs, GUINT_TO_POINTER (id));
-  g_autofree char *keys = g_strdup (text);
-  gsize left = strlen (keys);
-  const char *at = keys;
+  /* as it is, and the Enter key (a carriage return, as a terminal's) at the end */
+  g_autofree char *keys = g_str_has_suffix (text, "\n") ? g_strndup (text, strlen (text) - 1) : g_strdup (text);
+  g_autofree char *typed = g_strconcat (keys, "\r", NULL);
+  gsize left = strlen (typed);
+  const char *at = typed;
 
   if (!job || !job->terminal || job->term_fd < 0 || !job->proc) {
     g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "job %u is not running on a terminal", id);
     return FALSE;
   }
-  for (char *c = keys; *c; c++)
-    if (*c == '\n')
-      *c = '\r';
   while (left) {
     ssize_t n = write (job->term_fd, at, left);
 
@@ -569,8 +568,10 @@ start_job (Job *job)
    * caps (devd-caps.h), or does not run */
   wrapped = sandboxed (job, step, &error);
   if (wrapped) {
-    g_autofree char *description = g_strdup_printf ("vibeos-devd job %u: %s of %s (%s)", job->id,
-                                                    kind_names[job->kind], job->project, step->phase);
+    g_autofree char *description = *job->project ? g_strdup_printf ("vibeos-devd job %u: %s of %s (%s)", job->id,
+                                                                     kind_names[job->kind], job->project, step->phase)
+                                                 : g_strdup_printf ("vibeos-devd job %u: %s (%s)", job->id,
+                                                                    kind_names[job->kind], step->phase);
 
     argv = devd_caps_wrap (wrapped, description, &error);
   }
@@ -696,6 +697,8 @@ finish (Job *job, const char *state, int exit_status)
     final_state = "cancelled";
     if (!g_strcmp0 (job->stopped_by, "dev-mode"))
       why = g_strdup ("Vibe Dev mode was turned off, which stops every coding agent");
+    else if (!g_strcmp0 (job->stopped_by, "abandoned"))
+      why = g_strdup ("the program that started the sign-in went away");
     else if (job->kind == KIND_SESSION)
       why = g_strdup ("it was stopped");
     if (why && job->kind == KIND_SESSION)
@@ -995,8 +998,8 @@ devd_jobs_run (const char *project, GError **error)
 }
 
 guint
-devd_jobs_session (const char *project, char **argv, const char *cwd, int timeout_s, gboolean terminal,
-                   GError **error)
+devd_jobs_session (const char *project, const char *what, char **argv, const char *cwd, int timeout_s,
+                   gboolean terminal, GError **error)
 {
   Step *step;
   Job *job;
@@ -1012,7 +1015,7 @@ devd_jobs_session (const char *project, char **argv, const char *cwd, int timeou
   job->timeout_s = timeout_s;
   job->terminal = terminal;
   step = g_new0 (Step, 1);
-  step->phase = g_strdup ("session");
+  step->phase = g_strdup (what);
   step->argv = g_strdupv (argv);
   step->how = HOW_WRAPPED;
   g_ptr_array_add (job->steps, step);
