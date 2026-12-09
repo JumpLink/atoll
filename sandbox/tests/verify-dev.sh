@@ -62,6 +62,22 @@ echo mine > "$T/home/keep"
 check "a home given is its own" "mine" "$("$VS" dev --home "$T/home" -- sh -c 'cat "$HOME/keep"')"
 "$VS" dev --home "$T/home" -- sh -c 'echo wrote > "$HOME/new"'
 check "and writable" "wrote" "$(cat "$T/home/new" 2> /dev/null)"
+# a part of it read-only (an agent's program in the agent's home), found beneath it without following a link
+mkdir -p "$T/home/prog/bin" "$T/home/real-prog"
+echo program > "$T/home/prog/bin/tool"
+check "a part of the home read-only" "denied program" "$("$VS" dev --home "$T/home" --ro-home prog -- sh -c \
+  'w=$( (echo changed > "$HOME/prog/bin/tool") 2> /dev/null && echo written || echo denied); \
+   echo "$w $(cat "$HOME/prog/bin/tool")"')"
+check "the rest of the home still writable" "wrote" "$("$VS" dev --home "$T/home" --ro-home prog -- sh -c \
+  'echo wrote > "$HOME/other" && cat "$HOME/other"')"
+ln -s real-prog "$T/home/linked"
+check "a link as the read-only part is refused" "125" "$("$VS" dev --home "$T/home" --ro-home linked -- true \
+  2> /dev/null; echo $?)"
+ln -s "$T/home/prog" "$T/home/via"
+check "so is a link on the way to it" "125" "$("$VS" dev --home "$T/home" --ro-home via/bin -- true 2> /dev/null; \
+  echo $?)"
+check "and a path out of the home" "125" "$("$VS" dev --home "$T/home" --ro-home ../x -- true 2> /dev/null; echo $?)"
+check "and one without a home" "125" "$("$VS" dev --ro-home prog -- true 2> /dev/null; echo $?)"
 
 # a directory inside a read-only one, bound writable, is writable
 mkdir -p "$T/proj/out"

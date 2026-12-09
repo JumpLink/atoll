@@ -15,7 +15,9 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+#include <linux/openat2.h>
 
 #define DEFAULT_MAX_FILE (G_GINT64_CONSTANT (4) << 30)
 
@@ -263,9 +265,19 @@ vs_dev_bwrap_args (const VsDevSandbox *sb)
 
       g_array_append_val (binds, bind);
     }
+    g_autoptr (GPtrArray) in_home = g_ptr_array_new_with_free_func (g_free);
+
     for (guint i = 0; sb->ro && sb->ro[i]; i++) {
       Bind bind = { sb->ro[i], sb->ro_fds[i], FALSE };
 
+      g_array_append_val (binds, bind);
+    }
+    /* the home's own, read-only over it (it is mounted before all of these) */
+    for (guint i = 0; sb->ro_home && sb->ro_home[i]; i++) {
+      char *path = g_build_filename (sb->home, sb->ro_home[i], NULL);
+      Bind bind = { path, sb->ro_home_fds[i], FALSE };
+
+      g_ptr_array_add (in_home, path);
       g_array_append_val (binds, bind);
     }
     g_array_sort (binds, by_depth);
@@ -329,6 +341,46 @@ open_bind (const char *path, gboolean file_ok)
     g_printerr ("vibeos-sandbox: dev: %s is a link, not a directory\n", path);
   else
     g_printerr ("vibeos-sandbox: dev: %s is not a directory\n", path);
+  close (fd);
+  return -1;
+}
+
+gboolean
+vs_dev_home_path_ok (const char *path)
+{
+  g_auto (GStrv) parts = NULL;
+
+  if (!path || !*path || path[0] == '/' || g_str_has_suffix (path, "/") || strlen (path) > 1024)
+    return FALSE;
+  for (const char *c = path; *c; c++)
+    if ((guchar) *c < 0x20 || *c == 0x7f)
+      return FALSE;
+  parts = g_strsplit (path, "/", -1);
+  for (int i = 0; parts[i]; i++)
+    if (!*parts[i] || !strcmp (parts[i], ".") || !strcmp (parts[i], ".."))
+      return FALSE;
+  return TRUE;
+}
+
+/* a descriptor of `path` beneath the home's descriptor, no link followed anywhere on the way (a link in the home is
+ * the home's own, and may point anywhere): a directory or a regular file; -1 and a message otherwise */
+static int
+open_in_home (int home_fd, const char *path)
+{
+  struct open_how how = { .flags = O_PATH | O_NOFOLLOW,
+                          .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS };
+  struct stat st;
+  int fd = (int) syscall (SYS_openat2, home_fd, path, &how, sizeof how);
+
+  if (fd < 0) {
+    g_printerr ("vibeos-sandbox: dev: %s in the home: %s\n", path,
+                errno == ELOOP || errno == EXDEV ? "a link is on the way" : g_strerror (errno));
+    return -1;
+  }
+  if (fstat (fd, &st) == 0 && (S_ISDIR (st.st_mode) || S_ISREG (st.st_mode)))
+    return fd;
+  g_printerr ("vibeos-sandbox: dev: %s in the home %s\n", path,
+              S_ISLNK (st.st_mode) ? "is a link: a link is on the way" : "is not a directory or a file");
   close (fd);
   return -1;
 }
@@ -455,6 +507,8 @@ vs_dev_run (const VsDevOptions *o, char **command)
   const char *const *lists[] = { rw, ro, NULL };
   g_autofree int *rw_fds = NULL;
   g_autofree int *ro_fds = NULL;
+  g_autofree int *ro_home_fds = NULL;
+  guint n_ro_home = o->ro_home ? g_strv_length ((char **) o->ro_home) : 0;
   int machine_id, home_fd = -1;
 
   if (!command || !command[0]) {
@@ -481,6 +535,20 @@ vs_dev_run (const VsDevOptions *o, char **command)
     return 125;
   if (home_dir && (home_fd = open_bind (home_dir, FALSE)) < 0)
     return 125;
+  if (n_ro_home && home_fd < 0) {
+    g_printerr ("vibeos-sandbox: dev: --ro-home is a path in the --home DIR, and there is none\n");
+    return 125;
+  }
+  ro_home_fds = g_new (int, n_ro_home + 1);
+  for (guint i = 0; i < n_ro_home; i++) {
+    if (!vs_dev_home_path_ok (o->ro_home[i])) {
+      g_printerr ("vibeos-sandbox: dev: %s is not a path in the home\n", o->ro_home[i]);
+      return 125;
+    }
+    if ((ro_home_fds[i] = open_in_home (home_fd, o->ro_home[i])) < 0)
+      return 125;
+  }
+  ro_home_fds[n_ro_home] = -1;
   for (guint i = 0; o->setenv && o->setenv[i]; i++) {
     const char *eq = strchr (o->setenv[i], '=');
     g_autofree char *name = eq ? g_strndup (o->setenv[i], eq - o->setenv[i]) : NULL;
@@ -527,6 +595,8 @@ vs_dev_run (const VsDevOptions *o, char **command)
   sb.rw_fds = rw_fds;
   sb.ro = ro;
   sb.ro_fds = ro_fds;
+  sb.ro_home = n_ro_home ? o->ro_home : NULL;
+  sb.ro_home_fds = ro_home_fds;
   sb.chdir = chdir_to;
   sb.network = o->network;
   sb.setenv = o->setenv;

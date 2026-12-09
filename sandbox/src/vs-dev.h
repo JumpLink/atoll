@@ -2,13 +2,16 @@
  * (docs/developer/architecture.md, A8). Not an installed app's (vs-bwrap.h): no Wayland, no session bus, no portals,
  * no GPU, no sound, nothing of the user's but what is named.
  *
- *   vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR|FILE]… [--home DIR] [--chdir DIR] [--network]
+ *   vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR|FILE]… [--home DIR [--ro-home PATH]…] [--chdir DIR] [--network]
  *                      [--max-file-size BYTES] [--setenv NAME VALUE]… [--bus-call NAME=RULE]… -- COMMAND…
  *
  * Inside, the command sees:
  *   /usr, /etc, /opt    the system's, read-only (/etc/machine-id is empty: no device identity for a build to read)
  *   its home            at the user's own path, but an empty temporary directory, or the directory --home names
  *   --bind DIRs         the host's, writable, at the same path; --ro-bind DIRs (or FILEs) the same, read-only
+ *   --ro-home PATHs     a directory or file of the --home DIR (PATH relative to it), read-only inside: an agent's
+ *                       own program in the agent's own home. PATH is opened beneath DIR without following any link
+ *                       (openat2 RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS): what the home holds cannot point it away
  *   /tmp, /var/tmp      its own, empty
  *   /proc, /dev         its own processes only, the basic devices (null, zero, random, a terminal) and nothing else
  *   the network         only with --network (otherwise a loopback of its own, down)
@@ -45,6 +48,8 @@ typedef struct {
   const int *rw_fds;            /* … each by a descriptor of it (O_PATH): what is bound is what was opened */
   const char *const *ro;        /* … read-only (directories or files) */
   const int *ro_fds;
+  const char *const *ro_home;   /* paths in the home, relative to it, read-only (--ro-home) */
+  const int *ro_home_fds;
   const char *chdir;            /* where the command starts; NULL: the home */
   gboolean network;
   const char *resolv_conf;      /* where /etc/resolv.conf points when that is outside /etc: bound with the network */
@@ -67,6 +72,7 @@ typedef struct {
   const char *const *rw;        /* --bind */
   const char *const *ro;        /* --ro-bind */
   const char *home_dir;         /* --home */
+  const char *const *ro_home;   /* --ro-home, relative to home_dir */
   const char *chdir;            /* --chdir */
   gboolean network;
   gint64 max_file_size;         /* 0: the default */
@@ -89,6 +95,8 @@ gboolean   vs_dev_bus_call_ok (const char *call);
 /* whether a host directory may be bound in: absolute, written out (no "..", ".", "//" or a closing "/"), not "/", and
  * not /proc, /dev, /sys or /run (or under them), which the sandbox makes its own way. Not that it exists. */
 gboolean   vs_dev_path_ok    (const char *path);
+/* whether an --ro-home PATH is one: relative, written out (no "..", ".", "//", closing "/"), no control characters */
+gboolean   vs_dev_home_path_ok (const char *path);
 
 /* the system's top directories as vs_dev_bwrap_args wants them in `root` (the host's /bin, /lib… as links or
  * directories): NULL-terminated pairs, a path and its link target or "" */

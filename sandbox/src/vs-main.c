@@ -39,7 +39,8 @@ usage (void)
   g_printerr ("Usage:\n"
               "  vibeos-sandbox run [--file-forwarding] APP-ID -- COMMAND…\n"
               "  vibeos-sandbox run [--ro-bind DIR]… [--declared LIST] [--chdir DIR] APP-ID -- COMMAND…\n"
-              "  vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR|FILE]… [--home DIR] [--chdir DIR] [--network]\n"
+              "  vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR|FILE]… [--home DIR [--ro-home PATH]…] [--chdir DIR]\n"
+              "                     [--network]\n"
               "                     [--max-file-size BYTES] [--setenv NAME VALUE]… [--bus-call NAME=RULE]…\n"
               "                     -- COMMAND…\n"
               "  vibeos-sandbox add [--origin=store|file] PACKAGE…\n"
@@ -708,6 +709,7 @@ main (int argc, char **argv)
     g_autoptr (GPtrArray) ro = g_ptr_array_new_with_free_func (g_free);
     g_autoptr (GPtrArray) env = g_ptr_array_new_with_free_func (g_free);
     g_autoptr (GPtrArray) calls = g_ptr_array_new_with_free_func (g_free);
+    g_autoptr (GPtrArray) ro_home = g_ptr_array_new_with_free_func (g_free);
     const char *home_dir = NULL, *chdir_to = NULL;
     gboolean network = FALSE;
     gint64 max_file = 0;
@@ -728,6 +730,8 @@ main (int argc, char **argv)
         g_ptr_array_add (ro, g_strdup (argv[++i]));
       else if (!strcmp (argv[i], "--home") && i + 1 < argc)
         home_dir = argv[++i];
+      else if (!strcmp (argv[i], "--ro-home") && i + 1 < argc)
+        g_ptr_array_add (ro_home, g_strdup (argv[++i]));
       else if (!strcmp (argv[i], "--chdir") && i + 1 < argc)
         chdir_to = argv[++i];
       else if (!strcmp (argv[i], "--network"))
@@ -747,8 +751,10 @@ main (int argc, char **argv)
     g_ptr_array_add (ro, NULL);
     g_ptr_array_add (env, NULL);
     g_ptr_array_add (calls, NULL);
+    g_ptr_array_add (ro_home, NULL);
     VsDevOptions o = {
       .rw = (const char *const *) rw->pdata, .ro = (const char *const *) ro->pdata, .home_dir = home_dir,
+      .ro_home = (const char *const *) ro_home->pdata,
       .chdir = chdir_to, .network = network, .max_file_size = max_file,
       .setenv = (const char *const *) env->pdata, .bus_calls = (const char *const *) calls->pdata,
     };
