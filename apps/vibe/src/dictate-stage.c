@@ -3,7 +3,9 @@
  * The stage is its bar and, under it, a scroller with the earlier exchanges and then the page of the one going on.
  * That page is kept exactly as tall as the scroller (its size request, set as the stage is laid out): at the bottom of
  * the scroll it is all there is on the screen, as in the design, and scrolled up the earlier ones show over it. The
- * scroll stays at the bottom while the user has not moved it up. */
+ * scroll stays at the bottom while the user has not moved it up. Under the scroller, in Vibe's conversation only, the
+ * field to type to Vibe in: with the on-screen keyboard up the window is shorter, so it stays over the keyboard, as
+ * Messages' compose bar does. */
 #include "dictate-stage.h"
 
 #include <glib/gi18n.h>
@@ -22,13 +24,14 @@ struct _DictateStage
   GtkWidget *notice;            /* the banner's first line: what is missing ("No microphone") */
   GtkWidget *scroller, *column, *past, *page;
   GtkWidget *mine, *middle, *orb, *card, *text, *who, *headline, *sub, *written, *progress, *buttons, *hint;
+  GtkWidget *composer, *field, *send;  /* the field to type in, and its send button while it has text */
   gboolean text_first, large_buttons;
   gboolean pinned;              /* the scroll is at the bottom: it stays there as the page grows */
   gboolean held;                /* the press became a long press: its release is no tap */
   int page_height;
 };
 
-enum { SIGNAL_TAPPED, SIGNAL_LONG_PRESSED, SIGNAL_SETTINGS, N_SIGNALS };
+enum { SIGNAL_TAPPED, SIGNAL_LONG_PRESSED, SIGNAL_SETTINGS, SIGNAL_TYPED, SIGNAL_FIELD_PRESSED, N_SIGNALS };
 static guint signals[N_SIGNALS];
 
 G_DEFINE_FINAL_TYPE (DictateStage, dictate_stage, GTK_TYPE_WIDGET)
@@ -68,21 +71,24 @@ dictate_stage_measure (GtkWidget *widget, GtkOrientation orientation, int for_si
                        int *minimum_baseline, int *natural_baseline)
 {
   DictateStage *self = DICTATE_STAGE (widget);
-  int header_min, header_nat, scroll_min, scroll_nat, banner_min = 0, banner_nat = 0;
+  int header_min, header_nat, scroll_min, scroll_nat, banner_min = 0, banner_nat = 0, field_min, field_nat;
 
   gtk_widget_measure (self->header, orientation, for_size, &header_min, &header_nat, NULL, NULL);
   gtk_widget_measure (self->scroller, orientation, -1, &scroll_min, &scroll_nat, NULL, NULL);
+  field_min = field_nat = 0;
+  if (gtk_widget_get_visible (self->composer))
+    gtk_widget_measure (self->composer, orientation, for_size, &field_min, &field_nat, NULL, NULL);
   if (gtk_widget_get_visible (self->banner))
     gtk_widget_measure (self->banner, orientation, for_size, &banner_min, &banner_nat, NULL, NULL);
   if (orientation == GTK_ORIENTATION_VERTICAL)
     {
-      *minimum = header_min + banner_min + scroll_min;
-      *natural = header_nat + banner_nat + scroll_nat;
+      *minimum = header_min + banner_min + scroll_min + field_min;
+      *natural = header_nat + banner_nat + scroll_nat + field_nat;
     }
   else
     {
-      *minimum = MAX (MAX (header_min, scroll_min), banner_min);
-      *natural = MAX (MAX (header_nat, scroll_nat), banner_nat);
+      *minimum = MAX (MAX (MAX (header_min, scroll_min), banner_min), field_min);
+      *natural = MAX (MAX (MAX (header_nat, scroll_nat), banner_nat), field_nat);
     }
 }
 
@@ -90,12 +96,14 @@ static void
 dictate_stage_size_allocate (GtkWidget *widget, int width, int height, int baseline)
 {
   DictateStage *self = DICTATE_STAGE (widget);
-  int header = 0, banner = 0, page;
+  int header = 0, banner = 0, field = 0, page;
 
   gtk_widget_measure (self->header, GTK_ORIENTATION_VERTICAL, width, NULL, &header, NULL, NULL);
+  if (gtk_widget_get_visible (self->composer))
+    gtk_widget_measure (self->composer, GTK_ORIENTATION_VERTICAL, width, NULL, &field, NULL, NULL);
   if (gtk_widget_get_visible (self->banner))
     gtk_widget_measure (self->banner, GTK_ORIENTATION_VERTICAL, width, NULL, &banner, NULL, NULL);
-  page = MAX (0, height - header - banner);
+  page = MAX (0, height - header - banner - field);
   /* the page of the exchange going on, as tall as what shows of the scroller: laid out again in this frame */
   if (page != self->page_height)
     {
@@ -107,18 +115,21 @@ dictate_stage_size_allocate (GtkWidget *widget, int width, int height, int basel
   if (gtk_widget_get_visible (self->banner))
     gtk_widget_size_allocate (self->banner, &(GtkAllocation) { 0, header, width, banner }, -1);
   gtk_widget_size_allocate (self->scroller, &(GtkAllocation) { 0, header + banner, width, page }, -1);
+  if (gtk_widget_get_visible (self->composer))
+    gtk_widget_size_allocate (self->composer, &(GtkAllocation) { 0, header + banner + page, width, field }, -1);
 }
 
 /* --- taps */
 
-/* the press is on a button (or a row) of its own, which takes it */
+/* the press is on a button (or a row) of its own, which takes it, or on a field to type in (the one under the
+ * conversation, a card's code): a tap there places the cursor, and never listens */
 static gboolean
 on_tappable (DictateStage *self, double x, double y)
 {
   GtkWidget *picked = gtk_widget_pick (GTK_WIDGET (self), x, y, GTK_PICK_DEFAULT);
 
   for (GtkWidget *w = picked; w && w != GTK_WIDGET (self); w = gtk_widget_get_parent (w))
-    if (VIBEOS_IS_PRESSABLE (w))
+    if (VIBEOS_IS_PRESSABLE (w) || GTK_IS_EDITABLE (w) || w == self->composer)
       return TRUE;
   return FALSE;
 }
@@ -149,6 +160,113 @@ static void
 on_settings (VibeosPressable *button, DictateStage *self)
 {
   g_signal_emit (self, signals[SIGNAL_SETTINGS], 0);
+}
+
+/* --- the field to type in */
+
+static void
+on_field_changed (GtkEditable *field, DictateStage *self)
+{
+  g_autofree char *text = g_strdup (gtk_editable_get_text (field));
+
+  /* the send button, while there is something to send */
+  gtk_widget_set_visible (self->send, *g_strstrip (text) != '\0');
+}
+
+static void
+field_send (DictateStage *self)
+{
+  g_autofree char *text = g_strdup (gtk_editable_get_text (GTK_EDITABLE (self->field)));
+
+  if (!*g_strstrip (text))
+    return;
+  gtk_editable_set_text (GTK_EDITABLE (self->field), "");
+  self->pinned = TRUE;
+  follow (self);
+  g_signal_emit (self, signals[SIGNAL_TYPED], 0, text);
+}
+
+static void
+on_field_activate (GtkEntry *field, DictateStage *self)
+{
+  field_send (self);
+}
+
+static void
+on_send (VibeosPressable *button, DictateStage *self)
+{
+  field_send (self);
+}
+
+/* a touch on the field (seen first, and not taken: the field's own press places the cursor and asks for the
+ * keyboard): the conversation goes to its end, over the field */
+static void
+on_field_pressed (GtkGestureClick *gesture, int n, double x, double y, DictateStage *self)
+{
+  self->pinned = TRUE;
+  follow (self);
+  g_signal_emit (self, signals[SIGNAL_FIELD_PRESSED], 0);
+}
+
+void
+dictate_stage_set_typing (DictateStage *self, gboolean typing)
+{
+  if (!typing)
+    dictate_stage_release_field (self);
+  gtk_widget_set_visible (self->composer, typing);
+}
+
+void
+dictate_stage_release_field (DictateStage *self)
+{
+  GtkRoot *root = gtk_widget_get_root (GTK_WIDGET (self));
+  GtkWidget *focus = root ? gtk_root_get_focus (root) : NULL;
+
+  /* the keyboard goes with the field's focus */
+  if (!focus || (focus != self->field && !gtk_widget_is_ancestor (focus, self->field)))
+    return;
+  if (!gtk_widget_grab_focus (GTK_WIDGET (self)))
+    gtk_root_set_focus (root, NULL);
+}
+
+static GtkWidget *
+composer_new (DictateStage *self)
+{
+  GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *arrow = gtk_image_new_from_icon_name ("dictate-send-symbolic");
+  GtkGesture *press = gtk_gesture_click_new ();
+
+  gtk_widget_add_css_class (row, "dictate-composer");
+  self->field = gtk_entry_new ();
+  gtk_widget_add_css_class (self->field, "dictate-composer-field");
+  gtk_widget_set_hexpand (self->field, TRUE);
+  gtk_widget_set_valign (self->field, GTK_ALIGN_CENTER);
+  gtk_entry_set_placeholder_text (GTK_ENTRY (self->field), _("Type to Vibe"));
+  gtk_entry_set_max_length (GTK_ENTRY (self->field), 2000);
+  gtk_entry_set_input_hints (GTK_ENTRY (self->field), GTK_INPUT_HINT_UPPERCASE_SENTENCES | GTK_INPUT_HINT_SPELLCHECK
+                                                      | GTK_INPUT_HINT_EMOJI);
+  gtk_accessible_update_property (GTK_ACCESSIBLE (self->field), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Type to Vibe"),
+                                  -1);
+  g_signal_connect (self->field, "changed", G_CALLBACK (on_field_changed), self);
+  g_signal_connect (self->field, "activate", G_CALLBACK (on_field_activate), self);
+  gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (press), GTK_PHASE_CAPTURE);
+  g_signal_connect (press, "pressed", G_CALLBACK (on_field_pressed), self);
+  gtk_widget_add_controller (self->field, GTK_EVENT_CONTROLLER (press));
+  gtk_box_append (GTK_BOX (row), self->field);
+
+  /* the round send button, an arrow */
+  gtk_image_set_pixel_size (GTK_IMAGE (arrow), 24);
+  self->send = vibeos_pressable_new (arrow);
+  gtk_widget_add_css_class (self->send, "dictate-composer-send");
+  gtk_widget_set_size_request (self->send, 48, 48);
+  gtk_widget_set_valign (self->send, GTK_ALIGN_CENTER);
+  vibeos_pressable_set_ripple (VIBEOS_PRESSABLE (self->send), VIBEOS_RIPPLE_CIRCLE, 24);
+  vibeos_pressable_set_fill_role (VIBEOS_PRESSABLE (self->send), VIBEOS_PRIMARY, FALSE);
+  gtk_accessible_update_property (GTK_ACCESSIBLE (self->send), GTK_ACCESSIBLE_PROPERTY_LABEL, _("Send"), -1);
+  g_signal_connect (self->send, "clicked", G_CALLBACK (on_send), self);
+  gtk_widget_set_visible (self->send, FALSE);
+  gtk_box_append (GTK_BOX (row), self->send);
+  return row;
 }
 
 /* --- the bar */
@@ -632,6 +750,7 @@ dictate_stage_dispose (GObject *object)
   g_clear_pointer (&self->header, gtk_widget_unparent);
   g_clear_pointer (&self->banner, gtk_widget_unparent);
   g_clear_pointer (&self->scroller, gtk_widget_unparent);
+  g_clear_pointer (&self->composer, gtk_widget_unparent);
   G_OBJECT_CLASS (dictate_stage_parent_class)->dispose (object);
 }
 
@@ -650,6 +769,10 @@ dictate_stage_class_init (DictateStageClass *klass)
                                                NULL, NULL, G_TYPE_NONE, 0);
   signals[SIGNAL_SETTINGS] = g_signal_new ("settings", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL,
                                            NULL, G_TYPE_NONE, 0);
+  signals[SIGNAL_TYPED] = g_signal_new ("typed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                        G_TYPE_NONE, 1, G_TYPE_STRING);
+  signals[SIGNAL_FIELD_PRESSED] = g_signal_new ("field-pressed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL,
+                                                NULL, NULL, G_TYPE_NONE, 0);
 }
 
 static void
@@ -661,6 +784,8 @@ dictate_stage_init (DictateStage *self)
 
   gtk_widget_add_css_class (widget, "dictate-stage");
   self->pinned = TRUE;
+  /* the window's first focus is the stage's, not the field's: the keyboard comes only when the field is tapped */
+  gtk_widget_set_focusable (widget, TRUE);
 
   /* the bar: the app's name, and Settings */
   self->header = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
@@ -746,6 +871,9 @@ dictate_stage_init (DictateStage *self)
   gtk_widget_set_parent (self->scroller, widget);
   adjustment = spongy_scroll_view_get_vadjustment (SPONGY_SCROLL_VIEW (self->scroller));
   g_signal_connect (adjustment, "value-changed", G_CALLBACK (on_scrolled), self);
+  self->composer = composer_new (self);
+  gtk_widget_set_visible (self->composer, FALSE);
+  gtk_widget_set_parent (self->composer, widget);
 
   /* a tap anywhere but on a button: in the capture phase and never claimed, so the buttons still get theirs; a
    * scroll moves past the click's threshold and is no tap */

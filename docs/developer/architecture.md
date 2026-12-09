@@ -411,6 +411,24 @@ Rules:
    and that only an agent writes an app's code, and the prompt says to read them first. The journal has one line per
    proposal and per card's end (the tool, the card's kind, done, failed or cancelled, the next card's kind) and one
    per tool call (its name, ok or error, its time and size): never what was said, to whom, or a code.
+9. **The user can type to Vibe as well as speak** (the owner, 9 December 2026: "not only voice, also text"; an app's
+   task is often easier written). Under the conversation is a field, "Type to Vibe", with a round send button beside
+   it while it has text; Enter sends too. Vibe has no microphone button to turn into Send: a tap anywhere on the
+   conversation is the microphone and the stop square, so the field sits under it, as Messages' compose bar does,
+   and a tap on the field never listens. A typed turn goes exactly the way a heard one does (`vibe_send`, the same
+   model, tools, cards and Dev mode, "send" and "cancel" to a waiting card) and shows as the user's line; it is
+   asked with `DICTATE_ASK_WRITTEN`, so its reply is only written ("Vibe writes", as if hushed from its start), with
+   no cue, and Vibe does not listen after it. A card's carry-on (rule 8) in a typed exchange is written too. The
+   next spoken turn is spoken to as before. A touch on the field stops listening and speaking first, as the stop
+   square does (a reply still being written goes on, written). The keyboard is the user's to open: the stage takes
+   the window's first focus, so nothing focuses the field on Vibe's start, and listening (a tap, the power key
+   held) puts the keyboard away. With the keyboard up the window is shorter, and the field stays over it with the
+   conversation at its end. The field is only in the conversation (`dictate_stage_set_typing`), not on the
+   introduction's or the voice sample's screens, and a card's sign-in code keeps its own field: a code never goes
+   into the conversation or to the model. Tested on x86-64 on a headless weston (`apps/vibe/tests/test-stage.c`,
+   under AddressSanitizer and UBSan): Enter and Send, nothing blank sent, no focus at the start, the field at the
+   bottom as the stage shrinks. That the reply is not spoken and nothing listens after it is in `dictate-talk.c` and
+   `vibe-window.c`, which need GStreamer and the models to build: not tested on the desk.
 
 Needs from other tracks: the publisher account, which is the Software app's store account
 (`apps/software/src/sw-account.c`, decision 6), and a way for devd to use its token without keeping it (A12); the

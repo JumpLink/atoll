@@ -6,8 +6,12 @@
  * exchanges are above it, in the same style: scrolled up, they come back, the newest at the bottom. Above all of it
  * is the app's own bar: "Vibe" and Settings.
  *
- * The window says what is shown; the stage only lays it out. A tap anywhere on it but its buttons is "tapped", a
- * long press "long-pressed", Settings "settings". */
+ * Under it all, in Vibe's conversation (dictate_stage_set_typing ()), a field to type to Vibe in ("Type to Vibe"), and
+ * a send button while it has text.
+ *
+ * The window says what is shown; the stage only lays it out. A tap anywhere on it but its buttons and fields is
+ * "tapped", a long press "long-pressed", Settings "settings"; what is sent from the field (its button, or Enter) is
+ * "typed", and a touch on the field "field-pressed". */
 #pragma once
 
 #include "dictate-engine.h"
@@ -66,6 +70,12 @@ void        dictate_stage_set_hint       (DictateStage *self, const char *hint);
 /* all of the above as on a new screen: no bubble, the orb at rest, no text, buttons or hint */
 void        dictate_stage_reset          (DictateStage *self);
 
+/* the field to type in, under the conversation: Vibe's conversation has it, the introduction's stage and the voice
+ * sample's do not (none, the default) */
+void        dictate_stage_set_typing     (DictateStage *self, gboolean typing);
+/* the keyboard down: the field to type in loses the focus, when it has it */
+void        dictate_stage_release_field  (DictateStage *self);
+
 /* split as dictate_stage_set_reply does: the first sentence, and the rest ("" for none) */
 void        dictate_stage_split_reply    (const char *reply, char **headline, char **rest);
 
@@ -79,6 +89,7 @@ gboolean    dictate_stage_has_past       (DictateStage *self);
 GtkWidget  *dictate_dots_new             (guint n);
 void        dictate_dots_set             (GtkWidget *dots, guint current);
 
-/* Signals: "tapped" (), "long-pressed" (), "settings" () */
+/* Signals: "tapped" (), "long-pressed" (), "settings" (), "typed" (const char *text, stripped and not empty),
+ * "field-pressed" () */
 
 G_END_DECLS

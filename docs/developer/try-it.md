@@ -14,6 +14,9 @@ that copy, and an agent run in Terminal can read everything you can.
 Vibe → Settings → Development → **Vibe Dev mode**. Read what it says and turn it on. Until it is on, no agent is
 installed, signed in or started.
 
+Everything below that says "tell Vibe" can be typed instead, in the **Type to Vibe** field at the bottom of Vibe's
+screen. Vibe then writes its answers instead of speaking them.
+
 ## 2. Install the agent
 
 Tell Vibe: *"install Claude Code"* (or *"install Codex"*). Vibe shows a card; tap it. devd runs the vendor's own

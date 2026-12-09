@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dictate\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-09 15:48+0100\n"
+"POT-Creation-Date: 2026-12-09 16:01+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Polish\n"
@@ -927,8 +927,13 @@ msgid "Get the Vibe developer tools?"
 msgstr "Pobrać narzędzia programistyczne Vibe?"
 
 #: src/dictate-settings.c
-msgid "Vibe Dev mode needs the Vibe developer tools, which are not on this phone. Software has them, and nothing is installed until you install them there."
-msgstr "Tryb dewelopera Vibe wymaga narzędzi programistycznych Vibe, których nie ma na tym telefonie. Są w aplikacji Oprogramowanie i nic nie zostanie zainstalowane, dopóki ich tam nie zainstalujesz."
+msgid ""
+"Vibe Dev mode needs the Vibe developer tools, which are not on this phone. "
+"Software has them, and nothing is installed until you install them there."
+msgstr ""
+"Tryb dewelopera Vibe wymaga narzędzi programistycznych Vibe, których nie ma "
+"na tym telefonie. Są w aplikacji Oprogramowanie i nic nie zostanie "
+"zainstalowane, dopóki ich tam nie zainstalujesz."
 
 #: src/dictate-settings.c
 msgid "Open Software"
@@ -1153,6 +1158,18 @@ msgstr "Pokaż dziennik debugowania"
 #: src/dictate-settings.c
 msgid "About Vibe"
 msgstr "Vibe – informacje"
+
+#: src/dictate-stage.c
+msgid "Type to Vibe"
+msgstr "Napisz do Vibe"
+
+# android: Framework whichSendToApplicationLabel (short)
+#. the action's own verb where it has one: "Sending in three…", "Calling in three…" (`go` is the button's label, so
+#. * it is compared with the same string in the same context)
+#. K5: it goes by itself; the button does it now, with the action's own verb where it has one
+#: src/dictate-stage.c src/dictate-tools-phone.c src/vibe-window.c
+msgid "Send"
+msgstr "Wyślij"
 
 #. TRANSLATORS: a bubble's name for screen readers; %s is what the user said
 #: src/dictate-stage.c
@@ -1767,14 +1784,6 @@ msgstr "Przeczytaj je"
 #: src/dictate-tools-phone.c
 msgid "Send a message"
 msgstr "Wyślij wiadomość"
-
-# android: Framework whichSendToApplicationLabel (short)
-#. the action's own verb where it has one: "Sending in three…", "Calling in three…" (`go` is the button's label, so
-#. * it is compared with the same string in the same context)
-#. K5: it goes by itself; the button does it now, with the action's own verb where it has one
-#: src/dictate-tools-phone.c src/vibe-window.c
-msgid "Send"
-msgstr "Wyślij"
 
 #: src/dictate-tools-phone.c
 msgid "Sent"

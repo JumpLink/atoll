@@ -1651,6 +1651,9 @@ ask (DictateTalk *self, const char *language, const char *text, gboolean carry_o
   g_ptr_array_add (self->facts, NULL);
   job->locked = self->locked;
   job->countdown = outward_countdown (self);
+  /* typed: the reply is written, as if hushed from its start (dictate_talk_hush ()) */
+  if (flags & DICTATE_ASK_WRITTEN)
+    g_atomic_int_set (&self->hushed, job->turn);
   g_clear_pointer (&self->reply, g_free);
   set_state (self, DICTATE_TALK_THINKING);
   g_async_queue_push (self->jobs, job);
@@ -1664,7 +1667,7 @@ dictate_talk_ask_full (DictateTalk *self, const char *language, const char *text
 }
 
 void
-dictate_talk_carry_on (DictateTalk *self, const char *language, DictateAction *action)
+dictate_talk_carry_on (DictateTalk *self, const char *language, DictateAction *action, DictateAskFlags flags)
 {
   g_autofree char *then = dictate_action_carry_on (action);
 
@@ -1674,7 +1677,7 @@ dictate_talk_carry_on (DictateTalk *self, const char *language, DictateAction *a
   /* its outcome is told here, and not again with the next question */
   g_ptr_array_remove (self->proposals, action);
   /* the user's tap ran it: no voice to check */
-  ask (self, language, then, TRUE, NULL, DICTATE_ASK_TAPPED);
+  ask (self, language, then, TRUE, NULL, DICTATE_ASK_TAPPED | (flags & DICTATE_ASK_WRITTEN));
 }
 
 void

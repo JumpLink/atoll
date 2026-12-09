@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dictate\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-09 15:48+0100\n"
+"POT-Creation-Date: 2026-12-09 16:01+0100\n"
 "PO-Revision-Date: 2026-11-24 16:47+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Russian\n"
@@ -897,8 +897,13 @@ msgid "Get the Vibe developer tools?"
 msgstr "Получить инструменты разработчика Vibe?"
 
 #: src/dictate-settings.c
-msgid "Vibe Dev mode needs the Vibe developer tools, which are not on this phone. Software has them, and nothing is installed until you install them there."
-msgstr "Режиму разработчика Vibe нужны инструменты разработчика Vibe, которых нет на этом телефоне. Они есть в Центре приложений, и ничего не будет установлено, пока вы не установите их там."
+msgid ""
+"Vibe Dev mode needs the Vibe developer tools, which are not on this phone. "
+"Software has them, and nothing is installed until you install them there."
+msgstr ""
+"Режиму разработчика Vibe нужны инструменты разработчика Vibe, которых нет на "
+"этом телефоне. Они есть в Центре приложений, и ничего не будет установлено, "
+"пока вы не установите их там."
 
 #: src/dictate-settings.c
 msgid "Open Software"
@@ -1115,6 +1120,17 @@ msgstr "Открыть журнал отладки"
 #: src/dictate-settings.c
 msgid "About Vibe"
 msgstr "О приложении Vibe"
+
+#: src/dictate-stage.c
+msgid "Type to Vibe"
+msgstr "Написать Vibe"
+
+#. the action's own verb where it has one: "Sending in three…", "Calling in three…" (`go` is the button's label, so
+#. * it is compared with the same string in the same context)
+#. K5: it goes by itself; the button does it now, with the action's own verb where it has one
+#: src/dictate-stage.c src/dictate-tools-phone.c src/vibe-window.c
+msgid "Send"
+msgstr "Отправить"
 
 #. TRANSLATORS: a bubble's name for screen readers; %s is what the user said
 #: src/dictate-stage.c
@@ -1712,13 +1728,6 @@ msgstr "Прочитать"
 #: src/dictate-tools-phone.c
 msgid "Send a message"
 msgstr "Отправить сообщение"
-
-#. the action's own verb where it has one: "Sending in three…", "Calling in three…" (`go` is the button's label, so
-#. * it is compared with the same string in the same context)
-#. K5: it goes by itself; the button does it now, with the action's own verb where it has one
-#: src/dictate-tools-phone.c src/vibe-window.c
-msgid "Send"
-msgstr "Отправить"
 
 #: src/dictate-tools-phone.c
 msgid "Sent"

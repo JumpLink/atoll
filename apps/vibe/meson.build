@@ -216,5 +216,15 @@ test('remote', executable('test-remote', 'tests/test-remote.c', 'src/dictate-rem
 test('offline', executable('test-offline', 'tests/test-offline.c', 'src/dictate-offline.c', include_directories: inc,
                            dependencies: [dependency('glib-2.0'), dependency('json-glib-1.0')]))
 
+# the field to type to Vibe in: what is typed goes out on Enter and Send, nothing blank, the keyboard down at the start,
+# the field over the keyboard and the conversation at its end (tests/test-stage.sh: a headless weston of its own;
+# skipped without weston)
+test('stage', find_program('tests/test-stage.sh'),
+     args: [executable('test-stage', 'tests/test-stage.c', 'src/dictate-stage.c', 'src/dictate-orb.c',
+                       link_with: hearing, include_directories: inc, c_args: args,
+                       dependencies: [dependency('gtk4', version: '>= 4.14'), dependency('vibeos-1'),
+                                      dependency('spongy-gtk-1'), cc.find_library('m')])],
+     timeout: 60)
+
 # the translations, and their checks
 subdir('po')
