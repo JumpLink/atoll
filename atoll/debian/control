@@ -2,7 +2,7 @@ Source: atoll
 Section: admin
 Priority: optional
 Maintainer: Pascal Garber <pascal@artandcode.studio>
-Build-Depends: debhelper-compat (= 13), gpg <!nocheck>
+Build-Depends: debhelper-compat (= 13), gpg <!nocheck>, systemd <!nocheck>
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://github.com/JumpLink/atoll

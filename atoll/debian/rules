@@ -7,4 +7,5 @@ override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 	sh tests/flatpak-remotes.sh --check-files flatpak
 	sh tests/archive-keyring.sh archive
+	sh tests/journald.sh system
 endif
