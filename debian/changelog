@@ -1,3 +1,50 @@
+vibeos (1:0.1.8+4) unstable; urgency=medium
+
+  * Vibe: you can type to it as well as talk to it, and what it hears shows
+    on the screen again while you speak.
+  * Vibe Dev mode, in Vibe's settings and off until you turn it on: Vibe
+    makes apps for VibeOS on the phone. It starts a project from a
+    template, checking the app's name and id as the manifest does, changes
+    its files, builds, runs and packages it. Each change is a card that
+    runs only when you tap it, and after each card Vibe says what came of
+    it and proposes the next. It can also install a coding agent (Claude
+    Code, Codex or OpenCode) and sign you in to it; the agent works in the
+    developer sandbox, in a home of its own. Dev mode needs the Vibe
+    developer tools: without them the switch offers to open Software on
+    them, and Vibe never installs them itself.
+  * New: the Vibe developer tools, vibeos-sdk with vibeos-devd and
+    vibeos-sdk-templates, from Software; the system update installs them
+    nowhere. vibeos-devd keeps the app projects and builds, runs and
+    packages them in the developer sandbox: no network, nothing of the
+    user's but the project, a memory, task and processor limit on every
+    step, and a build is the first thing stopped when memory runs out. App
+    Installer installs a package when you say so, and the app then runs
+    sandboxed with the permissions its manifest declares. vibe-sdk does the
+    same from a terminal, and vibeos-dev-mcp for a coding agent that speaks
+    MCP. vibeos-sdk-templates has the basic-gtk template, the manifest's
+    and the coding agents' guides and the agents' profiles; no agent comes
+    with them. dpkg-dev is only suggested.
+  * vibeos-sandbox: the developer sandbox the tools build and preview in,
+    and previews of apps that are not installed.
+  * Terminal: a full screen button beside the menu. A two-finger tap or
+    Back leaves full screen, and the button does not bring up the keyboard.
+  * Back on a phone held sideways presses the app's own Back button where
+    one shows, as when it is upright, and is Escape otherwise, so it also
+    takes the Terminal out of full screen.
+  * The battery saver's plus in the status bar keeps its room off the
+    charger too, so on the Galaxy S10e it no longer runs into the camera.
+  * vibeos-speech-common holds Vibe Dev mode's setting. vibeos-dictate,
+    vibeos and vibeos-session have no change of their own: they need
+    vibeos-speech-common or the shell extension at the same version.
+  * Only vibeos-vibe, vibeos-terminal, vibeos-speech-common,
+    vibeos-dictate, vibeos-sandbox, vibeos-devd, vibeos-sdk,
+    vibeos-sdk-templates, gnome-shell-extension-vibeos, vibeos and
+    vibeos-session are published from this version, into the system
+    component; vibeos-settings stays 1:0.1.8+3's, vibeos-launcher
+    1:0.1.8+2's, and everything else, the libraries included, 0.1.8's.
+
+ -- pulpoff <pashkovsky@gmail.com>  Wed, 09 Dec 2026 16:00:27 +0100
+
 vibeos (1:0.1.8+3) unstable; urgency=medium
 
   * A phone's USB link to a computer (the USB network a computer reaches
