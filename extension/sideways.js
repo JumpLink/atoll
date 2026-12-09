@@ -5,8 +5,10 @@
 //
 //   up from the bottom edge (the gesture bar): home. The app goes to recents (minimized) and the launcher is
 //     in front, which turns the panel upright again.
-//   in from the left or the right edge (EDGE_W): back, which is Escape to the app (an unreadable app's back in
-//     back.js too).
+//   in from the left or the right edge (EDGE_W): back. An app showing a Back button has it clicked, as upright
+//     (back.js asks the app the same way, a11y.js: the Terminal's full screen has one, so back takes it out sideways
+//     too, owner 12-08); anything else gets Escape, as before: a dialog, an app the probe cannot read (a game,
+//     Waydroid's), an app with no Back button showing (sideways, back never takes an app home).
 //
 // An app whose desktop file says X-Phone-Leave=close is closed by either swipe instead. Quake: its Escape is its own
 // menu, and hidden it would go on rendering and playing its sound.
@@ -21,6 +23,7 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {BackProbe} from './a11y.js';
 import {TouchClaim} from './claim.js';
 import {phoneFront} from './screens.js';
 import {NAV_GESTURE_H} from './task.js';
@@ -33,6 +36,7 @@ const COMMIT_DP = 56;                   // released this far in: home / back
 const MIN_SCALE = 0.8;                  // the window at COMMIT_DP and beyond
 const SETTLE_MS = 200;
 const CLOSE_GRACE_MS = 3000;            // an app asked to close that is still there: whole again
+const PROBE_WAIT_MS = 600;              // back.js's: released before the app answered, how long to wait for it
 
 // one panel, wider than tall: ours to handle (docked, nothing is turned and the upright gestures stand). Not on a
 // tablet: its gestures and recents are laid out on its screen as it is turned (task.js), landscape too.
@@ -47,6 +51,8 @@ export class SidewaysGestures {
         this._g = null;
         this._longPressId = 0;
         this._closeIds = new Set();
+        this._probeIds = new Set();
+        this._probe = new BackProbe();
         // the swipe's touch, once it is one, the system's: the game under it has it cancelled (claim.js)
         this._claim = new TouchClaim();
         this._gesture = new Clutter.PanGesture({
@@ -153,6 +159,10 @@ export class SidewaysGestures {
         this._clearLongPress();
         g.started = true;
         this._claim.take();
+        // back: what it means in the app, asked while the finger moves (the app's own window in front, as back.js
+        // asks: not a dialog of it, not Waydroid's)
+        if (g.kind === 'back' && phoneFront() === g.win && !g.win.get_wm_class()?.startsWith('waydroid.'))
+            g.probe = this._probe.probe(g.win.get_pid()).then(result => (g.result = result));
         g.actor = g.win.get_compositor_private();
         if (g.actor) {
             g.actor.remove_all_transitions();
@@ -198,8 +208,39 @@ export class SidewaysGestures {
             this._home(g);
         else {
             this._whole(g.actor, true);
-            this._nav.key(Clutter.KEY_Escape);
+            this._back(g);
         }
+    }
+
+    // the app's Back button clicked where the probe found one showing (Escape if the click fails); else Escape
+    _back(g) {
+        const act = () => {
+            if (g.result?.kind !== 'button') {
+                this._nav.key(Clutter.KEY_Escape);
+                return;
+            }
+            this._probe.activate(g.result).then(ok => {
+                if (!ok)
+                    this._nav.key(Clutter.KEY_Escape);
+            });
+        };
+        if (!g.probe || g.result) {
+            act();
+            return;
+        }
+        // released before the app answered: a moment for it, then Escape
+        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PROBE_WAIT_MS, () => {
+            this._probeIds.delete(id);
+            act();
+            return GLib.SOURCE_REMOVE;
+        });
+        this._probeIds.add(id);
+        g.probe.then(() => {
+            if (!this._probeIds.delete(id))
+                return;
+            GLib.source_remove(id);
+            act();
+        });
     }
 
     // the window at rest again, eased or at once
@@ -274,6 +315,10 @@ export class SidewaysGestures {
         for (const id of this._closeIds)
             GLib.source_remove(id);
         this._closeIds.clear();
+        for (const id of this._probeIds)
+            GLib.source_remove(id);
+        this._probeIds.clear();
+        this._probe.destroy();
         if (this._g?.started)
             this._whole(this._g.actor, false);
         this._g = null;

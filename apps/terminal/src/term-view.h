@@ -22,6 +22,10 @@
  *   pinch       two fingers moved apart or together before they moved along: the text's size follows their span
  *               (VteTerminal's font-scale, in steps of 9 % from half the font's size to 2.8 times it), a new grid
  *               at each step. The program gets nothing of it but its new size.
+ *   two-finger tap  two fingers down and up again, both within the long press's time of the first one landing, and
+ *               neither moved past the slops (so no scroll and no pinch): "two-finger-tap", which takes the window out
+ *               of full screen. It is no tap of a finger: no focus, no click, and the shell opens no keyboard for it
+ *               (oskfocus.js takes a lone finger's tap only).
  *
  * The selection is the app's own (VTE has no call to set one), drawn over the text and copied with
  * vte_terminal_get_text_range_format (). That takes rows counted from the start of VTE's buffer, which VTE does not
@@ -49,5 +53,7 @@ void      term_view_copy              (TermView *self);
 void      term_view_paste             (TermView *self);
 /* selects everything VTE keeps, the history and the screen */
 void      term_view_select_all        (TermView *self);
+
+/* Signals: "two-finger-tap" () */
 
 G_END_DECLS

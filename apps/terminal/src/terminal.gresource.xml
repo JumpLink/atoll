@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- the app's stylesheet and its icon (the ⋮, Material Symbols' more_vert as the other apps have it), where
-     GtkApplication looks for icons: the resource base path + /icons -->
+<!-- the app's stylesheet and its icons (the ⋮, Material Symbols' more_vert as the other apps have it, and full screen,
+     Material's fullscreen as the Video Player draws it), where GtkApplication looks for icons: the resource base
+     path + /icons -->
 <gresources>
   <gresource prefix="/vibeos/Terminal">
     <file>terminal.css</file>
     <file alias="icons/scalable/actions/term-more-symbolic.svg">icons/term-more-symbolic.svg</file>
+    <file alias="icons/scalable/actions/term-fullscreen-symbolic.svg">icons/term-fullscreen-symbolic.svg</file>
   </gresource>
 </gresources>
