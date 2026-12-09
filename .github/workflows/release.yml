@@ -1,0 +1,41 @@
+name: Release
+
+# A tag atoll/<version> (the version atoll/debian/changelog names) builds Atoll's packages and publishes them as the
+# tag's GitHub release, with their SHA256SUMS. JumpLink/atoll-archive pins those files by hash and puts them into
+# Atoll's apt archive. The prefix keeps Atoll's tags apart from VibeOS's, which come in with every merge.
+on:
+  push:
+    tags: ["atoll/*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04-arm
+    container: debian:sid
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends build-essential debhelper lintian gpg flatpak dpkg-dev \
+            ca-certificates curl gh
+      - name: The tag is the changelog's version
+        run: |
+          v=$(dpkg-parsechangelog -l atoll/debian/changelog -S Version)
+          [ "atoll/$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, changelog $v"; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: atoll
+        run: dpkg-buildpackage -us -uc -b
+      - name: Lintian
+        run: lintian --fail-on error,warning --info atoll_*.changes
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum *.deb > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "Atoll $VERSION" \
+            --notes "Atoll's packages $VERSION, built from $GITHUB_SHA. They reach phones through Atoll's apt archive (JumpLink/atoll-archive)." \
+            *.deb SHA256SUMS
