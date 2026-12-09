@@ -22,7 +22,7 @@ jobs:
       - name: Build dependencies
         run: |
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends build-essential debhelper lintian gpg systemd apt flatpak binutils zstd xz-utils curl ca-certificates \
+          apt-get install -y -qq --no-install-recommends build-essential debhelper lintian gpg systemd apt apt-utils flatpak binutils zstd xz-utils curl ca-certificates \
             gnome-shell gjs libglib2.0-bin gsettings-desktop-schemas dbus dbus-daemon python3
       - name: Build
         working-directory: atoll
@@ -33,6 +33,8 @@ jobs:
         run: sh atoll/tests/flatpak-remotes.sh "$(ls atoll-flatpak-defaults_*_all.deb)"
       - name: archive-keyring.sh on the package
         run: sh atoll/tests/archive-keyring.sh "$(ls atoll-archive-keyring_*_all.deb)"
+      - name: builds-pin.sh (apt's resolver: Atoll's builds over VibeOS's pin)
+        run: sh atoll/tests/builds-pin.sh
       - name: journald.sh on the package
         run: sh atoll/tests/journald.sh "$(ls atoll-session_*_all.deb)"
       - name: software-center.sh (GNOME Software for Flatpaks only, apt's plan)

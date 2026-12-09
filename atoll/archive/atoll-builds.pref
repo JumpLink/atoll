@@ -1,0 +1,16 @@
+# Atoll's own builds of Debian packages (atoll/patched-packages/ in the source tree, built by the "Patched packages"
+# workflow): the versions of Atoll's archive replace Debian's, also Debian's newer ones, as one set. VibeOS's
+# vibeos-builds.pref pins its own builds at 1001; 1002 here is over that, and applies to Atoll's archive only (apt's
+# Origin of its Release file), so the packages named here come from nowhere else. These phones held the builds until
+# now; the hold can go once the build is installed from Atoll's archive.
+Package: libcamera* gstreamer1.0-libcamera python3-libcamera network-manager* libnm0 libnm-dev gir1.2-nm-1.0
+Pin: release o=Atoll
+Pin-Priority: 1002
+
+# VibeOS's mutter 51.0-3+gp1 (its apt archive, component mutter) against Debian's newer mutter, which has the same
+# priority 500 and wins by its version: the hold on these four packages kept it out. As VibeOS's pin does for its
+# other builds, 1001 holds the phone on the +gpN build (a newer +gpN replaces an older one) with no hold.
+# ModemManager is not named in this file: VibeOS's vibeos-builds.pref still decides it.
+Package: libmutter-51-0 gir1.2-mutter-51 mutter-common mutter-common-bin
+Pin: version /\+gp[0-9]+$/
+Pin-Priority: 1001
