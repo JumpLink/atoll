@@ -854,10 +854,12 @@ Depends: vibeos-sandbox (>= ${source:Version}),
          ninja-build,
          ${shlibs:Depends},
          ${misc:Depends},
-# dpkg-dev's dpkg-shlibdeps names the libraries a package needs; lintian gives its advice on it
 Recommends: vibeos-sdk-templates (>= ${source:Version}),
-            dpkg-dev,
-Suggests: git,
+# dpkg-dev's dpkg-shlibdeps names the libraries a package needs (without it a package names none); lintian gives its
+# advice on it. dpkg-dev is not recommended: it brings Perl and a C++ compiler, which a phone installing the developer
+# tools from Software would download and upgrade with them
+Suggests: dpkg-dev,
+          git,
           lintian,
           vibeos-installer,
 Description: development daemon for apps made on VibeOS

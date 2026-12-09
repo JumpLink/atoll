@@ -217,8 +217,8 @@ metainfo and an icon are required.
 
 The desktop file gets `X-VibeOS-Permissions` from the manifest's `permissions:` (empty when it declares none: a desktop
 file without the key would get them all), which is what vibeos-sandbox registers the installed app with. dpkg-deb
-makes the package; dpkg-shlibdeps (from dpkg-dev) names the libraries it needs, and lintian, when it is installed,
-gives its advice, which does not stop anything.
+makes the package; dpkg-shlibdeps (from dpkg-dev, which vibeos-devd only suggests), when it is installed, names the
+libraries it needs, and lintian, when it is installed, gives its advice, which does not stop anything.
 
 The package is named `localapp-` and the app id in lower case: `top.example.notes` is
 `localapp-top.example.notes`, version the manifest's `app.version`. This name is provisional (architecture.md §6, in
