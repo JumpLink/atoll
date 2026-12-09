@@ -39,8 +39,11 @@ import {atSentenceStart, autocorrection, Learnt, Lexicon, neighboursOf, placeInS
 // shown, the keyboard slides up decelerating; hidden, it slides down accelerating
 const SHOW_MS = 200;
 const HIDE_MS = 190;
-// a window slid up over the keys stops with the text cursor's line this far above their top edge
+// a window slid up over the keys stops with the text cursor's line this far above their top edge, or the drop of
+// its text handle when the field has shown one
 const SLIDE_MARGIN_DP = 8;
+// a popup bigger than this either way is a menu or a popover, never a text handle (GTK's is about 62 x 75)
+const HANDLE_MAX_DP = 96;
 // a second tap on shift this soon locks the capitals, and so does holding it this long
 const DOUBLE_TAP_MS = 300;
 const SHIFT_LOCK_MS = 1200;
@@ -286,7 +289,8 @@ export function keyboardFits(window) {
 
 // A window's menus (xdg popups, each its own window and actor) are placed by mutter against the window where it is,
 // not where it is drawn slid: while it is slid, or slides back, each is drawn as far up as the window, or higher where
-// the keyboard moved it clear of the keys (_animatePopovers, which measures them unslid).
+// the keyboard moved it clear of the keys (_animatePopovers, which measures them unslid). A text handle is never
+// moved higher than its window: it stays under its text.
 const MENU_TYPES = [Meta.WindowType.DROPDOWN_MENU, Meta.WindowType.POPUP_MENU, Meta.WindowType.MENU,
     Meta.WindowType.COMBO, Meta.WindowType.TOOLTIP];
 
@@ -301,6 +305,38 @@ function liftMenus(window) {
             continue;
         actor.translation_y = Math.min(menu.__vibeosLift ?? 0, parent.translation_y);
     }
+}
+
+// GTK's text handles (the drop under a field's cursor, the two ends of a selection), told from the field's menus and
+// popovers by where GTK puts them. Each is a small popup of the field's window with its tip on the bottom edge of the
+// cursor's rectangle (the field sends it: an entry's whole height, a text view's line), in a touch margin (the theme's
+// padding) as deep above the tip as under the drop, so it reaches over that edge; a menu or a popover hangs from the
+// edge or lower, or is bigger. A popup the size of such a handle is one too: a selection's other end, on another line.
+// Each comes with how far its drop reaches under the edge (0 for one on another line). cursor: _kbFieldCursor's.
+function textHandles(popovers, cursor) {
+    const handles = new Map();
+    if (!cursor)
+        return handles;
+    const edge = cursor.y + cursor.height;
+    const others = [];
+    for (const popover of popovers) {
+        if (popover === cursor.window || popover.find_root_ancestor() !== cursor.window)
+            continue;
+        const rect = popover.get_frame_rect();
+        if (rect.width > dp(HANDLE_MAX_DP) || rect.height > dp(HANDLE_MAX_DP))
+            continue;
+        const margin = edge - rect.y;
+        if (margin > 0 && rect.y + rect.height > edge)
+            handles.set(popover, Math.max(0, rect.y + rect.height - margin - edge));
+        else
+            others.push([popover, rect]);
+    }
+    const sizes = [...handles.keys()].map(handle => handle.get_frame_rect());
+    for (const [popover, rect] of others) {
+        if (sizes.some(size => size.width === rect.width && size.height === rect.height))
+            handles.set(popover, 0);
+    }
+    return handles;
 }
 
 // the window drawn y logical pixels up (y <= 0) after an ease of ms, its menus following it, until it is back down
@@ -439,6 +475,9 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
                 return;
             this._kbCursor = {window: global.display.focus_window, focus: Main.inputMethod.currentFocus, y, height};
             this._kbSlideSoon();
+            // the field's text handles are known by this rectangle: one shown before it came was lifted as a popover
+            if (this._keyboardVisible && !Main.overview.visible && this._focusPopovers?.size > 0)
+                this._animatePopovers(true);
         }, this);
         // a menu opened on a window slid over the keys: drawn slid with it from its first frame
         global.window_manager.connectObject('map', (_wm, actor) => {
@@ -589,12 +628,12 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         super._animateWindow(window, show);
     }
 
-    // The window in front slid up over the keys, as the keyboard comes up with them, until the text cursor's line is
-    // SLIDE_MARGIN_DP above the keys' top edge, and no further than the window's bottom over it; with the line in
-    // view, or no cursor known (the field's client has not sent its rectangle, or never does), it stays where it is,
-    // and moves when a rectangle comes. It follows the cursor while the keyboard is up (a terminal's output takes it
-    // down the screen, `clear` back up), and the keyboard's own changes of height. The window keeps its size: nothing
-    // in it is laid out again.
+    // The window in front slid up over the keys, as the keyboard comes up with them, until the text cursor's line (and
+    // the drop of its text handle once the field shows one) is SLIDE_MARGIN_DP above the keys' top edge, and no
+    // further than the window's bottom over it; with the line in view, or no cursor known (the field's client has not
+    // sent its rectangle, or never does), it stays where it is, and moves when a rectangle comes. It follows the
+    // cursor while the keyboard is up (a terminal's output takes it down the screen, `clear` back up), and the
+    // keyboard's own changes of height. The window keeps its size: nothing in it is laid out again.
     _kbSlideStart(window) {
         if (this._kbSlide?.window !== window) {
             this._kbSlideEnd();
@@ -636,12 +675,19 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
         const top = monitor.y + monitor.height - this.height;
         const frame = window.get_frame_rect();
         const covered = Math.max(0, frame.y + frame.height - top);
-        // the rectangle of the field that has the focus now, in this window: not one an earlier field sent
-        const cursor = this._kbCursor?.window === window && this._kbCursor.focus === Main.inputMethod.currentFocus &&
-            this._kbCursor.height > 0 ? this._kbCursor : null;
-        const shift = cursor
-            ? Math.min(covered, Math.max(0, cursor.y + cursor.height + dp(SLIDE_MARGIN_DP) - top)) : 0;
+        const cursor = this._kbFieldCursor();
+        // under the cursor's line, room for the drop of its text handle once the field has shown one in this slide:
+        // kept while the drop is put away as you type, so that the text does not jump at the first key
+        const drop = this._kbSlide.handleDepth ?? 0;
+        const shift = cursor?.window === window
+            ? Math.min(covered, Math.max(0, cursor.y + cursor.height + drop + dp(SLIDE_MARGIN_DP) - top)) : 0;
         slideWindow(actor, -Math.round(shift), SHOW_MS, Clutter.AnimationMode.EASE_OUT_CUBIC);
+    }
+
+    // the rectangle of the field that has the focus now: not one an earlier field sent
+    _kbFieldCursor() {
+        const cursor = this._kbCursor;
+        return cursor?.focus === Main.inputMethod.currentFocus && cursor.height > 0 ? cursor : null;
     }
 
     // back down with the keys (animate), or left as it is
@@ -658,20 +704,54 @@ class VibeosKeyboard extends KeyboardUI.Keyboard {
             slideWindow(slide.actor, 0, HIDE_MS, Clutter.AnimationMode.EASE_IN_QUAD);
     }
 
-    // the shell's lift of each popover clear of the keys, kept for the menus of a window slid over them (liftMenus)
+    // The shell's lift of the popovers (every window that skips the taskbar) clear of the keys, all of them by as much
+    // as the lowest reaches under the keys, kept for the menus of a window slid over them (liftMenus). A field's text
+    // handles are left out of it, and do not count in how far the others go: the shell lifted the drop under a field
+    // near the keys over the field's text (owner, 12-09). A handle stays under its text, with its window, and the
+    // window's slide makes room for its drop above the keys (_kbSlideMove).
     _animatePopovers(show) {
-        super._animatePopovers(show);
+        const popovers = this._focusPopovers ?? new Set();
+        const cursor = this._kbFieldCursor();
+        const handles = show ? textHandles(popovers, cursor) : new Map();
+        handles.forEach((_drop, handle) => popovers.delete(handle));
+        try {
+            super._animatePopovers(show);
+        } finally {
+            handles.forEach((_drop, handle) => popovers.add(handle));
+        }
+        let drop = 0;
+        for (const [handle, depth] of handles) {
+            const actor = handle.get_compositor_private();
+            if (!actor)
+                continue;
+            // followed as the shell follows its popovers, under its names: its _onFocusPopoverRemoved lets go of them
+            if (!handle.__trackedByOSK) {
+                handle.__trackedByOSK = true;
+                handle.__notifyAllocationId = actor.connect('notify::allocation', () => this._animatePopovers(true));
+            }
+            // lifted before it was known for a handle (its field's rectangle came after it): put back
+            if (Object.hasOwn(handle, '__origTranslationY')) {
+                actor.translation_y = handle.__origTranslationY;
+                delete handle.__origTranslationY;
+            }
+            drop = Math.max(drop, depth);
+        }
         const slid = new Set();
-        for (const popover of this._focusPopovers ?? []) {
+        for (const popover of popovers) {
             const actor = popover.get_compositor_private();
             if (!actor)
                 continue;
-            popover.__vibeosLift = show ? actor.translation_y : 0;
+            popover.__vibeosLift = show && !handles.has(popover) ? actor.translation_y : 0;
             const window = popover.find_root_ancestor();
             if (window !== popover && window.get_compositor_private()?.__vibeosMenusId)
                 slid.add(window);
         }
         slid.forEach(liftMenus);
+        const slide = this._kbSlide;
+        if (slide && slide.window === cursor?.window && drop > (slide.handleDepth ?? 0)) {
+            slide.handleDepth = drop;
+            this._kbSlideSoon();
+        }
     }
 
     // opened on the letters, in capitals where the field asks for them (at its start, after a full stop)
