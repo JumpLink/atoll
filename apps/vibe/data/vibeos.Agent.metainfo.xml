@@ -17,6 +17,11 @@
   <url type="homepage">https://github.com/pulpoff/vibeos</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.8+5" date="2026-12-09">
+      <description>
+        <p>The drop under the text cursor no longer covers the text field above the on-screen keyboard.</p>
+      </description>
+    </release>
     <release version="0.1.8+4" date="2026-12-09">
       <description>
         <p>You can type to Vibe now, as well as talk to it, and what you type gets a written reply. What Vibe hears shows on the screen again while you speak.</p>
