@@ -251,10 +251,13 @@ command_line (char **argv)
 
 /* ---- the processes --------------------------------------------------------------------------------------------- */
 
+/* in the step's process, before it becomes the step: its own session (signal_group), and the kernel's first choice
+ * when the phone runs out of memory (devd-caps.h) */
 static void
 new_session (gpointer data)
 {
   setsid ();
+  devd_caps_in_child ();
 }
 
 static void

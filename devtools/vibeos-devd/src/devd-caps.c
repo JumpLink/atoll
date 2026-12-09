@@ -1,7 +1,9 @@
 #include "devd-caps.h"
 
+#include <fcntl.h>
 #include <gio/gio.h>
 #include <string.h>
+#include <unistd.h>
 
 /* A phone's numbers (docs/developer/architecture.md, A8), measured on a POCO X3 (8 processors, 6 GB) and chosen for a
  * phone of 4 GB, where the session leaves about 1.5 GB: the template builds in 170 MiB with 22 tasks at most; a project
@@ -17,6 +19,9 @@
 /* how long the user manager has to answer: it can be busy for seconds right after a large scope ends (measured on the
  * POCO: 2 s was not enough, four times in a run of the tests) */
 #define MANAGER_TIMEOUT_MS  10000
+/* a step's oom_score_adj (from -1000 to 1000, 0 by default): when the whole phone runs out of memory, the kernel's
+ * choice falls on a build or a preview before the session and the user's apps */
+#define OOM_SCORE_ADJ       500
 
 gboolean
 devd_caps_enabled (void)
@@ -256,3 +261,32 @@ devd_caps_wrap (char **argv, const char *description, GError **error)
   return (char **) g_ptr_array_free (out, FALSE);
 }
 
+void
+devd_caps_in_child (void)
+{
+  char now[16];
+  ssize_t n;
+  int fd, value = 0, i = 0, sign = 1;
+
+  /* raised, never lowered: a higher score someone gave devd stays (and only a privileged process could go lower) */
+  if ((fd = open ("/proc/self/oom_score_adj", O_RDONLY | O_CLOEXEC)) < 0)
+    return;
+  n = read (fd, now, sizeof now);
+  close (fd);
+  if (n <= 0)
+    return;
+  if (now[0] == '-') {
+    sign = -1;
+    i = 1;
+  }
+  for (; i < n && now[i] >= '0' && now[i] <= '9'; i++)
+    value = value * 10 + (now[i] - '0');
+  if (sign * value >= OOM_SCORE_ADJ)
+    return;
+  if ((fd = open ("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC)) < 0)
+    return;
+  if (write (fd, G_STRINGIFY (OOM_SCORE_ADJ), strlen (G_STRINGIFY (OOM_SCORE_ADJ))) < 0) {
+    /* nothing to do about it here: the step runs with the score it has */
+  }
+  close (fd);
+}
