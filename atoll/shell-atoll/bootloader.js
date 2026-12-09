@@ -18,6 +18,7 @@ Gio._promisify(Gio.DBusConnection.prototype, 'call', 'call_finish');
 
 const DEVICE_TREE = '/proc/device-tree';
 const MODE = 'bootloader';
+const MAX_TRIES = 50;
 
 // Whether a node anywhere under `root` has the property mode-bootloader, the reboot-mode binding's name for it
 export function hasBootloaderMode(root = DEVICE_TREE) {
@@ -56,16 +57,23 @@ export class RestartToBootloader {
         this._dialog = null;
         this._item = null;
         this._notifyId = 0;
+        this._retryId = 0;
+        this._tries = 0;
         if (!hasBootloaderMode(deviceTree))
             return;
         this._attach();
     }
 
     // The quick settings build their indicators after asynchronous imports, so the menu may not exist yet at enable()
+    // Gives up after 50 tries (10 s): another session mode or a shell that renames the item has no such menu.
     _attach() {
         this._retryId = 0;
         const menu = Main.panel.statusArea.quickSettings?._system?._systemItem?.menu;
         if (!menu) {
+            if (++this._tries >= MAX_TRIES) {
+                console.warn('Atoll: no power menu for Restart to Bootloader');
+                return;
+            }
             this._retryId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
                 this._attach();
                 return GLib.SOURCE_REMOVE;
