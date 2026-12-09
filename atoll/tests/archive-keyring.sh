@@ -66,7 +66,7 @@ if [ $online = 1 ]; then
 	: > "$a/var/lib/dpkg-status"
 	sed "s|^Signed-By: .*|Signed-By: $key|" "$sources" > "$a/etc/apt/sources.list.d/atoll.sources"
 	if apt-get -q -o Dir="$a" -o Dir::State::status="$a/var/lib/dpkg-status" -o Dir::Etc::sourcelist=/dev/null \
-		-o Dir::Etc::sourceparts="$a/etc/apt/sources.list.d" -o Debug::NoLocking=1 update > "$t/apt.log" 2>&1 &&
+		-o Dir::Etc::sourceparts="$a/etc/apt/sources.list.d" -o Debug::NoLocking=1 -o APT::Sandbox::User=root update > "$t/apt.log" 2>&1 &&
 		! grep -qE '^(W|E):' "$t/apt.log"; then
 		ok "apt fetches and verifies the published archive"
 		apt-cache -o Dir="$a" -o Dir::State::status="$a/var/lib/dpkg-status" -o Dir::Etc::sourcelist=/dev/null \
