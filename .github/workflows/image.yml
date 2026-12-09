@@ -47,7 +47,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends mmdebstrap e2fsprogs gdisk gpg python3 qemu-system-arm dpkg-dev \
+          sudo apt-get install -y -qq --no-install-recommends mmdebstrap e2fsprogs gdisk gpg python3 qemu-system-arm ipxe-qemu dpkg-dev \
             systemd curl ca-certificates arch-test
           # Ubuntu's debian-archive-keyring is older than sid's signing keys: take Debian's own (unpacked, not installed)
           d=$RUNNER_TEMP/debian-keyring; mkdir -p "$d"
