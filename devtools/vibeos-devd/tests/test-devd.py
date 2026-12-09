@@ -861,6 +861,14 @@ class Caps(unittest.TestCase):
         self.assertEqual(read(cgroup + '/pids.max'), '77')
         # over its memory, all of it is killed at once
         self.assertEqual(read(cgroup + '/memory.oom.group'), '1')
+        # and when the whole machine runs out of memory, what is in it goes first (raised to 500, never lowered)
+        score = str(max(500, int(read('/proc/self/oom_score_adj'))))
+        self.assertEqual(read('/proc/%d/oom_score_adj' % pid), score)
+        for proc in read(cgroup + '/cgroup.procs').split():
+            try:
+                self.assertEqual(read('/proc/%s/oom_score_adj' % proc), score)
+            except (FileNotFoundError, ProcessLookupError):
+                pass        # gone since the list was read
         unit = os.path.basename(cgroup)
         self.assertEqual(subprocess.run(['systemctl', '--user', 'show', '--property=CPUWeight', '--value', unit],
                                         capture_output=True, text=True).stdout.strip(), '15')

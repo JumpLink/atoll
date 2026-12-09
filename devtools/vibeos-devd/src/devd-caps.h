@@ -27,4 +27,11 @@ gboolean devd_caps_check (GError **error);
  * (meson compile) also gets as many jobs (-j) as the memory cap holds. */
 char   **devd_caps_wrap  (char **argv, const char *description, GError **error);
 
+/* in a step's process, before it becomes the step (only what is safe between fork and exec): its oom_score_adj is
+ * raised to 500, so that when the whole phone runs out of memory the kernel kills a build or a preview before the
+ * session or the user's apps; everything the step starts inherits it. With the caps off too: it limits nothing, it
+ * only says what goes first. A scope cannot carry it: OOMScoreAdjust belongs to what systemd starts itself, and
+ * systemd-run --scope starts nothing. */
+void     devd_caps_in_child (void);
+
 G_END_DECLS

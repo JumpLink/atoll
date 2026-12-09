@@ -120,8 +120,10 @@ docs/developer/               this file, the manifest reference, the D-Bus refer
   runs as many compilers as the memory cap holds, one per 160 MiB (six), at most the processors and two, where ninja
   alone would run one per processor and two more. systemd-run makes the scope before it becomes the command, so
   nothing of the project runs outside it; a step over its memory is killed whole, all its processes at once
-  (`OOMPolicy=kill`), and the job fails with a `JobFailed` saying
-  so. Fail closed, like the sandbox: without `systemd-run`, a user manager, or its `memory`, `pids` and `cpu`
+  (`OOMPolicy=kill`), and the job fails with a `JobFailed` saying so. When the whole phone runs out of memory, the
+  kernel kills a step before the session and the user's apps: devd raises the step's `oom_score_adj` to 500 as it
+  starts it (a scope cannot carry `OOMScoreAdjust`), and everything the step starts inherits it. Fail closed, like
+  the sandbox: without `systemd-run`, a user manager, or its `memory`, `pids` and `cpu`
   controllers (Debian's `user@.service` delegates them), the job is refused with the reason. VibeOS sessions always
   have the user manager, so refusing costs nothing there, and running a build that can take the memory the shell
   needs would cost the phone; tests on a private bus without one, or a build chroot, set `VIBEOS_DEVD_CAPS=off`,
