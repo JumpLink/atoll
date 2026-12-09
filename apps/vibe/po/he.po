@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dictate\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-09 15:42+0100\n"
+"POT-Creation-Date: 2026-12-09 15:48+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -900,8 +900,24 @@ msgid "Off"
 msgstr "כבוי"
 
 #: src/dictate-settings.c
+msgid "Needs the Vibe developer tools, from Software"
+msgstr "נדרשים כלי הפיתוח של Vibe, מתוך תוכנות"
+
+#: src/dictate-settings.c
 msgid "Make, build and publish apps for VibeOS with Vibe and a coding agent"
 msgstr "יצירה, בנייה ופרסום של אפליקציות ל-VibeOS עם Vibe וסוכן תכנות"
+
+#: src/dictate-settings.c
+msgid "Get the Vibe developer tools?"
+msgstr "להשיג את כלי הפיתוח של Vibe?"
+
+#: src/dictate-settings.c
+msgid "Vibe Dev mode needs the Vibe developer tools, which are not on this phone. Software has them, and nothing is installed until you install them there."
+msgstr "מצב המפתחים של Vibe צריך את כלי הפיתוח של Vibe, שאינם בטלפון הזה. הם זמינים בתוכנות, ושום דבר לא יותקן עד שתתקינו אותם שם."
+
+#: src/dictate-settings.c
+msgid "Open Software"
+msgstr "פתיחת תוכנות"
 
 #: src/dictate-settings.c
 msgid "Turn on Vibe Dev mode?"
