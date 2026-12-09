@@ -36,10 +36,15 @@ chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=n
 	apt-get -y -q remove gnome-software-plugin-deb
 # build-base.sh's Debian has a newer WebKitGTK than VibeOS's +neoN, and build-system.sh installs without
 # --allow-downgrades; the r7 base it was written for held +neo1, and it lifts a hold on these two itself
+# (the base has no apt lists: update first, with the host's resolv.conf, and no service starts)
 mkdir -p "$M/tmp/wk"; cp "$IN"/webkit/*.deb "$M/tmp/wk/"
+[ ! -e "$M/etc/resolv.conf" ] && [ ! -L "$M/etc/resolv.conf" ] || mv "$M/etc/resolv.conf" "$M/etc/resolv.conf.atoll"
+cp -L /etc/resolv.conf "$M/etc/resolv.conf"
+printf '#!/bin/sh\nexit 101\n' > "$M/usr/sbin/policy-rc.d"; chmod 755 "$M/usr/sbin/policy-rc.d"
 chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive \
-	sh -c 'apt-get -y -q --allow-downgrades install /tmp/wk/*.deb && apt-mark hold libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1'
-rm -rf "$M/tmp/wk"
+	sh -c 'apt-get -q update && apt-get -y -q --allow-downgrades install /tmp/wk/*.deb && apt-mark hold libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1'
+rm -rf "$M/tmp/wk" "$M/usr/sbin/policy-rc.d" "$M"/var/lib/apt/lists/*_*
+rm -f "$M/etc/resolv.conf"; [ ! -e "$M/etc/resolv.conf.atoll" ] && [ ! -L "$M/etc/resolv.conf.atoll" ] || mv "$M/etc/resolv.conf.atoll" "$M/etc/resolv.conf"
 umount "$M"
 
 VIBEOS_OUT=$O SYSTEM_VERSION=${SYSTEM_VERSION:-0.1.8} VDEBS=$IN/vdebs MUTTER=$IN/mutter SPEECH=$IN/speech WEBKIT=$IN/webkit \
