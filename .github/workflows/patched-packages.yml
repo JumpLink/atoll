@@ -1,0 +1,91 @@
+name: Patched packages
+
+# Debian packages with VibeOS's patches (patches/ in this tree), built from Debian's exact source version in the
+# container the images are based on (Debian sid). atoll/patched-packages/sets.list says which sets and from which
+# source; build.sh does the build.
+#   pull request  builds every set as an artifact
+#   tag pkg/<source>/<version>   (<version> is the set's build version in sets.list) publishes that set as the tag's
+#                                GitHub release: the binary packages, SHA256SUMS, and the patched source package
+#                                (.dsc, .orig, .debian.tar.*) which the GPL and LGPL ask for. JumpLink/atoll-archive
+#                                pins those files by hash and puts them into Atoll's apt archive.
+on:
+  pull_request:
+    paths:
+      - "patches/libcamera/**"
+      - "patches/network-manager/**"
+      - "patches/modemmanager/**"
+      - "atoll/patched-packages/**"
+      - ".github/workflows/patched-packages.yml"
+  push:
+    tags: ["pkg/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sets:
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      sources: ${{ steps.pick.outputs.sources }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which sets
+        id: pick
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            # pkg/<source>/<version>: the tag names one set, and its version is the one sets.list has
+            t=${GITHUB_REF_NAME#pkg/}; s=${t%%/*}; v=${t#*/}
+            line=$(awk -v s="$s" '$1 == s' atoll/patched-packages/sets.list)
+            [ -n "$line" ] || { echo "$s is not in sets.list"; exit 1; }
+            [ "$(echo "$line" | cut -d' ' -f3)" = "$v" ] || { echo "tag $v, sets.list $(echo "$line" | cut -d' ' -f3)"; exit 1; }
+            list=$s
+          else
+            list=$(awk '!/^#/ && NF { print $1 }' atoll/patched-packages/sets.list)
+          fi
+          echo "sources=$(echo $list | tr ' ' '\n' | sed 's/.*/"&"/' | paste -sd, | sed 's/.*/[&]/')" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: sets
+    name: ${{ matrix.source }}
+    runs-on: ubuntu-24.04-arm
+    container: debian:sid
+    strategy:
+      fail-fast: false
+      matrix:
+        source: ${{ fromJSON(needs.sets.outputs.sources) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends build-essential devscripts equivs dpkg-dev ca-certificates curl
+      - name: Build
+        run: sh atoll/patched-packages/build.sh ${{ matrix.source }} "$PWD/out"
+      - name: Checksums
+        working-directory: out
+        run: sha256sum *.deb > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.source }}
+          path: out/*
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: out
+        run: |
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#pkg/}" \
+            --notes "Debian's source with VibeOS's patches (patches/ at $GITHUB_SHA), built by the Patched packages workflow. The .dsc, .orig and .debian tarballs are the source of these packages. They reach phones through Atoll's apt archive (JumpLink/atoll-archive)." \
+            *

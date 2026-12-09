@@ -1,2 +1,3 @@
 archive/atoll-archive-keyring.gpg usr/share/keyrings
 archive/atoll.sources etc/apt/sources.list.d
+archive/atoll-builds.pref etc/apt/preferences.d
