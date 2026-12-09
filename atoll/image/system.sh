@@ -34,6 +34,12 @@ trap 'umount "$M" 2>/dev/null || true; rmdir "$M"' EXIT
 mount -o loop "$O/system/rootfs.img" "$M"
 chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive \
 	apt-get -y -q remove gnome-software-plugin-deb
+# build-base.sh's Debian has a newer WebKitGTK than VibeOS's +neoN, and build-system.sh installs without
+# --allow-downgrades; the r7 base it was written for held +neo1, and it lifts a hold on these two itself
+mkdir -p "$M/tmp/wk"; cp "$IN"/webkit/*.deb "$M/tmp/wk/"
+chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive \
+	sh -c 'apt-get -y -q --allow-downgrades install /tmp/wk/*.deb && apt-mark hold libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1'
+rm -rf "$M/tmp/wk"
 umount "$M"
 
 VIBEOS_OUT=$O SYSTEM_VERSION=${SYSTEM_VERSION:-0.1.8} VDEBS=$IN/vdebs MUTTER=$IN/mutter SPEECH=$IN/speech WEBKIT=$IN/webkit \
