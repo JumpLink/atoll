@@ -1,3 +1,6 @@
 # The package exists to add Atoll's archive as an apt source: it is the distribution's own archive, not a third
 # party's, and the file is a conffile, so a local change or removal survives upgrades.
 atoll-archive-keyring: package-installs-apt-sources [etc/apt/sources.list.d/atoll.sources]
+# The pin is the point too: Atoll's archive has to win over VibeOS's own pin (1001) for the patched builds it carries,
+# or a System update would put VibeOS's or Debian's version back. The file is a conffile, so a local change survives.
+atoll-archive-keyring: package-installs-apt-preferences [etc/apt/preferences.d/atoll-builds.pref]
