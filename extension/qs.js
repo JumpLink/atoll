@@ -934,7 +934,9 @@ class ActiveAppsPill extends St.Button {
             if (name.startsWith(':') || name.startsWith('vibeos.Shell') || name.startsWith('vibeos.Launcher'))
                 continue;
             const app = appSystem.lookup_app(`${name}.desktop`);
-            if (app && app.get_n_windows() === 0)
+            // its windows by its id: after a language change a running app's are another Shell.App's than the one
+            // lookup_app gives, which has none (appwindows.js)
+            if (app && !appSystem.get_running().some(a => a.get_id() === app.get_id() && a.get_n_windows() > 0))
                 ids.add(app.get_id());
         }
         for (const id of this._portalIds)

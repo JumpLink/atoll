@@ -5,6 +5,7 @@ __pycache__/
 /image/zip/update-binary
 /image/src/s10e-part
 /image/src/s10e-part-host
+/image/src/s10e-part-test
 /image/src/s10e-logo
 /image/src/s10e-logo-host
 /image/nura/initramfs/vibeos-loop.aarch64

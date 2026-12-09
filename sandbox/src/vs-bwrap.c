@@ -304,6 +304,7 @@ vs_bwrap_args (const VsSandbox *sb)
   /* the home: the app's own directory where the user's is */
   add3 (a, "--bind", sb->app_home, sb->home);
   bind_list (a, "--ro-bind", sb->home_files);
+  bind_list (a, "--ro-bind", sb->extra_ro);
   if (vs_grants_allowed (&sb->grants, VS_PERM_FILES)) {
     bind_list (a, "--bind", sb->user_dirs);
     bind_list (a, "--bind", sb->media_dirs);
@@ -336,7 +337,7 @@ vs_bwrap_args (const VsSandbox *sb)
     add (a, eq + 1);
   }
   add (a, "--chdir");
-  add (a, sb->home);
+  add (a, sb->chdir ? sb->chdir : sb->home);
   add (a, "--");
   for (guint i = 0; sb->command && sb->command[i]; i++)
     add (a, sb->command[i]);

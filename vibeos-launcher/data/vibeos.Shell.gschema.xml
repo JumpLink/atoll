@@ -107,6 +107,11 @@
       <summary>Screen lock</summary>
       <description>pin: Phosh's keypad. pattern: a 3x3 dot grid on the lock screen, the dots in order are the password. swipe: no password (Phosh's require-unlock off).</description>
     </key>
+    <key name="fingerprint-names" type="a{ss}">
+      <default>{}</default>
+      <summary>Fingerprint names</summary>
+      <description>Settings' names of the fingerprints (Lock screen, Fingerprint), by fprintd's finger name ("right-index-finger": "Finger 1"), in the order they were added: fprintd keeps fingers, not names.</description>
+    </key>
     <key name="double-tap-wake" type="b">
       <default>true</default>
       <summary>Double tap to wake</summary>

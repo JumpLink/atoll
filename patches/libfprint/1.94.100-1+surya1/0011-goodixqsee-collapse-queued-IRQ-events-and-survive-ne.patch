@@ -1,0 +1,88 @@
+From fc8e7497af9a72790fc8c261ae34795de557a115 Mon Sep 17 00:00:00 2001
+From: RedLicorice <giuseppe.dagostino@live.com>
+Date: Sat, 14 Nov 2026 14:37:06 +0100
+Subject: [PATCH 11/18] goodixqsee: collapse queued IRQ events and survive
+ netlink overflow
+
+A finger on the Milan sensor raises hundreds of rising edges while one
+TA IRQ command runs. Each edge is a netlink message, the socket queue
+overflowed and recv() failed with ENOBUFS, which aborted the enroll.
+Drain every queued event per wake-up, count ENOBUFS as an event (the
+socket stays usable) and enlarge the receive buffer.
+---
+ .../drivers/goodixqsee/goodix-qsee-sensor.c   | 25 ++++++++++++++++---
+ .../drivers/goodixqsee/goodix-qsee-sensor.h   |  1 +
+ libfprint/drivers/goodixqsee/goodix-qsee.c    |  1 +
+ 3 files changed, 24 insertions(+), 3 deletions(-)
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-sensor.c b/libfprint/drivers/goodixqsee/goodix-qsee-sensor.c
+index 42a1449..0c67c4a 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-sensor.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-sensor.c
+@@ -26,8 +26,12 @@ event_open (void)
+   struct { struct nlmsghdr header; char body[16]; } message = {0};
+   int fd = socket (AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, GF_NETLINK_PROTOCOL);
+ 
++  int receive_buffer = 256 * 1024;
++
+   if (fd < 0 || bind (fd, (struct sockaddr *) &address, sizeof (address)))
+     goto fail;
++  /* Best effort: a larger queue only reduces dropped-event noise. */
++  setsockopt (fd, SOL_SOCKET, SO_RCVBUF, &receive_buffer, sizeof (receive_buffer));
+   message.header.nlmsg_len = NLMSG_LENGTH (sizeof (message.body));
+   message.header.nlmsg_pid = getpid ();
+   memcpy (message.body, "hello", 6);
+@@ -91,9 +95,24 @@ goodix_qsee_sensor_wait_irq (struct goodix_qsee_sensor *sensor, int timeout_ms)
+     return result;
+   if (!(descriptor.revents & POLLIN))
+     { errno = EIO; return -1; }
+-  if (recv (sensor->event_fd, buffer, sizeof (buffer), 0) < 0)
+-    return -1;
+-  return 1;
++  /* Collapse every queued event into one wake-up. The driver sends one
++   * message per rising edge and a finger on the sensor can raise hundreds
++   * of edges while a single TA IRQ command runs; that command reports the
++   * whole pending sensor state anyway. ENOBUFS means the kernel dropped
++   * events because the queue overflowed: the socket stays usable and the
++   * drop itself proves that an IRQ fired. */
++  result = 0;
++  for (;;)
++    {
++      if (recv (sensor->event_fd, buffer, sizeof (buffer), MSG_DONTWAIT) >= 0 ||
++          errno == ENOBUFS)
++        { result++; continue; }
++      if (errno == EINTR)
++        continue;
++      if (errno == EAGAIN || errno == EWOULDBLOCK)
++        return result;
++      return -1;
++    }
+ }
+ 
+ void
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-sensor.h b/libfprint/drivers/goodixqsee/goodix-qsee-sensor.h
+index 15fb4bf..de31e3f 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-sensor.h
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-sensor.h
+@@ -8,5 +8,6 @@ struct goodix_qsee_sensor {
+ 
+ int goodix_qsee_sensor_open (struct goodix_qsee_sensor *sensor, const char *device_path);
+ int goodix_qsee_sensor_enable_irq (struct goodix_qsee_sensor *sensor);
++/* Returns the number of IRQ events collapsed into this wake-up, 0 on timeout, -1 on error. */
+ int goodix_qsee_sensor_wait_irq (struct goodix_qsee_sensor *sensor, int timeout_ms);
+ void goodix_qsee_sensor_close (struct goodix_qsee_sensor *sensor);
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.c b/libfprint/drivers/goodixqsee/goodix-qsee.c
+index 2db3121..c31d8f1 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
+@@ -283,6 +283,7 @@ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+       wait = goodix_qsee_sensor_wait_irq (&self->sensor, 250);
+       if (wait < 0) { g_propagate_error (error, io_error ("waiting for Goodix IRQ")); goto out; }
+       if (!wait) continue;
++      if (wait > 1) fp_dbg ("collapsed %d queued Goodix IRQ events", wait);
+       for (drain = 0; drain < IRQ_MAX_DRAIN; drain++)
+         {
+           struct goodix_qsee_irq_result event;
+-- 
+2.47.3
+

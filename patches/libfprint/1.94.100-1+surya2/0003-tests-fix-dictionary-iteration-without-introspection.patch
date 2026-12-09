@@ -1,0 +1,25 @@
+From 9ab2fb04deb5f6ad8c931abbaf523cb0f1e0bdee Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Dawid=20Wr=C3=B3bel?= <me@dawidwrobel.com>
+Date: Sat, 8 Aug 2026 10:00:12 +0200
+Subject: [PATCH 03/18] tests: fix dictionary iteration without introspection
+
+---
+ tests/meson.build | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/tests/meson.build b/tests/meson.build
+index aad0675..ff316a2 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -292,7 +292,7 @@ else
+         args: ['-c', 'exit 77']
+     )
+ 
+-    foreach driver_test: drivers_tests
++    foreach driver_test, test_data: drivers_tests
+         test(driver_test,
+             sh,
+             args: ['-c', 'exit 77']
+-- 
+2.47.3
+

@@ -367,6 +367,12 @@ read_all (int fd)
 int
 vs_run (const char *app_id, gboolean forward_files, char **argv)
 {
+  return vs_run_with (app_id, forward_files, argv, NULL);
+}
+
+int
+vs_run_with (const char *app_id, gboolean forward_files, char **argv, const VsRunOptions *options)
+{
   g_autoptr (GError) error = NULL;
   if (!vs_is_valid_app_id (app_id) || !vs_is_valid_bus_name (app_id)) {
     g_printerr ("vibeos-sandbox: %s is not an app id\n", app_id);
@@ -403,6 +409,29 @@ vs_run (const char *app_id, gboolean forward_files, char **argv)
     guint requests = vs_app_requests (app);
     for (int perm = 0; perm < VS_N_PERMS; perm++)
       if (!(requests & (1u << perm)))
+        sb.grants.grant[perm] = VS_GRANT_DENY;
+  }
+
+  /* a preview: only what the manifest declares */
+  if (options && options->declared) {
+    g_auto (GStrv) names = g_strsplit (options->declared, ",", -1);
+    gboolean declared[VS_N_PERMS] = { FALSE };
+
+    for (guint i = 0; names[i]; i++) {
+      int perm;
+
+      g_strstrip (names[i]);
+      if (!*names[i])
+        continue;
+      perm = vs_perm_from_name (names[i]);
+      if (perm < 0) {
+        g_printerr ("vibeos-sandbox: %s is not a permission\n", names[i]);
+        return 125;
+      }
+      declared[perm] = TRUE;
+    }
+    for (int perm = 0; perm < VS_N_PERMS; perm++)
+      if (!declared[perm])
         sb.grants.grant[perm] = VS_GRANT_DENY;
   }
 
@@ -503,6 +532,8 @@ vs_run (const char *app_id, gboolean forward_files, char **argv)
   sb.camera_devices = strv_end (cameras);
   sb.controller_devices = controllers ? vs_controllers_nodes (controllers) : NULL;
   sb.home_files = strv_end (home_files);
+  sb.extra_ro = options ? options->ro_bind : NULL;
+  sb.chdir = options ? options->chdir : NULL;
   sb.has_opt = g_file_test ("/opt", G_FILE_TEST_IS_DIR);
   sb.disable_userns = bwrap_has ("--disable-userns");
   sb.own_names = strv_end (own);

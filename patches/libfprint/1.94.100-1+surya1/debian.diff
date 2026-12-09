@@ -1,0 +1,36 @@
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,17 @@
++libfprint (1:1.94.100-1+surya1) unstable; urgency=medium
++
++  * VibeOS build for the POCO X3 NFC's Goodix side sensor: upstream 1.94.100
++    with Debian 1.94.10-1's packaging and the goodixqsee driver (Dawid
++    Wrobel's QSEE match-on-chip driver, RedLicorice's Milan profile for the
++    goodixfp TA, and VibeOS's power and probe changes), debian/patches 0001-0018.
++  * The sensor is powered only while a claim holds it; after a power-up its
++    reset goes to the TA, which rebuilds the chip configuration.
++  * The probe asks the TA for the sensor (DETECT_SENSOR): a board with an FPC
++    sensor instead gets no device.
++  * Identify runs until a finger or a cancel.
++
++ -- pulpoff <pashkovsky@gmail.com>  Mon, 07 Dec 2026 03:10:00 +0100
++
+ libfprint (1:1.94.10-1) unstable; urgency=medium
+ 
+   * New upstream release
+--- a/debian/copyright
++++ b/debian/copyright
+@@ -34,6 +34,13 @@
+ Copyright: Copyright (C) 2009 Sebastian Dröge <sebastian.droege@collabora.co.uk>
+ License: LGPL-2+
+ 
++Files: libfprint/drivers/goodixqsee/*
++       tests/goodix-qsee-proto.c
++Copyright: 2026 Dawid Wróbel
++           2026 RedLicorice
++           2026 VibeOS
++License: LGPL-2.1+
++
+ Files: debian/*
+ Copyright: Ulises Vitulli <uvitulli@fi.uba.ar>
+            Laurent Bigonville <bigon@debian.org>

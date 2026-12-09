@@ -1,0 +1,126 @@
+From f090b8bfcae847e6814bd91e9e622fe6bc0dcae5 Mon Sep 17 00:00:00 2001
+From: pulpoff <pashkovsky@gmail.com>
+Date: Mon, 7 Dec 2026 19:26:34 +0100
+Subject: [PATCH] goodixqsee: bring the TA up at probe; every open, the first
+ one too, hands the sensor's reset to the TA
+
+The probe loaded the TA and sent DETECT_SENSOR, powered the sensor down
+and left INIT to the first open. That open powered the sensor up again
+and sent INIT with no reset handed over: the chip was never configured,
+and the first claim after each fprintd start saw no finger IRQ (POCO X3
+NFC, 2026-12-07: an enrolment's touches ignored; the next claim, through
+the re-power path, enrolled).
+
+Now the probe runs the whole bring-up (DETECT_SENSOR, INIT,
+INIT_FINISHED, GET_DEV_INFO) and powers the sensor down; every open goes
+through the resident re-power path, which hands the power-up reset to
+the TA (CMD 1016) before the sensor is used.
+---
+ libfprint/drivers/goodixqsee/goodix-qsee.c | 45 +++++++++-------------
+ libfprint/drivers/goodixqsee/goodix-qsee.h |  1 -
+ 2 files changed, 19 insertions(+), 27 deletions(-)
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.c b/libfprint/drivers/goodixqsee/goodix-qsee.c
+index 62b78e0..16a3377 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
+@@ -415,8 +415,11 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+     case WORK_PROBE:
+       /* The POCO X3 NFC is built with a Goodix or an FPC sensor on the same pins, and only the TA can tell
+        * them apart: load it, power the sensor and ask (DETECT_SENSOR). No answer, no device, so fprintd lists
+-       * none on an FPC board. With an answer the TA stays loaded, the one load of this process, and the
+-       * sensor goes down until the first open, which powers it up again for INIT. */
++       * none on an FPC board. With an answer the TA is brought up here, as at a first open (INIT,
++       * INIT_FINISHED, GET_DEV_INFO), and stays loaded and initialised, the one load of this process; the sensor
++       * goes down, and every open, the first one too, powers it up again and hands its reset to the TA
++       * (handle_power_up), which configures the chip again. An INIT on a sensor powered up again after the
++       * probe's DETECT, with no reset handed over, left the chip unarmed: no finger IRQ at the first claim. */
+       if (goodix_qsee_sensor_open (&self->sensor,
+                                    fpi_device_get_udev_data (FP_DEVICE (self),
+                                                             FPI_DEVICE_UDEV_SUBTYPE_MISC)))
+@@ -435,30 +438,21 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+             break;
+           }
+       }
++      self->sensor_up = TRUE;
++      if (!bring_up (self, FALSE, &error))
++        {
++          goodix_qsee_qsee_close (&self->qsee);
++          goodix_qsee_sensor_close (&self->sensor);
++          self->sensor_up = FALSE;
++          break;
++        }
++      self->resident = TRUE;
+       goodix_qsee_sensor_close (&self->sensor);
+-      self->detected = TRUE;
++      self->sensor_up = FALSE;
++      fp_dbg ("probe: TA up and initialised, sensor powered down until the first open");
+       g_task_return_boolean (task, TRUE);
+       return;
+     case WORK_OPEN:
+-      if (!self->resident && self->detected)
+-        {
+-          /* the first open after a probe that found the sensor: power up, INIT (DETECT was the probe's) */
+-          if (goodix_qsee_sensor_open (&self->sensor,
+-                                       fpi_device_get_udev_data (FP_DEVICE (self),
+-                                                                FPI_DEVICE_UDEV_SUBTYPE_MISC)))
+-            { g_task_return_error (task, io_error ("opening Goodix sensor")); return; }
+-          self->sensor_up = TRUE;
+-          if (!bring_up (self, FALSE, &error))
+-            {
+-              goodix_qsee_sensor_close (&self->sensor);
+-              self->sensor_up = FALSE;
+-              g_task_return_error (task, g_steal_pointer (&error));
+-              return;
+-            }
+-          self->resident = TRUE;
+-          g_task_return_boolean (task, TRUE);
+-          return;
+-        }
+       if (self->resident)
+         {
+           /* The TA is up since the first open. The sensor was powered down at the last close (see
+@@ -791,7 +785,7 @@ goodix_probe (FpDevice *device)
+   self->ta_name = read_ta_name (device, &error);
+   if (!self->ta_name)
+     { fpi_device_probe_complete (device, NULL, NULL, g_steal_pointer (&error)); return; }
+-  if (self->detected || g_strcmp0 (g_getenv ("GOODIX_QSEE_PROBE_DETECT"), "0") == 0)
++  if (self->resident || g_strcmp0 (g_getenv ("GOODIX_QSEE_PROBE_DETECT"), "0") == 0)
+     { probe_done_ok (self); return; }
+   start_worker (self, WORK_PROBE, 0, 0, probe_done);
+ }
+@@ -810,9 +804,9 @@ fpi_device_goodixqsee_init (FpiDeviceGoodixQsee *self)
+ static void
+ shut_down (FpiDeviceGoodixQsee *self)
+ {
+-  if (!self->resident && !self->detected)
++  if (!self->resident)
+     return;
+-  if (self->resident && self->p->exit_len)
++  if (self->p->exit_len)
+     {
+       g_autofree guint8 *payload = g_malloc0 (self->p->exit_len);
+       g_autoptr(GError) exit_error = NULL;
+@@ -823,7 +817,6 @@ shut_down (FpiDeviceGoodixQsee *self)
+   goodix_qsee_sensor_close (&self->sensor);
+   self->sensor_up = FALSE;
+   self->resident = FALSE;
+-  self->detected = FALSE;
+ }
+ 
+ static void
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.h b/libfprint/drivers/goodixqsee/goodix-qsee.h
+index c464789..e8448cd 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.h
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.h
+@@ -18,7 +18,6 @@ struct _FpiDeviceGoodixQsee
+   gchar *ta_name;
+   gboolean resident;  /* TA loaded and INIT done: kept for the life of the process */
+   gboolean sensor_up; /* /dev/goodix_fp open: sensor powered, clocked, netlink open */
+-  gboolean detected;  /* TA loaded at probe and DETECT_SENSOR answered: INIT comes at the first open */
+   guint profile;
+   const struct goodix_qsee_profile *p;
+   GoodixQseeTokenProvider token_provider;
+-- 
+2.47.3
+

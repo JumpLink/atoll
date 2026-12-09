@@ -1,0 +1,4 @@
+# The QSEECOM TEE devices and the Goodix sensor's device stay root's alone (0600 root:root, as the kernel makes
+# them): only the supplicant and fprintd, both root, open them. ":=" so that no later rule changes it.
+SUBSYSTEM=="tee", KERNEL=="tee[0-9]*|teepriv[0-9]*", OWNER:="root", GROUP:="root", MODE:="0600"
+SUBSYSTEM=="misc", KERNEL=="goodix_fp", OWNER:="root", GROUP:="root", MODE:="0600"

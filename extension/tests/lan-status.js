@@ -6,6 +6,7 @@ import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
 
+import {devtypes} from './gi-GUdev.js';
 import NM from './gi-NM.js';
 import {Color, font, fontName, setSource, Type} from './palette.js';
 import {_TILES, QSPanel} from './qs.js';
@@ -49,9 +50,10 @@ class Fake {
 }
 let paths = 0;
 class FakeDevice extends Fake {
-    constructor({type = NM.DeviceType.ETHERNET, managed = true, state = NM.DeviceState.UNAVAILABLE, udi = ''} = {}) {
+    constructor({type = NM.DeviceType.ETHERNET, managed = true, state = NM.DeviceState.UNAVAILABLE, udi = '',
+        iface = ''} = {}) {
         super();
-        Object.assign(this, {type, managed, state, udi, active_connection: null, current_capabilities: 0,
+        Object.assign(this, {type, managed, state, udi, iface, active_connection: null, current_capabilities: 0,
             dbusPath: `/org/freedesktop/NetworkManager/Devices/${++paths}`});
         this.path = this.dbusPath;
     }
@@ -67,6 +69,10 @@ class FakeDevice extends Fake {
 
     get_managed() {
         return this.managed;
+    }
+
+    get_iface() {
+        return this.iface;
     }
 
     disconnect_async() {
@@ -88,7 +94,8 @@ function as(cls, d) {
 as(NM.DeviceWifi, wifi);
 const modem = as(NM.DeviceModem, new FakeDevice({type: NM.DeviceType.MODEM, state: NM.DeviceState.ACTIVATED,
     udi: 'test-modem'}));
-const gadget = new FakeDevice({managed: false});            // usb0 to a PC: unmanaged (vibeos-usb-net.nm.conf)
+const gadget = new FakeDevice({managed: false, iface: 'usb0'}); // usb0 to a PC: unmanaged (a device's NM conf)
+devtypes.set('usb0', 'gadget');
 const veth = new FakeDevice({type: NM.DeviceType.VETH});
 const lan = new FakeDevice();
 
@@ -138,6 +145,29 @@ function newState() {
 let s = newState();
 check(s.ethernet.on && shellSettings.get_boolean('ethernet-enabled'), 'a fresh install: Ethernet on');
 check(!s.ethernet.present, 'no Ethernet: an unmanaged gadget port and a veth do not count');
+
+// a gadget port NetworkManager manages and addresses (Mobian's 90-nm-gadget-managed.rules; the POCO's link to a PC,
+// its connection 802-3-ethernet and maybe the primary one): DEVTYPE=gadget, never Ethernet, and the switch never
+// touches it
+const managedGadget = new FakeDevice({state: NM.DeviceState.ACTIVATED, iface: 'usb1'});
+devtypes.set('usb1', 'gadget');
+const usbLink = active('802-3-ethernet', NM.ActiveConnectionState.ACTIVATED, [managedGadget]);
+managedGadget.active_connection = usbLink;
+client.devices.push(managedGadget);
+client.acs = [usbLink];
+client.primary_connection = usbLink;
+s._syncDevices();
+check(!s.ethernet.present && !s.ethernet.connected && !s.ethernet.default && !ethTile().present(s),
+    'a managed gadget port, connected and the primary connection: not Ethernet, no tile, not the default network');
+s.setEthernet(false);
+check(!managedGadget.calls.includes('disconnect') && !(managedGadget.path in client.autoconnect),
+    'the switch off: the gadget port left alone (no Disconnect, its Autoconnect untouched)');
+s.setEthernet(true);
+check(!(managedGadget.path in client.autoconnect) && client.calls.length === 0, 'on again: the gadget port left alone');
+client.devices = client.devices.filter(d => d !== managedGadget);
+client.acs = [];
+client.primary_connection = null;
+s._syncDevices();
 
 client.devices.push(lan);
 s._syncDevices();
@@ -274,6 +304,10 @@ const scenarios = {
     'vpn-over-wifi': {wifi: {connected: true, level: 4}, bluetooth: {connected: true}, vpn: {connected: true}},
     'lan-no-gateway-wifi-vpn': {ethernet: {connected: true, default: false}, wifi: {connected: true, level: 4},
         bluetooth: {connected: true}, micOff: true, cameraOff: true, vpn: {connected: true}},
+    // the battery: its cap, the charging bolt, the battery saver's plus on the charger and off it
+    'on-battery': {battery: {...BATTERY, plugged: false}},
+    'saver-charging': {powerSave: true},
+    'saver-on-battery': {battery: {...BATTERY, plugged: false}, powerSave: true},
 };
 const tablet = {'tablet-wifi-lan-vpn': {mobile: {present: false}, wifi: {connected: true, level: 4},
     ethernet: {connected: true, default: true}, bluetooth: {connected: true}, micOff: true, cameraOff: true,
@@ -300,6 +334,23 @@ function notifications(clockInkRight, systemLeft, holeEnd) {
         _notificationsEnd: holeEnd, _system: {left: systemLeft}, _raise: 0};
     StatusBar.prototype._layoutNotifications.call(bar);
     return {icons: kids.filter(k => k.visible).map(k => k.x), dot: dot.visible ? dot.x : null};
+}
+
+// the last white ink: where the battery ends
+function inkRight(file, width, height) {
+    const pb = GdkPixbuf.Pixbuf.new_from_file(file);
+    const px = pb.get_pixels(), stride = pb.get_rowstride(), n = pb.get_n_channels();
+    let right = -1;
+    for (let y = 0; y < height; y++) {
+        for (let x = width - 1; x > right; x--) {
+            const i = y * stride + x * n;
+            if (px[i] > 120 && px[i + 1] > 120 && px[i + 2] > 120) {
+                right = x;
+                break;
+            }
+        }
+    }
+    return right;
 }
 
 // the first white ink at or after @from: the system icons' start, past the clock and the notification icons
@@ -355,7 +406,7 @@ function draw(name, state, [W, end, start, hole]) {
     surface.writeToPNG(file);
     const lastNote = notes.icons.length ? Math.max(...notes.icons) + 45 : clockRight;
     const from = Math.max(lastNote, hole ? hole[0] + hole[2] : 0) + 1;
-    return {fit, left, file, notes, lastNote, ink: inkLeft(file, from, W, H)};
+    return {fit, left, file, notes, lastNote, ink: inkLeft(file, from, W, H), inkEnd: inkRight(file, W, H)};
 }
 
 const full = (extra, overrides = {}) => ({...base, ...overrides, ...extra});
@@ -376,6 +427,8 @@ for (const [barName, bar] of Object.entries(bars)) {
         }
         check(r.lastNote + 22 <= r.left + 0.5, `${barName} ${name}: the notification icons stop before the system icons`);
         check(Math.abs(r.ink - r.left) <= 3, `${barName} ${name}: drawn where it says (ink from ${r.ink})`);
+        // the battery's end, with its antialiased edge (statusbar.js ICONS_TAIL): the S10e's hole begins at @end
+        check(r.inkEnd <= end + 2, `${barName} ${name}: nothing past ${end} (ink to ${r.inkEnd})`);
     }
 }
 // on the S10e and a tablet everything that can be on at once fits without a dot

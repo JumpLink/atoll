@@ -35,6 +35,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {sameApp} from './appwindows.js';
 import {FlagFile} from './flagfile.js';
 import {CallWatch, SCHEMA} from './sounds.js';
 
@@ -250,7 +251,9 @@ export class NotifySound {
             inCall: this._calls.busy,
             enableSound: n.source?.policy?.enableSound ?? true,
             urgency: n.urgency,
-            focused: !!(n.resident && app && this._focusApp() === app),
+            // by the app's id: after a language change the app in front (its window's) is another Shell.App than
+            // its notifications' source's (appwindows.js)
+            focused: !!n.resident && sameApp(this._focusApp(), app),
         });
         if (reason) {
             this._log(`notification "${title}" silent (${reason})`);

@@ -156,6 +156,11 @@
       <summary>Agent can use the web</summary>
       <description>"Web" in Agent's settings. Off, Agent is told it has no access to it, and says so when asked.</description>
     </key>
+    <key name="dev-mode" type="b">
+      <default>false</default>
+      <summary>Vibe Dev mode</summary>
+      <description>"Vibe Dev mode" in Vibe's settings, shown where the developer tools (vibeos-devd) are installed. Off, Vibe does nothing with them and offers the model none of their tools. On, Vibe can be asked to make a new app for VibeOS, build it, run it and submit it to the VibeOS market, through vibeos-devd; a coding agent (Claude Code, Codex or another) can write the code. Building, running and submitting are proposed to the user and happen only when the user confirms them.</description>
+    </key>
     <key name="first-run" type="b">
       <default>true</default>
       <summary>Vibe's introduction is still to come</summary>

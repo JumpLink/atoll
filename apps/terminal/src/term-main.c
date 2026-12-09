@@ -5,7 +5,8 @@
  * program on the alternate screen or one that tracks the mouse, send what a mouse wheel would. The window keeps its
  * size when the keyboard comes up: the keys go over it and the shell slides the window up only as far as the text
  * cursor's line needs, so the program's lines are not reflowed. The keyboard's own row of extra keys (Esc, Tab, Ctrl,
- * Alt, the arrows) is there in a terminal's field, as Settings > Keyboard > Terminal keys has it. */
+ * Alt, the arrows) is there in a terminal's field, as Settings > Keyboard > Terminal keys has it. The button beside ⋮
+ * puts the window full screen, and a two-finger tap or back takes it out (term-window.h). */
 #include "term-window.h"
 
 #include <glib/gi18n.h>

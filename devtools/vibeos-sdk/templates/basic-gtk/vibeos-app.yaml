@@ -1,0 +1,32 @@
+# This project's manifest (docs/developer/manifest.md in the VibeOS sources). `vibe-sdk check` reads it.
+schema: 1
+
+app:
+  id: @APP_ID@
+  name: "@APP_NAME@"
+  version: 0.1.0
+  summary: A new VibeOS app
+  # description: |
+  #   What the app does, in a few lines.
+  # category: productivity
+
+# publisher:
+#   name: Your Name
+#   website: https://example.org
+#   support: mailto:you@example.org
+
+build:
+  system: meson
+  sdk: ">=0.1"
+
+# What the app asks the sandbox for, and all it gets: what is not here is denied, the network too. Of these, network
+# is allowed; location, camera and the microphone are asked for when the app first wants them; the others are off
+# until the user turns them on. Choose from: network, location, camera, microphone, contacts, calendar, phone, sms,
+# files, background.
+# permissions:
+#   - files
+
+# market:
+#   icon: assets/icon.png
+#   screenshots:
+#     - assets/screenshot-main.png

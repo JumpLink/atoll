@@ -5,6 +5,9 @@
 //             theme's), an app's own file (as it is), a notification that asks for no sound; which theme names are a
 //             notification's (the chosen sound) and which keep the theme's (a call's, an alarm's, a system event's).
 //   quiet     Vibrate, Mute, Do Not Disturb, a call, an app's sounds off, low urgency, the app in front.
+//   front     the app in front known by its desktop id, as the shell's Shell.Apps are: after a language change its
+//             window's Shell.App is another object than its notifications' source's (appwindows.js), and a resident
+//             one from it stays silent all the same; another app in front, or none, and it plays.
 //   posted    NotifySound on a stand-in message tray (GObjects with GNOME's signals): a new notification and a replaced
 //             one each play once, after the Notify; the key, feedbackd's profile and Do Not Disturb read live from the
 //             real vibeos.Shell schema (memory backend); one taken away before it is looked at plays nothing; a source
@@ -147,6 +150,10 @@ const Notification = GObject.registerClass({
     }
 });
 
+// an app as the shell has it (a Shell.App): known by its desktop id. Two of one id are one app, as after a language
+// change, when the shell's lookup gives a new Shell.App for a running app while its window keeps the one it had
+const shellApp = id => ({get_id: () => id});
+
 const Source = GObject.registerClass({
     Signals: {'notification-added': {param_types: [GObject.TYPE_OBJECT]}},
 }, class Source extends GObject.Object {
@@ -202,7 +209,7 @@ async function posted() {
     const lines = [];
     let front = null;
     const tray = new Tray();
-    const messages = new Source('Messaging', 'messaging-app');
+    const messages = new Source('Messaging', shellApp('vibeos.Messaging.desktop'));
     tray.add(messages);
     // an old notification, there before the shell's module: its next Notify plays
     const old = messages.post({name: 'message-new-instant'});
@@ -265,17 +272,32 @@ async function posted() {
     messages.policy.enableSound = true;
     messages.post({name: 'message-new-instant', urgency: 0});
     check('low urgency: nothing', same(await settle(), []));
-    front = 'messaging-app';
+    front = messages.app;
     messages.post({name: 'message-new-instant', resident: true});
     check('resident, the app in front: nothing', same(await settle(), []), lines.at(-1));
     messages.post({name: 'message-new-instant'});
     check('not resident, the app in front: plays', same(await settle(), [{file: tethys}]));
+    // front: the language changed with Messaging in front; its window keeps the Shell.App it had, its source's is
+    // the new one of the same id
+    front = shellApp('vibeos.Messaging.desktop');
+    check('front: two Shell.Apps of one id (the test\'s own)', front !== messages.app &&
+        front.get_id() === messages.app.get_id());
+    messages.post({name: 'message-new-instant', resident: true});
+    check('front: after a language change, resident, the app in front: nothing', same(await settle(), []),
+        lines.at(-1));
+    messages.post({name: 'message-new-instant'});
+    check('front: ... not resident: plays', same(await settle(), [{file: tethys}]));
+    front = shellApp('vibeos.Clock.desktop');
+    messages.post({name: 'message-new-instant', resident: true});
+    check('front: resident, another app in front: plays', same(await settle(), [{file: tethys}]), lines.at(-1));
     front = null;
+    messages.post({name: 'message-new-instant', resident: true});
+    check('front: resident, no app in front: plays', same(await settle(), [{file: tethys}]), lines.at(-1));
 
     // rings: the Phone's incoming call as apps/dialer/src/notifier.c posts it (resident, critical, no sound asked for:
     // the Phone rings itself). The shell hears of the call over the bus (CallWatch), maybe after the notification, so
     // it is silent before the call is seen too.
-    const phone = new Source('Phone', 'phone-app');
+    const phone = new Source('Phone', shellApp('vibeos.Dialer.desktop'));
     tray.add(phone);
     const incoming = phone.post({urgency: 2, resident: true});
     check('rings: the Phone\'s incoming call, the call not seen yet: nothing', same(await settle(), []), lines.at(-1));
@@ -308,13 +330,13 @@ async function posted() {
 
     // the Clock's ringing alarm as apps/clock/src/clock-notifier.c posts it (resident, critical, no sound asked for:
     // the klaxon is the Clock's), and again when it is snoozed and rings again
-    const clock = new Source('Clock', 'clock-app');
+    const clock = new Source('Clock', shellApp('vibeos.Clock.desktop'));
     tray.add(clock);
     const alarm = clock.post({urgency: 2, resident: true});
     check('rings: the Clock\'s ringing alarm: nothing over the klaxon', same(await settle(), []));
     alarm.update({});
     check('rings: ... rung again: nothing', same(await settle(), []));
-    front = 'clock-app';
+    front = shellApp('vibeos.Clock.desktop');
     alarm.update({});
     check('rings: ... the Clock in front: nothing', same(await settle(), []));
     front = null;

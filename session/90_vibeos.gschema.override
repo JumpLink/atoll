@@ -7,3 +7,12 @@ lock-enabled=false
 # dark by default: the phone's apps, GNOME's apps and the shell follow it (Settings → Display can switch it back)
 [org.gnome.desktop.interface]
 color-scheme='prefer-dark'
+
+# fingerprint: only VibeOS claims the sensor, the lock screen while it shows (extension/fingerprint.js) and Settings
+# while it adds a fingerprint. GNOME's own fingerprint login and unlock (GDM's gdm-fingerprint PAM conversation,
+# pam_fprintd in GDM's worker, which GNOME Shell's login screen starts when this is on) would claim it for as long as
+# GDM's login screen shows, keep the sensor powered, and the lock screen's Claim would fail with AlreadyInUse. This
+# is gdm3's schema, and GDM's login screen reads it too: Debian's greeter.dconf-defaults leaves the key commented out.
+# (The session's own unlock never gets that far: power.js makes no UnlockDialog.)
+[org.gnome.login-screen]
+enable-fingerprint-authentication=false

@@ -170,6 +170,9 @@ export class Power extends Signals.EventEmitter {
         this._agentHeld = false;    // the key held now has Agent listening (keylaunch.js hold): its up lets go
         // keylaunch.js's KeyLaunch, set by the extension: what a double press of the key opens
         this.doublePress = null;
+        // sidefps.js's, set by the extension: a function that takes a short press which would turn the screen off,
+        // true when it did (a fingerprint being set up on the sensor in the key)
+        this.takeShortPress = null;
         this._tapAt = 0;            // the last short press's down (the event's time, ms), for a double press
         this._doublePressed = false;// the press held now was a double press: its up does nothing
         this._lockId = 0;           // a sleep's lock that waits for the screen to be dark (_lockWhenDark)
@@ -362,6 +365,8 @@ export class Power extends Signals.EventEmitter {
         if (chord || this._wokeByPress || held >= LONG_PRESS_MS)
             return;
         if ((now - this._wokeAt) / 1000 < MIN_AWAKE_MS)
+            return;
+        if (this.takeShortPress?.())
             return;
         this.goToSleep('power');
     }

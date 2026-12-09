@@ -10,6 +10,12 @@
  * listens again. While it listens or a reply is written or spoken, the FAB is a stop square and stops all of it: the
  * reply ends where it is, what was heard and not yet sent is dropped, and nothing listens until the next tap.
  *
+ * Or the user types, in the field under the conversation: a typed turn goes the way a heard one does (the same model,
+ * tools and cards) and shows as the user's line, but its reply is only written, with no cue, and Vibe does not listen
+ * after it; the next spoken turn is spoken to as before. A touch on the field stops listening or speaking first, as
+ * the stop square does. The keyboard is the user's to open: nothing focuses the field, and listening (a tap, the
+ * power key held) closes it.
+ *
  * A call that rings is said ("Call from Anna. Answer or decline?") when the app says so (vibe-main.c,
  * dictate_calls_may_announce ()), and then Agent listens once for what to do, whether or not the window is on the
  * screen; a window made only for that (never shown) closes once the call has stopped ringing and all is quiet. */
@@ -76,6 +82,7 @@ typedef struct {
   gboolean ex_record_again;     /* refused as unchecked, and a new sample would let it be checked */
   gboolean ex_model_gone;       /* refused as unchecked, and Voice match's model is not installed */
   gboolean ex_done, ex_undo;    /* something was done in it, and can be undone */
+  gboolean ex_typed;            /* the user typed it: its replies are written, not spoken */
   char *ex_access;              /* it needed what this access-* switch keeps off */
   guint intro_id;               /* the introduction about to be shown */
   GtkWidget *intro;             /* and shown (weak) */
@@ -350,7 +357,13 @@ typedef struct {
   DictateAction *action;
   GtkWidget *state;             /* what became of it */
   GtkWidget *go;                /* its button, while it is on the stage (weak) */
+  GtkWidget *entry;             /* its field to type in while it runs (a sign-in code), NULL for none */
+  GtkWidget *entry_label;       /* over it */
+  GtkWidget *send;              /* what was typed goes with it (weak) */
+  GCancellable *stop;           /* a step that waits (dictate_action_can_stop ()): its Cancel stops it */
 } Card;
+
+static void card_stop (Card *card);
 
 static void countdown_stop (Window *self);
 static void countdown_wait (Window *self);
@@ -364,11 +377,12 @@ vibe_archive (Window *self)
 
   if (self->card)
     {
-      /* a proposal nobody tapped: it is dropped, nothing runs */
+      /* a proposal nobody tapped: it is dropped, nothing runs (and a step that waits stops) */
       Card *card = g_object_get_data (G_OBJECT (self->card), "dictate-card");
 
       countdown_stop (self);
       dictate_action_cancel (card->action);
+      card_stop (card);
       if (!self->ex_note)
         self->ex_note = g_strdup (_("Not carried out"));
       self->card = NULL;
@@ -390,6 +404,7 @@ vibe_archive (Window *self)
   g_clear_pointer (&self->ex_audio, g_bytes_unref);
   g_clear_pointer (&self->ex_access, g_free);
   self->ex_refused = self->ex_done = self->ex_undo = self->silence = self->help = self->ex_opened = FALSE;
+  self->ex_typed = FALSE;
   g_clear_pointer (&self->ex_suggestions, g_strfreev);
   g_clear_pointer (&self->ex_person, g_free);
   self->ex_choices = FALSE;
@@ -479,7 +494,9 @@ vibe_ask (Window *self, const char *text, GBytes *audio, DictateAskFlags flags)
   self->answering = TRUE;
   self->reply_failed = FALSE;
   dictate_orb_set_look (dictate_stage_get_orb (DICTATE_STAGE (self->stage)), DICTATE_ORB_WORKING, NULL);
-  dictate_cue_play (self->settings, DICTATE_CUE_WORKING);
+  /* (a typed turn is a quiet one) */
+  if (!(flags & DICTATE_ASK_WRITTEN))
+    dictate_cue_play (self->settings, DICTATE_CUE_WORKING);
   dictate_talk_ask_full (self->talk, language, text, audio, flags);
 }
 
@@ -505,7 +522,7 @@ vibe_ask_again (Window *self, DictateAskFlags flags)
   dictate_stage_set_text (DICTATE_STAGE (self->stage), NULL, NULL);
   dictate_stage_set_written (DICTATE_STAGE (self->stage), NULL);
   dictate_stage_clear_buttons (DICTATE_STAGE (self->stage));
-  vibe_ask (self, said, audio, flags);
+  vibe_ask (self, said, audio, flags | (self->ex_typed ? DICTATE_ASK_WRITTEN : 0));
   show_state (self);
 }
 
@@ -518,6 +535,7 @@ vibe_send (Window *self, const char *said, GBytes *audio, DictateAskFlags flags)
     vibe_archive (self);
   self->ex_said = g_strdup (said);
   self->ex_audio = audio ? g_bytes_ref (audio) : NULL;
+  self->ex_typed = (flags & DICTATE_ASK_WRITTEN) != 0;
   dictate_stage_set_said (DICTATE_STAGE (self->stage), said);
   dictate_stage_set_who (DICTATE_STAGE (self->stage), NULL, FALSE);
   dictate_stage_set_text (DICTATE_STAGE (self->stage), NULL, NULL);
@@ -576,6 +594,8 @@ talk_listen (Window *self)
     }
   g_string_truncate (self->heard, 0);
   g_clear_pointer (&self->said, g_free);
+  /* listening: the keyboard goes */
+  dictate_stage_release_field (DICTATE_STAGE (self->stage));
   g_free (self->speaking);
   self->speaking = g_strdup (dictate_engine_get_language (self->engine));
   self->silence = FALSE;
@@ -603,7 +623,7 @@ on_talk_reply (DictateTalk *talk, const char *text, Window *self)
   if (!self->ex_refused)
     self->refusals = 0;
   dictate_stage_set_who (DICTATE_STAGE (self->stage),
-                         !dictate_talk_get_speak (self->talk) ? _("Vibe writes")
+                         !dictate_talk_get_speak (self->talk) || self->ex_typed ? _("Vibe writes")
                          : self->reply_flags & DICTATE_REPLY_PRIVATE_SPEAKER ? _("Vibe says · on the speaker")
                          : _("Vibe says"), FALSE);
   dictate_stage_set_reply (DICTATE_STAGE (self->stage), text);
@@ -626,8 +646,18 @@ card_free (gpointer data)
 {
   Card *card = data;
   g_clear_weak_pointer (&card->go);
+  g_clear_weak_pointer (&card->send);
   dictate_action_unref (card->action);
+  g_clear_object (&card->stop);
   g_free (card);
+}
+
+/* a step that waits is stopped (it ends as cancelled, leaving nothing of it running) */
+static void
+card_stop (Card *card)
+{
+  if (card->stop)
+    g_cancellable_cancel (card->stop);
 }
 
 static void
@@ -710,6 +740,13 @@ card_hint (Window *self)
   if (self->countdown_s)
     dictate_stage_set_hint (DICTATE_STAGE (self->stage), listening ? _("Say “cancel” to stop")
                                                                    : _("Tap Cancel to stop it"));
+  else if (listening && dictate_action_get_tap_only (card->action))
+    {
+      /* TRANSLATORS: under a proposed action only its button runs (building, running or installing an app), while
+       * Vibe listens; %s is the button's label */
+      hint = g_strdup_printf (_("Tap “%s” to go ahead, or say “cancel”"), dictate_action_get_button (card->action));
+      dictate_stage_set_hint (DICTATE_STAGE (self->stage), hint);
+    }
   else if (listening)
     dictate_stage_set_hint (DICTATE_STAGE (self->stage), _("Say “send” or “cancel”"));
   else
@@ -780,6 +817,33 @@ card_settle (Window *self, GtkWidget *widget, const char *state, gboolean done)
   vibe_show (self);
 }
 
+/* a card that carries the conversation on (a step of making an app) has run, with no card after it: its exchange
+ * goes up with its outcome on it, and Vibe says what came of it and proposes what comes next, unasked
+ * (dictate_talk_carry_on ()). Not while the user speaks: what came of it is told with their words then */
+static void
+vibe_carry_on (Window *self, DictateAction *action)
+{
+  gboolean typed;
+
+  if (dictate_engine_get_state (self->engine) != DICTATE_IDLE || self->heard->len)
+    {
+      g_message ("window: a card has run while the user speaks: it is told with their words");
+      return;
+    }
+  typed = self->ex_typed;
+  vibe_archive (self);
+  /* in a typed exchange, written on */
+  self->ex_typed = typed;
+  self->answering = TRUE;
+  self->reply_failed = FALSE;
+  dictate_orb_set_look (dictate_stage_get_orb (DICTATE_STAGE (self->stage)), DICTATE_ORB_WORKING, NULL);
+  if (!typed)
+    dictate_cue_play (self->settings, DICTATE_CUE_WORKING);
+  dictate_talk_carry_on (self->talk, dictate_engine_get_language (self->engine), action,
+                         typed ? DICTATE_ASK_WRITTEN : DICTATE_ASK_NONE);
+  show_state (self);
+}
+
 static void
 on_card_done (GObject *source, GAsyncResult *result, gpointer data)
 {
@@ -789,21 +853,61 @@ on_card_done (GObject *source, GAsyncResult *result, gpointer data)
   Window *self = root ? g_object_get_data (G_OBJECT (root), "dictate-window") : NULL;
   g_autoptr (GError) error = NULL;
   g_autofree char *done = dictate_action_run_finish (card->action, result, &error);
+  /* a step's next card (the sign-in page after the sign-in started; the agent's install when asking it found it not
+   * installed), shown while this one was still the one there, and not after the user cancelled it */
+  g_autoptr (DictateAction) next = !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)
+                                     ? dictate_action_take_next (card->action) : NULL;
+  gboolean current = self && self->card == widget;
 
-  if (self)
-    card_settle (self, widget, done ? done : error->message, done != NULL);
+  /* its field is for nothing now */
+  if (card->entry)
+    {
+      gtk_editable_set_text (GTK_EDITABLE (card->entry), "");
+      gtk_widget_set_visible (card->entry, FALSE);
+      gtk_widget_set_visible (card->entry_label, FALSE);
+    }
+  if (card->send)
+    gtk_widget_set_sensitive (card->send, FALSE);
+  if (!self)
+    return;
+  card_settle (self, widget, done ? done : g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) ? _("Cancelled")
+                                                                                                   : error->message,
+               done != NULL);
+  if (current && next)
+    dictate_talk_propose_next (self->talk, next);
+  /* the last of the steps for now (made, built, signed in, or failed): Vibe goes on by itself */
+  else if (current && dictate_action_get_carries_on (card->action))
+    vibe_carry_on (self, card->action);
 }
 
-/* the card's buttons go insensitive while it runs */
+/* the card's buttons go insensitive while it runs, but for the Cancel of a step that waits; its line says what goes
+ * on */
 static void
 card_running (Window *self, GtkWidget *widget)
 {
   Card *card = g_object_get_data (G_OBJECT (widget), "dictate-card");
+  const char *running = dictate_action_get_running (card->action);
 
   if (self && self->card == widget)
     countdown_stop (self);
   if (card->go)
-    gtk_widget_set_sensitive (gtk_widget_get_parent (card->go), FALSE);
+    gtk_widget_set_sensitive (card->stop ? card->go : gtk_widget_get_parent (card->go), FALSE);
+  /* a card that takes what is typed while it runs (a sign-in code): its field, and the button to send it, in place of
+   * the one tapped */
+  if (card->entry)
+    {
+      gtk_widget_set_visible (card->entry_label, TRUE);
+      gtk_widget_set_visible (card->entry, TRUE);
+      if (card->go)
+        gtk_widget_set_visible (card->go, FALSE);
+      if (card->send)
+        gtk_widget_set_visible (card->send, TRUE);
+    }
+  if (running)
+    {
+      gtk_label_set_text (GTK_LABEL (card->state), running);
+      gtk_widget_set_visible (card->state, TRUE);
+    }
 }
 
 /* its button: Send, or "Send now" in the countdown */
@@ -814,7 +918,51 @@ on_card_do (VibeosPressable *button, GtkWidget *widget)
   GtkRoot *root = gtk_widget_get_root (widget);
 
   card_running (root ? g_object_get_data (G_OBJECT (root), "dictate-window") : NULL, widget);
-  dictate_action_run (card->action, NULL, on_card_done, g_object_ref (widget));
+  dictate_action_run (card->action, card->stop, on_card_done, g_object_ref (widget));
+}
+
+/* what was typed in the field, while the card runs: to the step, and nowhere else; the field is emptied, and the
+ * card's line says why when the step does not take it */
+static void
+on_card_send (VibeosPressable *button, GtkWidget *widget)
+{
+  Card *card = g_object_get_data (G_OBJECT (widget), "dictate-card");
+  g_autofree char *typed = g_strdup (gtk_editable_get_text (GTK_EDITABLE (card->entry)));
+  g_autoptr (GError) error = NULL;
+  const char *running = dictate_action_get_running (card->action);
+
+  g_strstrip (typed);
+  if (!*typed || !dictate_action_is_running (card->action))
+    {
+      memset (typed, 0, strlen (typed));
+      return;
+    }
+  dictate_action_send_input (card->action, typed, &error);
+  memset (typed, 0, strlen (typed));
+  gtk_editable_set_text (GTK_EDITABLE (card->entry), "");
+  gtk_label_set_text (GTK_LABEL (card->state), error ? error->message : running ? running : "");
+}
+
+/* its button is for something only once something is typed in the field */
+static void
+on_card_typed (GtkEditable *entry, GtkWidget *widget)
+{
+  Card *card = g_object_get_data (G_OBJECT (widget), "dictate-card");
+  g_autofree char *typed = g_strdup (gtk_editable_get_text (entry));
+
+  if (card->send)
+    gtk_widget_set_sensitive (card->send, *g_strstrip (typed) != '\0' && dictate_action_is_running (card->action));
+  memset (typed, 0, strlen (typed));
+}
+
+/* Enter in the field: its button */
+static void
+on_card_entered (GtkEntry *entry, GtkWidget *widget)
+{
+  Card *card = g_object_get_data (G_OBJECT (widget), "dictate-card");
+
+  if (card->send && gtk_widget_get_sensitive (card->send))
+    on_card_send (NULL, widget);
 }
 
 /* the countdown ran out */
@@ -865,6 +1013,13 @@ card_said (Window *self, const char *said, GBytes *audio)
   switch (dictate_offline_confirm_word (dictate_engine_get_language (self->engine), said))
     {
     case DICTATE_CONFIRM_WORD_CONFIRM:
+      if (dictate_action_get_tap_only (card->action))
+        {
+          /* a card only its button runs: "yes" does not, and goes to no one; the card says so and waits */
+          g_message ("window: \"send\" said to a card only a tap runs: it waits");
+          card_hint (self);
+          return TRUE;
+        }
       g_message ("window: \"send\" said to the card");
       card_running (self, widget);
       dictate_talk_confirm_async (self->talk, card->action, audio, DICTATE_ASK_NONE, NULL, on_card_confirmed,
@@ -874,6 +1029,7 @@ card_said (Window *self, const char *said, GBytes *audio)
       g_message ("window: \"cancel\" said to the card");
       countdown_stop (self);
       dictate_action_cancel (card->action);
+      card_stop (card);
       dictate_stage_set_who (DICTATE_STAGE (self->stage), _("Vibe says"), FALSE);
       card_settle (self, widget, _("Cancelled"), FALSE);
       return TRUE;
@@ -890,6 +1046,7 @@ on_card_cancel (VibeosPressable *button, GtkWidget *widget)
   Window *self = root ? g_object_get_data (G_OBJECT (root), "dictate-window") : NULL;
 
   dictate_action_cancel (card->action);
+  card_stop (card);
   if (self)
     {
       /* the countdown was stopped in time: what was not done is said */
@@ -929,9 +1086,12 @@ on_talk_propose (DictateTalk *talk, DictateAction *action, Window *self)
 
       countdown_stop (self);
       dictate_action_cancel (old->action);
+      card_stop (old);
       self->card = NULL;
     }
   card->action = dictate_action_ref (action);
+  if (dictate_action_can_stop (action))
+    card->stop = g_cancellable_new ();
   gtk_widget_add_css_class (widget, "dictate-stage-card");
   if (fields && fields[0].label)
     /* field by field: "Message to" / "Kim Novak", "Text" / "“I'm running late.”" */
@@ -952,6 +1112,24 @@ on_talk_propose (DictateTalk *talk, DictateAction *action, Window *self)
       gtk_box_append (GTK_BOX (widget), card_line (dictate_action_get_title (action), "dictate-stage-card-label"));
       for (guint i = 0; lines && lines[i]; i++)
         gtk_box_append (GTK_BOX (widget), card_line (lines[i], "dictate-stage-card-value"));
+    }
+  if (dictate_action_get_input_label (action))
+    {
+      /* a field to type in while it runs: a sign-in code. What is typed goes to the step only
+       * (dictate_action_send_input ()); it shows once the card runs */
+      card->entry_label = card_line (dictate_action_get_input_label (action), "dictate-stage-card-label");
+      gtk_widget_add_css_class (card->entry_label, "dictate-stage-card-next");
+      gtk_widget_set_visible (card->entry_label, FALSE);
+      gtk_box_append (GTK_BOX (widget), card->entry_label);
+      card->entry = gtk_entry_new ();
+      gtk_widget_set_visible (card->entry, FALSE);
+      gtk_widget_add_css_class (card->entry, "vibeos-entry");
+      gtk_entry_set_placeholder_text (GTK_ENTRY (card->entry), dictate_action_get_input_hint (action));
+      gtk_entry_set_input_hints (GTK_ENTRY (card->entry), GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI
+                                                          | GTK_INPUT_HINT_PRIVATE);
+      gtk_accessible_update_property (GTK_ACCESSIBLE (card->entry), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                      dictate_action_get_input_label (action), -1);
+      gtk_box_append (GTK_BOX (widget), card->entry);
     }
   card->state = card_line (NULL, "dictate-stage-card-state");
   gtk_widget_set_visible (card->state, FALSE);
@@ -977,6 +1155,18 @@ on_talk_propose (DictateTalk *talk, DictateAction *action, Window *self)
   g_set_weak_pointer (&card->go, button);
   card_hint (self);
   g_signal_connect_object (button, "clicked", G_CALLBACK (on_card_do), widget, 0);
+  if (card->entry)
+    {
+      GtkWidget *send = dictate_stage_add_button (stage, dictate_action_get_input_button (action),
+                                                  DICTATE_STAGE_BUTTON_PRIMARY);
+
+      gtk_widget_set_visible (send, FALSE);
+      gtk_widget_set_sensitive (send, FALSE);
+      g_set_weak_pointer (&card->send, send);
+      g_signal_connect_object (send, "clicked", G_CALLBACK (on_card_send), widget, 0);
+      g_signal_connect_object (card->entry, "changed", G_CALLBACK (on_card_typed), widget, 0);
+      g_signal_connect_object (card->entry, "activate", G_CALLBACK (on_card_entered), widget, 0);
+    }
   g_signal_connect_object (cancel, "clicked", G_CALLBACK (on_card_cancel), widget, 0);
   /* a call announced with the window not on the screen ("decline and text…"): the card needs it */
   if (!gtk_widget_get_visible (self->window))
@@ -1403,7 +1593,8 @@ vibe_help (Window *self, gboolean offline)
   g_string_assign (self->ex_reply, offline ? _("Without my model, these still work.")
                                            : _("Here are some things you can say."));
   vibe_show_help (self);
-  if (dictate_talk_get_speak (self->talk) && dictate_talk_get_state (self->talk) == DICTATE_TALK_IDLE)
+  if (dictate_talk_get_speak (self->talk) && !self->ex_typed
+      && dictate_talk_get_state (self->talk) == DICTATE_TALK_IDLE)
     {
       self->answering = TRUE;
       dictate_talk_announce (self->talk, dictate_engine_get_language (self->engine), self->ex_reply->str);
@@ -2026,11 +2217,11 @@ on_talk_state (DictateTalk *talk, Window *self)
         }
       /* spoken to its end: the user's turn (whose cue says it is over) */
       else if (was == DICTATE_TALK_SPEAKING && !self->stopping_reply && !self->hold_turn &&
-               !self->ex_refused &&
+               !self->ex_refused && !self->ex_typed &&
                g_settings_get_boolean (self->settings, "talk-listen-again") &&
                dictate_engine_get_state (self->engine) == DICTATE_IDLE && gtk_widget_get_mapped (self->window))
         talk_listen (self);
-      else if (was != DICTATE_TALK_IDLE && !self->stopping_reply && !self->reply_failed)
+      else if (was != DICTATE_TALK_IDLE && !self->stopping_reply && !self->reply_failed && !self->ex_typed)
         dictate_cue_play (self->settings, self->ex_refused ? DICTATE_CUE_FAILED : DICTATE_CUE_DONE);
     }
   show_state (self);
@@ -2057,6 +2248,8 @@ on_talk_busy (DictateTalk *talk, Window *self)
 /* A tap anywhere on the stage, as the FAB was: idle, it listens; listening, it stops, and the words so far are
  * dropped (not sent); while Vibe speaks it stops speaking at once (the reply goes on being written); while the model
  * is still at it, the reply stops where it is. */
+static void talk_quiet (Window *self, gboolean writing_too);
+
 static void
 talk_mic (Window *self)
 {
@@ -2069,10 +2262,23 @@ talk_mic (Window *self)
       show_state (self);
       return;
     }
+  talk_quiet (self, TRUE);
+}
+
+/* the stop square's: listening and speaking stop, what was heard is dropped, and (`writing_too`) a reply still being
+ * written ends there; else it goes on, written */
+static void
+talk_quiet (Window *self, gboolean writing_too)
+{
+  DictateState state = dictate_engine_get_state (self->engine);
+  DictateTalkState talk = dictate_talk_get_state (self->talk);
+
+  if (talk == DICTATE_TALK_IDLE && state == DICTATE_IDLE)
+    return;
   self->stopping_reply = TRUE;
   if (talk == DICTATE_TALK_SPEAKING)
     dictate_talk_hush (self->talk);
-  else if (talk == DICTATE_TALK_THINKING)
+  else if (talk == DICTATE_TALK_THINKING && writing_too)
     dictate_talk_stop (self->talk);
   self->stopping_reply = FALSE;
   if (state == DICTATE_STARTING || state == DICTATE_LISTENING)
@@ -2109,6 +2315,7 @@ talk_clear (Window *self)
   g_clear_pointer (&self->ex_audio, g_bytes_unref);
   g_clear_pointer (&self->ex_access, g_free);
   self->ex_refused = self->ex_done = self->ex_undo = self->silence = self->answering = self->help = self->ex_opened = FALSE;
+  self->ex_typed = FALSE;
   g_clear_pointer (&self->ex_suggestions, g_strfreev);
   g_clear_pointer (&self->ex_person, g_free);
   self->ex_choices = FALSE;
@@ -2151,6 +2358,8 @@ vibe_has_conversation (gpointer data)
 static void
 on_stage_tapped (DictateStage *stage, Window *self)
 {
+  /* a touch on the conversation puts the keyboard away */
+  dictate_stage_release_field (stage);
   /* a touch in a countdown stops it: the card waits */
   if (self->countdown_s)
     {
@@ -2158,6 +2367,38 @@ on_stage_tapped (DictateStage *stage, Window *self)
       return;
     }
   talk_mic (self);
+}
+
+/* a touch on the field to type in: listening and speaking stop first, as for the stop square, but a reply still
+ * being written goes on (written), and a countdown waits */
+static void
+on_stage_field_pressed (DictateStage *stage, Window *self)
+{
+  if (self->countdown_s)
+    countdown_wait (self);
+  talk_quiet (self, FALSE);
+}
+
+/* a turn typed: as one heard (talk_send ()), with "send" and "cancel" a waiting card's, but its reply only written */
+static void
+on_stage_typed (DictateStage *stage, const char *text, Window *self)
+{
+  g_autofree char *said = g_strstrip (g_strdup (text));
+
+  if (!*said)
+    return;
+  g_message ("window: a turn typed");
+  talk_quiet (self, TRUE);
+  /* words still being recognised are dropped too: the typed turn is the user's */
+  if (dictate_engine_get_state (self->engine) != DICTATE_IDLE)
+    self->drop_when_idle = TRUE;
+  if (self->card && card_said (self, said, NULL))
+    {
+      vibe_show (self);
+      return;
+    }
+  vibe_send (self, said, NULL, DICTATE_ASK_TAPPED | DICTATE_ASK_WRITTEN);
+  show_state (self);
 }
 
 static void
@@ -2243,6 +2484,8 @@ vibe_window_hold (GtkWidget *window, gboolean held, gboolean locked)
     {
       g_message ("window: the power key is held: listening%s", locked ? ", the phone locked" : "");
       dictate_talk_set_locked (self->talk, locked);
+      /* never the keyboard: the user speaks */
+      dictate_stage_release_field (DICTATE_STAGE (self->stage));
       /* Agent stops speaking at once: the user wants to speak */
       if (dictate_talk_get_state (self->talk) != DICTATE_TALK_IDLE)
         {
@@ -2906,8 +3149,11 @@ vibe_content (Window *self)
   GtkWidget *overlay = gtk_overlay_new ();
 
   self->stage = dictate_stage_new (self->engine);
+  dictate_stage_set_typing (DICTATE_STAGE (self->stage), TRUE);
   g_signal_connect (self->stage, "tapped", G_CALLBACK (on_stage_tapped), self);
   g_signal_connect (self->stage, "long-pressed", G_CALLBACK (on_stage_long_pressed), self);
+  g_signal_connect (self->stage, "typed", G_CALLBACK (on_stage_typed), self);
+  g_signal_connect (self->stage, "field-pressed", G_CALLBACK (on_stage_field_pressed), self);
   g_signal_connect_swapped (self->stage, "settings", G_CALLBACK (open_settings), self);
   gtk_widget_add_css_class (overlay, "dictate-stage");
   gtk_overlay_set_child (GTK_OVERLAY (overlay), vibeos_clamp_new (self->stage, COLUMN_MAX));

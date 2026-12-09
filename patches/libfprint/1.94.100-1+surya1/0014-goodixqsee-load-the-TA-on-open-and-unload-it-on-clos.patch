@@ -1,0 +1,223 @@
+From 14d88f24065c151395b4e5c08ea5ad02be2b9184 Mon Sep 17 00:00:00 2001
+From: RedLicorice <giuseppe.dagostino@live.com>
+Date: Sat, 14 Nov 2026 22:09:55 +0100
+Subject: [PATCH 14/18] goodixqsee: load the TA on open and unload it on close,
+ as the Android HAL does
+
+The HAL shuts the TA down after EXIT on every close, so each open finds a
+fresh TA. Kept resident by qsee-app-loader, the Milan TA lost heap on every
+INIT/EXIT cycle: after about eight opens INIT loaded only two of three stored
+templates, ENUMERATE listed two and fprintd deleted the third print as unknown
+to the device; a few opens later INIT_FINISHED failed with
+GF_ERROR_OUT_OF_MEMORY (1001).
+
+When the TA is not resident, open now loads it through the privileged device
+and holds that load session until close, whose release unloads it. A TA kept
+resident by someone else is only attached to.
+---
+ .../goodixqsee/goodix-qsee-transport.c        | 104 ++++++++++++++----
+ .../goodixqsee/goodix-qsee-transport.h        |   4 +
+ libfprint/drivers/goodixqsee/goodix-qsee.c    |   8 +-
+ 3 files changed, 89 insertions(+), 27 deletions(-)
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-transport.c b/libfprint/drivers/goodixqsee/goodix-qsee-transport.c
+index aedf753..7720745 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-transport.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-transport.c
+@@ -49,7 +49,7 @@ shm_alloc (int fd, size_t size, struct qsee_shm *shm)
+ }
+ 
+ static int
+-open_client (void)
++open_device (bool privileged)
+ {
+   struct tee_ioctl_version_data version;
+   char path[32];
+@@ -57,7 +57,7 @@ open_client (void)
+ 
+   for (i = 0; i < 8; i++)
+     {
+-      snprintf (path, sizeof (path), "/dev/tee%d", i);
++      snprintf (path, sizeof (path), privileged ? "/dev/teepriv%d" : "/dev/tee%d", i);
+       fd = open (path, O_RDWR | O_CLOEXEC);
+       if (fd < 0)
+         continue;
+@@ -70,8 +70,10 @@ open_client (void)
+   return -1;
+ }
+ 
+-int
+-goodix_qsee_qsee_open (struct goodix_qsee_qsee *qsee, const char *ta_name)
++/* A session on the TA named ta_name: on the client device it attaches to the TA (ENOENT when it is not
++ * resident), on the privileged device it loads it. */
++static int
++open_named_session (int fd, const char *ta_name, uint32_t *session)
+ {
+   struct {
+     struct tee_ioctl_open_session_arg arg;
+@@ -81,12 +83,8 @@ goodix_qsee_qsee_open (struct goodix_qsee_qsee *qsee, const char *ta_name)
+   struct qsee_shm name = {0};
+   int saved;
+ 
+-  if (!qsee || !ta_name || !*ta_name || strlen (ta_name) >= 64)
+-    { errno = EINVAL; return -1; }
+-  memset (qsee, 0, sizeof (*qsee));
+-  qsee->fd = open_client ();
+-  if (qsee->fd < 0 || shm_alloc (qsee->fd, 64, &name))
+-    goto fail;
++  if (shm_alloc (fd, 64, &name))
++    return -1;
+   memcpy (name.data, ta_name, strlen (ta_name) + 1);
+   request.arg.num_params = 1;
+   request.params[0].attr = TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT;
+@@ -94,16 +92,70 @@ goodix_qsee_qsee_open (struct goodix_qsee_qsee *qsee, const char *ta_name)
+   request.params[0].c = name.id;
+   data.buf_ptr = (uintptr_t) &request;
+   data.buf_len = sizeof (request);
+-  if (ioctl (qsee->fd, TEE_IOC_OPEN_SESSION, &data) || request.arg.ret)
+-    { if (!errno) errno = EIO; goto fail; }
+-  qsee->session = request.arg.session;
++  errno = 0;
++  if (ioctl (fd, TEE_IOC_OPEN_SESSION, &data) || request.arg.ret)
++    {
++      saved = errno ? errno : EIO;
++      shm_release (&name);
++      errno = saved;
++      return -1;
++    }
+   shm_release (&name);
++  *session = request.arg.session;
+   return 0;
++}
++
++static void
++close_session (int fd, uint32_t session)
++{
++  struct tee_ioctl_close_session_arg arg = { .session = session };
++  ioctl (fd, TEE_IOC_CLOSE_SESSION, &arg);
++}
++
++/*
++ * The Android HAL starts the TA on open and shuts it down on close (gf_hal_common_close: EXIT, then
++ * QSEECom_shutdown_app), so every open finds a fresh TA.  The TA counts on that: kept resident, each
++ * INIT/EXIT cycle leaves part of its heap behind, and after about ten opens INIT loads only some of the
++ * stored templates and then fails with GF_ERROR_OUT_OF_MEMORY.  So when the TA is not resident this open
++ * loads it through the privileged device and holds the load session until close, which unloads it (the
++ * kernel unloads a TA with its last session).  A TA something else keeps resident is only attached to.
++ */
++int
++goodix_qsee_qsee_open (struct goodix_qsee_qsee *qsee, const char *ta_name)
++{
++  int saved;
++
++  if (!qsee || !ta_name || !*ta_name || strlen (ta_name) >= 64)
++    { errno = EINVAL; return -1; }
++  memset (qsee, 0, sizeof (*qsee));
++  qsee->load_fd = -1;
++  qsee->fd = open_device (false);
++  if (qsee->fd < 0)
++    goto fail;
++  if (!open_named_session (qsee->fd, ta_name, &qsee->session))
++    return 0;
++  if (errno != ENOENT)
++    goto fail;
++
++  qsee->load_fd = open_device (true);
++  if (qsee->load_fd < 0)
++    goto fail;
++  if (open_named_session (qsee->load_fd, ta_name, &qsee->load_session))
++    {
++      /* another process may have loaded it meanwhile */
++      saved = errno;
++      close (qsee->load_fd);
++      qsee->load_fd = -1;
++      if (!open_named_session (qsee->fd, ta_name, &qsee->session))
++        return 0;
++      errno = saved;
++      goto fail;
++    }
++  if (!open_named_session (qsee->fd, ta_name, &qsee->session))
++    return 0;
+ fail:
+   saved = errno;
+-  shm_release (&name);
+-  if (qsee->fd >= 0) close (qsee->fd);
+-  qsee->fd = -1;
++  goodix_qsee_qsee_close (qsee);
+   errno = saved;
+   return -1;
+ }
+@@ -111,16 +163,22 @@ fail:
+ void
+ goodix_qsee_qsee_close (struct goodix_qsee_qsee *qsee)
+ {
+-  if (!qsee || qsee->fd < 0)
++  if (!qsee)
+     return;
+-  if (qsee->session)
++  if (qsee->fd >= 0)
++    {
++      if (qsee->session)
++        close_session (qsee->fd, qsee->session);
++      close (qsee->fd);
++    }
++  if (qsee->load_fd >= 0)
+     {
+-      struct tee_ioctl_close_session_arg arg = { .session = qsee->session };
+-      ioctl (qsee->fd, TEE_IOC_CLOSE_SESSION, &arg);
++      if (qsee->load_session)
++        close_session (qsee->load_fd, qsee->load_session);
++      close (qsee->load_fd);
+     }
+-  close (qsee->fd);
+-  qsee->fd = -1;
+-  qsee->session = 0;
++  qsee->fd = qsee->load_fd = -1;
++  qsee->session = qsee->load_session = 0;
+ }
+ 
+ static void
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-transport.h b/libfprint/drivers/goodixqsee/goodix-qsee-transport.h
+index 6329dd0..4f68aad 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-transport.h
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-transport.h
+@@ -8,6 +8,10 @@ struct goodix_qsee_qsee {
+   int fd;
+   uint32_t session;
+   uint32_t token;
++  /* The load session on the privileged device, when this open loaded the TA:
++   * it holds the TA, and closing it unloads it (fd -1: the TA was resident). */
++  int load_fd;
++  uint32_t load_session;
+ };
+ 
+ int goodix_qsee_qsee_open (struct goodix_qsee_qsee *qsee, const char *ta_name);
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.c b/libfprint/drivers/goodixqsee/goodix-qsee.c
+index 40ee099..ed440fe 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
+@@ -388,9 +388,9 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+       g_task_return_boolean (task, TRUE);
+       return;
+     case WORK_CLOSE:
+-      /* The Android HAL (gf_hal_common_close) sends EXIT with a zeroed header-only payload before it lets the
+-       * TA go.  qsee-app-loader keeps the TA loaded across fprintd sessions, so without EXIT every open ran
+-       * INIT again on the same TA and its heap filled up until an image capture killed it. */
++      /* The Android HAL (gf_hal_common_close) sends EXIT with a zeroed header-only payload before it shuts
++       * the TA down.  The close below unloads the TA when this open loaded it; a TA kept resident by
++       * something else needs the EXIT even more, since INIT on top of INIT fills its heap. */
+       if (self->p->exit_len)
+         {
+           g_autofree guint8 *payload = g_malloc0 (self->p->exit_len);
+@@ -650,7 +650,7 @@ static void
+ fpi_device_goodixqsee_init (FpiDeviceGoodixQsee *self)
+ {
+   self->sensor.device_fd = self->sensor.event_fd = -1;
+-  self->qsee.fd = -1;
++  self->qsee.fd = self->qsee.load_fd = -1;
+   self->token_provider = goodix_qsee_challenge_token;
+ }
+ 
+-- 
+2.47.3
+

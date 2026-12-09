@@ -1,0 +1,45 @@
+From 3b7b8b515298c723bdb46e248a2a97bc03adb1a7 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Dawid=20Wr=C3=B3bel?= <me@dawidwrobel.com>
+Date: Sat, 8 Aug 2026 12:40:22 +0200
+Subject: [PATCH 07/18] goodixqsee: document fprintd and GDM integration
+
+---
+ libfprint/drivers/goodixqsee/README.md | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/libfprint/drivers/goodixqsee/README.md b/libfprint/drivers/goodixqsee/README.md
+index db6d343..2f22766 100644
+--- a/libfprint/drivers/goodixqsee/README.md
++++ b/libfprint/drivers/goodixqsee/README.md
+@@ -25,6 +25,28 @@ The TEE implementation is discovered by `TEE_IOC_VERSION`, so a fixed
+ to `/dev/teeprivN`; that privileged node belongs only to the machine-wide
+ supplicant and application loader.
+ 
++On distributions that install `pam_fprintd.so` without enabling it for GDM,
++add a separate `/etc/pam.d/gdm-fingerprint` service:
++
++```pam
++#%PAM-1.0
++auth       required    pam_fprintd.so
++account    include     base-account
++password   include     base-password
++session    include     base-session
++```
++
++Keep this separate from `gdm-password`. GDM runs password and fingerprint
++authentication in separate workers, so adding fingerprint authentication to a
++shared PAM stack can delay or change unrelated password, SSH, and system
++authentication paths.
++
++The reference platform has been tested through fprintd for enumeration,
++enrollment, duplicate rejection, known-finger verification, single-print
++deletion, cancellation, per-sample retry feedback, and matched finger-ID
++reporting. GNOME login and session unlock have been tested through the separate
++GDM fingerprint PAM service.
++
+ Enrollment currently uses the reference platform's challenge-only 69-byte HAT
+ fallback.  `GoodixQseeTokenProvider` is the boundary for replacing it with a
+ complete Gatekeeper-signed HAT supplied by a separate credential service.  The
+-- 
+2.47.3
+

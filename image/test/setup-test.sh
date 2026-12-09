@@ -2,9 +2,13 @@
 # setup-test.sh DEVICE [DEVDIR]: the first boot's vibeos-device-setup, run for real on a copy of the system image
 # with DEVICE's payload.tar unpacked into it and its debs in /var/lib/vibeos/device/debs, as the device zip leaves
 # them: in a chroot (qemu-user), offline, NOREBOOT=1. Checks that every deb installs, that nothing was removed or
-# downloaded, the holds (none on the device package or on VibeOS's builds, +vibeosN), the device's name, and that no
+# downloaded, the holds (none on the device package, VibeOS's builds (+vibeosN) and own packages (1:0.1.*), the
+# fingerprint stack, or what /etc/vibeos/zip-nohold.list names; both lists shown), the device's name, and that no
 # initramfs was made (the POCO's modem dies with one built here). Works on a copy in work/test; the system image
 # itself is only read.
+# RELDEBS=DIR: the release device folder's debs/ (for a one-zip that adds debs to them, full-device.sh's
+# FULL_ADD_DEBS): each of its packages must be held or not as the 0.1.8 setup held it (all but the device package
+# and +vibeosN builds held).
 # OLD=DIR: an upgrade, as when a device zip is sideloaded alone onto a phone already on VibeOS: DIR's device folder
 # (an earlier build) is set up first, as its own first boot did it, then DEVDIR's payload and debs go in as its zip
 # puts them, and the setup runs for real but for the restart (a systemctl wrapper records it): the new versions
@@ -41,7 +45,10 @@ truncate -s +3G "$W/root.img"
 e2fsck -fy "$W/root.img" > /dev/null 2>&1 || [ $? -lt 4 ]
 resize2fs "$W/root.img" > /dev/null 2>&1
 mount -o loop "$W/root.img" "$M"
-cleanup() { for m in dev/pts dev sys proc; do mountpoint -q "$M/$m" && umount "$M/$m"; done; mountpoint -q "$M" && umount "$M"; }
+# the binds into the chroot are slaves (they see the host's mounts; nothing in or on them reaches the host, see
+# zip-test.sh), and an unmount waits up to 10 s for a process that is still exiting, then detaches lazily
+umnt() { for i in 1 2 3 4 5 6 7 8 9 10; do mountpoint -q "$1" || return 0; umount "$1" 2>/dev/null && return 0; sleep 1; done; umount -l "$1"; }
+cleanup() { for m in dev/pts dev sys proc; do umnt "$M/$m"; done; mountpoint -q "$M" && umount "$M"; }
 trap cleanup EXIT
 ls "$M/boot" > "$W/boot-before.txt" 2>/dev/null || true
 F=0
@@ -82,7 +89,7 @@ apt_upgrade() {
 	dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${db:Status-Abbrev} ${Package} ${Version}\n' > "$W/pkgs-before.txt"
 	mkdir -p "$M/run/setup-test-apt"; cp "$@" "$M/run/setup-test-apt/"
 	echo "== $DEV: the archive's packages over it: $(for f in "$@"; do echo "$(dpkg-deb -f "$f" Package) $(dpkg-deb -f "$f" Version)"; done | tr '\n' ' ')"
-	for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; done
+	for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; mount --make-rslave "$M/$m"; done
 	if [ -n "${INTERRUPT:-}" ]; then
 		mkdir -p "$M/run/setup-test-bin"; rm -f "$M/run/setup-test-stopped"
 		cat > "$M/run/setup-test-bin/dpkg-stop" <<EOF
@@ -123,7 +130,7 @@ EOF
 	for x in $KM; do chroot "$M" modinfo -k "$KV" -F filename "$x" 2>&1 | head -n 1; done > "$W/modinfo.txt"
 	[ -z "${HANDKV:-}" ] || for x in $KM; do chroot "$M" modinfo -k "$HANDKV" -F filename "$x" 2>&1 | head -n 1; done > "$W/modinfo-hand.txt"
 	chroot "$M" dpkg-divert --list > "$W/diversions.txt" 2>&1 || true
-	for m in dev/pts dev sys proc; do umount "$M/$m"; done
+	for m in dev/pts dev sys proc; do umnt "$M/$m"; done
 	sed 's/^/  | /' "$W/apt.out" | tail -n 12
 	[ $RC = 0 ] && ok "apt-get install of them all: exit 0" || bad "apt-get install: exit $RC"
 	AO=$W/apt.out; [ -z "${INTERRUPT:-}" ] || AO=$W/apt-both.out
@@ -219,9 +226,9 @@ if [ -n "${OLD:-}" ]; then
 	tar -C "$M" -xf "$OLD/payload.tar"
 	mkdir -p "$M/var/lib/vibeos/device/debs"
 	cp "$OLD"/debs/*.deb "$M/var/lib/vibeos/device/debs/"
-	for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; done
+	for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; mount --make-rslave "$M/$m"; done
 	chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin NOREBOOT=1 /usr/local/sbin/vibeos-device-setup > "$W/setup-old.out" 2>&1 || true
-	for m in dev/pts dev sys proc; do umount "$M/$m"; done
+	for m in dev/pts dev sys proc; do umnt "$M/$m"; done
 	[ "$(cat "$M/var/lib/vibeos/device/result" 2>/dev/null)" = ok ] && ok "the earlier device package set up: $(dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${Version}' vibeos-device-$DEV)" ||
 		bad "the earlier setup: $(cat "$M/var/lib/vibeos/device/result" 2>/dev/null)"
 	if [ -n "${APT:-}" ]; then apt_upgrade; exit $?; fi
@@ -238,7 +245,25 @@ mkdir -p "$M/var/lib/vibeos/device/debs"
 cp "$D"/debs/*.deb "$M/var/lib/vibeos/device/debs/"
 dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${db:Status-Abbrev} ${Package} ${Version}\n' > "$W/pkgs-before.txt"
 ls "$M/boot" > "$W/boot-after-payload.txt"
-for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; done
+for m in proc sys dev dev/pts; do mount --bind /$m "$M/$m"; mount --make-rslave "$M/$m"; done
+# a one-zip install's diversions (full-device.sh: vibeos-zip-divert.service, ordered before vibeos-device-setup): run
+# first, as the boot does. The zip's copies of the listed paths must stay, the package's go beside them (PATH.vibeos-deb)
+# or, where a line names a second path (a file of a package the system image has installed already), there
+ZD=
+if { [ -s "$M/etc/vibeos/zip-divert.list" ] || [ -s "$M/etc/vibeos/zip-remove.list" ]; } && [ -x "$M/usr/local/sbin/vibeos-zip-divert" ]; then
+	ZD=1
+	: > "$W/zipdivert-before.txt"; : > "$W/zipremove.txt"
+	[ ! -s "$M/etc/vibeos/zip-divert.list" ] ||
+		while read -r x to; do case $x in /*) echo "$(sha256sum < "$M$x" | cut -d' ' -f1) $x${to:+ $to}" ;; esac; done < "$M/etc/vibeos/zip-divert.list" > "$W/zipdivert-before.txt"
+	[ ! -s "$M/etc/vibeos/zip-remove.list" ] || cp "$M/etc/vibeos/zip-remove.list" "$W/zipremove.txt"
+	n=0; while IFS= read -r x; do [ ! -e "$M$x" ] || { bad "$x (left out) is in the payload"; n=1; }; done < "$W/zipremove.txt"
+	[ $n = 0 ] && [ -s "$W/zipremove.txt" ] && ok "left out of the payload: $(tr '\n' ' ' < "$W/zipremove.txt")"
+	chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/sbin/vibeos-zip-divert > "$W/zipdivert.out" 2>&1 ||
+		bad "vibeos-zip-divert failed: $(cat "$W/zipdivert.out")"
+	[ -L "$M/etc/systemd/system/vibeos-device-setup.service.wants/vibeos-zip-divert.service" ] &&
+		grep -qx 'Before=vibeos-device-setup.service' "$M/etc/systemd/system/vibeos-zip-divert.service" &&
+		ok "vibeos-zip-divert.service: wanted by and ordered before vibeos-device-setup" || bad "vibeos-zip-divert.service not wired before the setup"
+fi
 if [ -n "${OLD:-}" ]; then
 	# the restart, recorded instead of done; every other systemctl call goes through
 	mkdir -p "$M/run/setup-test-bin"
@@ -249,7 +274,7 @@ if [ -n "${OLD:-}" ]; then
 else
 	chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin NOREBOOT=1 /usr/local/sbin/vibeos-device-setup > "$W/setup.out" 2>&1 || true
 fi
-for m in dev/pts dev sys proc; do umount "$M/$m"; done
+for m in dev/pts dev sys proc; do umnt "$M/$m"; done
 echo "== $DEV: vibeos-device-setup$( [ -z "${OLD:-}" ] || echo ', the upgrade')"
 sed 's/^/  | /' "$M/var/log/vibeos-device-setup.log" | tail -n 25
 [ "$(cat "$M/var/lib/vibeos/device/result" 2>/dev/null)" = ok ] && ok "result: ok" || bad "result: $(cat "$M/var/lib/vibeos/device/result" 2>/dev/null)"
@@ -263,17 +288,38 @@ ok "$(ls "$D"/debs/*.deb | wc -l) packages checked"
 GONE=$(awk '{print $2}' "$W/pkgs-before.txt" | while read -r p; do grep -q " $p " "$W/pkgs-after.txt" || echo "$p"; done)
 [ -z "$GONE" ] && ok "nothing removed" || bad "removed: $GONE"
 grep -q "^hi" "$W/pkgs-after.txt" && ok "held: $(grep '^hi' "$W/pkgs-after.txt" | cut -d' ' -f3 | tr '\n' ' ')"
-# the holds: every package of debs/ held but the device package and VibeOS's builds of system packages (+vibeosN),
-# which the VibeOS archive updates; with OLD, a hold its setup left on such a package is gone
-n=0
+# the holds: every package of debs/ held but the device package, VibeOS's builds of system packages (+vibeosN) and
+# its own packages (1:0.1.*), which the VibeOS archive updates, the fingerprint stack, and the Debian packages a
+# one-zip added (/etc/vibeos/zip-nohold.list); with OLD, a hold its setup left on such a package is gone
+NH=$M/etc/vibeos/zip-nohold.list
+want() {	# P V: hi (held) or ii
+	case $1=$2 in
+	vibeos-device-*|*+vibeos[0-9]*|*=1:0.1.*) echo ii ;;
+	libfprint-2-2=*+surya[0-9]*|qsee-supplicant=*|vibeos-fingerprint-qsee=*|fprintd=*|libpam-fprintd=*) echo ii ;;
+	*) if [ -f "$NH" ] && grep -qxF "$1" "$NH"; then echo ii; else echo hi; fi ;;
+	esac
+}
+n=0 HL= UL=
 for f in "$D"/debs/*.deb; do
 	p=$(dpkg-deb -f "$f" Package) v=$(dpkg-deb -f "$f" Version)
-	case $p=$v in vibeos-device-*|*+vibeos[0-9]*) w=ii ;; *) w=hi ;; esac
+	w=$(want "$p" "$v")
 	awk -v p="$p" -v w="$w" '$1 == w && ($2 == p || $2 == p ":arm64") {f = 1} END {exit !f}' "$W/pkgs-after.txt" ||
 		{ bad "$p $v: $(awk -v p="$p" '$2 == p || $2 == p ":arm64" {print $1}' "$W/pkgs-after.txt"), not $w"; n=1; }
+	if [ $w = hi ]; then HL="$HL $p"; else UL="$UL $p"; fi
 done
-[ $n = 0 ] && ok "holds: every package of debs/ but vibeos-device-$DEV and VibeOS's builds ($(for f in "$D"/debs/*.deb; do
-	case $(dpkg-deb -f "$f" Version) in *+vibeos[0-9]*) dpkg-deb -f "$f" Package ;; esac; done | tr '\n' ' ' | sed 's/ $//'))"
+[ $n = 0 ] && ok "holds: held ($(echo $HL | wc -w)):$HL"
+[ $n = 0 ] && ok "holds: not held ($(echo $UL | wc -w)):$UL"
+[ ! -f "$NH" ] || echo "  (zip-nohold.list: $(grep -v '^#' "$NH" | tr '\n' ' '))"
+if [ -n "${RELDEBS:-}" ]; then
+	n=0
+	for f in "$RELDEBS"/*.deb; do
+		p=$(dpkg-deb -f "$f" Package) v=$(dpkg-deb -f "$f" Version)
+		case $p=$v in vibeos-device-*|*+vibeos[0-9]*) w=ii ;; *) w=hi ;; esac	# the 0.1.8 setup's rule
+		awk -v p="$p" -v w="$w" '$1 == w && ($2 == p || $2 == p ":arm64") {f = 1} END {exit !f}' "$W/pkgs-after.txt" ||
+			{ bad "$p $v (the release's): $(awk -v p="$p" '$2 == p || $2 == p ":arm64" {print $1}' "$W/pkgs-after.txt"), not $w as the 0.1.8 setup had it"; n=1; }
+	done
+	[ $n = 0 ] && ok "the release's $(ls "$RELDEBS"/*.deb | wc -l) debs: held or not as the 0.1.8 setup had them"
+fi
 [ "$(cat "$M/etc/hostname")" != vibeos ] && ok "hostname $(cat "$M/etc/hostname")" || bad "hostname still vibeos"
 ls "$M/var/lib/initramfs-tools" > /dev/null 2>&1 && bad "an initramfs-tools state appeared: $(ls "$M/var/lib/initramfs-tools")" || ok "no initramfs state"
 ls "$M"/boot/initrd.img-* > /dev/null 2>&1 && bad "an initrd in /boot: update-initramfs would rebuild it on the device" || ok "no initrd in /boot (update-initramfs has nothing to rebuild)"
@@ -281,6 +327,37 @@ grep -q "update-initramfs: Generating" "$W/setup.out" && bad "update-initramfs g
 ls "$M/boot" > "$W/boot-after.txt"
 cmp -s "$W/boot-after-payload.txt" "$W/boot-after.txt" && ok "/boot as the payload left it" || bad "/boot changed: $(diff "$W/boot-after-payload.txt" "$W/boot-after.txt" | tr '\n' ' ')"
 [ -z "$(ls -A "$M/var/lib/vibeos/device/debs")" ] && ok "debs moved to installed/" || bad "debs left in debs/"
+if [ -n "$ZD" ]; then
+	n=0 PD=$(ls "$D"/debs/vibeos-device-*.deb); PK=$(dpkg-deb -f "$PD" Package)
+	VP=
+	while read -r h x to; do
+		[ "$(sha256sum < "$M$x" | cut -d' ' -f1)" = "$h" ] || { bad "$x: not the zip's copy after the setup"; n=1; }
+		if [ -n "$to" ]; then
+			# a file of a package of the system image: that package's own copy in TO (dpkg's md5), the package verifies
+			chroot "$M" dpkg-divert --list "$x" | grep -qF "local diversion of $x to $to" || { bad "$x: no local diversion to $to"; n=1; }
+			# (its package from dpkg's lists: dpkg -S names the diversion too)
+			pk=$(cd "$M/var/lib/dpkg/info" && grep -lxF "$x" *.list 2>/dev/null | head -n 1); pk=${pk%.list}
+			m=$(dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${Conffiles}\n' "$pk" 2>/dev/null | awk -v p="$x" '$1 == p && NF == 2 { print $2 }')
+			[ -n "$m" ] || m=$(awk -v p="${x#/}" '$2 == p { print $1; exit }' "$M/var/lib/dpkg/info/$pk.md5sums" 2>/dev/null)
+			[ -n "$pk" ] && [ -n "$m" ] && [ "$(md5sum < "$M$to" 2>/dev/null | cut -d' ' -f1)" = "$m" ] || { bad "$to: not ${pk:-its package}'s own $x"; n=1; }
+			[ -z "$pk" ] || VP="$VP $pk"
+		else
+			[ "$(sha256sum < "$M$x.vibeos-deb" 2>/dev/null | cut -d' ' -f1)" = "$(dpkg-deb --fsys-tarfile "$PD" | tar -xOf - ".$x" | sha256sum | cut -d' ' -f1)" ] ||
+				{ bad "$x.vibeos-deb: not the package's copy"; n=1; }
+			chroot "$M" dpkg-divert --list "$x" | grep -qF "local diversion of $x to $x.vibeos-deb" || { bad "$x: no local diversion"; n=1; }
+		fi
+	done < "$W/zipdivert-before.txt"
+	while IFS= read -r x; do
+		[ ! -e "$M$x" ] && [ ! -L "$M$x" ] || { bad "$x: there after the setup (should be left out)"; n=1; }
+		[ "$(sha256sum < "$M$x.vibeos-deb" 2>/dev/null | cut -d' ' -f1)" = "$(dpkg-deb --fsys-tarfile "$PD" | tar -xOf - ".$x" | sha256sum | cut -d' ' -f1)" ] ||
+			{ bad "$x.vibeos-deb: not the package's copy"; n=1; }
+		chroot "$M" dpkg-divert --list "$x" | grep -qF "local diversion of $x to $x.vibeos-deb" || { bad "$x: no local diversion"; n=1; }
+	done < "$W/zipremove.txt"
+	for k in $PK $VP; do
+		chroot "$M" dpkg --verify "$k" > "$W/verify.txt" 2>&1 && [ ! -s "$W/verify.txt" ] || { bad "dpkg --verify $k: $(head -n 3 "$W/verify.txt" | tr '\n' ' ')"; n=1; }
+	done
+	[ $n = 0 ] && ok "the zip's copies kept ($(cut -d' ' -f2 "$W/zipdivert-before.txt" | tr '\n' ' ')), left out ($(tr '\n' ' ' < "$W/zipremove.txt")); the packages' copies where the lists say, dpkg --verify$(for k in $PK $VP; do printf ' %s' $k; done) clean"
+fi
 # the regulatory database these kernels accept: wireless-regdb's upstream-signed copy, chosen by hand
 RL=$(readlink "$M/etc/alternatives/regulatory.db" || true)
 [ "$RL" = /lib/firmware/regulatory.db-upstream ] && [ "$(head -n 1 "$M/var/lib/dpkg/alternatives/regulatory.db")" = manual ] &&

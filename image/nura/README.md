@@ -153,7 +153,12 @@ domain) with a consumer that never probes keeps the bootloader's settings, and i
   LineageOS recovery's ramdisk (qemu-user), on a fake UFS disk holding what the system zip would have left: `ab`
   (boot_a and boot_b) or `aonly` (boot and recovery), and the root as a partition, nested in a partition's own GPT,
   or an image file in Android's data. It checks the boot partition written, the backup, the other slot and every
-  other partition untouched. `RUNS=2` installs twice: the backup must stay the first one's.
+  other partition untouched. `RUNS=2` installs twice: the backup must stay the first one's. `SYSZIP=` the real system
+  zip (`vibeos-system-VERSION-arm64.zip`, KIND `part`) instead of a stand-in: a disk with Android's userdata and no
+  `linux`, the system zip first, then the device zip in the same session, as on a phone; besides, userdata renamed
+  `linux` to the end of the disk, the marker (`/etc/vibeos/installed-to`), the table from before in the root and its
+  way back, the system's `/usr/lib/modules` holding only the device zip's kernel's. `SYS_EXPECT=ondata` and
+  `nouserdata`: the system zip read from Android's data, a disk without userdata, both stopped with nothing changed.
 - `test/qemu-boot.sh BOOT.img KIND` boots the boot image's kernel and initramfs in qemu-system-aarch64 against a
   stand-in root, to check that the initramfs finds the root and switches to it.
 - `test/compare-boot.py` compares a converted boot image with Nura's, field by field.

@@ -40,3 +40,7 @@ export function vibrateRaw(steps) {
 // duty: the owner found the click too subtle for the pattern's dots (2026-11-09). Settings' pattern gives the same
 // tick and mirrors these values (apps/settings/src/ns-dots.h): a change here is a change there.
 export const DOT_TICK = [[1, 12]];
+
+// a fingerprint not recognized on the lock screen: SystemUI's VibratorHelper BIOMETRIC_ERROR_VIBRATION_EFFECT, a
+// waveform of 75 ms on, 50 off, 75 on at the default amplitude (taken as full: not read back from the reference)
+export const AUTH_ERROR = [[1, 75], [0, 50], [1, 75]];

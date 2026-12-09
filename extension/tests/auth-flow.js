@@ -26,6 +26,10 @@
 //      right one authorizes; with Swipe 45-vibeos-swipe.rules answers and the agent is never asked (auth/tests/
 //      swipe-rules.js), and should polkit ask all the same (rules older than the extension) the secret from before
 //      Swipe in its form, never a bare password field while root keeps the form (the owner's S10e, 12-05)
+//   P  fprintd's enroll action (Settings' Fingerprint, adding or deleting one): Android's confirmation words, "Enter
+//      your device PIN" over "Your PIN verifies it's you" (the pattern's for a pattern), never fprintd's message, kept
+//      under "Wrong PIN" and after a helper's word; the right one authorizes; with Swipe fprintd's message as any
+//      other action's
 import GLib from 'gi://GLib';
 import System from 'system';
 
@@ -507,6 +511,61 @@ function main() {
             askSsh(flow);
             check(`O SSH on, Swipe from a ${kind}, polkit asking all the same: the ${kind} from before Swipe`,
                 view().kind === kind && view().swipe === true && view().message?.[1] === `Before Swipe. ${SSH}`);
+            flow.destroy();
+        }
+        form(null);
+        GLib.file_set_contents(path('group'), 'sudo:x:27:user\nvibeos-swipe:x:990:\n');
+        secret.refresh();
+    }
+
+    // P
+    {
+        const FP = 'Privileges are required to enroll or delete fingerprints.';
+        const askFp = flow => flow.initiate('net.reactivated.fprint.device.enroll', FP, 'fprint', 'cookie-fp', ['user']);
+        const WORDS = {pin: ['Enter your device PIN', "Your PIN verifies it's you"],
+            pattern: ['Enter your device pattern', "Your pattern verifies it's you"]};
+        for (const [kind, entered] of [['pin', '1478'], ['pattern', '14789']]) {
+            settings.type = kind;
+            const {flow, completed} = makeFlow(secret);
+            askFp(flow);
+            let s = last();
+            check(`P fingerprint, a ${kind}: Android's words, not fprintd's`, view().type === 'prompt' &&
+                view().kind === kind && view().message?.join('|') === WORDS[kind].join('|') && view().enabled,
+                JSON.stringify(view().message));
+            s.emit('request', 'Password: ', false);
+            view().submit(kind === 'pin' ? '0000' : '1235');
+            s.emit('completed', false);
+            check(`P fingerprint, a ${kind}: a wrong one, Android's words still under it`,
+                view().message?.[0] === 'Wrong PIN. Try again.' && view().message?.[1] === WORDS[kind][1],
+                JSON.stringify(view().message));
+            s = last();
+            s.emit('show-info', 'Fingerprint reader busy');
+            check(`P fingerprint, a ${kind}: a helper's word under Android's header`,
+                view().message?.join('|') === `${WORDS[kind][0]}|Fingerprint reader busy`);
+            s.emit('request', 'Password: ', false);
+            view().submit(entered);
+            s.emit('completed', true);
+            check(`P fingerprint, a ${kind}: the right one authorizes`, s.responses.join() === entered &&
+                completed.join() === 'false' && flow.current === null);
+            flow.destroy();
+        }
+        settings.type = 'pin';
+        // any other action, the same moment: polkit's message
+        {
+            const {flow} = makeFlow(secret);
+            ask(flow);
+            check('P another action: polkit\'s message under "Enter PIN"', view().message?.join('|') ===
+                `Enter PIN|${MESSAGE}`);
+            flow.destroy();
+        }
+        GLib.file_set_contents(path('group'), 'sudo:x:27:user\nvibeos-swipe:x:990:user\n');
+        secret.refresh();
+        form('pin');
+        {
+            const {flow} = makeFlow(secret);
+            askFp(flow);
+            check('P fingerprint with Swipe: the PIN from before Swipe, fprintd\'s message', view().swipe === true &&
+                view().message?.join('|') === `Enter PIN|Before Swipe. ${FP}`, JSON.stringify(view().message));
             flow.destroy();
         }
         form(null);

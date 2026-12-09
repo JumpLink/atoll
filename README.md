@@ -213,6 +213,55 @@ busctl call org.freedesktop.Accounts /org/freedesktop/Accounts/User$(id -u) \
 
 To run without a display manager, see `/usr/share/doc/vibeos-session/README.Debian`.
 
+## Single-zip install images
+
+A single-zip install image puts VibeOS on a whole phone in one step from LineageOS's recovery. One file,
+`vibeos-VERSION-DEVICE.zip`, holds both the system and the phone's own part: kernel modules, firmware and the boot
+loader. It asks nothing, erases Android and everything on the internal storage, and restarts into VibeOS. LineageOS's
+recovery stays on the phone, so you can install again or go back to Android. The 0.1.8 images are for:
+
+- the Samsung Galaxy S10e (`beyond0lte`), from LineageOS 23 or newer recovery
+- the Samsung Galaxy S20 FE, Exynos (`r8s`), from LineageOS 23 or newer recovery
+- the POCO X3 NFC (`surya`, `karna`), from LineageOS 22.2-20261102's recovery (its INSTALL text says how), or newer
+- the Samsung Galaxy Tab S5e Wi-Fi (`gts4lvwifi`), from LineageOS 22.2 or newer recovery
+- the Xiaomi Pad 5 (`nabu`), from LineageOS's recovery in slot a. It writes VibeOS's kernel to slot b and ends in
+  fastboot mode: the install is finished only once you run `fastboot set_active b`, then `fastboot reboot`
+
+The S10e and S20 FE zips check the recovery first. In an older one (LineageOS 22.2 has no direct I/O in its `dd`)
+they stop and change nothing. The POCO's and the Tab S5e's own recoveries are 22.2, the Xiaomi Pad 5's 22.1: there
+their zips write through the page cache and read each part back from the storage.
+
+**To install**, download the zip, `SHA256SUMS` and the phone's `INSTALL-DEVICE.txt` from
+[vibeos.top/releases](https://vibeos.top/releases). The INSTALL text says what is erased, what is kept, and the way
+back. The phone needs an unlocked bootloader and the LineageOS recovery named above. In recovery, choose Apply update,
+then Apply from ADB, and run:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+adb sideload vibeos-0.1.8-s10e.zip
+```
+
+**To build one** from a release's system image and device package, on Debian 13 or later:
+
+```sh
+cp image/local.conf.example image/local.conf    # set VIBEOS_OUT; rootfs.img goes to $VIBEOS_OUT/system
+image/get-update-binary.sh lineage-22.2-20261102-nightly-surya-signed.zip   # LineageOS's updater
+make -C image/src s10e-part                     # the partition tool the zip carries
+cd image
+FULL_DEB=… FULL_BOOT=… FULL_OVERLAY=… FULL_SYSDIVERT=… FULL_ROOTFS=… sh full-device.sh s20 OUT
+DEV_DIR=OUT ./build-zips.sh full s20            # -> $VIBEOS_OUT/full/vibeos-0.1.8-s20.zip
+```
+
+[How to build the one-zip installers](image/README.md#how-to-build-the-one-zip-installers) in `image/README.md` is
+the full how-to. It covers:
+
+- what to install on the build machine;
+- where each input comes from;
+- the commands for each phone;
+- the tests;
+- why recovery's memory shapes the zip;
+- how to add a device.
+
 ## Not in these packages
 
 - **Device support.** Kernel, firmware, modem and sensor setup, the camera hole's position, and audio routing belong
@@ -237,8 +286,8 @@ meson project, and `debian/rules` builds them in order.
 ## Installer images
 
 The installer images on [vibeos.top/releases](https://vibeos.top/releases) (one system zip for every phone, and a
-device zip for each phone, both installed from LineageOS's recovery) are made with the tools in
-[`image/`](image/README.md). [`image/nura/`](image/nura/README.md) makes a device zip for a phone that
+device zip for each phone, both installed from LineageOS's recovery, and the single-zip images above) are made with
+the tools in [`image/`](image/README.md). [`image/nura/`](image/nura/README.md) makes a device zip for a phone that
 [Nura](https://nura.eco) (postmarketOS) has a build for, whichever flavour it runs.
 
 ## License

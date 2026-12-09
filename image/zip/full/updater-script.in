@@ -1,0 +1,57 @@
+ui_print("VibeOS @VERSION@ for the @NAME@: the whole phone, no questions.");
+ui_print("It ERASES Android, its apps and all data on the internal storage.");
+assert(@ASSERT@ ||
+       abort("This package is for the @NAME@ (@CODES@); this device is " + getprop("ro.product.device") + "."););
+show_progress(1.000000, 0);
+package_extract_file("vibeos-lib.sh", "/tmp/vibeos-lib.sh");
+package_extract_file("install.sh", "/tmp/vibeos-install.sh");
+package_extract_file("dinstall.sh", "/tmp/vibeos-dinstall.sh");
+package_extract_file("vibeos-part", "/tmp/vibeos-part");
+package_extract_file("vibeos-sums.txt", "/tmp/vibeos-sums.txt");
+package_extract_file("device-sums.txt", "/tmp/vibeos-dsums.txt");
+@TOOLS@
+ui_print("- checking the phone");
+if run_program("/system/bin/sh", "/tmp/vibeos-dinstall.sh", "check") != 0 then
+    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
+endif;
+if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "auto") != 0 then
+    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
+endif;
+if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "prepare") != 0 then
+    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
+endif;
+set_progress(0.020000);
+if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "chunks") != 0 then
+    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
+endif;
+ui_print("- writing the system (several minutes)");
+@WRITE@
+set_progress(0.800000);
+ui_print("- checking it");
+if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "finish") != 0 then
+    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
+endif;
+if run_program("/system/bin/sh", "/tmp/vibeos-dinstall.sh", "find") != 0 then
+    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
+endif;
+set_progress(0.830000);
+ui_print("- unpacking the device files");
+package_extract_file("payload.tar", "/tmp/vibeos-payload.tar") ||
+    abort("ERROR: could not unpack payload.tar");
+package_extract_dir("debs", "/tmp/vibeos-debs") ||
+    abort("ERROR: could not unpack the device packages");
+set_progress(0.880000);
+ui_print("- putting them into the system");
+if run_program("/system/bin/sh", "/tmp/vibeos-dinstall.sh", "install") != 0 then
+    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
+endif;
+set_progress(0.950000);
+@BOOTFILES@
+ui_print("- boot");
+if run_program("/system/bin/sh", "/tmp/vibeos-dinstall.sh", "boot") != 0 then
+    abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
+endif;
+set_progress(1.000000);
+ui_print("Done. Login: user, password 147147.");
+ui_print("First boot: the device packages install, then one restart.");
+@DONE@

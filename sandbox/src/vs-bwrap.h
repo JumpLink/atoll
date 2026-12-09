@@ -54,6 +54,9 @@ typedef struct {
   const char *const *controller_devices;  /* the game controllers' /dev/input/event* and /dev/input/js* (vs-input.h) */
   const char *const *home_files;   /* the user's files read through to the app, read-only: GTK's settings and CSS,
                                     * fonts */
+  const char *const *extra_ro;  /* host directories made readable at the same path (a developer's preview of a
+                                 * project: its build and its files); normally none */
+  const char *chdir;          /* where it starts; NULL: its home */
   gboolean has_opt;
   gboolean disable_userns;    /* bubblewrap can stop the app making user namespaces of its own */
 

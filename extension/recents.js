@@ -1854,7 +1854,8 @@ export class Recents {
     openApp(app) {
         if (this._busy)
             return;
-        const task = this._tasks.find(t => t.app === app);
+        // by the app's id: after a language change its window is another Shell.App's than the taskbar's (appwindows.js)
+        const task = this._tasks.find(t => t.app === app || (t.app && t.app.get_id() === app.get_id()));
         if (task) {
             this._launch(task);
             return;

@@ -34,6 +34,7 @@ import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 import {PatternView, PinView, Strings, touchSlot, tryAgainIn} from './bouncer.js';
 import {LAUNCHER} from './home.js';
 import {Canvas, paintIcon} from './icons.js';
+import {AUTH_ERROR, click, vibrate} from './haptics.js';
 import {_, DATE_SHORT, formatDate} from './l10n.js';
 import {animate, clamp, EMPHASIZED_ACCELERATE, FAST_OUT_SLOW_IN, lerp, LINEAR, MIN_FLING_VELOCITY,
     TOUCH_RESPONSE, VelocityTracker} from './motion.js';
@@ -123,6 +124,9 @@ const PRERENDER_FRAMES = 3;
 // a bouncer asked for and not on the screen this long after (its keys not drawn, or it gone): made again, once;
 // one still appearing with its frames coming is given this many more
 const BOUNCER_DRAWN_MS = 1000;
+// what the fingerprint sensor says stays this long, on the lock screen or on the bouncer (KeyguardIndicationController's
+// DEFAULT_HIDE_DELAY_MS)
+const FINGERPRINT_MESSAGE_MS = 3500;
 const BOUNCER_DRAWN_WAITS = 4;
 
 const showBouncerProgress = f => f >= 0.9 ? 1 : f < 0.6 ? 0 : (f - 0.6) / 0.3;
@@ -280,6 +284,11 @@ export class Keyguard extends Signals.EventEmitter {
         this._grab = null;
         this._afterRestart = true;
         this._countdownId = 0;
+        // fingerprint unlock (fingerprint.js), set by extension.js: what it says for a moment, and until when
+        this.fingerprint = null;
+        this._fingerprintText = null;
+        this._fingerprintOnBouncer = false;
+        this._fingerprintId = 0;
         this._checking = false;
         // what runs once the phone is unlocked (dismissThen), and what runs when the bouncer leaves without it
         this._afterUnlock = null;
@@ -606,7 +615,7 @@ export class Keyguard extends Signals.EventEmitter {
         }
         // the charging line, with how fast (One UI's names for the speeds); in its place what waits on the unlock
         // (setNotice), but not after a lockdown
-        let indication = !this._lockedDown && this._notice ? this._notice : '';
+        let indication = this._fingerprintText ?? (!this._lockedDown && this._notice ? this._notice : '');
         if (!indication && battery.present && battery.plugged)
             indication = battery.level >= 100 || battery.speed === 'full' ? _('Charged')
                 : chargingText(battery.level, battery.speed, battery.amps);
@@ -1332,10 +1341,17 @@ export class Keyguard extends Signals.EventEmitter {
 
     // --- the secret
 
+    // the prompt, and why only the secret will do: after a restart, and with a fingerprint set up after a lockdown,
+    // 72 hours without the secret, or too many fingerprints not recognized (fingerprint.js reason)
     _showPrompt() {
         if (!this._bouncerActive)
             return;
-        this._bouncer.setMessage(this._strings.prompt, this._afterRestart ? this._strings.restart : '');
+        const fingerprint = this.fingerprint;
+        let why = this._afterRestart ? this._strings.restart : '';
+        if (!why && fingerprint?.enrolled)
+            why = {lockdown: this._strings.lockdown, timeout: this._strings.timeout,
+                lockout: this._strings.lockout}[fingerprint.reason] ?? '';
+        this._bouncer.setMessage(fingerprint?.usable ? this._strings.promptFingerprint : this._strings.prompt, why);
     }
 
     // @secret: what was entered, or null for any input (the message goes back to the prompt); @auto: a PIN that
@@ -1359,13 +1375,15 @@ export class Keyguard extends Signals.EventEmitter {
         this._checking = true;
         const result = await this._secret.check(secret);
         this._checking = false;
-        if (!this._bouncerActive)
+        // a fingerprint may have unlocked meanwhile
+        if (!this._bouncerActive || this._unlockingNow)
             return;
         if (result === 0) {
             // the count starts again; the length auto-confirm goes by is this PIN's, if it is digits only and long
-            // enough
+            // enough. For the fingerprint it is the strong unlock its rules go by.
             this._secret.succeeded(secret, this._bouncer.kind);
             this._afterRestart = false;
+            this.fingerprint?.strongAuth();
             this._bouncer.disappear(() => this._goingAway());
             return;
         }
@@ -1385,9 +1403,88 @@ export class Keyguard extends Signals.EventEmitter {
         if (timeout) {
             this._syncLockout();
         } else {
-            this._bouncer.setMessage(this._strings.wrong, '');
+            this._bouncer.setMessage(this._strings.wrong,
+                this.fingerprint?.usable ? _('Or unlock with fingerprint') : '');
             this._bouncer.setEnabled(true);
         }
+    }
+
+    // --- the fingerprint (fingerprint.js): it verifies while the lock screen is up with the screen on
+
+    // recognized: the unlock a right PIN starts (the bouncer goes first if it is up), with Android's click for it
+    // (VibratorHelper's BIOMETRIC_SUCCESS_VIBRATION_EFFECT, EFFECT_CLICK)
+    fingerprintMatched() {
+        if (!this.showing || this._unlockingNow)
+            return;
+        click();
+        this._fingerprintSay(null);
+        if (this.bouncerShowing && this._bouncer)
+            this._bouncer.disappear(() => this._goingAway());
+        else
+            this._goingAway();
+    }
+
+    // not recognized: said for a moment (on the bouncer with what to do instead) and Android's error buzz, nothing
+    // moves (Android shakes nothing for a fingerprint: owner, 12-07). Locked out (5 in a row), the bouncer comes up and
+    // says the PIN is needed, as Android's does (BiometricUnlockController on FINGERPRINT_ERROR_LOCKOUT).
+    fingerprintRejected(lockedOut) {
+        if (!this.showing || this._unlockingNow)
+            return;
+        vibrate(AUTH_ERROR);
+        if (lockedOut) {
+            this._fingerprintSay(null);
+            if (this.bouncerShowing || this._bouncerActive) {
+                this._showPrompt();
+                return;
+            }
+            // android: Framework fingerprint_error_lockout
+            this._fingerprintSay(_('Too many attempts. Use screen lock instead.'));
+            if (!this._tracking && !this.occludedBy && this._ensureBouncer())
+                this._settleTo(0, SETTLE_MS * 2, () => this._bouncerShown());
+            return;
+        }
+        if (this.bouncerShowing && this._bouncer) {
+            this._fingerprintSay(_('Fingerprint not recognized'), this._strings.tryAgain);
+            return;
+        }
+        this._fingerprintSay(_('Fingerprint not recognized'));
+    }
+
+    // a retry's help ("Press firmly on the sensor"), untranslated
+    fingerprintHelp(text) {
+        if (this.showing && !this._unlockingNow)
+            this._fingerprintSay(_(text), '');
+    }
+
+    // what fingerprint.js knows changed (fingerprints found, a lockout over): the bouncer's prompt again, unless it
+    // says something else now
+    fingerprintChanged() {
+        if (this._bouncerActive && !this._fingerprintOnBouncer && !this._lockedOut && !this._checking)
+            this._showPrompt();
+    }
+
+    // @primary for FINGERPRINT_MESSAGE_MS, on the bouncer if it is up (with @secondary) or where the charging line is;
+    // null takes it away now
+    _fingerprintSay(primary, secondary = '') {
+        if (this._fingerprintId)
+            GLib.source_remove(this._fingerprintId);
+        this._fingerprintId = 0;
+        const onBouncer = !!(this.bouncerShowing && this._bouncer);
+        this._fingerprintText = primary && !onBouncer ? primary : null;
+        this._fingerprintOnBouncer = !!primary && onBouncer;
+        this._syncState();
+        if (!primary)
+            return;
+        if (onBouncer && !this._lockedOut && !this._checking)
+            this._bouncer.setMessage(primary, secondary);
+        this._fingerprintId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, FINGERPRINT_MESSAGE_MS, () => {
+            this._fingerprintId = 0;
+            this._fingerprintText = null;
+            this._fingerprintOnBouncer = false;
+            this._syncState();
+            this.fingerprintChanged();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     get _lockedOut() {
@@ -1500,6 +1597,7 @@ export class Keyguard extends Signals.EventEmitter {
 
     _finishUnlock() {
         const then = this._afterUnlock;
+        this._fingerprintSay(null);
         this._afterCancel = null;
         this._unlockingNow = false;
         this._lockedDown = false;
@@ -1524,6 +1622,7 @@ export class Keyguard extends Signals.EventEmitter {
         if (!this.showing)
             return;
         this._afterRestart = false;
+        this.fingerprint?.strongAuth();
         this._goingAway();
     }
 
@@ -1552,6 +1651,9 @@ export class Keyguard extends Signals.EventEmitter {
         if (this._drawnCheckId)
             GLib.source_remove(this._drawnCheckId);
         this._drawnCheckId = 0;
+        if (this._fingerprintId)
+            GLib.source_remove(this._fingerprintId);
+        this._fingerprintId = 0;
         this._wallClock.disconnectObject(this);
         this._interface.disconnectObject(this);
         this._background.disconnectObject(this);

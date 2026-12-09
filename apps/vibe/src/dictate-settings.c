@@ -19,6 +19,14 @@ typedef struct {
   GtkWidget *window;
   GtkWidget *page, *language, *rate, *gender, *verbosity, *quiet, *voice, *confirm, *clear, *viewer;
   GPtrArray *languages;         /* their rows, in dictate_languages' order */
+  /* Vibe Dev mode's row and switch (where vibeos-devd is installed), and devd's texts for it: what turning it on
+   * means and what turning it off does (vibeos.Devd1.Sessions GetDevMode) */
+  GtkWidget *dev, *dev_switch;
+  char *dev_disclosure, *dev_switch_off;
+  gboolean dev_syncing;
+  gboolean dev_fetching, dev_fetched;  /* devd's texts for the switch: asked for, answered (or not) */
+  gboolean dev_pending;                /* turned on meanwhile: asked once they come */
+  GCancellable *cancellable;
 } Page;
 
 static void
@@ -29,6 +37,10 @@ page_free (gpointer data)
   if (g_object_get_data (G_OBJECT (p->window), "dictate-settings-page") == p->page)
     g_object_set_data (G_OBJECT (p->window), "dictate-settings-page", NULL);
   g_signal_handlers_disconnect_by_data (p->hooks.settings, p);
+  g_cancellable_cancel (p->cancellable);
+  g_clear_object (&p->cancellable);
+  g_free (p->dev_disclosure);
+  g_free (p->dev_switch_off);
   g_clear_object (&p->hooks.settings);
   g_clear_object (&p->hooks.talk);
   g_ptr_array_unref (p->languages);
@@ -189,6 +201,216 @@ show_choices (Page *p)
   vibeos_list_row_set_value (VIBEOS_LIST_ROW (p->quiet), quiet < 0 ? range : _(QUIET[quiet].label));
 }
 
+/* ---------------- Vibe Dev mode ---------------- */
+
+/* under the switch: what turning it on means, and while it is on what turning it off does, as devd says them (A13e);
+ * A13a's line while devd has not said */
+static void
+dev_show (Page *p)
+{
+  gboolean installed = dictate_dev_tools_installed ();
+  /* (a switch left on when the developer tools were removed gates nothing: dictate_dev_mode_on ()) */
+  gboolean on = installed && g_settings_get_boolean (p->hooks.settings, DICTATE_DEV_MODE);
+  g_autofree char *summary = NULL;
+
+  if (!p->dev)
+    return;
+  p->dev_syncing = TRUE;
+  g_object_set (p->dev_switch, "active", on, NULL);
+  p->dev_syncing = FALSE;
+  if (!installed)
+    summary = g_strdup (_("Needs the Vibe developer tools, from Software"));
+  else if (p->dev_disclosure && on && p->dev_switch_off)
+    summary = g_strdup_printf ("%s\n%s", p->dev_disclosure, p->dev_switch_off);
+  else if (p->dev_disclosure)
+    summary = g_strdup (p->dev_disclosure);
+  else
+    summary = g_strdup (_("Make, build and publish apps for VibeOS with Vibe and a coding agent"));
+  vibeos_list_row_set_summary (VIBEOS_LIST_ROW (p->dev), summary);
+}
+
+static char *
+dev_text (GVariant *info, const char *key)
+{
+  const char *text = NULL;
+
+  return g_variant_lookup (info, key, "&s", &text) && *text ? g_strdup (text) : NULL;
+}
+
+static void
+on_dev_response (VibeosDialog *dialog, int response, GSettings *settings)
+{
+  if (response == VIBEOS_RESPONSE_OK)
+    g_settings_set_boolean (settings, DICTATE_DEV_MODE, TRUE);
+}
+
+static void dev_ask (Page *p);
+
+static void
+on_dev_texts (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
+  g_autoptr (GVariant) info = NULL;
+  Page *p = data;
+
+  /* the page has gone */
+  if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+    return;
+  p->dev_fetching = FALSE;
+  p->dev_fetched = TRUE;
+  if (!reply)
+    {
+      /* devd is from before the switch's texts, or not there: A13a's line stays, and a switch turned on meanwhile
+       * goes on as without them (on_dev_switch) */
+      g_message ("settings: Vibe Dev mode's texts: %s", error->message);
+      if (p->dev_pending)
+        g_settings_set_boolean (p->hooks.settings, DICTATE_DEV_MODE, TRUE);
+      p->dev_pending = FALSE;
+      return;
+    }
+  info = g_variant_get_child_value (reply, 0);
+  g_free (p->dev_disclosure), p->dev_disclosure = dev_text (info, "disclosure");
+  g_free (p->dev_switch_off), p->dev_switch_off = dev_text (info, "switch-off");
+  dev_show (p);
+  if (p->dev_pending)
+    {
+      p->dev_pending = FALSE;
+      if (p->dev_disclosure)
+        dev_ask (p);
+      else
+        g_settings_set_boolean (p->hooks.settings, DICTATE_DEV_MODE, TRUE);
+    }
+}
+
+/* devd's texts for the switch, once */
+static void
+dev_fetch (Page *p)
+{
+  g_autoptr (GDBusConnection) bus = NULL;
+
+  if (p->dev_fetching || p->dev_fetched || !(bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL)))
+    return;
+  p->dev_fetching = TRUE;
+  g_dbus_connection_call (bus, "vibeos.Devd", "/vibeos/Devd", "vibeos.Devd1.Sessions", "GetDevMode", NULL,
+                          G_VARIANT_TYPE ("(a{sv})"), G_DBUS_CALL_FLAGS_NONE, 8000, p->cancellable, on_dev_texts, p);
+}
+
+/* the Vibe developer tools in Software: their page there, by their AppStream id, which is their id in the store
+ * (devtools/vibeos-sdk/data/top.vibeos.Sdk.metainfo.xml), and Software's search for them while the store has no
+ * listing of that id */
+static const char DEV_TOOLS_ID[] = "top.vibeos.Sdk";
+static const char DEV_TOOLS_SEARCH[] = "developer tools";
+
+/* a Software from before its "show-app" action: it opens as it is */
+static void
+on_software_shown (GObject *source, GAsyncResult *result, gpointer data)
+{
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
+
+  if (reply)
+    return;
+  g_message ("settings: Software did not open on the developer tools: %s", error->message);
+  g_dbus_connection_call (G_DBUS_CONNECTION (source), "vibeos.Software", "/vibeos/Software",
+                          "org.freedesktop.Application", "Activate", g_variant_new_parsed ("(@a{sv} {},)"), NULL,
+                          G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
+}
+
+static void
+on_dev_tools_response (VibeosDialog *dialog, int response, gpointer data)
+{
+  g_autoptr (GDBusConnection) bus = NULL;
+
+  if (response != VIBEOS_RESPONSE_OK || !(bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL)))
+    return;
+  /* Software, on them: installing them is the user's tap there, never Vibe's */
+  g_dbus_connection_call (bus, "vibeos.Software", "/vibeos/Software", "org.freedesktop.Application", "ActivateAction",
+                          g_variant_new_parsed ("(%s, [<(%s, %s)>], @a{sv} {})", "show-app", DEV_TOOLS_ID,
+                                                DEV_TOOLS_SEARCH),
+                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_software_shown, NULL);
+}
+
+/* the switch turned on where the developer tools are not installed: it stays off, and Vibe says what it needs and
+ * where to get it */
+static void
+dev_tools_dialog (Page *p)
+{
+  VibeosDialog *dialog = vibeos_dialog_new (_("Get the Vibe developer tools?"));
+
+  vibeos_dialog_set_message (dialog, _("Vibe Dev mode needs the Vibe developer tools, which are not on this phone. "
+                                       "Software has them, and nothing is installed until you install them there."));
+  vibeos_dialog_add_button (dialog, _("Cancel"), VIBEOS_RESPONSE_CANCEL);
+  vibeos_dialog_add_button (dialog, _("Open Software"), VIBEOS_RESPONSE_OK);
+  g_signal_connect (dialog, "response", G_CALLBACK (on_dev_tools_response), NULL);
+  vibeos_dialog_present (dialog, p->window);
+}
+
+/* the switch: off at once; on only once what it means has been shown and the user has said yes to it */
+static void
+on_dev_switch (GObject *toggle, GParamSpec *pspec, Page *p)
+{
+  gboolean active = FALSE;
+
+  if (p->dev_syncing)
+    return;
+  g_object_get (toggle, "active", &active, NULL);
+  if (active && !dictate_dev_tools_installed ())
+    {
+      dev_show (p);
+      dev_tools_dialog (p);
+      return;
+    }
+  if (active && !p->dev_disclosure && !p->dev_fetched)
+    {
+      /* installed since the page was made (from Software), or its texts still on their way: asked once they come */
+      dev_show (p);
+      p->dev_pending = TRUE;
+      dev_fetch (p);
+      return;
+    }
+  if (!active || !p->dev_disclosure)
+    {
+      /* (without devd's text there is nothing it could run: its sessions are devd's) */
+      g_settings_set_boolean (p->hooks.settings, DICTATE_DEV_MODE, active);
+      return;
+    }
+  /* back off until the user has said yes */
+  dev_show (p);
+  dev_ask (p);
+}
+
+/* what turning it on means, in devd's words, and the user's yes to it */
+static void
+dev_ask (Page *p)
+{
+  VibeosDialog *dialog = vibeos_dialog_new (_("Turn on Vibe Dev mode?"));
+
+  vibeos_dialog_set_message (dialog, p->dev_disclosure);
+  vibeos_dialog_add_button (dialog, _("Cancel"), VIBEOS_RESPONSE_CANCEL);
+  vibeos_dialog_add_button (dialog, _("Turn on"), VIBEOS_RESPONSE_OK);
+  /* (the answer may come after the page has gone) */
+  g_object_set_data_full (G_OBJECT (dialog), "dictate-dev-settings", g_object_ref (p->hooks.settings),
+                          g_object_unref);
+  g_signal_connect (dialog, "response", G_CALLBACK (on_dev_response), p->hooks.settings);
+  vibeos_dialog_present (dialog, p->window);
+}
+
+/* the row, under Development. Where vibeos-devd (the Vibe developer tools) is not installed (its D-Bus service file)
+ * it says so, and turning it on offers Software to get them (docs/developer/architecture.md, A13, §5 rule 1) */
+static void
+dev_row (Page *p, GtkWidget *cards)
+{
+  vibeos_card_list_add_group (VIBEOS_CARD_LIST (cards), _("Development"));
+  p->dev = vibeos_list_row_new (_("Vibe Dev mode"), NULL);
+  p->dev_switch = vibeos_list_row_set_switch (VIBEOS_LIST_ROW (p->dev), FALSE);
+  vibeos_card_list_append (VIBEOS_CARD_LIST (cards), p->dev);
+  dev_show (p);
+  g_signal_connect (p->dev_switch, "notify::active", G_CALLBACK (on_dev_switch), p);
+  if (dictate_dev_tools_installed ())
+    dev_fetch (p);
+}
+
 static void
 on_setting_changed (GSettings *settings, const char *key, Page *p)
 {
@@ -198,6 +420,8 @@ on_setting_changed (GSettings *settings, const char *key, Page *p)
   else if (g_str_equal (key, "talk-speed") || g_str_equal (key, "talk-verbosity") || g_str_equal (key, "quiet-hours")
            || g_str_equal (key, "talk-voice-gender"))
     show_choices (p);
+  else if (g_str_equal (key, DICTATE_DEV_MODE))
+    dev_show (p);
 }
 
 static void
@@ -506,6 +730,7 @@ dictate_settings_page_new (GtkWidget *window, const DictateSettingsHooks *hooks)
   if (p->hooks.talk)
     g_object_ref (p->hooks.talk);
   p->window = window;
+  p->cancellable = g_cancellable_new ();
   p->page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   p->languages = g_ptr_array_new ();
   gtk_widget_add_css_class (p->page, "dictate-settings");
@@ -578,6 +803,9 @@ dictate_settings_page_new (GtkWidget *window, const DictateSettingsHooks *hooks)
   for (guint i = 0; i < n; i++)
     if (dictate_tools_area_has_tools (access[i].key))
       switch_row (p, cards, _(access[i].title), NULL, access[i].key);
+
+  /* making apps: off until the user turns it on, and where the developer tools are not installed, the way to them */
+  dev_row (p, cards);
 
   /* the conversation kept on the screen, which is what Vibe remembers */
   vibeos_card_list_add_group (VIBEOS_CARD_LIST (cards), _("Conversation"));

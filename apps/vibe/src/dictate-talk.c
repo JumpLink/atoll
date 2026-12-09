@@ -922,12 +922,9 @@ post_tool (DictateTalk *self, guint turn, const char *name, const char *argument
   Post *p = g_new0 (Post, 1);
   gboolean ok = !is_error (result);
 
-  /* the journal has the tool, how it went, its time and its result's size, never what it was given or read: a
-   * debug line, and a message while the debug log is on, which records the turn whole on the phone */
-  if (dictate_debuglog_active ())
-    g_message ("talk: tool %s: %s in %.0f ms, %zu bytes", name, ok ? "ok" : "error", ms, strlen (result));
-  else
-    g_debug ("talk: tool %s: %s in %.0f ms, %zu bytes", name, ok ? "ok" : "error", ms, strlen (result));
+  /* the journal has the tool, how it went, its time and its result's size, never what it was given or read (the
+   * debug log, while on, records the turn whole on the phone) */
+  g_message ("talk: tool %s: %s in %.0f ms, %zu bytes", name, ok ? "ok" : "error", ms, strlen (result));
   dictate_debuglog_tool (name, arguments, result, ms, ok);
   p->turn = turn, p->text = g_strdup (name), p->arguments = g_strdup (arguments);
   p->result = g_strdup (result), p->ms = ms;
@@ -1610,16 +1607,19 @@ outward_countdown (DictateTalk *self)
   return !self->locked && !g_strcmp0 (confirm, "countdown") ? DICTATE_ACTION_COUNTDOWN : 0;
 }
 
-static void ask (DictateTalk *self, const char *language, const char *text, GBytes *audio, DictateAskFlags flags);
+static void ask (DictateTalk *self, const char *language, const char *text, gboolean carry_on, GBytes *audio,
+                 DictateAskFlags flags);
 
 void
 dictate_talk_ask (DictateTalk *self, const char *language, const char *text)
 {
-  ask (self, language, text, NULL, DICTATE_ASK_NONE);
+  ask (self, language, text, FALSE, NULL, DICTATE_ASK_NONE);
 }
 
+/* `text` to the model: the user's words, or (`carry_on`) what a card's run came to, which no one said */
 static void
-ask (DictateTalk *self, const char *language, const char *text, GBytes *audio, DictateAskFlags flags)
+ask (DictateTalk *self, const char *language, const char *text, gboolean carry_on, GBytes *audio,
+     DictateAskFlags flags)
 {
   g_autofree char *reason = NULL;
   g_autofree char *before = NULL;
@@ -1643,13 +1643,17 @@ ask (DictateTalk *self, const char *language, const char *text, GBytes *audio, D
       g_signal_emit (self, signals[SIGNAL_ERROR], 0, reason);
       return;
     }
-  job->said = g_strdup (text);
+  /* (a turn the user said nothing in has nothing to answer without the model) */
+  job->said = carry_on ? NULL : g_strdup (text);
   g_free (self->language), self->language = g_strdup (language);
   voice_gate (self, job, audio, flags);
   g_ptr_array_set_size (self->facts, 0);
   g_ptr_array_add (self->facts, NULL);
   job->locked = self->locked;
   job->countdown = outward_countdown (self);
+  /* typed: the reply is written, as if hushed from its start (dictate_talk_hush ()) */
+  if (flags & DICTATE_ASK_WRITTEN)
+    g_atomic_int_set (&self->hushed, job->turn);
   g_clear_pointer (&self->reply, g_free);
   set_state (self, DICTATE_TALK_THINKING);
   g_async_queue_push (self->jobs, job);
@@ -1659,7 +1663,21 @@ void
 dictate_talk_ask_full (DictateTalk *self, const char *language, const char *text, GBytes *audio,
                        DictateAskFlags flags)
 {
-  ask (self, language, text, audio, flags);
+  ask (self, language, text, FALSE, audio, flags);
+}
+
+void
+dictate_talk_carry_on (DictateTalk *self, const char *language, DictateAction *action, DictateAskFlags flags)
+{
+  g_autofree char *then = dictate_action_carry_on (action);
+
+  if (!then)
+    return;
+  g_message ("talk: a card has run: the model carries on");
+  /* its outcome is told here, and not again with the next question */
+  g_ptr_array_remove (self->proposals, action);
+  /* the user's tap ran it: no voice to check */
+  ask (self, language, then, TRUE, NULL, DICTATE_ASK_TAPPED | (flags & DICTATE_ASK_WRITTEN));
 }
 
 void
@@ -1801,6 +1819,13 @@ dictate_talk_set_context (DictateTalk *self, const char *context)
 {
   g_free (self->context);
   self->context = g_strdup (context && *context ? context : NULL);
+}
+
+void
+dictate_talk_propose_next (DictateTalk *self, DictateAction *action)
+{
+  g_ptr_array_add (self->proposals, dictate_action_ref (action));
+  g_signal_emit (self, signals[SIGNAL_PROPOSE], 0, action);
 }
 
 void

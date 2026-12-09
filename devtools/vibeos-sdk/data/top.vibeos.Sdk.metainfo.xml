@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- vibeos-sdk's AppStream entry: what the store (vibeos.top) and software centres show for the developer tools.
+     A console application: it has no window of its own, so no desktop file; Vibe's Dev mode and a terminal use it. -->
+<component type="console-application">
+  <id>top.vibeos.Sdk</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Vibe developer tools</name>
+  <summary>Make VibeOS apps on the phone, with Vibe or a coding agent</summary>
+  <description>
+    <p>The tools for making VibeOS apps on the phone itself, which Vibe Dev mode needs. With them installed and Dev mode turned on in Vibe's settings (it is off until you turn it on), Vibe starts a new app project from a template, a coding agent (Claude Code, Codex or OpenCode) writes the app's code when Vibe asks it to, and Vibe builds, runs, packages and installs it; each step is a card that runs only when you tap it. With no coding agent set up, Vibe offers to install one and sign you in to it; the agent works in a sandbox, in a home of its own, never in your files.</p>
+    <p>A build has no network and sees only its own project, and each step has a memory limit, so a build cannot take the phone down with it. A finished app is a package that App Installer installs when you say so, and it then runs sandboxed with the permissions its manifest declares.</p>
+    <p>The same tools are there for a terminal, as vibe-sdk, and for any coding agent that speaks MCP, as vibeos-dev-mcp. What the apps are built with comes along: the C compiler, Meson, and the GTK 4 and libvibeos development files.</p>
+  </description>
+  <developer id="top.vibeos">
+    <name>VibeOS Project</name>
+  </developer>
+  <provides>
+    <binary>vibe-sdk</binary>
+  </provides>
+  <supports>
+    <control>touch</control>
+  </supports>
+  <recommends>
+    <display_length compare="ge">360</display_length>
+  </recommends>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <icon type="stock">top.vibeos.Sdk</icon>
+  <url type="homepage">https://github.com/pulpoff/vibeos</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.8+4" date="2026-12-09">
+      <description>
+        <p>The first release of the developer tools, with Vibe's Dev mode.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -209,5 +209,38 @@ root mm-nopin install 1.24.2-2+surya3
 want "+surya3 not held, without the pin: Debian's newer 1.24.2-3 (why the pin)" "$(upgrade mm-nopin)" \
 	"gir1.2-modemmanager-1.0 1.24.2-3;libmm-glib0 1.24.2-3;modemmanager 1.24.2-3;"
 
+# ---- libfprint (+suryaN): Debian's 1:1.94.10-1 and a later 1:1.94.100-2 without the goodixqsee driver ---------------
+# Its stanza comes with vibeos-fingerprint-qsee (only a phone with the sensor's stack has it) until
+# vibeos-archive-keyring's vibeos-builds.pref takes it at its next release
+PREF=$here/../tools/vibeos-fingerprint-qsee/vibeos-fingerprint-qsee.pref
+LIBS="libfprint-2-2"
+FPV=1:1.94.100-1+surya2
+FPV1=1:1.94.100-1+surya1
+repo fp-debian 1:1.94.10-1 1:1.94.100-2
+repo fp-vibeos "$FPV1" "$FPV"
+printf 'deb [trusted=yes] file:%s ./\ndeb [trusted=yes] file:%s ./\n' "$t/repo-fp-debian" "$t/repo-fp-vibeos" > "$t/sources.list"
+root fp-lists install "$FPV" pin
+APT_CONFIG=$t/root-fp-lists/apt.conf apt-get -q update > "$t/update-fp.log" 2>&1 || { cat "$t/update-fp.log"; exit 1; }
+APT_CONFIG=$t/root-fp-lists/apt.conf apt-cache policy libfprint-2-2 > "$t/policy-fp" 2> "$t/policy-fp.err"
+[ ! -s "$t/policy-fp.err" ] && ok "apt reads libfprint's stanza without a warning" || { bad "apt warns:"; cat "$t/policy-fp.err"; }
+grep -F " $FPV 1001" "$t/policy-fp" > /dev/null && ok "libfprint $FPV at 1001" || { bad "$FPV not at 1001:"; cat "$t/policy-fp"; }
+grep -F " 1:1.94.100-2 500" "$t/policy-fp" > /dev/null && ok "Debian's 1:1.94.100-2 at 500" || { bad "Debian's 1:1.94.100-2 not at 500"; cat "$t/policy-fp"; }
+root fp-debian install 1:1.94.10-1 pin
+want "Debian's 1:1.94.10-1 installed: $FPV" "$(upgrade fp-debian)" "libfprint-2-2 $FPV;"
+root fp-debian-newer install 1:1.94.100-2 pin
+want "Debian's newer 1:1.94.100-2 installed: back to $FPV" "$(upgrade fp-debian-newer)" "libfprint-2-2 $FPV;"
+root fp-surya2 install "$FPV" pin
+want "$FPV installed: nothing" "$(upgrade fp-surya2)" ""
+root fp-surya1 install "$FPV1" pin
+want "the first build, $FPV1, installed: $FPV" "$(upgrade fp-surya1)" "libfprint-2-2 $FPV;"
+# until then the keyring's vibeos-unhold-builds does not know it: a hold on it stays (a device zip must not put one
+# there: vibeos-device-setup's hold rule, from 0.1.9 and the POCO one-zip r6)
+root fp-held hold "$FPV"
+cp "$here/vibeos-builds.pref" "$t/root-fp-held/prefs/vibeos-builds.pref"
+unhold fp-held
+want "$FPV held, the keyring's vibeos-builds.pref: apt-mark not called" "$(marks fp-held)" ""
+root fp-nopin install "$FPV"
+want "$FPV, without the pin: Debian's newer 1:1.94.100-2 (why the pin)" "$(upgrade fp-nopin)" "libfprint-2-2 1:1.94.100-2;"
+
 echo "test-builds-pin: $fail failed"
 [ $fail = 0 ]

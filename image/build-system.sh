@@ -16,11 +16,22 @@
 # third-party icon packs and parallax sets: ROM only, never in the repo or a release; optional); STAGE (the S10e
 # device stage, whose every file is the device layer to remove: the r7 base only); MOBILE_DEB (0.1.8 and later: the
 # vibeos-mobile-shell .deb, GNOME Shell mobile in /opt/gnome-mobile: build-mobile-deb.sh) or MOBILE (0.1.7 and
-# before, when no package had it: build-mobile.sh's tar of /opt/gnome-mobile); KIT (the Poco kit: home layout,
+# before, when no package had it: build-mobile.sh's tar of /opt/gnome-mobile); MM (optional, 0.1.8 and later: the
+# VibeOS archive's ModemManager build, 1.24.2-2+suryaN, patches/modemmanager: modemmanager, libmm-glib0 and
+# gir1.2-modemmanager-1.0 over the base's held build, not held: vibeos-archive-keyring's pin keeps them, as on a
+# phone that took 0.1.8 by System update; unset, the base's build stays, held); KIT (the Poco kit: home layout,
 # drawer override, the shell drop-in, the list of GNOME apps to remove). EXTRA_DEBS (optional): Debian's own .debs
 # that Debian no longer carries, each named in EXTRA_DEBS/SHA256SUMS (0.1.5: libggml0 0.29.0-1 and libllama0
 # 1:0.9.0+dfsg-1, which Debian unstable dropped in November 2026 when ggml 1.0 and llama.cpp 1.0 renamed them
 # libggml1 and libllama1; vibeos-dictate 0.1.5 is built against them).
+# VDEBS may hold the release's point updates as the archive publishes them (1:SV+N, such as 1:0.1.8+4), one version of
+# each package: an image of the release as a new install from the archive gets it on the day it is built (the 0.1.8
+# system zip, 2026-12-09). The image still says VERSION=1:SV; the updates are listed in its build log (added.txt).
+# SYSDIVERT (optional): a root tree of newer copies of files the image's packages own (the 0.1.8 one-zips'
+# zip/full/ov-018/all: Vibe's login entry, the ext4 microSD rule). Each file gets what a one-zip's first boot gives it
+# (vibeos-zip-divert): a local dpkg diversion, no rename, to /etc/vibeos/zip-divert/PATH, where the package's own
+# copy goes (checked against dpkg's md5 first), and the tree's copy at PATH. A later package that ships the newer
+# file itself removes the diversion in its preinst (dpkg-divert --local --no-rename --remove PATH).
 #
 #   1. grows the copy to 12 GiB (room for apt)
 #   2. (the r7 base) removes the S10e device layer: every file of the device stage, the kernel and modules, the boot
@@ -58,8 +69,12 @@ MUTTER=${MUTTER:?set MUTTER: the directory with mutter 51.0-3+gp1}
 SPEECH=${SPEECH:?set SPEECH: the directory with the vibeos-dictate-* .debs}
 ART=${ART:-}	# the third-party icon packs and parallax sets (not in this repository): left out when unset
 EXTRA_DEBS=${EXTRA_DEBS:-}	# Debian .debs Debian dropped (above): left out when unset
+SYSDIVERT=${SYSDIVERT:-}	# newer copies of packaged files, diverted as a one-zip's first boot does (above): none when unset
+[ -z "$SYSDIVERT" ] || [ -d "$SYSDIVERT" ] || { echo "SYSDIVERT=$SYSDIVERT: not a directory" >&2; exit 1; }
 case $SV in 0.1.[0-6]) WEBKIT=${WEBKIT:-} ;; *) WEBKIT=${WEBKIT:?set WEBKIT: the directory with WebKitGTK 6.0 +neoN} ;; esac
 WK="libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1"
+case $SV in 0.1.[0-7] | 0.1.[0-7].*) MM=${MM:-}; [ -z "$MM" ] || { echo "MM: 0.1.8 and later" >&2; exit 1; } ;; *) MM=${MM:-} ;; esac
+MMP="modemmanager libmm-glib0 gir1.2-modemmanager-1.0"
 STAGE=${STAGE:-}	# the S10e device stage: needed only for the r7 base
 # GNOME Shell mobile: from 0.1.8 the vibeos-mobile-shell package, installed by its name (vibeos-session only recommends
 # it, this build installs --no-install-recommends, and apt never adds later a Recommends the installed version had);
@@ -85,13 +100,21 @@ mountpoint -q "$M" 2>/dev/null && { echo "$M is mounted already" >&2; exit 1; }
 
 # the package set, before anything changes
 P=$L/debs; mkdir -p "$P"
-for f in "$VDEBS"/*_1:${SV}_*.deb "$VDEBS"/*_${SV}_*.deb; do
+PU=	# the point updates (1:SV+N) among them
+for f in "$VDEBS"/*_1:${SV}_*.deb "$VDEBS"/*_${SV}_*.deb "$VDEBS"/*_${SV}+[0-9]*_*.deb; do
 	[ -f "$f" ] || continue
 	p=$(dpkg-deb -f "$f" Package); v=$(dpkg-deb -f "$f" Version)
-	[ "$v" = 1:$SV ] || { echo "$f: version $v, not 1:$SV" >&2; exit 1; }
+	case $v in
+	1:$SV) ;;
+	1:$SV+[1-9]|1:$SV+[1-9][0-9]) PU="$PU $p=$v" ;;
+	*) echo "$f: version $v, not 1:$SV or a point update of it (1:$SV+N)" >&2; exit 1 ;;
+	esac
 	case $p in *-dbgsym|*-dev) continue ;; esac
+	[ ! -e "$P/$(basename "$f")" ] || continue
+	! ls "$P" | grep -q "^${p}_" || { echo "$VDEBS: more than one version of $p" >&2; exit 1; }
 	cp "$f" "$P/"
 done
+[ -z "$PU" ] || { log "point updates of $SV:$PU"; add "point updates of $SV, as the archive has them:$PU"; }
 for p in gir1.2-mutter-51 libmutter-51-0 mutter-common mutter-common-bin; do
 	cp "$MUTTER"/${p}_51.0-3+gp1_*.deb "$P/"
 done
@@ -104,6 +127,17 @@ WKV=
 	echo "$v" | grep -Eq '\+neo[0-9]+$' || { echo "$1: $v is not a VibeOS build (+neoN)" >&2; exit 1; }
 	[ -z "$WKV" ] || [ "$v" = "$WKV" ] || { echo "$WEBKIT: $p $v, not $WKV" >&2; exit 1; }
 	WKV=$v
+	cp "$1" "$P/"
+done
+# ModemManager when MM is set: exactly one .deb of each of MMP there, all three at one +suryaN version (MMV)
+MMV=
+[ -z "$MM" ] || for p in $MMP; do
+	set -- "$MM"/${p}_*_arm64.deb
+	[ -f "$1" ] && [ $# = 1 ] || { echo "$MM: not exactly one $p .deb" >&2; exit 1; }
+	v=$(dpkg-deb -f "$1" Version)
+	echo "$v" | grep -Eq '\+surya[0-9]+$' || { echo "$1: $v is not a VibeOS release build (+suryaN)" >&2; exit 1; }
+	[ -z "$MMV" ] || [ "$v" = "$MMV" ] || { echo "$MM: $p $v, not $MMV" >&2; exit 1; }
+	MMV=$v
 	cp "$1" "$P/"
 done
 # the speech packages: every vibeos-dictate-* .deb in SPEECH, whatever its revision, but only one of each
@@ -149,13 +183,14 @@ if [ -n "$EXTRA_DEBS" ]; then
 	done
 	log "extra Debian packages:$EXTRA_OK"
 fi
-# no development builds (0.1.3~next*, relaxed pins) and nothing that is not ours: the release's packages (1:SV), the
+# no development builds (0.1.3~next*, relaxed pins) and nothing that is not ours: the release's packages (1:SV, 1:SV+N), the
 # mutter build, the speech packages, the art packages and the extra Debian packages by name and version, nothing else
 for f in "$P"/*.deb; do
 	p=$(dpkg-deb -f "$f" Package); v=$(dpkg-deb -f "$f" Version)
 	case $p=$v in
-	*=1:$SV|gir1.2-mutter-51=51.0-3+gp1|libmutter-51-0=51.0-3+gp1|mutter-common=51.0-3+gp1|mutter-common-bin=51.0-3+gp1) ;;
+	*=1:$SV|*=1:$SV+[1-9]|*=1:$SV+[1-9][0-9]|gir1.2-mutter-51=51.0-3+gp1|libmutter-51-0=51.0-3+gp1|mutter-common=51.0-3+gp1|mutter-common-bin=51.0-3+gp1) ;;
 	libwebkitgtk-6.0-4=$WKV|libjavascriptcoregtk-6.0-1=$WKV) [ -n "$WKV" ] || { echo "refusing $f: no WEBKIT" >&2; exit 1; } ;;
+	modemmanager=$MMV|libmm-glib0=$MMV|gir1.2-modemmanager-1.0=$MMV) [ -n "$MMV" ] || { echo "refusing $f: no MM" >&2; exit 1; } ;;
 	vibeos-dictate-*=*|vibeos-iconpack-h2o=*|vibeos-iconpack-oneui=*|vibeos-parallax-sets=*) ;;
 	vibeos-mobile-shell=$MSV) [ -n "$MSV" ] || { echo "refusing $f: no MOBILE_DEB" >&2; exit 1; } ;;
 	*) case " $EXTRA_OK " in *" $p=$v "*) ;; *) echo "refusing $f: $p $v is not one of the build's packages" >&2; exit 1 ;; esac ;;
@@ -268,7 +303,9 @@ add "first boot: vibeos-growroot (root fills its partition or file), vibeos-devi
 
 # 4. VibeOS, in an arm64 chroot (qemu binfmt)
 for d in proc sys dev dev/pts run; do mkdir -p "$M/$d"; done
-mount -t proc proc "$M/proc"; mount -t sysfs sys "$M/sys"; mount --bind /dev "$M/dev"; mount --bind /dev/pts "$M/dev/pts"
+# (the binds slaves of the host's mounts, never shared back, though this mount namespace is private already)
+mount -t proc proc "$M/proc"; mount -t sysfs sys "$M/sys"; mount --bind /dev "$M/dev"; mount --make-rslave "$M/dev"
+mount --bind /dev/pts "$M/dev/pts"; mount --make-rslave "$M/dev/pts"
 mount -t tmpfs tmpfs "$M/run"
 RESOLV=; if [ -e "$M/etc/resolv.conf" ] || [ -L "$M/etc/resolv.conf" ]; then mv "$M/etc/resolv.conf" "$M/etc/resolv.conf.vibeos-build"; RESOLV=1; fi
 cp -L /etc/resolv.conf "$M/etc/resolv.conf"
@@ -331,6 +368,11 @@ if [ -n "$WKV" ]; then
 	WH=$(for p in $WK; do [ "$($CH dpkg-query -W -f '${db:Status-Abbrev}' "$p" 2>/dev/null)" = "hi " ] && echo "$p"; done | tr '\n' ' ')
 	[ -z "$WH" ] || { $CH apt-mark unhold $WH > /dev/null; log "WebKitGTK: the base's hold lifted ($WH)"; }
 fi
+# the base holds its ModemManager build (the r7 base: +surya3); MM's replaces it, so the hold goes first
+if [ -n "$MMV" ]; then
+	MH=$(for p in $MMP; do [ "$($CH dpkg-query -W -f '${db:Status-Abbrev}' "$p" 2>/dev/null)" = "hi " ] && echo "$p"; done | tr '\n' ' ')
+	[ -z "$MH" ] || { $CH apt-mark unhold $MH > /dev/null; log "ModemManager: the base's hold lifted ($MH)"; }
+fi
 # the package's /opt/gnome-mobile goes where no other is: the r7 base's own (a tar's, no package's) out first
 if [ -n "$MSV" ]; then
 	! $CH dpkg-query -S /opt/gnome-mobile > /dev/null 2>&1 || { echo "/opt/gnome-mobile: a package of the base has it" >&2; exit 1; }
@@ -378,6 +420,16 @@ if [ -n "$WKV" ]; then
 	done
 	[ -s "$M/etc/apt/preferences.d/vibeos-builds.pref" ] || { echo "WebKitGTK: no /etc/apt/preferences.d/vibeos-builds.pref" >&2; exit 1; }
 	add "WebKitGTK 6.0 $WKV ($WK), not held: vibeos-archive-keyring's pin (vibeos-builds.pref) keeps it"
+fi
+# ModemManager: MM's version, installed and not held, under the same pin
+if [ -n "$MMV" ]; then
+	for p in $MMP; do
+		s=$($CH dpkg-query -W -f '${db:Status-Abbrev}|${Version}' "$p" 2>/dev/null || true)
+		[ "$s" = "ii |$MMV" ] || { echo "ModemManager: $p is \"$s\", not installed at $MMV without a hold" >&2; exit 1; }
+	done
+	grep -q '^Package: modemmanager libmm-glib0 gir1.2-modemmanager-1.0$' "$M/etc/apt/preferences.d/vibeos-builds.pref" ||
+		{ echo "ModemManager: vibeos-builds.pref does not pin it" >&2; exit 1; }
+	add "ModemManager $MMV ($MMP), not held: vibeos-archive-keyring's pin (vibeos-builds.pref) keeps it"
 fi
 # GNOME's own apps out (the ROM's list, as the S10e/POCO/S20): exactly the installed part of it, or nothing
 RL=$(for p in $(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$KIT/ourapps-remove"); do
@@ -440,6 +492,34 @@ if [ ! -e "$F" ] || ! grep -q '^\[User\]' "$F"; then printf '[User]\nSession=vib
 elif grep -q '^Session=' "$F"; then sed -i 's/^Session=.*/Session=vibeos/' "$F"
 else sed -i '/^\[User\]/a Session=vibeos' "$F"; fi
 chmod 600 "$F"; add "user's session: vibeos (AccountsService)"
+# SYSDIVERT: each regular file of the tree is one installed package's (dpkg -S), its copy in the image dpkg's own
+# (md5sums, or the status's Conffiles for a conffile) and not the tree's; then the diversion, the package's copy to /etc/vibeos/zip-divert/PATH (its mode kept),
+# the tree's copy at PATH (the package's mode), and dpkg --verify of that package clean
+if [ -n "$SYSDIVERT" ]; then
+	(cd "$SYSDIVERT" && find . ! -type d | sed 's|^\.||' | LC_ALL=C sort) > "$L/sysdivert.txt"
+	[ -s "$L/sysdivert.txt" ] || { echo "SYSDIVERT=$SYSDIVERT: no file in it" >&2; exit 1; }
+	while read -r f; do
+		[ -f "$SYSDIVERT$f" ] && [ ! -L "$SYSDIVERT$f" ] || { echo "SYSDIVERT: $f is not a plain file" >&2; exit 1; }
+		case $f in *[!A-Za-z0-9_./@+-]*) echo "SYSDIVERT: $f: a name this does not take" >&2; exit 1 ;; esac
+		to=/etc/vibeos/zip-divert$f
+		[ ! -e "$M$to" ] && [ -z "$($CH dpkg-divert --list "$f")" ] || { echo "SYSDIVERT: $f is diverted already" >&2; exit 1; }
+		o=$($CH dpkg-query -S "$f" 2> /dev/null) || { echo "SYSDIVERT: no package of the image has $f" >&2; exit 1; }
+		pk=${o%%: *}; pk=${pk%:arm64}; pk=${pk%:all}
+		[ "$o" = "$pk: $f" ] || [ "$o" = "$pk:arm64: $f" ] || { echo "SYSDIVERT: $f: dpkg-query -S says \"$o\"" >&2; exit 1; }
+		# (a conffile's md5 is in dpkg's status, not in md5sums)
+		m=$(sed -n "s|^\([0-9a-f]\{32\}\)  ${f#/}\$|\1|p" "$M"/var/lib/dpkg/info/$pk.md5sums "$M"/var/lib/dpkg/info/$pk:arm64.md5sums 2> /dev/null | head -n 1)
+		[ -n "$m" ] || m=$($CH dpkg-query -W -f '${Conffiles}\n' "$pk" | awk -v f="$f" '$1 == f && $2 ~ /^[0-9a-f]{32}$/ {print $2; exit}')
+		[ -n "$m" ] && [ "$(md5sum < "$M$f" | cut -d' ' -f1)" = "$m" ] || { echo "SYSDIVERT: $f in the image is not $pk's own copy" >&2; exit 1; }
+		! cmp -s "$M$f" "$SYSDIVERT$f" || { echo "SYSDIVERT: the tree's $f is $pk's own" >&2; exit 1; }
+		$CH dpkg-divert --local --no-rename --divert "$to" --add "$f" > /dev/null
+		mkdir -p "$M${to%/*}"
+		mv "$M$f" "$M$to"
+		install -m "$(stat -c %a "$M$to")" -o root -g root "$SYSDIVERT$f" "$M$f"
+		v=$($CH dpkg --verify "$pk" 2>&1 || true)
+		[ -z "$v" ] || { echo "SYSDIVERT: dpkg --verify $pk: $v" >&2; exit 1; }
+		add "diverted: $f ($pk's own copy in $to; this image's from SYSDIVERT, sha256 $(sha256sum < "$M$f" | cut -c1-16))"
+	done < "$L/sysdivert.txt"
+fi
 $CH glib-compile-schemas /usr/share/glib-2.0/schemas
 # what the image says about itself
 { echo "VERSION=1:$SV"; echo "BUILT=$(date -u +%Y-%m-%dT%H:%MZ)"; echo "BASE=$BASE"; echo "VARIANT=$VARIANT"; } > "$M/etc/vibeos/system-image"

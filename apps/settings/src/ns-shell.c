@@ -8,11 +8,19 @@
  * Swipe, as it was. The keyguard's notification icons follow GNOME's show-in-lock-screen, globally and per app
  * (Notifications).
  *
+ * Swipe from a PIN or pattern with fingerprints set up asks first, as Android's Settings does (ChooseLockGeneric's
+ * "Remove all types of device unlock?": the PIN or pattern protects the phone, and the fingerprints go too). Delete
+ * goes on to the current PIN or pattern, and once it is accepted the fingerprints are deleted with it, then the lock
+ * is Swipe; Cancel, or no current PIN or pattern, leaves the lock and the fingerprints as they were. A delete that
+ * fails changes nothing either. Without the group vibeos-swipe (Swipe is lock-type alone) the shell's prompt asks for
+ * the PIN or pattern for the delete, as Fingerprint's own does.
+ *
  * The on-screen keyboard is one of two, vibeos.Shell keyboard: VibeOS's own (extension/keyboard) or GNOME Shell's;
  * the shell swaps them as the key changes. On a touchscreen either opens by itself (keyboard.js: touch mode and the
  * last device a touchscreen); screen-keyboard-enabled keeps it on with a hardware keyboard or a mouse in use too.
  * Its layouts, like a hardware keyboard's, are org.gnome.desktop.input-sources, named from the XKB rules file. */
 #include "ns-caps.h"
+#include "ns-fingerprint.h"
 #include "ns-pages.h"
 #include "ns-pattern.h"
 #include "ns-ui.h"
@@ -82,6 +90,104 @@ secret_dialog (Lock *l, GtkWidget *row, guint i)
     ns_pattern_dialog_present (row, i == 2, secret_done, ls);
 }
 
+/* --- Swipe with fingerprints ---- */
+
+/* the current secret accepted: the fingerprints deleted with it, and Swipe only once they are gone */
+static void
+fingerprints_deleted (GObject *source, GAsyncResult *res, gpointer dialog)
+{
+  g_autoptr (GError) error = NULL;
+  gboolean ok = ns_fingerprint_delete_all_finish (res, &error);
+
+  if (!ok)
+    g_warning ("Lock screen: the fingerprints were not deleted, the lock stays: %s", error->message);
+  ns_pattern_dialog_go_on (dialog, ok);
+}
+
+static void
+delete_fingerprints (const char *secret, gpointer dialog, gpointer data)
+{
+  ns_fingerprint_delete_all (secret, NULL, fingerprints_deleted, dialog);
+}
+
+/* without the group vibeos-swipe: the fingerprints deleted (the shell's prompt asks for the PIN or pattern), then
+ * lock-type */
+static void
+lock_type_deleted (GObject *source, GAsyncResult *res, gpointer data)
+{
+  LockSet *ls = data;
+  g_autoptr (GError) error = NULL;
+
+  if (ns_fingerprint_delete_all_finish (res, &error))
+    g_settings_set_string (ls->l->vibeos, "lock-type", lock_types[ls->i]);
+  else
+    g_warning ("Lock screen: the fingerprints were not deleted, the lock stays: %s", error->message);
+  secret_done (FALSE, ls);
+}
+
+static void
+swipe_answered (gboolean yes, gpointer data)
+{
+  LockSet *ls = data;
+
+  if (yes && ns_screen_lock_swipe () < 0) {
+    ns_fingerprint_delete_all (NULL, NULL, lock_type_deleted, ls);
+    return;
+  }
+  if (yes && gtk_widget_get_root (ls->row)) {
+    ns_pattern_dialog_present_swipe_after (ls->row, delete_fingerprints, secret_done, ls);
+    return;
+  }
+  secret_done (FALSE, ls);
+}
+
+/* whether there are fingerprints: Android's warning first if so (the PIN's or the pattern's), else straight on */
+static void
+swipe_counted (GObject *source, GAsyncResult *res, gpointer data)
+{
+  LockSet *ls = data;
+  gboolean pattern = lock_index (ls->l) == 1;
+  const char *body;
+
+  if (!gtk_widget_get_root (ls->row)) {
+    /* the page went meanwhile */
+    secret_done (FALSE, ls);
+    return;
+  }
+  if (!ns_fingerprint_any_finish (res)) {
+    if (ns_screen_lock_swipe () < 0) {
+      g_settings_set_string (ls->l->vibeos, "lock-type", lock_types[ls->i]);
+      secret_done (FALSE, ls);
+    } else {
+      ns_pattern_dialog_present_swipe (ls->row, secret_done, ls);
+    }
+    return;
+  }
+  /* Android's warning, product default for a phone and desktop for a tablet ("your device") */
+  if (pattern)
+    body = ns_device_text (/* android: Settings unlock_disable_frp_warning_content_pattern_fingerprint */
+                           _("A pattern protects your phone if it’s lost or stolen.\n\nThis also deletes the "
+                             "fingerprint model stored on your device. You won’t be able to use your fingerprint for "
+                             "authentication in apps."),
+                           /* android: Settings unlock_disable_frp_warning_content_pattern_fingerprint */
+                           _("A pattern protects your device if it’s lost or stolen.\n\nThis also deletes the "
+                             "fingerprint model stored on your device. You won’t be able to use your fingerprint for "
+                             "authentication in apps."));
+  else
+    body = ns_device_text (/* android: Settings unlock_disable_frp_warning_content_pin_fingerprint */
+                           _("A PIN protects your phone if it’s lost or stolen.\n\nThis also deletes the "
+                             "fingerprint model stored on your device. You won’t be able to use your fingerprint for "
+                             "authentication in apps."),
+                           /* android: Settings unlock_disable_frp_warning_content_pin_fingerprint */
+                           _("A PIN protects your device if it’s lost or stolen.\n\nThis also deletes the "
+                             "fingerprint model stored on your device. You won’t be able to use your fingerprint for "
+                             "authentication in apps."));
+  /* android: Settings unlock_disable_frp_warning_title */
+  ns_confirm (ls->row, _("Remove all types of device unlock?"), body,
+              /* android: Settings unlock_disable_frp_warning_ok */
+              _("Delete"), TRUE, swipe_answered, ls);
+}
+
 static void
 lock_picked (GtkWidget *row, guint i, gpointer data)
 {
@@ -96,11 +202,18 @@ lock_picked (GtkWidget *row, guint i, gpointer data)
     /* the picker goes first, so that the dialog closes onto the Lock screen page: Screen lock type and its Change
      * row as they now are (the row is on that page, under the picker: ns_pop (row) closed nothing) */
     ns_pop_to (ns_page_of (row));
-    secret_dialog (l, row, i);
-    lock_show (l);
-    return;
   }
-  g_settings_set_string (l->vibeos, "lock-type", lock_types[i]);
+  if (i == 0) {
+    /* Swipe: the fingerprints counted first (Android's warning when there are any) */
+    LockSet *ls = g_new0 (LockSet, 1);
+    ls->l = l;
+    ls->i = i;
+    ls->row = g_object_ref (row);
+    ns_fingerprint_any (NULL, swipe_counted, ls);
+  } else {
+    secret_dialog (l, row, i);
+  }
+  lock_show (l);
 }
 
 static void
@@ -164,6 +277,8 @@ ns_page_lock_screen (GtkWidget *row, gpointer data)
   l->type = ns_row_pick (g, _("Screen lock type"), lock_labels, lock_index (l), lock_picked, l);
   l->change = ns_row (g, NULL, _("Change PIN"), _("It is also your password"));
   ns_row_on_activate (l->change, change_tapped, l);
+  /* Fingerprint after the screen lock, as Android's Security has it: only where fprintd names a sensor */
+  ns_fingerprint_row (g, page);
   g_signal_connect_swapped (vibeos, "changed::lock-type", G_CALLBACK (lock_show), l);
   {
     g_autoptr (GFile) groups = g_file_new_for_path ("/etc/group");

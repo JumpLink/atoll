@@ -23,6 +23,16 @@
 //   P  two fingers going twice as far apart double the text's size: the cursor's cell twice as tall, the program
 //      told half the rows and columns and sent nothing else (no wheel, no click), the size kept in the settings;
 //      back together, back to the size it was.
+//   T  the button beside ⋮ puts the window full screen: over the whole screen, no bar, a grid of more rows, and no
+//      keyboard brought by the tap (the terminal has its focus again a moment later); two fingers scrolling, pinching
+//      or held do not take it out, nor does Escape, which goes to the program; a two-finger tap does (the program sent
+//      nothing: no click, no wheel; no keyboard), and out of full screen it does nothing. A Back key first ends a
+//      selection, then leaves full screen. Full screen and turned sideways (as rotation.js turns the screen), it fills
+//      the sideways screen, a grid of more columns; out of it sideways, the window fits the sideways screen; upright
+//      again, it is as it was.
+//   S  sideways (the screen turned, extension/sideways.js's swipes), full screen: back in from the edge takes the
+//      window out of it (the shell clicks the Terminal's unseen Back button); out of full screen, back is Escape to
+//      the program, as it always was sideways.
 //
 // touch.sh runs turn.js the same way (TOUCH_SCRIPT=turn.js): the keyboard and the screen turned, 20 times, against
 // the terminal's size.
@@ -134,7 +144,25 @@ async function pinch(x, y, from, to, ms) {
     touch.notify_touch_up(now(), 0);
     touch.notify_touch_up(now(), 1);
 }
+// two fingers 120 px apart, centred on (x, y), down and up again after ms without moving
+async function tap2(x, y, ms = 80) {
+    finger().notify_touch_down(now(), 0, x - 60, y);
+    touch.notify_touch_down(now(), 1, x + 60, y);
+    await sleep(ms);
+    touch.notify_touch_up(now(), 0);
+    touch.notify_touch_up(now(), 1);
+}
 // one finger going dy from y over ms, held still before it lifts as swipe2's
+// one finger going dx from x over ms (the shell's back swipe in from an edge)
+async function swipeAcross(x, y, dx, ms) {
+    const steps = Math.max(3, Math.round(ms / 16));
+    finger().notify_touch_down(now(), 0, x, y);
+    for (let i = 1; i <= steps; i++) {
+        await sleep(ms / steps);
+        touch.notify_touch_motion(now(), 0, x + dx * i / steps, y);
+    }
+    touch.notify_touch_up(now(), 0);
+}
 async function swipe1(x, y, dy, ms, hold = 150) {
     const steps = Math.max(3, Math.round(ms / 16));
     finger().notify_touch_down(now(), 0, x, y);
@@ -161,6 +189,22 @@ async function keyCombo(modifiers, keyval) {
     keys.notify_keyval(now(), keyval, Clutter.KeyState.RELEASED);
     for (const m of [...modifiers].reverse())
         keys.notify_keyval(now(), m, Clutter.KeyState.RELEASED);
+}
+
+Gio._promisify(Gio.DBusConnection.prototype, 'call', 'call_finish');
+const displayConfig = (method, args) => Gio.DBus.session.call('org.gnome.Mutter.DisplayConfig',
+    '/org/gnome/Mutter/DisplayConfig', 'org.gnome.Mutter.DisplayConfig', method, args, null, Gio.DBusCallFlags.NONE,
+    -1, null);
+// the monitor turned to @transform (0 upright, 1 a quarter turn) at the scale it has (or @to), as rotation.js turns it
+async function turn(transform, to = null) {
+    const state = await displayConfig('GetCurrentState', null);
+    const serial = state.get_child_value(0).get_uint32();
+    const [[[connector], modes]] = state.get_child_value(1).deepUnpack();
+    const mode = modes.find(m => m[6]?.['is-current']?.deepUnpack()) ?? modes[0];
+    const scale = to ?? state.get_child_value(2).deepUnpack()[0][2];
+    const config = GLib.Variant.parse(null, `(uint32 ${serial}, uint32 1, [(0, 0, ${scale.toFixed(1)}, ` +
+        `uint32 ${transform}, true, [('${connector}', '${mode[0]}', @a{sv} {})])], @a{sv} {})`, null, null);
+    await displayConfig('ApplyMonitorsConfig', config);
 }
 
 const type = text => Main.inputMethod.commit(text);
@@ -234,7 +278,8 @@ export async function run() {
     const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
     launcher.setenv('GDK_DEBUG', 'no-portals', true);
     launcher.setenv('GSK_RENDERER', 'cairo', true);
-    launcher.setenv('GTK_A11Y', 'none', true);
+    // (on the accessibility bus, the test's own as the session bus is, as on a phone: the shell's back asks the
+    // Terminal over it, S)
     // the Terminal's settings in a key file of the test's, for P to read what it kept
     launcher.setenv('GSETTINGS_BACKEND', 'keyfile', true);
     launcher.set_cwd(GLib.get_home_dir());
@@ -613,6 +658,226 @@ export async function run() {
     check('P: and that kept', Math.abs(kept() - 1) < 0.01, `${kept()}`);
     check('the window never changed its size', sameFrame() && resized === 0, state());
     await shot('4-end');
+
+    // T: the full screen button, beside ⋮: the bar's buttons are 48 dp, the last one's centre VIBEOS_TOP_BAR_END_CENTRE
+    // (66.5 / 3 dp) from its end, on the 64 dp bar's middle
+    const fullAt = [frame0.x + frame0.width - 66.5 / 3 - 48, frame0.y + 64 / 2];
+    const whole = () => {
+        const r = win.get_frame_rect(), m = Main.layoutManager.primaryMonitor;
+        return r.x === m.x && r.y === m.y && r.width === m.width && r.height === m.height;
+    };
+    const full = () => win.is_fullscreen() && whole();
+    const tapLog = `${DIR}/tap2.log`;
+    await closeKeyboard();
+    await tap(...fullAt);
+    await until(full, 5000);
+    // (the button takes the terminal's focus for a second: past the shell's watch of the tap, it has it back)
+    await sleep(1500);
+    check('T: the button puts the window full screen, over the whole screen', full(), state());
+    check('T: the button brings no keyboard', !Main.keyboard.visible, state());
+    check('T: and the terminal has its focus again', terminalFocused(), state());
+    await shot('7-full-screen');
+    await closeKeyboard();
+    const [rowsFull, columnsFull] = await ttySize();
+    check('T: the grid made again for the whole screen: more rows, as many columns',
+        rowsFull > rows0 && columnsFull === columns0, `${rows0}x${columns0} -> ${rowsFull}x${columnsFull}`);
+    check('T: the probe tracking the mouse, full screen', await runProbe('mouse', tapLog));
+    const midY = monitor.y + monitor.height / 2;
+    await swipe2(midX, midY, -(2.5 * grid.ch + SLOP), 300);
+    await sleep(500);
+    check('T: two fingers scrolling stay full screen', full(), state());
+    await pinch(midX, midY, 200, 300, 300);
+    await sleep(500);
+    await pinch(midX, midY, 300, 200, 300);
+    await sleep(800);
+    check('T: two fingers pinching stay full screen', full(), state());
+    await tap2(midX, midY, 700);
+    await sleep(800);
+    check('T: two fingers held longer than a tap stay full screen', full(), state());
+    await keyCombo([], Clutter.KEY_Escape);
+    await sleep(500);
+    s = sent(tapLog);
+    check('T: Escape stays full screen and goes to the program', full() && s.endsWith('\x1b'), show(s));
+    const before = sent(tapLog);
+    await tap2(midX, midY);
+    await until(() => !win.is_fullscreen(), 5000);
+    await sleep(1000);
+    s = sent(tapLog).slice(before.length);
+    check('T: a two-finger tap leaves full screen, the window as it was', !win.is_fullscreen() && sameFrame(), state());
+    check('T: it sent the program nothing and brought no keyboard', s === '' && !Main.keyboard.visible,
+        `${show(s)} ${state()}`);
+    await tap2(midX, frame0.y + frame0.height / 2);
+    await sleep(1000);
+    s = sent(tapLog).slice(before.length);
+    check('T: out of full screen a two-finger tap does nothing', !win.is_fullscreen() && sameFrame() && s === '' &&
+        !Main.keyboard.visible, `${show(s)} ${state()}`);
+    await quit(tapLog);
+    await closeKeyboard();
+    // a Back key (a keyboard's): the selection first, then out of full screen
+    await tap(...fullAt);
+    await until(full, 5000);
+    await sleep(1000);
+    await closeKeyboard();
+    type('clear; seq -f L%04g 300\r');
+    await sleep(2000);
+    await longPress(cellX(1), midY, 900);
+    await sleep(300);
+    await keyCombo([], Clutter.KEY_Back);
+    await sleep(500);
+    St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, 'unchanged');
+    await keyCombo([Clutter.KEY_Control_L, Clutter.KEY_Shift_L], Clutter.KEY_C);
+    await sleep(300);
+    copied = await clipboard();
+    check('T: a Back key ends the selection first, still full screen', full() && copied === 'unchanged',
+        `${show(copied)} ${state()}`);
+    await keyCombo([], Clutter.KEY_Back);
+    await until(() => !win.is_fullscreen(), 5000);
+    await sleep(1000);
+    check('T: then it leaves full screen', !win.is_fullscreen() && sameFrame(), state());
+    const [rowsBack, columnsBack] = await ttySize();
+    check('T: and the grid is the window\'s again', rowsBack === rows0 && columnsBack === columns0,
+        `${rowsFull}x${columnsFull} -> ${rowsBack}x${columnsBack}`);
+
+    // T, turned: full screen upright, then sideways
+    await closeKeyboard();
+    await tap(...fullAt);
+    await until(full, 5000);
+    await sleep(1000);
+    await closeKeyboard();
+    await turn(1);
+    await until(() => Main.layoutManager.primaryMonitor.width > Main.layoutManager.primaryMonitor.height && full(),
+        10000);
+    await sleep(1500);
+    check('T: turned sideways, full screen fills the sideways screen', full(), state());
+    await shot('8-full-screen-sideways');
+    const [rowsSide, columnsSide] = await ttySize();
+    check('T: sideways, a grid of more columns and fewer rows', columnsSide > columns0 && rowsSide < rowsFull,
+        `${rowsFull}x${columnsFull} -> ${rowsSide}x${columnsSide}`);
+    const side = Main.layoutManager.primaryMonitor;
+    await tap2(side.x + side.width / 2, side.y + side.height / 2);
+    await until(() => !win.is_fullscreen(), 5000);
+    await sleep(2000);
+    const work = Main.layoutManager.getWorkAreaForMonitor(win.get_monitor());
+    const fits = () => {
+        const r = win.get_frame_rect();
+        return r.x === work.x && r.y === work.y && r.width === work.width && r.height === work.height;
+    };
+    await until(fits, 5000);
+    check('T: out of full screen sideways, the window fits the sideways screen', !win.is_fullscreen() && fits(),
+        `${state()} work=${work.x},${work.y} ${work.width}x${work.height}`);
+    await shot('9-sideways');
+    await turn(0);
+    await until(() => sameFrame(), 10000);
+    await sleep(1500);
+    check('T: upright again, the window as it was', sameFrame(), state());
+
+    // T, the other way: full screen sideways, turned upright and taken out of it there (mutter puts a window leaving
+    // full screen back at the size it went full screen at: the Video Player's fit_window ())
+    const sideways = () => Main.layoutManager.primaryMonitor.width > Main.layoutManager.primaryMonitor.height;
+    await turn(1);
+    await until(() => sideways() && win.get_frame_rect().width > win.get_frame_rect().height, 10000);
+    await sleep(1500);
+    const sideFrame = win.get_frame_rect();
+    await tap(sideFrame.x + sideFrame.width - 66.5 / 3 - 48, sideFrame.y + 64 / 2);
+    await until(full, 5000);
+    await sleep(1500);
+    check('T: sideways, the button puts the window full screen', full(), state());
+    await closeKeyboard();
+    await turn(0);
+    await until(() => !sideways() && full(), 10000);
+    await sleep(1500);
+    const upright = Main.layoutManager.primaryMonitor;
+    await tap2(upright.x + upright.width / 2, upright.y + upright.height / 3);
+    await until(() => !win.is_fullscreen() && sameFrame(), 5000);
+    await sleep(1000);
+    check('T: full screen sideways, turned upright and out of it there: the window as it was upright', sameFrame(),
+        state());
+
+    // S: back sideways (extension/sideways.js; here with a stand-in for navigation.js: its scale and its keys, and
+    // nothing else under way). Full screen, the shell finds the Terminal's Back button over the accessibility bus and
+    // clicks it, as upright; out of full screen there is none, and back is Escape to the program, as it was. The
+    // swipes are a phone's only: the monitor at a phone's scale (3: 360 dp across), the extension's geometry read
+    // again for it.
+    const {SidewaysGestures} = await import(`file://${DIR}/ext/sideways.js`);
+    const units = await import(`file://${DIR}/ext/units.js`);
+    const navKeys = seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+    // the mobile shell's own swipes off, as navigation.js turns them off (its edge drags would take the swipe)
+    if (Main.overview._singleFingerOverviewEdgeDrag)
+        Main.overview._singleFingerOverviewEdgeDrag.enabled = false;
+    for (const name of ['_singleFingerOverviewGesture', '_threeFingerOverviewGesture',
+        '_singleFingerWorkspacesGesture', '_threeFingerWorkspacesGesture']) {
+        if (Main.overview[name])
+            Main.overview[name].enabled = false;
+    }
+    const sidewaysNav = {
+        get scale() {
+            return units.SCALE;
+        },
+        busy: false, _back: null, _keyguard: null, recentsShown: false,
+        shadeOpen: () => false,
+        haptic: () => {},
+        isTask: w => w.get_window_type() === Meta.WindowType.NORMAL && !w.skip_taskbar && !w.get_transient_for(),
+        key(keyval) {
+            navKeys.notify_keyval(now(), keyval, Clutter.KeyState.PRESSED);
+            navKeys.notify_keyval(now(), keyval, Clutter.KeyState.RELEASED);
+        },
+    };
+    const sidewaysGestures = new SidewaysGestures(sidewaysNav);
+    // (the swipes the gesture took and ended, and what the app answered it, for the record)
+    const seen = {taken: 0, ended: 0, answers: []};
+    for (const [method, key] of [['_shouldHandle', 'taken'], ['_end', 'ended']]) {
+        const original = sidewaysGestures[method].bind(sidewaysGestures);
+        sidewaysGestures[method] = (...args) => {
+            const r = original(...args);
+            if (method !== '_shouldHandle' || r)
+                seen[key]++;
+            return r;
+        };
+    }
+    const askApp = sidewaysGestures._probe.probe.bind(sidewaysGestures._probe);
+    sidewaysGestures._probe.probe = pid => askApp(pid).then(result => {
+        seen.answers.push(result.kind);
+        return result;
+    });
+    // in from the right edge, a third of the way across
+    const backSwipe = async () => {
+        const m = Main.layoutManager.primaryMonitor;
+        await swipeAcross(m.x + m.width - 4, m.y + m.height / 2, -m.width / 3, 300);
+    };
+    await turn(1, 3);
+    await until(() => sideways() && win.get_frame_rect().width > win.get_frame_rect().height, 10000);
+    units.geometry.read();
+    await sleep(1500);
+    check('S: a phone\'s screen, turned', !units.TABLET && sideways(), `${Main.layoutManager.primaryMonitor.width}x` +
+        `${Main.layoutManager.primaryMonitor.height} at ${units.SCREEN_SCALE}`);
+    const sideFrame2 = win.get_frame_rect(), px = 3 / units.SCALE;
+    await tap(sideFrame2.x + sideFrame2.width - (66.5 / 3 + 48) * px, sideFrame2.y + 64 / 2 * px);
+    await until(full, 5000);
+    await sleep(1500);
+    await closeKeyboard();
+    check('S: sideways and full screen', full(), state());
+    const escLog = `${DIR}/sideways.log`;
+    check('S: the probe is up, full screen', await runProbe('alt', escLog));
+    await backSwipe();
+    await until(() => !win.is_fullscreen(), 3000);
+    await sleep(1000);
+    s = sent(escLog);
+    check('S: sideways, back takes the window out of full screen (its Back button clicked), and sends no Escape',
+        !win.is_fullscreen() && !win.minimized && !s.includes('\x1b') && seen.answers[0] === 'button',
+        `${show(s)} ${state()} ${JSON.stringify(seen)}`);
+    await backSwipe();
+    await sleep(1500);
+    s = sent(escLog);
+    check('S: out of full screen, no Back button: back is Escape to the program, as before',
+        !win.is_fullscreen() && !win.minimized && s.endsWith('\x1b') && seen.answers[1] === 'none',
+        `${show(s)} ${state()} ${JSON.stringify(seen)}`);
+    await quit(escLog);
+    sidewaysGestures.destroy();
+    await turn(0, 1);
+    await until(() => !sideways() && sameFrame(), 10000);
+    units.geometry.read();
+    await sleep(1000);
+    check('S: upright again, the window as it was', sameFrame(), state());
 
     proc.force_exit();
     touchFocus.destroy();

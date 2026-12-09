@@ -113,5 +113,8 @@ install_data('systemd-user/user-dirs-update-gtk.service.d/50-vibeos.conf',
              install_dir: systemd_user / 'user-dirs-update-gtk.service.d')
 # GNOME's own screen lock off: the keyguard is the lock screen (see the file)
 install_data('90_vibeos.gschema.override', install_dir: datadir / 'glib-2.0' / 'schemas')
+# GNOME's own fingerprint login and unlock off: only the lock screen and Settings claim the sensor (see the file)
+test('fingerprint-login-screen', find_program('tests/fingerprint-login-screen.sh'),
+     args: [meson.current_source_dir(), meson.current_build_dir()])
 # the session's default apps: App Installer for .deb files, Files for folders (see the file)
 install_data('gnome-mimeapps.list', install_dir: get_option('sysconfdir') / 'xdg')

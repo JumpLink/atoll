@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-settings\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 20:21+0100\n"
+"POT-Creation-Date: 2026-12-07 04:57+0100\n"
 "PO-Revision-Date: 2026-11-24 03:44+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Russian\n"
@@ -898,7 +898,8 @@ msgstr "Исходящая почта (SMTP)"
 msgid "Mail from any provider, by IMAP and SMTP"
 msgstr "Почта любого провайдера по IMAP и SMTP"
 
-#: src/ns-accounts.c src/ns-system.c
+#. android: Settings security_settings_fingerprint_enroll_dialog_name_label, security_settings_fingerprint_enroll_dialog_ok
+#: src/ns-accounts.c src/ns-fingerprint.c src/ns-system.c
 msgid "Name"
 msgstr "Имя"
 
@@ -1316,6 +1317,14 @@ msgid "Calculating…"
 msgstr "Идет подсчет…"
 
 #: src/ns-apps.c
+msgid "Managed by Android"
+msgstr "Управляется Android"
+
+#: src/ns-apps.c
+msgid "Start Android to manage"
+msgstr "Запустите Android, чтобы управлять ими"
+
+#: src/ns-apps.c
 msgid "Start Android to uninstall"
 msgstr "Запустите Android, чтобы удалить приложение"
 
@@ -1327,17 +1336,23 @@ msgstr "Запустите Android, чтобы посмотреть сведен
 msgid "Not running"
 msgstr "Не запущено"
 
+# android: Settings permissions_label
+#. not in a sandbox: nothing here keeps it from anything the user's account may do
+#. Off, no app gets the camera or the microphone, VibeOS's own included: the shell hands the switches to WirePlumber,
+#. * which hides them from every PipeWire client (vibeos-sandbox's sandbox-access.lua), the camera portal refuses,
+#. * Camera keeps to it itself, and the status bar shows that they are off
+#: src/ns-apps.c src/ns-perms.c src/ns-privacy.c
+msgid "Permissions"
+msgstr "Разрешения"
+
+# android: Settings memory_settings_title
+#: src/ns-apps.c src/ns-pages.c
+msgid "Memory"
+msgstr "Память"
+
 #: src/ns-apps.c
 msgid "Package name"
 msgstr "Название пакета"
-
-#: src/ns-apps.c
-msgid "Managed by Android"
-msgstr "Управляется Android"
-
-#: src/ns-apps.c
-msgid "Start Android to manage"
-msgstr "Запустите Android, чтобы управлять ими"
 
 # android: PackageInstaller uninstall_application_text (other app)
 #: src/ns-apps.c
@@ -1487,7 +1502,8 @@ msgstr ""
 "%s"
 
 # android: Settings proxy_error_dismiss (several translations, short)
-#: src/ns-bt.c
+#. android: Settings security_settings_fingerprint_enroll_dialog_ok
+#: src/ns-bt.c src/ns-fingerprint.c src/ns-system.c
 msgid "OK"
 msgstr "ОК"
 
@@ -1887,6 +1903,401 @@ msgstr "Масштаб изображения на экране"
 #: src/ns-displays.c
 msgid "Displays"
 msgstr "Экраны"
+
+# android: Framework fingerprint_name_template
+#. android: Framework fingerprint_name_template
+#: src/ns-fingerprint.c
+#, c-format
+msgid "Finger %d"
+msgstr "Отпечаток %d"
+
+# android: Settings network_connection_timeout_dialog_ok (several translations, short)
+#. android: Settings security_settings_fingerprint_enroll_dialog_try_again
+#: src/ns-fingerprint.c
+msgid "Try again"
+msgstr "Повторить попытку"
+
+# android: Settings security_settings_sfps_enroll_find_sensor_title
+#. android: Settings security_settings_sfps_enroll_find_sensor_title
+#: src/ns-fingerprint.c
+msgid "Touch the power button without pressing it"
+msgstr "Прикоснитесь к кнопке питания, не нажимая ее"
+
+#. android: Settings security_settings_sfps_enroll_find_sensor_message
+#: src/ns-fingerprint.c
+msgid ""
+"The fingerprint sensor is on the power button. It’s the flat button next to "
+"the raised volume button on the edge of the phone."
+msgstr ""
+"Сканер отпечатков пальцев находится на кнопке питания. Она плоская и "
+"расположена рядом с приподнятой кнопкой регулировки громкости на боковой "
+"стороне телефона."
+
+# android: Settings security_settings_fingerprint_enroll_lift_touch_again
+#. android: Settings security_settings_fingerprint_enroll_lift_touch_again
+#: src/ns-fingerprint.c
+msgid "Lift finger, then touch sensor again"
+msgstr "Поднимите палец и снова приложите его к сканеру."
+
+# android: Settings security_settings_fingerprint_enroll_error_dialog_title
+#. android: Settings security_settings_fingerprint_enroll_error_dialog_title
+#: src/ns-fingerprint.c
+msgid "Fingerprint setup timed out"
+msgstr "Время настройки отпечатка пальца истекло"
+
+# android: Settings security_settings_fingerprint_enroll_error_timeout_dialog_message
+#. android: Settings security_settings_fingerprint_enroll_error_timeout_dialog_message
+#: src/ns-fingerprint.c
+msgid "You can set up your fingerprint later."
+msgstr "Вы можете зарегистрировать отпечаток пальца позднее."
+
+# android: Settings security_settings_fingerprint_enroll_error_unable_to_process_dialog_title
+#. android: Settings security_settings_fingerprint_enroll_error_unable_to_process_dialog_title
+#. all ten fingers taken (enrolled elsewhere): nothing to add
+#: src/ns-fingerprint.c
+msgid "Can’t complete fingerprint setup"
+msgstr "Не удалось зарегистрировать отпечаток пальца."
+
+# android: Settings security_settings_fingerprint_enroll_error_generic_dialog_message
+#. android: Settings security_settings_fingerprint_enroll_error_generic_dialog_message
+#: src/ns-fingerprint.c
+msgid "Something went wrong. You can set up your fingerprint later."
+msgstr "Произошла ошибка. Вы можете зарегистрировать отпечаток пальца позже."
+
+# android: Settings security_settings_fingerprint_enroll_error_unable_to_process_message
+#. android: Settings security_settings_fingerprint_enroll_error_unable_to_process_message
+#: src/ns-fingerprint.c
+msgid "You can try again now or set up your fingerprint later."
+msgstr "Повторите попытку или добавьте отпечаток пальца позже."
+
+# android: Settings security_settings_fingerprint_enroll_enrolling_skip
+#. android: Settings security_settings_fingerprint_enroll_enrolling_skip
+#: src/ns-fingerprint.c
+msgid "Do it later"
+msgstr "Не сейчас"
+
+# android: Settings security_settings_fingerprint_enroll_finish_title
+#. the page's title; the list's summary for one is the same English (ngettext)
+#. android: Settings security_settings_fingerprint_enroll_finish_title
+#: src/ns-fingerprint.c
+msgctxt "fingerprint finish"
+msgid "Fingerprint added"
+msgstr "Отпечаток добавлен"
+
+#. android: Settings security_settings_fingerprint_enroll_finish_v2_add_fingerprint_message
+#: src/ns-fingerprint.c
+msgid ""
+"Now you can use your fingerprint to unlock your phone or verify it’s you, "
+"like when you sign in to apps or approve a purchase.\n"
+"\n"
+"Add another fingerprint so it’s easier to unlock when you hold your phone in "
+"different ways."
+msgstr ""
+"Теперь вы можете использовать отпечаток пальца, чтобы разблокировать телефон "
+"и подтверждать свою личность, например для входа в приложения или одобрения "
+"покупок.\n"
+"\n"
+"Чтобы этой функцией было удобно пользоваться независимо от того, как вы "
+"держите телефон, добавьте отпечатки других пальцев."
+
+#. android: Settings security_settings_fingerprint_enroll_finish_v2_message
+#: src/ns-fingerprint.c
+msgid ""
+"Now you can use your fingerprint to unlock your phone or verify it’s you, "
+"like when you sign in to apps or approve a purchase"
+msgstr ""
+"Теперь вы можете использовать отпечаток пальца, чтобы разблокировать телефон "
+"и подтверждать свою личность, например для входа в приложения и одобрения "
+"покупок."
+
+# android: Settings fingerprint_enroll_button_add
+#. android: Settings fingerprint_enroll_button_add
+#: src/ns-fingerprint.c
+msgid "Add another"
+msgstr "Добавить ещё"
+
+# android: Settings proxy_action_text (several translations, short)
+#. android: Settings security_settings_fingerprint_enroll_done
+#. android: Settings security_settings_fingerprint_enroll_introduction_agree
+#: src/ns-fingerprint.c src/ns-net.c
+msgid "Done"
+msgstr "Готово"
+
+# android: Settings security_settings_fingerprint_enroll_introduction_v3_message
+#. android: Settings security_settings_fingerprint_enroll_introduction_v3_message
+#: src/ns-fingerprint.c
+#, c-format
+msgid ""
+"Use your fingerprint to unlock your %s or verify it’s you, like when you "
+"sign in to apps or approve a purchase"
+msgstr ""
+"Используйте отпечаток пальца, чтобы разблокировать устройство %s или "
+"подтверждать свою личность, например для входа в приложение или одобрения "
+"покупок."
+
+# android: Settings security_settings_fingerprint_enroll_introduction_title
+#. android: Settings security_settings_fingerprint_enroll_introduction_title
+#: src/ns-fingerprint.c
+msgid "Set up your fingerprint"
+msgstr "Добавьте отпечаток пальца"
+
+# android: Settings security_settings_face_enroll_introduction_no_thanks (several translations, short)
+#. android: Settings security_settings_fingerprint_enroll_introduction_no_thanks
+#: src/ns-fingerprint.c
+msgid "No thanks"
+msgstr "Нет, спасибо"
+
+# android: Settings security_settings_face_enroll_introduction_agree (several translations, short)
+#: src/ns-fingerprint.c
+msgid "I agree"
+msgstr "Принять"
+
+# android: Settings fingerprint_intro_error_max
+#. android: Settings fingerprint_intro_error_max
+#: src/ns-fingerprint.c
+msgid "You’ve added the maximum number of fingerprints"
+msgstr "Вы уже добавили максимальное количество отпечатков"
+
+# android: Settings security_settings_fingerprint_v2_enroll_introduction_footer_title_2
+#. android: Settings security_settings_fingerprint_v2_enroll_introduction_footer_title_2
+#: src/ns-fingerprint.c
+msgid "How it works"
+msgstr "Как это работает"
+
+# android: Settings security_settings_fingerprint_v2_enroll_introduction_footer_message_2
+#. android: Settings security_settings_fingerprint_v2_enroll_introduction_footer_message_2
+#: src/ns-fingerprint.c
+msgid ""
+"Fingerprint Unlock creates a unique model of your fingerprint to verify it’s "
+"you. To create this fingerprint model during setup, you will take images of "
+"your fingerprint from different positions."
+msgstr ""
+"Чтобы подтверждать вашу личность, функция создаст уникальную модель вашего "
+"отпечатка пальца. Для этого вам нужно будет отсканировать палец в разных "
+"положениях."
+
+#. Android's says "Pixel Imprint" here: VibeOS's own words for where the model is
+#: src/ns-fingerprint.c
+msgid ""
+"Images used to create your fingerprint model are never stored. The "
+"fingerprint model is stored on your phone and never leaves the phone."
+msgstr ""
+"Изображения, по которым создается модель отпечатка, не сохраняются. Модель "
+"отпечатка хранится только на вашем телефоне и никуда не отправляется."
+
+# android: Settings security_settings_fingerprint_enroll_introduction_footer_title_1 (several translations)
+#. android: Settings security_settings_fingerprint_enroll_introduction_footer_title_1
+#: src/ns-fingerprint.c
+msgid "You’re in control"
+msgstr "Ваши данные – ваш выбор"
+
+#. android: Settings security_settings_fingerprint_v2_enroll_introduction_footer_message_4
+#: src/ns-fingerprint.c
+msgid ""
+"You can delete your fingerprint images and model, or turn off Fingerprint "
+"Unlock at any time in Settings. Fingerprint images and models are stored on "
+"the phone until you delete them."
+msgstr ""
+"Вы можете в любой момент удалить изображения и модель вашего отпечатка или "
+"отключить функцию разблокировки по отпечатку пальца в настройках. "
+"Изображения и модель хранятся на телефоне, пока вы их не удалите."
+
+# android: Settings security_settings_fingerprint_enroll_introduction_footer_title_2
+#. android: Settings security_settings_fingerprint_enroll_introduction_footer_title_2
+#: src/ns-fingerprint.c
+msgid "Keep in mind"
+msgstr "Важно!"
+
+#. android: Settings security_settings_fingerprint_v2_enroll_introduction_footer_message_5
+#: src/ns-fingerprint.c
+msgid ""
+"Your phone can be unlocked when you don’t intend to, like if someone holds "
+"it up to your finger."
+msgstr ""
+"Телефон может быть разблокирован, когда вы не намеревались это делать, "
+"например если кто-то приложит его к вашему пальцу."
+
+#. android: Settings security_settings_fingerprint_v2_enroll_introduction_footer_message_1
+#: src/ns-fingerprint.c
+msgid ""
+"Using your fingerprint to unlock your phone may be less secure than a strong "
+"pattern or PIN"
+msgstr ""
+"Отпечаток пальца может быть менее надежен, чем графический ключ или PIN-код."
+
+# android: Settings fingerprint_delete_title (quotes added)
+#. android: Settings fingerprint_delete_title
+#: src/ns-fingerprint.c
+#, c-format
+msgid "Delete '%s'"
+msgstr "Удаление отпечатка пальца \"%s\""
+
+#. android: Settings fingerprint_v2_delete_message
+#: src/ns-fingerprint.c
+#, c-format
+msgid ""
+"This deletes the fingerprint images and model associated with '%s' that are "
+"stored on your phone"
+msgstr "Изображения и модель отпечатка \"%s\" будут удалены с телефона."
+
+#. android: Settings fingerprint_last_delete_message
+#: src/ns-fingerprint.c
+msgid ""
+"You won't be able to use your fingerprint to unlock your phone or verify "
+"it's you in apps."
+msgstr ""
+"Вы больше не сможете использовать отпечаток пальца для разблокировки "
+"телефона и подтверждения своей личности в приложениях."
+
+# android: Settings security_settings_fingerprint_enroll_dialog_delete (several translations, short)
+#. android: Settings security_settings_fingerprint_enroll_dialog_delete
+#. android: Settings unlock_disable_frp_warning_ok
+#: src/ns-fingerprint.c src/ns-shell.c
+msgid "Delete"
+msgstr "Удалить"
+
+# android: Settings fingerprint_add_title
+#. android: Settings fingerprint_add_title
+#: src/ns-fingerprint.c
+msgid "Add fingerprint"
+msgstr "Добавить отпечаток пальца"
+
+# android: Settings fingerprint_add_max
+#. android: Settings fingerprint_add_max
+#: src/ns-fingerprint.c
+#, c-format
+msgid "You can add up to %d fingerprints"
+msgstr "Максимальное количество отпечатков пальца, которые можно добавить: %d"
+
+# android: Settings app_ops_labels[55] (several translations, short)
+#. android: Settings security_settings_fingerprint_preference_title
+#: src/ns-fingerprint.c
+msgid "Fingerprint"
+msgstr "Отпечатки пальцев"
+
+# android: Settings lock_settings_picker_new_lock_title
+#. android: Settings lock_settings_picker_new_lock_title
+#: src/ns-fingerprint.c
+msgid "Choose a screen lock"
+msgstr "Способ разблокировки экрана"
+
+#. android: Settings fingerprint_unlock_title
+#: src/ns-fingerprint.c
+msgid ""
+"You can unlock your phone using your fingerprint. For security, this option "
+"requires a backup screen lock."
+msgstr ""
+"Вы можете снимать блокировку с телефона, используя отпечаток пальца. В целях "
+"безопасности вам потребуется установить запасной способ разблокировки."
+
+# android: Settings fingerprint_unlock_set_unlock_pattern
+#. android: Settings fingerprint_unlock_set_unlock_pattern
+#: src/ns-fingerprint.c
+msgid "Pattern • Fingerprint"
+msgstr "Графический ключ • Отпечаток пальца"
+
+# android: Settings fingerprint_unlock_set_unlock_pin
+#. android: Settings fingerprint_unlock_set_unlock_pin
+#: src/ns-fingerprint.c
+msgid "PIN • Fingerprint"
+msgstr "PIN-код • Отпечаток пальца"
+
+# android: Settings security_settings_face_preference_summary_none
+#. android: Settings security_settings_fingerprint_preference_summary_none
+#: src/ns-fingerprint.c
+msgid "Setup needed"
+msgstr "Требуется настройка"
+
+# android: Settings security_settings_fingerprint_preference_summary
+#. android: Settings security_settings_fingerprint_preference_summary
+#: src/ns-fingerprint.c
+#, c-format
+msgid "Fingerprint added"
+msgid_plural "%d fingerprints added"
+msgstr[0] "Добавлен %d отпечаток пальца"
+msgstr[1] "Добавлено %d отпечатка пальца"
+msgstr[2] "Добавлено %d отпечатков пальца"
+
+# android: Settings security_settings_fingerprint_enroll_find_sensor_title
+#. android: Settings security_settings_fingerprint_enroll_start_title
+#: src/ns-fpmodel.c
+msgid "Touch the sensor"
+msgstr "Коснитесь сканера отпечатков"
+
+# android: Settings security_settings_fingerprint_enroll_repeat_title
+#. android: Settings security_settings_fingerprint_enroll_repeat_title
+#: src/ns-fpmodel.c
+msgid "Lift, then touch again"
+msgstr "Отпустите и нажмите снова"
+
+# android: Settings security_settings_udfps_enroll_fingertip_title
+#. android: Settings security_settings_sfps_enroll_fingertip_title
+#: src/ns-fpmodel.c
+msgid "Place the tip of your finger on the sensor"
+msgstr "Приложите кончик пальца к сканеру отпечатков"
+
+# android: Settings security_settings_sfps_enroll_left_edge_title
+#. android: Settings security_settings_sfps_enroll_left_edge_title
+#: src/ns-fpmodel.c
+msgid "Place the left edge of your finger on the sensor"
+msgstr "Приложите левый край пальца к сканеру отпечатков"
+
+# android: Settings security_settings_sfps_enroll_right_edge_title
+#. android: Settings security_settings_sfps_enroll_right_edge_title
+#: src/ns-fpmodel.c
+msgid "Finally, place the right edge of your finger on the sensor"
+msgstr "Приложите правый край пальца к сканеру отпечатков"
+
+# android: Settings security_settings_fingerprint_enroll_start_message
+#. android: Settings security_settings_fingerprint_enroll_start_message
+#: src/ns-fpmodel.c
+msgid "Put your finger on the sensor and lift after you feel a vibration"
+msgstr ""
+"Прикладывайте палец к сканеру и удерживайте, пока не почувствуете вибрацию."
+
+# android: Settings security_settings_sfps_enroll_start_message
+#. the side sensor's (a press would turn the screen off)
+#. android: Settings security_settings_sfps_enroll_start_message
+#: src/ns-fpmodel.c
+msgid ""
+"Without pressing the button, keep your fingerprint on the sensor until you "
+"feel a vibration.\n"
+"\n"
+"Move your finger slightly each time. This helps capture more of your "
+"fingerprint."
+msgstr ""
+"Не нажимая кнопку, удерживайте палец на сканере отпечатков.\n"
+"\n"
+"Когда вы почувствуете вибрацию, немного переместите палец. Так отпечаток "
+"получится более точным."
+
+# android: Framework fingerprint_acquired_partial
+#. android: Framework fingerprint_acquired_too_fast
+#. android: Framework fingerprint_acquired_partial
+#: src/ns-fpmodel.c
+msgid "Press firmly on the sensor"
+msgstr "Плотно прижмите палец к сканеру."
+
+# android: Framework fingerprint_acquired_immobile
+#. the POCO's TA gives it for a part of the finger sampled already (and for a dirty sensor): Android's for a
+#. * finger that did not move between samples
+#. android: Framework fingerprint_acquired_immobile
+#: src/ns-fpmodel.c
+msgid "Change the position of your finger slightly each time"
+msgstr "Каждый раз немного меняйте положение пальца"
+
+# android: Framework fingerprint_acquired_insufficient
+#. enroll-retry-scan, and a retry of a later fprintd
+#. android: Framework fingerprint_acquired_insufficient
+#: src/ns-fpmodel.c
+msgid "Fingerprint not recognized. Try again."
+msgstr "Отпечаток пальца не распознан. Повторите попытку."
+
+# android: Framework fingerprint_acquired_already_enrolled
+#. android: Framework fingerprint_acquired_already_enrolled
+#: src/ns-fpmodel.c
+msgid "Try another fingerprint"
+msgstr "Попробуйте сохранить отпечаток другого пальца."
 
 #: src/ns-net.c
 msgid "The network service is not running. Networks show here once it starts."
@@ -2441,8 +2852,10 @@ msgid "Type a network prefix length between 1 and 128."
 msgstr "Укажите длину префикса сети (от 1 до 128)."
 
 #: src/ns-net.c
-msgid "That is the network's own address or its broadcast address, not a device's."
-msgstr "Это адрес самой сети или её широковещательный адрес, а не адрес устройства."
+msgid ""
+"That is the network's own address or its broadcast address, not a device's."
+msgstr ""
+"Это адрес самой сети или её широковещательный адрес, а не адрес устройства."
 
 # android: Settings wifi_ip_settings_invalid_gateway
 #: src/ns-net.c
@@ -2455,7 +2868,8 @@ msgstr "Шлюз должен быть в той же сети, что и IP-а�
 
 #: src/ns-net.c
 msgid "Type a valid DNS address. Put commas between two or more."
-msgstr "Введите действительный DNS-адрес. Несколько адресов разделяйте запятыми."
+msgstr ""
+"Введите действительный DNS-адрес. Несколько адресов разделяйте запятыми."
 
 #. TRANSLATORS: a wired network's state: its adapter (a USB-C hub's) or USB cable is not there
 #: src/ns-net.c
@@ -2506,11 +2920,6 @@ msgstr "Дополнительные настройки"
 #: src/ns-net.c
 msgid "Did not work"
 msgstr "Не получилось"
-
-# android: Settings proxy_action_text (several translations, short)
-#: src/ns-net.c
-msgid "Done"
-msgstr "Готово"
 
 #: src/ns-net.c
 msgid "Working…"
@@ -2858,6 +3267,22 @@ msgid "After 30 minutes of inactivity"
 msgstr "Через 30 минут бездействия"
 
 #: src/ns-pages.c
+msgid "Every 5 minutes"
+msgstr "Каждые 5 минут"
+
+#: src/ns-pages.c
+msgid "Every 15 minutes"
+msgstr "Каждые 15 минут"
+
+#: src/ns-pages.c
+msgid "Time and battery every 5 minutes"
+msgstr "Время и батарея каждые 5 минут"
+
+#: src/ns-pages.c
+msgid "Time and battery every 15 minutes"
+msgstr "Время и батарея каждые 15 минут"
+
+#: src/ns-pages.c
 msgid "Show notification icons"
 msgstr "Показывать значки уведомлений"
 
@@ -2876,29 +3301,13 @@ msgid "Always On Display"
 msgstr "Always On Display"
 
 #: src/ns-pages.c
-msgid "Update interval"
-msgstr "Интервал обновления"
-
-#: src/ns-pages.c
-msgid "Every 5 minutes"
-msgstr "Каждые 5 минут"
-
-#: src/ns-pages.c
-msgid "Every 15 minutes"
-msgstr "Каждые 15 минут"
-
-#: src/ns-pages.c
-msgid "Time and battery every 5 minutes"
-msgstr "Время и батарея каждые 5 минут"
-
-#: src/ns-pages.c
-msgid "Time and battery every 15 minutes"
-msgstr "Время и батарея каждые 15 минут"
-
-#: src/ns-pages.c
 msgid "The time, battery and notifications on a black screen while it is off"
 msgstr ""
 "Время, заряд батареи и уведомления на черном фоне, когда экран выключен"
+
+#: src/ns-pages.c
+msgid "Update interval"
+msgstr "Интервал обновления"
 
 # android: Settings category_name_appearance
 #: src/ns-pages.c
@@ -3417,11 +3826,6 @@ msgstr "Операционная система"
 msgid "Kernel"
 msgstr "Ядро"
 
-# android: Settings memory_settings_title
-#: src/ns-apps.c src/ns-pages.c
-msgid "Memory"
-msgstr "Память"
-
 #. TRANSLATORS: storage, the space free of the whole ("12.3 GB free of 64 GB")
 #: src/ns-pages.c
 #, c-format
@@ -3462,18 +3866,6 @@ msgid "Use password"
 msgstr "Использовать пароль"
 
 #: src/ns-pattern.c
-msgid "Draw your current pattern."
-msgstr "Нарисуйте текущий графический ключ."
-
-#: src/ns-pattern.c
-msgid "Enter your current password."
-msgstr "Введите текущий пароль."
-
-#: src/ns-pattern.c
-msgid "Enter your current PIN."
-msgstr "Введите текущий PIN-код."
-
-#: src/ns-pattern.c
 msgid "Current pattern"
 msgstr "Текущий графический ключ"
 
@@ -3486,12 +3878,16 @@ msgid "Current PIN"
 msgstr "Текущий PIN-код"
 
 #: src/ns-pattern.c
-msgid "The PINs did not match. Enter a new PIN."
-msgstr "PIN-коды не совпали. Введите новый PIN-код."
+msgid "Draw your current pattern."
+msgstr "Нарисуйте текущий графический ключ."
 
 #: src/ns-pattern.c
-msgid "The patterns did not match. Draw a new pattern."
-msgstr "Ключи не совпали. Нарисуйте новый графический ключ."
+msgid "Enter your current password."
+msgstr "Введите текущий пароль."
+
+#: src/ns-pattern.c
+msgid "Enter your current PIN."
+msgstr "Введите текущий PIN-код."
 
 # android: Settings security_settings_remoteauth_enroll_introduction_agree (several translations, short)
 #: src/ns-pattern.c
@@ -3583,6 +3979,14 @@ msgstr "Это не текущий PIN-код."
 #: src/ns-pattern.c
 msgid "Checking…"
 msgstr "Проверка…"
+
+#: src/ns-pattern.c
+msgid "The PINs did not match. Enter a new PIN."
+msgstr "PIN-коды не совпали. Введите новый PIN-код."
+
+#: src/ns-pattern.c
+msgid "The patterns did not match. Draw a new pattern."
+msgstr "Ключи не совпали. Нарисуйте новый графический ключ."
 
 #: src/ns-pattern.c
 msgid "Setting the PIN as your password…"
@@ -3691,15 +4095,6 @@ msgid ""
 msgstr ""
 "Если отозвать разрешение, приложение будет остановлено. Приложение получает "
 "только то, что запрашивает."
-
-# android: Settings permissions_label
-#. not in a sandbox: nothing here keeps it from anything the user's account may do
-#. Off, no app gets the camera or the microphone, VibeOS's own included: the shell hands the switches to WirePlumber,
-#. * which hides them from every PipeWire client (vibeos-sandbox's sandbox-access.lua), the camera portal refuses,
-#. * Camera keeps to it itself, and the status bar shows that they are off
-#: src/ns-perms.c src/ns-privacy.c
-msgid "Permissions"
-msgstr "Разрешения"
 
 #: src/ns-perms.c
 msgid "Not sandboxed: full access"
@@ -3956,6 +4351,62 @@ msgstr "Изменить графический ключ"
 msgid "Change PIN"
 msgstr "Изменить PIN-код"
 
+#. android: Settings unlock_disable_frp_warning_content_pattern_fingerprint
+#: src/ns-shell.c
+msgid ""
+"A pattern protects your phone if it’s lost or stolen.\n"
+"\n"
+"This also deletes the fingerprint model stored on your device. You won’t be able to use your fingerprint for authentication in apps."
+msgstr ""
+"Графический ключ защитит данные в случае потери или кражи телефона.\n"
+"\n"
+"Модель отпечатка пальца, сохраненная на устройстве, также будет удалена. Вы не сможете пользоваться отпечатком пальца для аутентификации в приложениях."
+
+# android: Settings unlock_disable_frp_warning_content_pattern_fingerprint
+#. android: Settings unlock_disable_frp_warning_content_pattern_fingerprint
+#: src/ns-shell.c
+msgid ""
+"A pattern protects your device if it’s lost or stolen.\n"
+"\n"
+"This also deletes the fingerprint model stored on your device. You won’t be "
+"able to use your fingerprint for authentication in apps."
+msgstr ""
+"Графический ключ защитит данные в случае потери или кражи устройства.\n"
+"\n"
+"Модель отпечатка пальца, сохраненная на устройстве, также будет удалена. Вы "
+"не сможете пользоваться отпечатком пальца для аутентификации в приложениях."
+
+#. android: Settings unlock_disable_frp_warning_content_pin_fingerprint
+#: src/ns-shell.c
+msgid ""
+"A PIN protects your phone if it’s lost or stolen.\n"
+"\n"
+"This also deletes the fingerprint model stored on your device. You won’t be able to use your fingerprint for authentication in apps."
+msgstr ""
+"PIN-код защитит данные в случае потери или кражи телефона.\n"
+"\n"
+"Модель отпечатка пальца, сохраненная на устройстве, также будет удалена. Вы не сможете пользоваться отпечатком пальца для аутентификации в приложениях."
+
+# android: Settings unlock_disable_frp_warning_content_pin_fingerprint
+#. android: Settings unlock_disable_frp_warning_content_pin_fingerprint
+#: src/ns-shell.c
+msgid ""
+"A PIN protects your device if it’s lost or stolen.\n"
+"\n"
+"This also deletes the fingerprint model stored on your device. You won’t be "
+"able to use your fingerprint for authentication in apps."
+msgstr ""
+"PIN-код защитит данные в случае потери или кражи устройства.\n"
+"\n"
+"Модель отпечатка пальца, сохраненная на устройстве, также будет удалена. Вы "
+"не сможете пользоваться отпечатком пальца для аутентификации в приложениях."
+
+# android: Settings unlock_disable_frp_warning_title
+#. android: Settings unlock_disable_frp_warning_title
+#: src/ns-shell.c
+msgid "Remove all types of device unlock?"
+msgstr "Отключить все способы разблокировки?"
+
 #: src/ns-shell.c
 msgid "Screen lock type"
 msgstr "Способ блокировки экрана"
@@ -4166,8 +4617,12 @@ msgid "Turn on SSH"
 msgstr "Включить SSH"
 
 #: src/ns-ssh.c
-msgid "Turning on SSH lets anyone who knows your password log in to this device over the network"
-msgstr "Если включить SSH, любой, кто знает ваш пароль, сможет войти на это устройство по сети"
+msgid ""
+"Turning on SSH lets anyone who knows your password log in to this device "
+"over the network"
+msgstr ""
+"Если включить SSH, любой, кто знает ваш пароль, сможет войти на это "
+"устройство по сети"
 
 #: src/ns-ssh.c
 msgid "Turn off SSH"
@@ -4286,8 +4741,8 @@ msgid "Your name"
 msgstr "Ваше имя"
 
 #: src/ns-system.c
-msgid "Change photo"
-msgstr "Сменить фото"
+msgid "Could not set the photo"
+msgstr "Не удалось установить фото"
 
 #: src/ns-system.c
 msgid "Images"
@@ -4296,14 +4751,6 @@ msgstr "Изображения"
 #: src/ns-system.c
 msgid "Choose photo"
 msgstr "Выбрать фото"
-
-#: src/ns-system.c
-msgid "Remove photo"
-msgstr "Удалить фото"
-
-#: src/ns-system.c
-msgid "Could not set the photo"
-msgstr "Не удалось установить фото"
 
 # android: Settings screen_timeout_summary_not_set (several translations, short)
 #: src/ns-system.c src/ns-ui.c
@@ -4317,6 +4764,14 @@ msgstr "Администратор"
 #: src/ns-system.c
 msgid "Standard"
 msgstr "Обычный"
+
+#: src/ns-system.c
+msgid "Change photo"
+msgstr "Сменить фото"
+
+#: src/ns-system.c
+msgid "Remove photo"
+msgstr "Удалить фото"
 
 #: src/ns-system.c
 msgid "Account type"
@@ -4527,7 +4982,9 @@ msgstr "Кнопка закрытия в заголовках приложени
 msgid ""
 "Automatic shows it while a mouse or touchpad is connected or the phone is "
 "docked to a display."
-msgstr "Автоматически: показывается, пока подключена мышь или тачпад либо телефон подключён к дисплею."
+msgstr ""
+"Автоматически: показывается, пока подключена мышь или тачпад либо телефон "
+"подключён к дисплею."
 
 #: src/ns-system.c
 msgid "For a Bluetooth or USB mouse, touchpad or keyboard."

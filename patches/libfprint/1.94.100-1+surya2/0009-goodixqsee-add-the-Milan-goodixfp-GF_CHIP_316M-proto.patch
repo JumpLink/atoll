@@ -1,0 +1,817 @@
+From 4ca40c8b0a6acb9bcc31f230d39e7beaa2ea74cb Mon Sep 17 00:00:00 2001
+From: RedLicorice <giuseppe.dagostino@live.com>
+Date: Sat, 14 Nov 2026 05:56:53 +0100
+Subject: [PATCH 09/18] goodixqsee: add the Milan (goodixfp, GF_CHIP_316M)
+ protocol profile
+
+Payload sizes and field offsets differ between Goodix TA generations while
+the command ids and the QSEE transport do not. Move the gfenu layout into a
+profile table and add a Milan profile recovered from the POCO X3 NFC's
+Android HAL (libgf_hal.so): bodies start at +96, the IRQ tail fields move by
+0x24, AUTHENTICATE_FINISH carries operation/mask unswapped, there is no
+GET_DEV_INFO in bring-up, and the TA asks to be drained again by setting the
+IRQ arm word to 2. The Milan profile binds to the goodix,gf316m compatible.
+
+Also include goodix-qsee-proto.h in the transport, which uses
+goodix_qsee_parse_response_status().
+---
+ .../drivers/goodixqsee/goodix-qsee-profile.h  |  55 ++++++
+ .../drivers/goodixqsee/goodix-qsee-proto.c    | 166 ++++++++++++++----
+ .../drivers/goodixqsee/goodix-qsee-proto.h    |  32 ++--
+ .../goodixqsee/goodix-qsee-transport.c        |   1 +
+ libfprint/drivers/goodixqsee/goodix-qsee.c    | 134 ++++++++------
+ libfprint/drivers/goodixqsee/goodix-qsee.h    |   2 +
+ tests/goodix-qsee-proto.c                     | 104 +++++++++--
+ 7 files changed, 369 insertions(+), 125 deletions(-)
+ create mode 100644 libfprint/drivers/goodixqsee/goodix-qsee-profile.h
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-profile.h b/libfprint/drivers/goodixqsee/goodix-qsee-profile.h
+new file mode 100644
+index 0000000..3477526
+--- /dev/null
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-profile.h
+@@ -0,0 +1,55 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++#pragma once
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++/*
++ * Per-TA layout of the Goodix trusted-application protocol.
++ *
++ * Command ids and the QSEE transport are shared across the TA generations
++ * seen so far; payload sizes and field offsets are not.  Offsets are from the
++ * start of the payload buffer (the command body starts after a TA header of
++ * 100 bytes on gfenu and 96 bytes on Milan).  An offset of 0 means the field
++ * does not exist in that profile.
++ */
++struct goodix_qsee_profile
++{
++  uint32_t id;
++  const char *name;
++
++  size_t   init_len, init_finished_len;
++  bool     get_dev_info;
++
++  size_t   set_group_len, set_group;
++  size_t   pre_enroll_len, pre_enroll_challenge;
++  size_t   enroll_len, enroll_group, enroll_hat;
++  size_t   auth_len, auth_group, auth_screen;
++  size_t   get_auth_id_len;
++  size_t   finger_group, finger_id;     /* SAVE and REMOVE arguments */
++  size_t   save_len, remove_len, cancel_len;
++  size_t   enumerate_len, enumerate_count, enumerate_groups, enumerate_fingers;
++
++  size_t   irq_len, irq_mask, irq_operation;
++  size_t   irq_group, irq_finger, irq_remaining;
++  size_t   irq_mode, irq_size, irq_arm;
++  size_t   irq_clear8, irq_clear64;     /* zeroed before each IRQ invoke */
++  bool     irq_drain_on_arm2;           /* TA sets arm=2 while more is pending */
++
++  size_t   finish_len, finish_mask, finish_operation, finish_group, finish_finger;
++  bool     finish_big_endian;
++
++  int      enroll_stages;
++};
++
++#define GOODIX_QSEE_PROFILE_GFENU 1u
++#define GOODIX_QSEE_PROFILE_MILAN 2u
++
++/* Largest payloads across profiles, for stack buffers. */
++#define GOODIX_QSEE_SMALL_MAX 200u
++
++extern const struct goodix_qsee_profile goodix_qsee_profile_gfenu;
++extern const struct goodix_qsee_profile goodix_qsee_profile_milan;
++
++const struct goodix_qsee_profile *goodix_qsee_profile_get (uint32_t id);
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-proto.c b/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
+index 762949b..c1bccef 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-proto.c
+@@ -3,14 +3,66 @@
+ 
+ #include <string.h>
+ 
+-#define IRQ_MASK 100u
+-#define IRQ_OPERATION 104u
+-#define IRQ_ENROLL_GROUP 0x4fce4u
+-#define IRQ_ENROLL_FINGER 0x4fce8u
+-#define IRQ_ENROLL_REMAIN 0x4fcecu
+-#define IRQ_CTRL_MODE 327049u
+-#define IRQ_CTRL_SIZE 327096u
+-#define IRQ_CTRL_ARM 327616u
++/* gfenu: the Xiaomi Pad 5 Pro (gf3626) TA the driver was written against. */
++const struct goodix_qsee_profile goodix_qsee_profile_gfenu = {
++  .id = GOODIX_QSEE_PROFILE_GFENU, .name = "gfenu",
++  .init_len = 348, .init_finished_len = 104, .get_dev_info = true,
++  .set_group_len = 104, .set_group = 100,
++  .pre_enroll_len = 112, .pre_enroll_challenge = 104,
++  .enroll_len = 180, .enroll_group = 100, .enroll_hat = 110,
++  .auth_len = 112, .auth_group = 100, .auth_screen = 0,
++  .get_auth_id_len = 112,
++  .finger_group = 100, .finger_id = 104,
++  .save_len = 112, .remove_len = 112, .cancel_len = 104,
++  .enumerate_len = 184, .enumerate_count = 100,
++  .enumerate_groups = 104, .enumerate_fingers = 144,
++  .irq_len = 327624, .irq_mask = 100, .irq_operation = 104,
++  .irq_group = 0x4fce4, .irq_finger = 0x4fce8, .irq_remaining = 0x4fcec,
++  .irq_mode = 327049, .irq_size = 327096, .irq_arm = 327616,
++  .finish_len = 124, .finish_mask = 104, .finish_operation = 108,
++  .finish_group = 112, .finish_finger = 116, .finish_big_endian = true,
++  .enroll_stages = 25,
++};
++
++/*
++ * Milan: the goodixfp TA of the Xiaomi POCO X3 NFC (GF_CHIP_316M), recovered
++ * from its Android HAL (libgf_hal.so).  The body starts at +96, so the simple
++ * commands are gfenu's shifted down by 4; the IRQ tail fields by 0x24.
++ */
++const struct goodix_qsee_profile goodix_qsee_profile_milan = {
++  .id = GOODIX_QSEE_PROFILE_MILAN, .name = "milan",
++  .init_len = 344, .init_finished_len = 100, .get_dev_info = false,
++  .set_group_len = 100, .set_group = 96,
++  .pre_enroll_len = 104, .pre_enroll_challenge = 96,
++  .enroll_len = 176, .enroll_group = 96, .enroll_hat = 106,
++  .auth_len = 120, .auth_group = 96, .auth_screen = 112,
++  .get_auth_id_len = 104,
++  .finger_group = 96, .finger_id = 100,
++  .save_len = 108, .remove_len = 188, .cancel_len = 100,
++  .enumerate_len = 180, .enumerate_count = 0,
++  .enumerate_groups = 100, .enumerate_fingers = 140,
++  .irq_len = 327584, .irq_mask = 96, .irq_operation = 100,
++  .irq_group = 0x4fcc0, .irq_finger = 0x4fcc4, .irq_remaining = 0x4fcc8,
++  .irq_mode = 0x4fd65, .irq_size = 0x4fd94, .irq_arm = 0x4ff9c,
++  .irq_clear8 = 0x4fd4c, .irq_clear64 = 0x4fd69, .irq_drain_on_arm2 = true,
++  .finish_len = 120, .finish_operation = 100, .finish_mask = 104,
++  .finish_group = 108, .finish_finger = 112, .finish_big_endian = false,
++  .enroll_stages = 20,
++};
++
++const struct goodix_qsee_profile *
++goodix_qsee_profile_get (uint32_t id)
++{
++  switch (id)
++    {
++    case GOODIX_QSEE_PROFILE_GFENU:
++      return &goodix_qsee_profile_gfenu;
++    case GOODIX_QSEE_PROFILE_MILAN:
++      return &goodix_qsee_profile_milan;
++    default:
++      return NULL;
++    }
++}
+ 
+ static uint32_t
+ get32 (const uint8_t *p)
+@@ -26,6 +78,13 @@ put32 (uint8_t *p, uint32_t value)
+   memcpy (p, &value, sizeof (value));
+ }
+ 
++static uint32_t
++to_be32 (uint32_t v)
++{
++  return ((v & 0xffu) << 24) | ((v & 0xff00u) << 8) |
++         ((v >> 8) & 0xff00u) | (v >> 24);
++}
++
+ uint32_t
+ goodix_qsee_parse_response_status (const uint8_t response[GOODIX_QSEE_RESPONSE_SIZE])
+ {
+@@ -36,71 +95,102 @@ goodix_qsee_parse_response_status (const uint8_t response[GOODIX_QSEE_RESPONSE_S
+ }
+ 
+ size_t
+-goodix_qsee_parse_enumerate (const uint8_t payload[GOODIX_QSEE_ENUMERATE_SIZE],
+-                       struct goodix_qsee_finger out[GOODIX_QSEE_ENUMERATE_MAX],
+-                       bool *count_mismatch)
++goodix_qsee_parse_enumerate (const struct goodix_qsee_profile *p,
++                             const uint8_t *payload,
++                             struct goodix_qsee_finger out[GOODIX_QSEE_ENUMERATE_MAX],
++                             bool *count_mismatch)
+ {
+-  uint32_t declared = get32 (payload + 100);
+   size_t i, count = 0;
+ 
+   for (i = 0; i < GOODIX_QSEE_ENUMERATE_MAX; i++)
+     {
+-      uint32_t finger = get32 (payload + 144 + 4 * i);
++      uint32_t finger = get32 (payload + p->enumerate_fingers + 4 * i);
+       if (!finger)
+         continue;
+-      out[count].group_id = get32 (payload + 104 + 4 * i);
++      out[count].group_id = get32 (payload + p->enumerate_groups + 4 * i);
+       out[count].finger_id = finger;
+       count++;
+     }
+   if (count_mismatch)
+-    *count_mismatch = declared != count;
++    *count_mismatch = p->enumerate_count &&
++                      get32 (payload + p->enumerate_count) != count;
+   return count;
+ }
+ 
+ bool
+-goodix_qsee_prepare_irq (uint8_t payload[GOODIX_QSEE_IRQ_SIZE])
++goodix_qsee_prepare_irq (const struct goodix_qsee_profile *p, uint8_t *payload)
+ {
+-  put32 (payload + IRQ_CTRL_MODE, 0x02000000);
+-  put32 (payload + IRQ_CTRL_SIZE, 512);
+-  put32 (payload + IRQ_CTRL_ARM, 1);
++  if (p->irq_clear8)
++    payload[p->irq_clear8] = 0;
++  if (p->irq_clear64)
++    memset (payload + p->irq_clear64, 0, 8);
++  put32 (payload + p->irq_mode, 0x02000000);
++  put32 (payload + p->irq_size, 512);
++  put32 (payload + p->irq_arm, 1);
+   return true;
+ }
+ 
+ bool
+-goodix_qsee_parse_irq (const uint8_t payload[GOODIX_QSEE_IRQ_SIZE],
+-                 struct goodix_qsee_irq_result *out)
++goodix_qsee_parse_irq (const struct goodix_qsee_profile *p, const uint8_t *payload,
++                       struct goodix_qsee_irq_result *out)
+ {
+   if (!payload || !out)
+     return false;
+   out->status = get32 (payload + 12);
+-  out->mask = get32 (payload + IRQ_MASK);
+-  out->operation = get32 (payload + IRQ_OPERATION);
+-  out->group_id = get32 (payload + IRQ_ENROLL_GROUP);
+-  out->finger_id = get32 (payload + IRQ_ENROLL_FINGER);
+-  out->samples_remaining = get32 (payload + IRQ_ENROLL_REMAIN);
++  out->mask = get32 (payload + p->irq_mask);
++  out->operation = get32 (payload + p->irq_operation);
++  out->group_id = get32 (payload + p->irq_group);
++  out->finger_id = get32 (payload + p->irq_finger);
++  out->samples_remaining = get32 (payload + p->irq_remaining);
++  out->more_pending = p->irq_drain_on_arm2 && get32 (payload + p->irq_arm) == 2;
+   return true;
+ }
+ 
+ bool
+-goodix_qsee_build_enroll (uint8_t *payload, size_t size, uint32_t group_id,
+-                    const uint8_t hat[GOODIX_QSEE_HAT_SIZE])
++goodix_qsee_build_enroll (const struct goodix_qsee_profile *p, uint8_t *payload,
++                          size_t size, uint32_t group_id,
++                          const uint8_t hat[GOODIX_QSEE_HAT_SIZE])
+ {
+-  if (!payload || !hat || size < 180)
++  if (!payload || !hat || size < p->enroll_len)
+     return false;
+-  memset (payload, 0, 180);
+-  put32 (payload + 100, group_id);
+-  memcpy (payload + 110, hat, GOODIX_QSEE_HAT_SIZE);
++  memset (payload, 0, p->enroll_len);
++  put32 (payload + p->enroll_group, group_id);
++  memcpy (payload + p->enroll_hat, hat, GOODIX_QSEE_HAT_SIZE);
+   return true;
+ }
+ 
+ bool
+-goodix_qsee_build_finger_command (uint8_t *payload, size_t size,
+-                            uint32_t group_id, uint32_t finger_id)
++goodix_qsee_build_finger_command (const struct goodix_qsee_profile *p, uint8_t *payload,
++                                  size_t size, size_t len,
++                                  uint32_t group_id, uint32_t finger_id)
+ {
+-  if (!payload || size < 112)
++  if (!payload || size < len || len < p->finger_id + 4)
+     return false;
+-  memset (payload, 0, 112);
+-  put32 (payload + 100, group_id);
+-  put32 (payload + 104, finger_id);
++  memset (payload, 0, len);
++  put32 (payload + p->finger_group, group_id);
++  put32 (payload + p->finger_id, finger_id);
++  return true;
++}
++
++bool
++goodix_qsee_build_finish (const struct goodix_qsee_profile *p, uint8_t *payload,
++                          size_t size, const uint8_t *irq)
++{
++  uint32_t mask, operation;
++
++  if (!payload || !irq || size < p->finish_len)
++    return false;
++  mask = get32 (irq + p->irq_mask);
++  operation = get32 (irq + p->irq_operation);
++  if (p->finish_big_endian)
++    {
++      mask = to_be32 (mask);
++      operation = to_be32 (operation);
++    }
++  memset (payload, 0, p->finish_len);
++  put32 (payload + p->finish_mask, mask);
++  put32 (payload + p->finish_operation, operation);
++  memcpy (payload + p->finish_group, irq + p->irq_group, 4);
++  memcpy (payload + p->finish_finger, irq + p->irq_finger, 4);
+   return true;
+ }
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-proto.h b/libfprint/drivers/goodixqsee/goodix-qsee-proto.h
+index a90fc52..4ad6faa 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-proto.h
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-proto.h
+@@ -5,11 +5,10 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
+-#define GOODIX_QSEE_PROFILE_V1 1u
++#include "goodix-qsee-profile.h"
++
+ #define GOODIX_QSEE_GROUP_DEFAULT 0u
+-#define GOODIX_QSEE_ENUMERATE_SIZE 184u
+ #define GOODIX_QSEE_ENUMERATE_MAX 10u
+-#define GOODIX_QSEE_IRQ_SIZE 327624u
+ #define GOODIX_QSEE_HAT_SIZE 69u
+ #define GOODIX_QSEE_RESPONSE_SIZE 8u
+ 
+@@ -46,15 +45,22 @@ struct goodix_qsee_irq_result {
+   uint32_t group_id;
+   uint32_t finger_id;
+   uint32_t samples_remaining;
++  bool more_pending;
+ };
+ 
+-size_t goodix_qsee_parse_enumerate (const uint8_t payload[GOODIX_QSEE_ENUMERATE_SIZE],
+-                              struct goodix_qsee_finger out[GOODIX_QSEE_ENUMERATE_MAX],
+-                              bool *count_mismatch);
+-bool goodix_qsee_prepare_irq (uint8_t payload[GOODIX_QSEE_IRQ_SIZE]);
+-bool goodix_qsee_parse_irq (const uint8_t payload[GOODIX_QSEE_IRQ_SIZE],
+-                      struct goodix_qsee_irq_result *out);
+-bool goodix_qsee_build_enroll (uint8_t *payload, size_t size, uint32_t group_id,
+-                         const uint8_t hat[GOODIX_QSEE_HAT_SIZE]);
+-bool goodix_qsee_build_finger_command (uint8_t *payload, size_t size,
+-                                 uint32_t group_id, uint32_t finger_id);
++/* Every buffer below is at least the profile's length for that command. */
++size_t goodix_qsee_parse_enumerate (const struct goodix_qsee_profile *p,
++                                    const uint8_t *payload,
++                                    struct goodix_qsee_finger out[GOODIX_QSEE_ENUMERATE_MAX],
++                                    bool *count_mismatch);
++bool goodix_qsee_prepare_irq (const struct goodix_qsee_profile *p, uint8_t *payload);
++bool goodix_qsee_parse_irq (const struct goodix_qsee_profile *p, const uint8_t *payload,
++                            struct goodix_qsee_irq_result *out);
++bool goodix_qsee_build_enroll (const struct goodix_qsee_profile *p, uint8_t *payload,
++                               size_t size, uint32_t group_id,
++                               const uint8_t hat[GOODIX_QSEE_HAT_SIZE]);
++bool goodix_qsee_build_finger_command (const struct goodix_qsee_profile *p, uint8_t *payload,
++                                       size_t size, size_t len,
++                                       uint32_t group_id, uint32_t finger_id);
++bool goodix_qsee_build_finish (const struct goodix_qsee_profile *p, uint8_t *payload,
++                               size_t size, const uint8_t *irq);
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee-transport.c b/libfprint/drivers/goodixqsee/goodix-qsee-transport.c
+index e1a328b..aedf753 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee-transport.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee-transport.c
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: LGPL-2.1-or-later */
+ #include "goodix-qsee-transport.h"
++#include "goodix-qsee-proto.h"
+ 
+ #include <errno.h>
+ #include <fcntl.h>
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.c b/libfprint/drivers/goodixqsee/goodix-qsee.c
+index bf486c2..32c81b2 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
+@@ -28,7 +28,6 @@
+ #define IRQ_IMAGE (1u << 7)
+ #define IRQ_FRAME_DONE (1u << 10)
+ #define IRQ_MAX_DRAIN 12
+-#define ENROLL_STAGES_PROFILE_V1 25
+ 
+ enum worker_operation { WORK_OPEN, WORK_CLOSE, WORK_LIST, WORK_DELETE,
+                         WORK_ENROLL, WORK_IDENTIFY, WORK_CLEAR };
+@@ -63,7 +62,10 @@ G_DEFINE_TYPE (FpiDeviceGoodixQsee, fpi_device_goodixqsee, FP_TYPE_DEVICE)
+ static const FpIdEntry id_table[] = {
+   { .udev_types = FPI_DEVICE_UDEV_SUBTYPE_MISC,
+     .misc_name = "goodix_fp", .misc_compatible = "goodix,gf3626",
+-    .driver_data = GOODIX_QSEE_PROFILE_V1 },
++    .driver_data = GOODIX_QSEE_PROFILE_GFENU },
++  { .udev_types = FPI_DEVICE_UDEV_SUBTYPE_MISC,
++    .misc_name = "goodix_fp", .misc_compatible = "goodix,gf316m",
++    .driver_data = GOODIX_QSEE_PROFILE_MILAN },
+   { .udev_types = 0 }
+ };
+ 
+@@ -136,14 +138,15 @@ read_ta_name (FpDevice *device, GError **error)
+ static gboolean
+ bring_up (FpiDeviceGoodixQsee *self, GError **error)
+ {
+-  static const struct { guint32 command; gsize size; } sequence[] = {
+-    { CMD_DETECT_SENSOR, 520 }, { CMD_INIT, 348 },
+-    { CMD_INIT_FINISHED, 104 }, { CMD_GET_DEV_INFO, 5500 },
++  const struct goodix_qsee_profile *p = self->p;
++  const struct { guint32 command; gsize size; } sequence[] = {
++    { CMD_DETECT_SENSOR, 520 }, { CMD_INIT, p->init_len },
++    { CMD_INIT_FINISHED, p->init_finished_len }, { CMD_GET_DEV_INFO, 5500 },
+   };
+   g_autofree guint8 *payload = g_malloc0 (5500);
+-  guint i;
++  guint i, n = p->get_dev_info ? G_N_ELEMENTS (sequence) : G_N_ELEMENTS (sequence) - 1;
+ 
+-  for (i = 0; i < G_N_ELEMENTS (sequence); i++)
++  for (i = 0; i < n; i++)
+     {
+       memset (payload, 0, sequence[i].size);
+       if (!invoke_success (self, sequence[i].command, payload,
+@@ -156,9 +159,9 @@ bring_up (FpiDeviceGoodixQsee *self, GError **error)
+ static gboolean
+ set_group (FpiDeviceGoodixQsee *self, guint32 group, GError **error)
+ {
+-  guint8 payload[104] = {0};
+-  memcpy (payload + 100, &group, sizeof (group));
+-  return invoke_success (self, CMD_SET_ACTIVE_GROUP, payload, sizeof (payload), error);
++  guint8 payload[GOODIX_QSEE_SMALL_MAX] = {0};
++  memcpy (payload + self->p->set_group, &group, sizeof (group));
++  return invoke_success (self, CMD_SET_ACTIVE_GROUP, payload, self->p->set_group_len, error);
+ }
+ 
+ static GError *
+@@ -219,29 +222,26 @@ queue_progress (FpiDeviceGoodixQsee *self, FpFingerStatusFlags finger_status,
+ static void
+ cancel_armed (FpiDeviceGoodixQsee *self)
+ {
+-  guint8 payload[104] = {0};
++  guint8 payload[GOODIX_QSEE_SMALL_MAX] = {0};
+   guint32 ignored;
+-  goodix_qsee_qsee_invoke (&self->qsee, CMD_CANCEL, payload, sizeof (payload), &ignored);
++  goodix_qsee_qsee_invoke (&self->qsee, CMD_CANCEL, payload, self->p->cancel_len, &ignored);
+ }
+ 
+ static gboolean
+ finish_authentication (FpiDeviceGoodixQsee *self, const guint8 *context,
+                        GError **error)
+ {
+-  guint8 payload[124] = {0};
+-  guint32 value;
+-  memcpy (&value, context + 100, 4); value = GUINT32_TO_BE (value); memcpy (payload + 104, &value, 4);
+-  memcpy (&value, context + 104, 4); value = GUINT32_TO_BE (value); memcpy (payload + 108, &value, 4);
+-  memcpy (payload + 112, context + 0x4fce4, 4);
+-  memcpy (payload + 116, context + 0x4fce8, 4);
+-  return invoke_success (self, CMD_AUTHENTICATE_FINISH, payload, sizeof (payload), error);
++  guint8 payload[GOODIX_QSEE_SMALL_MAX];
++  goodix_qsee_build_finish (self->p, payload, sizeof (payload), context);
++  return invoke_success (self, CMD_AUTHENTICATE_FINISH, payload, self->p->finish_len, error);
+ }
+ 
+ static struct interactive_result *
+ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+                    GCancellable *cancellable, GError **error)
+ {
+-  g_autofree guint8 *irq = g_malloc0 (GOODIX_QSEE_IRQ_SIZE);
++  const struct goodix_qsee_profile *p = self->p;
++  g_autofree guint8 *irq = g_malloc0 (p->irq_len);
+   struct interactive_result *result = NULL;
+   gint64 deadline = g_get_monotonic_time () + (enrolling ? 120 : 30) * G_TIME_SPAN_SECOND;
+   gboolean armed = FALSE;
+@@ -250,24 +250,31 @@ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+   if (!set_group (self, GOODIX_QSEE_GROUP_DEFAULT, error)) return NULL;
+   if (enrolling)
+     {
+-      guint8 pre[112] = {0}, enroll[180], hat[GOODIX_QSEE_HAT_SIZE];
++      guint8 pre[GOODIX_QSEE_SMALL_MAX] = {0}, enroll[GOODIX_QSEE_SMALL_MAX];
++      guint8 hat[GOODIX_QSEE_HAT_SIZE];
+       guint64 challenge;
+-      if (!invoke_success (self, CMD_PRE_ENROLL, pre, sizeof (pre), error)) return NULL;
+-      memcpy (&challenge, pre + 104, sizeof (challenge));
+-      if (!challenge || !self->token_provider (challenge, hat, error, self->token_provider_data) ||
+-          !goodix_qsee_build_enroll (enroll, sizeof (enroll), GOODIX_QSEE_GROUP_DEFAULT, hat) ||
+-          !invoke_success (self, CMD_ENROLL, enroll, sizeof (enroll), error)) return NULL;
++      if (!invoke_success (self, CMD_PRE_ENROLL, pre, p->pre_enroll_len, error)) return NULL;
++      memcpy (&challenge, pre + p->pre_enroll_challenge, sizeof (challenge));
++      fp_dbg ("PRE_ENROLL challenge 0x%016" G_GINT64_MODIFIER "x", challenge);
++      if (!challenge)
++        { g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
++                               "PRE_ENROLL returned no challenge"); return NULL; }
++      if (!self->token_provider (challenge, hat, error, self->token_provider_data) ||
++          !goodix_qsee_build_enroll (p, enroll, sizeof (enroll), GOODIX_QSEE_GROUP_DEFAULT, hat) ||
++          !invoke_success (self, CMD_ENROLL, enroll, p->enroll_len, error)) return NULL;
+     }
+   else
+     {
+-      guint8 auth[112] = {0};
+-      memcpy (auth + 100, &(guint32){GOODIX_QSEE_GROUP_DEFAULT}, 4);
+-      if (!invoke_success (self, CMD_AUTHENTICATE, auth, sizeof (auth), error)) return NULL;
++      guint8 auth[GOODIX_QSEE_SMALL_MAX] = {0};
++      memcpy (auth + p->auth_group, &(guint32){GOODIX_QSEE_GROUP_DEFAULT}, 4);
++      if (p->auth_screen)   /* screen state as the HAL reports it; -1 = unknown */
++        memcpy (auth + p->auth_screen, &(guint32){0xffffffffu}, 4);
++      if (!invoke_success (self, CMD_AUTHENTICATE, auth, p->auth_len, error)) return NULL;
+     }
+   armed = TRUE;
+   if (goodix_qsee_sensor_enable_irq (&self->sensor))
+     { g_propagate_error (error, io_error ("enabling Goodix IRQ")); goto out; }
+-  goodix_qsee_prepare_irq (irq);
++  goodix_qsee_prepare_irq (p, irq);
+   while (g_get_monotonic_time () < deadline)
+     {
+       int wait, drain;
+@@ -279,14 +286,15 @@ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+       for (drain = 0; drain < IRQ_MAX_DRAIN; drain++)
+         {
+           struct goodix_qsee_irq_result event;
+-          goodix_qsee_prepare_irq (irq);
+-          if (!invoke (self, 1016, irq, GOODIX_QSEE_IRQ_SIZE, &status, error)) goto out;
+-          goodix_qsee_parse_irq (irq, &event);
++          goodix_qsee_prepare_irq (p, irq);
++          if (!invoke (self, 1016, irq, p->irq_len, &status, error)) goto out;
++          goodix_qsee_parse_irq (p, irq, &event);
+           event.status = status;
+-          fp_dbg ("IRQ drain %d: mask=0x%08x operation=%u status=%u group=%u finger=%u remaining=%u",
++          fp_dbg ("IRQ drain %d: mask=0x%08x operation=%u status=%u group=%u finger=%u remaining=%u more=%d",
+                   drain, event.mask, event.operation, event.status,
+-                  event.group_id, event.finger_id, event.samples_remaining);
+-          if (!event.mask) break;
++                  event.group_id, event.finger_id, event.samples_remaining,
++                  event.more_pending);
++          if (!event.mask && !event.more_pending) break;
+           if (event.mask & IRQ_FINGER_DOWN)
+             queue_progress (self, FP_FINGER_STATUS_PRESENT, -1, NULL);
+           if (event.mask & IRQ_FINGER_UP)
+@@ -294,22 +302,23 @@ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+           if (!(event.mask & (IRQ_IMAGE | IRQ_FRAME_DONE))) continue;
+           if (enrolling)
+             {
+-              gint completed = CLAMP (ENROLL_STAGES_PROFILE_V1 -
++              gint completed = CLAMP (p->enroll_stages -
+                                       (gint) event.samples_remaining,
+-                                      0, ENROLL_STAGES_PROFILE_V1);
++                                      0, p->enroll_stages);
+               queue_progress (self, FP_FINGER_STATUS_PRESENT, completed,
+                               retry_for_status (event.status));
+               if (!event.samples_remaining && event.finger_id)
+                 {
+-                  guint8 save[112];
+-                  goodix_qsee_build_finger_command (save, sizeof (save), event.group_id, event.finger_id);
+-                  if (!invoke_success (self, CMD_SAVE, save, sizeof (save), error)) goto out;
++                  guint8 save[GOODIX_QSEE_SMALL_MAX];
++                  goodix_qsee_build_finger_command (p, save, sizeof (save), p->save_len,
++                                                    event.group_id, event.finger_id);
++                  if (!invoke_success (self, CMD_SAVE, save, p->save_len, error)) goto out;
+                   {
+                     g_autoptr(GError) refresh_error = NULL;
+-                    guint8 auth_id[112] = {0};
++                    guint8 auth_id[GOODIX_QSEE_SMALL_MAX] = {0};
+                     if (!set_group (self, event.group_id, &refresh_error) ||
+                         !invoke_success (self, CMD_GET_AUTH_ID, auth_id,
+-                                         sizeof (auth_id), &refresh_error))
++                                         p->get_auth_id_len, &refresh_error))
+                       fp_warn ("Enrollment saved but auth-id refresh failed: %s",
+                                refresh_error->message);
+                   }
+@@ -351,6 +360,9 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+     {
+     case WORK_OPEN:
+       self->profile = fpi_device_get_driver_data (FP_DEVICE (self));
++      self->p = goodix_qsee_profile_get (self->profile);
++      if (!self->p)
++        { error = fpi_device_error_new (FP_DEVICE_ERROR_NOT_SUPPORTED); break; }
+       if (!self->ta_name)
+         self->ta_name = read_ta_name (FP_DEVICE (self), &error);
+       if (!self->ta_name) break;
+@@ -370,23 +382,24 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+       return;
+     case WORK_LIST:
+       {
+-        g_autofree guint8 *payload = g_malloc0 (GOODIX_QSEE_ENUMERATE_SIZE);
++        g_autofree guint8 *payload = g_malloc0 (self->p->enumerate_len);
+         struct list_result *result = g_new0 (struct list_result, 1);
+         if (!set_group (self, work->group_id, &error) ||
+             !invoke_success (self, CMD_ENUMERATE, payload,
+-                             GOODIX_QSEE_ENUMERATE_SIZE, &error))
++                             self->p->enumerate_len, &error))
+           { g_free (result); break; }
+-        result->count = goodix_qsee_parse_enumerate (payload, result->fingers,
++        result->count = goodix_qsee_parse_enumerate (self->p, payload, result->fingers,
+                                                      &result->count_mismatch);
+         g_task_return_pointer (task, result, g_free);
+         return;
+       }
+     case WORK_DELETE:
+       {
+-        guint8 payload[112];
+-        goodix_qsee_build_finger_command (payload, sizeof (payload),
++        guint8 payload[GOODIX_QSEE_SMALL_MAX];
++        goodix_qsee_build_finger_command (self->p, payload, sizeof (payload),
++                                          self->p->remove_len,
+                                           work->group_id, work->finger_id);
+-        if (!invoke_success (self, CMD_REMOVE, payload, sizeof (payload), &error))
++        if (!invoke_success (self, CMD_REMOVE, payload, self->p->remove_len, &error))
+           break;
+         g_task_return_boolean (task, TRUE);
+         return;
+@@ -402,22 +415,23 @@ worker_thread (GTask *task, gpointer object, gpointer task_data,
+       }
+     case WORK_CLEAR:
+       {
+-        guint8 enumerate[GOODIX_QSEE_ENUMERATE_SIZE] = {0};
++        guint8 enumerate[GOODIX_QSEE_SMALL_MAX] = {0};
+         struct goodix_qsee_finger fingers[GOODIX_QSEE_ENUMERATE_MAX];
+         size_t count, i;
+         if (!set_group (self, GOODIX_QSEE_GROUP_DEFAULT, &error) ||
+-            !invoke_success (self, CMD_ENUMERATE, enumerate, sizeof (enumerate), &error))
++            !invoke_success (self, CMD_ENUMERATE, enumerate, self->p->enumerate_len, &error))
+           break;
+-        count = goodix_qsee_parse_enumerate (enumerate, fingers, NULL);
++        count = goodix_qsee_parse_enumerate (self->p, enumerate, fingers, NULL);
+         for (i = 0; i < count; i++)
+           {
+-            guint8 remove[112];
++            guint8 remove[GOODIX_QSEE_SMALL_MAX];
+             if (g_cancellable_is_cancelled (cancellable))
+               { g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_CANCELLED,
+                                      "Clear storage cancelled"); break; }
+-            goodix_qsee_build_finger_command (remove, sizeof (remove),
+-                                               fingers[i].group_id, fingers[i].finger_id);
+-            if (!invoke_success (self, CMD_REMOVE, remove, sizeof (remove), &error)) break;
++            goodix_qsee_build_finger_command (self->p, remove, sizeof (remove),
++                                              self->p->remove_len,
++                                              fingers[i].group_id, fingers[i].finger_id);
++            if (!invoke_success (self, CMD_REMOVE, remove, self->p->remove_len, &error)) break;
+           }
+         if (error) break;
+         g_task_return_boolean (task, TRUE);
+@@ -581,6 +595,12 @@ goodix_probe (FpDevice *device)
+   g_autofree gchar *device_id = NULL;
+ 
+   self->profile = fpi_device_get_driver_data (device);
++  self->p = goodix_qsee_profile_get (self->profile);
++  if (!self->p)
++    { fpi_device_probe_complete (device, NULL, NULL,
++                                 fpi_device_error_new (FP_DEVICE_ERROR_NOT_SUPPORTED));
++      return; }
++  fpi_device_set_nr_enroll_stages (device, self->p->enroll_stages);
+   self->ta_name = read_ta_name (device, &error);
+   if (self->ta_name)
+     device_id = g_strdup_printf ("profile-%u:%s", self->profile, self->ta_name);
+@@ -614,7 +634,7 @@ fpi_device_goodixqsee_class_init (FpiDeviceGoodixQseeClass *klass)
+   device_class->type = FP_DEVICE_TYPE_UDEV;
+   device_class->id_table = id_table;
+   device_class->scan_type = FP_SCAN_TYPE_PRESS;
+-  device_class->nr_enroll_stages = ENROLL_STAGES_PROFILE_V1;
++  device_class->nr_enroll_stages = 25;
+   device_class->temp_hot_seconds = -1;
+   device_class->open = goodix_open;
+   device_class->probe = goodix_probe;
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.h b/libfprint/drivers/goodixqsee/goodix-qsee.h
+index f2c67dc..7a2af28 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.h
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.h
+@@ -2,6 +2,7 @@
+ #pragma once
+ 
+ #include "fpi-device.h"
++#include "goodix-qsee-profile.h"
+ #include "goodix-qsee-sensor.h"
+ #include "goodix-qsee-transport.h"
+ #include "goodix-qsee-token.h"
+@@ -16,6 +17,7 @@ struct _FpiDeviceGoodixQsee
+   struct goodix_qsee_qsee qsee;
+   gchar *ta_name;
+   guint profile;
++  const struct goodix_qsee_profile *p;
+   GoodixQseeTokenProvider token_provider;
+   gpointer token_provider_data;
+ };
+diff --git a/tests/goodix-qsee-proto.c b/tests/goodix-qsee-proto.c
+index 316ef52..4651ed9 100644
+--- a/tests/goodix-qsee-proto.c
++++ b/tests/goodix-qsee-proto.c
+@@ -2,42 +2,112 @@
+ #include "drivers/goodixqsee/goodix-qsee-proto.h"
+ 
+ #include <assert.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ static void put32 (uint8_t *p, uint32_t v) { memcpy (p, &v, 4); }
+-static uint32_t get32 (uint8_t *p) { uint32_t v; memcpy (&v, p, 4); return v; }
++static uint32_t get32 (const uint8_t *p) { uint32_t v; memcpy (&v, p, 4); return v; }
+ 
+-int
+-main (void)
++/* The gfenu layout as the driver had it hard-coded before profiles. */
++static void
++test_gfenu (void)
+ {
+-  uint8_t enumerate[GOODIX_QSEE_ENUMERATE_SIZE] = {0};
+-  uint8_t irq[GOODIX_QSEE_IRQ_SIZE] = {0};
+-  uint8_t response[GOODIX_QSEE_RESPONSE_SIZE] = {0};
+-  uint8_t enroll[180], hat[GOODIX_QSEE_HAT_SIZE] = {0};
++  const struct goodix_qsee_profile *p = goodix_qsee_profile_get (GOODIX_QSEE_PROFILE_GFENU);
++  uint8_t enumerate[184] = {0}, enroll[180], finish[124], finger[112];
++  uint8_t hat[GOODIX_QSEE_HAT_SIZE] = {0};
++  uint8_t *irq = calloc (1, p->irq_len);
+   struct goodix_qsee_finger fingers[GOODIX_QSEE_ENUMERATE_MAX];
+   struct goodix_qsee_irq_result result;
+   bool mismatch;
+ 
+-  put32 (response, GOODIX_QSEE_TOO_FAST);
+-  assert (goodix_qsee_parse_response_status (response) == GOODIX_QSEE_TOO_FAST);
+-  put32 (response + 4, 1);
+-  assert (goodix_qsee_parse_response_status (response) == GOODIX_QSEE_TA_DEAD);
++  assert (p && irq && p->enumerate_len == sizeof (enumerate));
+ 
+   put32 (enumerate + 100, 2);
+   put32 (enumerate + 104, 3); put32 (enumerate + 144, 0x1234);
+   put32 (enumerate + 112, 4); put32 (enumerate + 152, 0x5678);
+-  assert (goodix_qsee_parse_enumerate (enumerate, fingers, &mismatch) == 2);
++  assert (goodix_qsee_parse_enumerate (p, enumerate, fingers, &mismatch) == 2);
+   assert (!mismatch && fingers[0].group_id == 3 && fingers[1].finger_id == 0x5678);
+ 
+-  assert (goodix_qsee_prepare_irq (irq));
++  assert (goodix_qsee_prepare_irq (p, irq));
+   assert (get32 (irq + 327049) == 0x02000000 && get32 (irq + 327616) == 1);
+   put32 (irq + 12, GOODIX_QSEE_TOO_FAST); put32 (irq + 100, 1u << 7);
+-  put32 (irq + 0x4fce8, 0xabcdef01); put32 (irq + 0x4fcec, 4);
+-  assert (goodix_qsee_parse_irq (irq, &result));
+-  assert (result.status == GOODIX_QSEE_TOO_FAST && result.finger_id == 0xabcdef01 && result.samples_remaining == 4);
++  put32 (irq + 104, 9);
++  put32 (irq + 0x4fce4, 5); put32 (irq + 0x4fce8, 0xabcdef01); put32 (irq + 0x4fcec, 4);
++  assert (goodix_qsee_parse_irq (p, irq, &result));
++  assert (result.status == GOODIX_QSEE_TOO_FAST && result.finger_id == 0xabcdef01 &&
++          result.samples_remaining == 4 && !result.more_pending);
++
++  assert (goodix_qsee_build_finish (p, finish, sizeof (finish), irq));
++  assert (get32 (finish + 104) == 0x80000000u && get32 (finish + 108) == 0x09000000u);
++  assert (get32 (finish + 112) == 5 && get32 (finish + 116) == 0xabcdef01);
+ 
+   put32 (hat + 1, 0x44332211);
+-  assert (goodix_qsee_build_enroll (enroll, sizeof (enroll), 7, hat));
++  assert (goodix_qsee_build_enroll (p, enroll, sizeof (enroll), 7, hat));
+   assert (get32 (enroll + 100) == 7 && !memcmp (enroll + 110, hat, sizeof (hat)));
++
++  assert (goodix_qsee_build_finger_command (p, finger, sizeof (finger), p->save_len, 1, 2));
++  assert (get32 (finger + 100) == 1 && get32 (finger + 104) == 2);
++  free (irq);
++}
++
++/* The Milan layout recovered from libgf_hal.so (see the driver README). */
++static void
++test_milan (void)
++{
++  const struct goodix_qsee_profile *p = goodix_qsee_profile_get (GOODIX_QSEE_PROFILE_MILAN);
++  uint8_t enumerate[180] = {0}, enroll[176], finish[120], remove[188];
++  uint8_t hat[GOODIX_QSEE_HAT_SIZE] = {0};
++  uint8_t *irq = calloc (1, p->irq_len);
++  struct goodix_qsee_finger fingers[GOODIX_QSEE_ENUMERATE_MAX];
++  struct goodix_qsee_irq_result result;
++  bool mismatch = true;
++
++  assert (p && irq && p->enumerate_len == sizeof (enumerate));
++  assert (p->irq_len == 327584 && !p->get_dev_info);
++
++  put32 (enumerate + 100, 3); put32 (enumerate + 140, 0x1234);
++  put32 (enumerate + 108, 4); put32 (enumerate + 148, 0x5678);
++  assert (goodix_qsee_parse_enumerate (p, enumerate, fingers, &mismatch) == 2);
++  assert (!mismatch && fingers[0].group_id == 3 && fingers[1].group_id == 4 &&
++          fingers[1].finger_id == 0x5678);
++
++  irq[0x4fd4c] = 0xff;
++  assert (goodix_qsee_prepare_irq (p, irq));
++  assert (irq[0x4fd4c] == 0 && get32 (irq + 0x4fd65) == 0x02000000 &&
++          get32 (irq + 0x4fd94) == 512 && get32 (irq + 0x4ff9c) == 1);
++  put32 (irq + 96, 1u << 7); put32 (irq + 100, 9);
++  put32 (irq + 0x4fcc0, 5); put32 (irq + 0x4fcc4, 0xabcdef01); put32 (irq + 0x4fcc8, 4);
++  put32 (irq + 0x4ff9c, 2);
++  assert (goodix_qsee_parse_irq (p, irq, &result));
++  assert (result.mask == 0x80 && result.operation == 9 && result.group_id == 5 &&
++          result.finger_id == 0xabcdef01 && result.samples_remaining == 4 &&
++          result.more_pending);
++
++  assert (goodix_qsee_build_finish (p, finish, sizeof (finish), irq));
++  assert (get32 (finish + 100) == 9 && get32 (finish + 104) == 0x80);
++  assert (get32 (finish + 108) == 5 && get32 (finish + 112) == 0xabcdef01);
++
++  put32 (hat + 1, 0x44332211);
++  assert (goodix_qsee_build_enroll (p, enroll, sizeof (enroll), 7, hat));
++  assert (get32 (enroll + 96) == 7 && !memcmp (enroll + 106, hat, sizeof (hat)));
++
++  assert (goodix_qsee_build_finger_command (p, remove, sizeof (remove), p->remove_len, 1, 2));
++  assert (get32 (remove + 96) == 1 && get32 (remove + 100) == 2);
++  free (irq);
++}
++
++int
++main (void)
++{
++  uint8_t response[GOODIX_QSEE_RESPONSE_SIZE] = {0};
++
++  put32 (response, GOODIX_QSEE_TOO_FAST);
++  assert (goodix_qsee_parse_response_status (response) == GOODIX_QSEE_TOO_FAST);
++  put32 (response + 4, 1);
++  assert (goodix_qsee_parse_response_status (response) == GOODIX_QSEE_TA_DEAD);
++
++  assert (!goodix_qsee_profile_get (0));
++  test_gfenu ();
++  test_milan ();
+   return 0;
+ }
+-- 
+2.47.3
+

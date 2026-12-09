@@ -1,0 +1,36 @@
+From f17c422fa8caf211860bfafc3d4fb66b5d41c2ac Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Dawid=20Wr=C3=B3bel?= <me@dawidwrobel.com>
+Date: Sat, 8 Aug 2026 11:16:28 +0200
+Subject: [PATCH 05/18] goodixqsee: document fprintd device policy
+
+---
+ libfprint/drivers/goodixqsee/README.md | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/libfprint/drivers/goodixqsee/README.md b/libfprint/drivers/goodixqsee/README.md
+index b1d4166..db6d343 100644
+--- a/libfprint/drivers/goodixqsee/README.md
++++ b/libfprint/drivers/goodixqsee/README.md
+@@ -12,6 +12,19 @@ listener services.
+ Print data contains a protocol-profile number, group ID, and Goodix finger ID.
+ Images and templates remain sealed in the configured listener storage.
+ 
++The stock fprintd systemd sandbox may need a downstream device-policy drop-in:
++
++```ini
++[Service]
++DeviceAllow=/dev/goodix_fp rw
++DeviceAllow=char-tee rw
++```
++
++The TEE implementation is discovered by `TEE_IOC_VERSION`, so a fixed
++`/dev/tee0` or `/dev/tee1` rule is not reliable.  fprintd does not need access
++to `/dev/teeprivN`; that privileged node belongs only to the machine-wide
++supplicant and application loader.
++
+ Enrollment currently uses the reference platform's challenge-only 69-byte HAT
+ fallback.  `GoodixQseeTokenProvider` is the boundary for replacing it with a
+ complete Gatekeeper-signed HAT supplied by a separate credential service.  The
+-- 
+2.47.3
+

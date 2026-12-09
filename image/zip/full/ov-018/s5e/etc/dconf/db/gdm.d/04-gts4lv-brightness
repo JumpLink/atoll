@@ -1,0 +1,3 @@
+[org/gnome/settings-daemon/plugins/power]
+# No automatic brightness: its jumps disturbed (owner, 2026-11-13); the slider alone sets the level.
+ambient-enabled=false

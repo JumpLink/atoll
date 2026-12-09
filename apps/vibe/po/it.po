@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dictate\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-11-30 01:10+0100\n"
+"POT-Creation-Date: 2026-12-09 16:01+0100\n"
 "PO-Revision-Date: 2026-11-24 16:47+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Italian\n"
@@ -35,11 +35,11 @@ msgstr "Chiamate"
 msgid "Messages"
 msgstr "Messaggi"
 
-#: src/dictate-access.c
+#: src/dictate-access.c src/dictate-tools-dev.c
 msgid "Contacts"
 msgstr "Contatti"
 
-#: src/dictate-access.c
+#: src/dictate-access.c src/dictate-tools-dev.c
 msgid "Calendar"
 msgstr "Calendario"
 
@@ -60,7 +60,7 @@ msgstr "App"
 msgid "Files"
 msgstr "File"
 
-#: src/dictate-access.c
+#: src/dictate-access.c src/dictate-tools-dev.c
 msgid "Camera"
 msgstr "Fotocamera"
 
@@ -272,7 +272,7 @@ msgstr "Modello"
 msgid "Time"
 msgstr "Tempo"
 
-#: src/dictate-debuglog-page.c
+#: src/dictate-debuglog-page.c src/dictate-tools-dev.c
 msgid "Phone"
 msgstr "Telefono"
 
@@ -882,6 +882,49 @@ msgid "Off"
 msgstr "Off"
 
 #: src/dictate-settings.c
+msgid "Needs the Vibe developer tools, from Software"
+msgstr "Richiede gli strumenti di sviluppo di Vibe, da Software"
+
+#: src/dictate-settings.c
+msgid "Make, build and publish apps for VibeOS with Vibe and a coding agent"
+msgstr ""
+"Crea, compila e pubblica app per VibeOS con Vibe e un agente di "
+"programmazione"
+
+#: src/dictate-settings.c
+msgid "Get the Vibe developer tools?"
+msgstr "Ottenere gli strumenti di sviluppo di Vibe?"
+
+#: src/dictate-settings.c
+msgid ""
+"Vibe Dev mode needs the Vibe developer tools, which are not on this phone. "
+"Software has them, and nothing is installed until you install them there."
+msgstr ""
+"La modalità sviluppatore di Vibe richiede gli strumenti di sviluppo di Vibe, "
+"che non sono su questo telefono. Software li offre, e non viene installato "
+"nulla finché non li installi lì."
+
+#: src/dictate-settings.c
+msgid "Open Software"
+msgstr "Apri Software"
+
+#: src/dictate-settings.c
+msgid "Turn on Vibe Dev mode?"
+msgstr "Attivare la modalità sviluppatore di Vibe?"
+
+#: src/dictate-settings.c src/vibe-window.c
+msgid "Turn on"
+msgstr "Attiva"
+
+#: src/dictate-settings.c
+msgid "Development"
+msgstr "Sviluppo"
+
+#: src/dictate-settings.c
+msgid "Vibe Dev mode"
+msgstr "Modalità sviluppatore di Vibe"
+
+#: src/dictate-settings.c
 msgid "Speech rate"
 msgstr "Velocità della voce"
 
@@ -1077,6 +1120,17 @@ msgstr "Visualizza registro di debug"
 msgid "About Vibe"
 msgstr "Informazioni su Vibe"
 
+#: src/dictate-stage.c
+msgid "Type to Vibe"
+msgstr "Scrivi a Vibe"
+
+#. the action's own verb where it has one: "Sending in three…", "Calling in three…" (`go` is the button's label, so
+#. * it is compared with the same string in the same context)
+#. K5: it goes by itself; the button does it now, with the action's own verb where it has one
+#: src/dictate-stage.c src/dictate-tools-phone.c src/vibe-window.c
+msgid "Send"
+msgstr "Invia"
+
 #. TRANSLATORS: a bubble's name for screen readers; %s is what the user said
 #: src/dictate-stage.c
 #, c-format
@@ -1123,6 +1177,385 @@ msgstr "È troppo lungo per rispondere"
 #: src/dictate-talk.c
 msgid "The language model could not answer"
 msgstr "Il modello linguistico non ha potuto rispondere"
+
+#: src/dictate-tools-dev.c
+msgid "The developer tools cannot be reached"
+msgstr "Gli strumenti di sviluppo non sono raggiungibili"
+
+#: src/dictate-tools-dev.c
+msgid "The developer tools here cannot do this yet"
+msgstr "Gli strumenti di sviluppo qui non possono ancora farlo"
+
+#: src/dictate-tools-dev.c
+msgid "Network"
+msgstr "Rete"
+
+#: src/dictate-tools-dev.c
+msgid "Location"
+msgstr "Posizione"
+
+#: src/dictate-tools-dev.c
+msgid "Microphone"
+msgstr "Microfono"
+
+#: src/dictate-tools-dev.c
+msgid "SMS"
+msgstr "SMS"
+
+#: src/dictate-tools-dev.c
+msgid "Files and media"
+msgstr "File e contenuti multimediali"
+
+#: src/dictate-tools-dev.c
+msgid "Run in the background"
+msgstr "Esecuzione in background"
+
+#: src/dictate-tools-dev.c
+msgid "None"
+msgstr "Nessuno"
+
+#: src/dictate-tools-dev.c
+msgid "App"
+msgstr "App"
+
+#: src/dictate-tools-dev.c
+msgid "App id"
+msgstr "ID dell'app"
+
+#: src/dictate-tools-dev.c
+msgid "Version"
+msgstr "Versione"
+
+#: src/dictate-tools-dev.c
+msgid "Note"
+msgstr "Nota"
+
+#: src/dictate-tools-dev.c
+msgid "Its id is in VibeOS's own namespace"
+msgstr "Il suo ID è nello spazio dei nomi riservato a VibeOS"
+
+#: src/dictate-tools-dev.c
+msgid "Its name has hidden characters, shown as �"
+msgstr "Il nome contiene caratteri nascosti, mostrati come �"
+
+#: src/dictate-tools-dev.c
+msgid "It asks for every permission"
+msgstr "Chiede tutte le autorizzazioni"
+
+#: src/dictate-tools-dev.c
+msgid "Problems"
+msgstr "Problemi"
+
+#: src/dictate-tools-dev.c
+msgid "On: it gets only the permissions above"
+msgstr "Attivo: riceve solo le autorizzazioni qui sopra"
+
+#: src/dictate-tools-dev.c
+msgid "On: it sees only its own project, and compiles offline"
+msgstr "Attivo: vede solo il proprio progetto e compila offline"
+
+#: src/dictate-tools-dev.c
+msgid "Off: it runs with all your rights"
+msgstr "Disattivato: viene eseguito con tutti i tuoi diritti"
+
+#: src/dictate-tools-dev.c
+msgid "Missing: the developer tools will refuse it"
+msgstr "Mancante: gli strumenti di sviluppo lo rifiuteranno"
+
+#. TRANSLATORS: on a card, once an app project has been made; %s is its app id: top.example.notes
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "Created %s"
+msgstr "Creata: %s"
+
+#: src/dictate-tools-dev.c
+msgid "New app"
+msgstr "Nuova app"
+
+#: src/dictate-tools-dev.c
+msgid "Create"
+msgstr "Crea"
+
+#: src/dictate-tools-dev.c
+msgid "Template"
+msgstr "Modello"
+
+#: src/dictate-tools-dev.c
+msgid "Build"
+msgstr "Compila"
+
+#: src/dictate-tools-dev.c
+msgid "Build started"
+msgstr "Compilazione avviata"
+
+#: src/dictate-tools-dev.c
+msgid "Run"
+msgstr "Avvia"
+
+#: src/dictate-tools-dev.c
+msgid "Started"
+msgstr "Avviato"
+
+#: src/dictate-tools-dev.c
+msgid "Make package"
+msgstr "Crea pacchetto"
+
+#: src/dictate-tools-dev.c
+msgid "Packaging started"
+msgstr "Creazione del pacchetto avviata"
+
+#: src/dictate-tools-dev.c
+msgid "Permissions"
+msgstr "Autorizzazioni"
+
+#: src/dictate-tools-dev.c
+msgid "Sandbox"
+msgstr "Sandbox"
+
+#: src/dictate-tools-dev.c
+msgid "Install"
+msgstr "Installa"
+
+#: src/dictate-tools-dev.c
+msgid "Handed to App Installer"
+msgstr "Passato a Installer app"
+
+#: src/dictate-tools-dev.c
+msgid "Package"
+msgstr "Pacchetto"
+
+#: src/dictate-tools-dev.c
+msgid "Next"
+msgstr "Poi"
+
+#: src/dictate-tools-dev.c
+msgid "App Installer asks you once more, with your password"
+msgstr "Installer app te lo chiede ancora una volta, con la tua password"
+
+#: src/dictate-tools-dev.c src/vibe-window.c
+msgid "Cancelled"
+msgstr "Annullato"
+
+#. TRANSLATORS: on a card; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "%s could not sign you in"
+msgstr "Accesso a %s non riuscito"
+
+#: src/dictate-tools-dev.c
+msgid "That is not a sign-in code"
+msgstr "Questo non è un codice di accesso"
+
+#: src/dictate-tools-dev.c
+msgid "Then"
+msgstr "Poi"
+
+#: src/dictate-tools-dev.c
+msgid "The install took too long, and was stopped"
+msgstr "L'installazione ha richiesto troppo tempo ed è stata interrotta"
+
+#. TRANSLATORS: on a card; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "%s could not be installed"
+msgstr "Impossibile installare %s"
+
+#. TRANSLATORS: on a card; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid ""
+"%s gave no sign-in page on its own sites, only links elsewhere, which Vibe "
+"does not open"
+msgstr ""
+"%s non ha fornito nessuna pagina di accesso sui propri siti, solo link ad "
+"altri, che Vibe non apre"
+
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "%s gave no sign-in page"
+msgstr "%s non ha fornito nessuna pagina di accesso"
+
+#: src/dictate-tools-dev.c
+msgid "The sign-in took too long, and was stopped"
+msgstr "L'accesso ha richiesto troppo tempo ed è stato interrotto"
+
+#: src/dictate-tools-dev.c
+msgid "The browser could not open the page"
+msgstr "Il browser non è riuscito ad aprire la pagina"
+
+#. TRANSLATORS: a card's title; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "Install %s"
+msgstr "Installa %s"
+
+#: src/dictate-tools-dev.c
+msgid "Installed"
+msgstr "Installato"
+
+# android: PackageInstaller installing (short)
+#: src/dictate-tools-dev.c ../dictate/src/dictate-download-dialog.c
+msgid "Installing…"
+msgstr "Installazione…"
+
+#: src/dictate-tools-dev.c
+msgid "Agent"
+msgstr "Agente"
+
+#. what is downloaded, from whom, and where it goes, in devd's words (its sentence for all of it, from a devd that
+#. * does not say item by item)
+#: src/dictate-tools-dev.c
+msgid "Downloads"
+msgstr "Scarica"
+
+#: src/dictate-tools-dev.c
+msgid "From"
+msgstr "Da"
+
+#: src/dictate-tools-dev.c
+msgid "What it does"
+msgstr "Cosa fa"
+
+#: src/dictate-tools-dev.c
+msgid "Goes to"
+msgstr "Destinazione"
+
+#. TRANSLATORS: a card's title; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "Sign in to %s"
+msgstr "Accedi a %s"
+
+#. TRANSLATORS: on a card; %s is a coding agent's provider: Anthropic
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "Your %s account"
+msgstr "Il tuo account %s"
+
+#. TRANSLATORS: on a card, where a coding agent's sign-in is kept; %s is the agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "In the developer sandbox, for %s alone"
+msgstr "Nella sandbox per sviluppatori, solo per %s"
+
+#: src/dictate-tools-dev.c
+msgid "Sign in"
+msgstr "Accedi"
+
+#: src/dictate-tools-dev.c
+msgid "Starting the sign-in…"
+msgstr "Avvio dell'accesso…"
+
+#: src/dictate-tools-dev.c
+msgid "Account"
+msgstr "Account"
+
+#. TRANSLATORS: on a card, the only sites a sign-in may open: "claude.ai, anthropic.com"
+#: src/dictate-tools-dev.c
+msgid "Opens only"
+msgstr "Apre solo"
+
+#: src/dictate-tools-dev.c
+msgid "Your sign-in stays"
+msgstr "Il tuo accesso resta"
+
+#: src/dictate-tools-dev.c
+msgid "Code"
+msgstr "Codice"
+
+#: src/dictate-tools-dev.c
+msgid "Paste the code or key it asks for"
+msgstr "Incolla il codice o la chiave richiesti"
+
+#: src/dictate-tools-dev.c
+msgid "Send code"
+msgstr "Invia codice"
+
+#: src/dictate-tools-dev.c
+msgid "Open sign-in page"
+msgstr "Apri la pagina di accesso"
+
+#: src/dictate-tools-dev.c
+msgid "Signed in"
+msgstr "Accesso eseguito"
+
+#: src/dictate-tools-dev.c
+msgid "Waiting for you to sign in…"
+msgstr "In attesa del tuo accesso…"
+
+#: src/dictate-tools-dev.c
+msgid "Page"
+msgstr "Pagina"
+
+#. TRANSLATORS: on a card, the code the user types on the provider's sign-in page
+#: src/dictate-tools-dev.c
+msgid "Code to enter there"
+msgstr "Codice da inserire lì"
+
+#: src/dictate-tools-dev.c
+msgid "Enter the code there, and Vibe goes on by itself"
+msgstr "Inserisci lì il codice e Vibe proseguirà da solo"
+
+#: src/dictate-tools-dev.c
+msgid "Sign in there. If the page then shows a code, paste it here"
+msgstr "Accedi lì. Se poi la pagina mostra un codice, incollalo qui"
+
+#: src/dictate-tools-dev.c
+msgid "Sign in there, and Vibe goes on by itself"
+msgstr "Accedi lì e Vibe proseguirà da solo"
+
+#: src/dictate-tools-dev.c
+msgid "It also gave links to other sites, which Vibe does not open"
+msgstr "Ha fornito anche link ad altri siti, che Vibe non apre"
+
+#: src/dictate-tools-dev.c
+msgid "Paste the code from the sign-in page"
+msgstr "Incolla il codice della pagina di accesso"
+
+#. TRANSLATORS: on the card asking a coding agent, when the agent has no sentence of its own; %s is its provider:
+#. * Anthropic
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "%s gets this app's files and the task"
+msgstr "%s riceve i file di questa app e il compito"
+
+#. TRANSLATORS: a card's title; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "Ask %s"
+msgstr "Chiedi a %s"
+
+#: src/dictate-tools-dev.c
+msgid "Ask"
+msgstr "Chiedi"
+
+#: src/dictate-tools-dev.c
+msgid "Task"
+msgstr "Compito"
+
+#: src/dictate-tools-dev.c
+msgid "Goes on"
+msgstr "Continua"
+
+#: src/dictate-tools-dev.c
+msgid "With its last conversation about this app"
+msgstr "La sua ultima conversazione su questa app"
+
+#: src/dictate-tools-dev.c
+msgid "Sent to"
+msgstr "Inviato a"
+
+#: src/dictate-tools-dev.c
+msgid "Can change"
+msgstr "Può modificare"
+
+#: src/dictate-tools-dev.c
+msgid "This app's files and the agent's own settings, nothing else of yours"
+msgstr "I file di questa app e le impostazioni dell'agente, nient'altro di tuo"
+
+#: src/dictate-tools-dev.c
+msgid "Anything of yours: the sandbox is off"
+msgstr "Qualsiasi cosa tua: la sandbox è disattivata"
 
 #: src/dictate-tools-device.c
 msgid "Do Not Disturb"
@@ -1294,13 +1727,6 @@ msgstr "Leggili"
 #: src/dictate-tools-phone.c
 msgid "Send a message"
 msgstr "Invia un messaggio"
-
-#. the action's own verb where it has one: "Sending in three…", "Calling in three…" (`go` is the button's label, so
-#. * it is compared with the same string in the same context)
-#. K5: it goes by itself; the button does it now, with the action's own verb where it has one
-#: src/dictate-tools-phone.c src/vibe-window.c
-msgid "Send"
-msgstr "Invia"
 
 #: src/dictate-tools-phone.c
 msgid "Sent"
@@ -1787,9 +2213,65 @@ msgstr "Rifiuto…"
 msgid "declined a call"
 msgstr "ha rifiutato una chiamata"
 
+#: src/dictate-tools-phone.c
+msgid "Checking your app projects…"
+msgstr "Controllo i tuoi progetti di app…"
+
+#: src/dictate-tools-phone.c
+msgid "looked at the app projects"
+msgstr "ha controllato i progetti di app"
+
+#: src/dictate-tools-phone.c
+msgid "Reading the log…"
+msgstr "Leggo il registro…"
+
+#: src/dictate-tools-phone.c
+msgid "read a log"
+msgstr "ha letto un registro"
+
+#: src/dictate-tools-phone.c
+msgid "Getting it ready…"
+msgstr "Lo preparo…"
+
+#: src/dictate-tools-phone.c
+msgid "a new app project, on a card"
+msgstr "un nuovo progetto di app, su una scheda"
+
+#: src/dictate-tools-phone.c
+msgid "an app's build, on a card"
+msgstr "la compilazione di un'app, su una scheda"
+
+#: src/dictate-tools-phone.c
+msgid "an app's run, on a card"
+msgstr "l'avvio di un'app, su una scheda"
+
+#: src/dictate-tools-phone.c
+msgid "an app's package, on a card"
+msgstr "il pacchetto di un'app, su una scheda"
+
+#: src/dictate-tools-phone.c
+msgid "an app's install, on a card"
+msgstr "l'installazione di un'app, su una scheda"
+
+#: src/dictate-tools-phone.c
+msgid "a task for a coding agent, on a card"
+msgstr "un compito per un agente di programmazione, su una scheda"
+
+#: src/dictate-tools-phone.c
+msgid "a coding agent's install, on a card"
+msgstr "l'installazione di un agente di programmazione, su una scheda"
+
+#: src/dictate-tools-phone.c
+msgid "a coding agent's sign-in, on a card"
+msgstr "l'accesso a un agente di programmazione, su una scheda"
+
 #: src/dictate-tools.c
 msgid "That was already done"
 msgstr "Era già stato fatto"
+
+#: src/dictate-tools.c
+msgid "Tap its button to go ahead"
+msgstr "Tocca il suo pulsante per procedere"
 
 #: src/dictate-voicematch-page.c
 msgid "Lenient"
@@ -2206,6 +2688,13 @@ msgstr "Di' «annulla» per fermare"
 msgid "Tap Cancel to stop it"
 msgstr "Tocca «Annulla» per fermarlo"
 
+#. TRANSLATORS: under a proposed action only its button runs (building, running or installing an app), while
+#. * Vibe listens; %s is the button's label
+#: src/vibe-window.c
+#, c-format
+msgid "Tap “%s” to go ahead, or say “cancel”"
+msgstr "Tocca «%s» per procedere oppure di' «annulla»"
+
 #: src/vibe-window.c
 msgid "Say “send” or “cancel”"
 msgstr "Di' «invia» o «annulla»"
@@ -2215,10 +2704,6 @@ msgstr "Di' «invia» o «annulla»"
 #, c-format
 msgid "Nothing happens until you tap “%s”"
 msgstr "Non succede nulla finché non tocchi «%s»"
-
-#: src/vibe-window.c
-msgid "Cancelled"
-msgstr "Annullato"
 
 #: src/vibe-window.c
 msgid "Send now"
@@ -2536,10 +3021,6 @@ msgid "Leave it off"
 msgstr "Lascia disattivato"
 
 #: src/vibe-window.c
-msgid "Turn on"
-msgstr "Attiva"
-
-#: src/vibe-window.c
 msgid "Try again"
 msgstr "Riprova"
 
@@ -2657,11 +3138,6 @@ msgstr "%s di %s"
 #: ../dictate/src/dictate-download-dialog.c
 msgid "Unpacking and installing…"
 msgstr "Estrazione e installazione…"
-
-# android: PackageInstaller installing (short)
-#: ../dictate/src/dictate-download-dialog.c
-msgid "Installing…"
-msgstr "Installazione…"
 
 #: ../dictate/src/dictate-download-dialog.c
 msgid "Speech recognition"

@@ -19,14 +19,19 @@
    it; a disk that has 'linux' already is left alone ("exists N").  whole
    deletes an earlier 'linux' behind userdata, renames 'userdata' to
    'linux' (Linux file system type) and extends it to the last usable LBA:
-   Android's data, and that earlier Linux, are gone.  plan and plan-whole
+   Android's data, and that earlier Linux, are gone.  An earlier 'linux'
+   directly IN FRONT of a last userdata (a phone whose Linux came first)
+   is kept as the partition instead: userdata's entry is deleted and that
+   'linux' extended over its space to the last usable LBA.  plan and plan-whole
    print what apply and whole would do and write nothing.  Everything is
    read and checked (header CRC, entries CRC, layout) before a single byte
    is written.
 
    Output the installer reads: apply prints "created N START LEN" (bytes)
    or "exists N"; whole prints "deleted M" for an earlier linux, then
-   "whole N START LEN" (N keeps userdata's number).
+   "whole N START LEN" (N keeps userdata's number); or, for a linux in
+   front of userdata, "deleted M" for userdata and "whole N START LEN"
+   with N that linux's number.
 
    nest writes a partition table INSIDE a partition (the POCO's 'linux':
    an ESP and a root, as U-Boot and its initramfs map it) and touches
@@ -41,9 +46,18 @@
      really there (signature, CRCs, and the same entries as the primary).
    - Recovery has system/vendor/cache/efs mounted, so BLKRRPART fails;
      the kernel is told with BLKPG_RESIZE_PARTITION + BLKPG_ADD_PARTITION.
+   - A storage may say a write went through when it did not: the Tab S5e's
+     eMMC took a whole's backup table and kept its old primary, fsync and
+     all (2026-12-08).  So apply and whole read both halves back from the
+     storage itself (BLKFLSBUF, O_DIRECT) before the kernel is told, and
+     nest reads back what it wrote.
 
    Exit codes: 0 ok; 1 refused (nothing written); 2 a write failed;
-   3 the GPT was written but the kernel was not told (reboot to see it).
+   3 the GPT was written but the kernel was not told (reboot to see it);
+   4 the storage kept its old primary table: the backup was put back as it
+   was, nothing changed; 5 the primary table reads back as neither the old
+   nor the new one (or the backup could not be put back): the table must
+   be put back from a copy before the next restart.
 
    Build: see the Makefile next to this file.  No libraries beyond libc.  */
 
@@ -213,6 +227,34 @@ write_at (struct disk *d, uint64_t lba, const void *buf, size_t len)
       off += (uint64_t) r;
       len -= (size_t) r;
     }
+}
+
+static uint8_t *
+memdup (const void *p, size_t n)
+{
+  return memcpy (xcalloc (n), p, n);
+}
+
+/* write_half: one write of a partition table's half (WHAT: "backup",
+   "pentries", "pheader" or "restore").  The host test build only (make
+   s10e-part-test: -DTEST_DROP_PRIMARY, never the zips' binary) lets
+   VP_TEST_DROP name, comma-separated, the writes its image file silently
+   ignores, as the Tab S5e's eMMC ignored its primary.  */
+static void
+write_half (struct disk *d, uint64_t lba, const void *buf, size_t len,
+            const char *what)
+{
+#ifdef TEST_DROP_PRIMARY
+  const char *v = getenv ("VP_TEST_DROP");
+  size_t k = strlen (what);
+
+  for (const char *s = v; s && (s = strstr (s, what)); s += k)
+    if ((s == v || s[-1] == ',') && (s[k] == 0 || s[k] == ','))
+      return;
+#else
+  (void) what;
+#endif
+  write_at (d, lba, buf, len);
 }
 
 static void
@@ -555,6 +597,110 @@ tell_kernel (struct disk *d, int op, uint32_t pno, uint64_t start,
          " (reboot to see the new table)", what, pno, strerror (errno));
 }
 
+/* ---- reading back ------------------------------------------------------ */
+
+/* LEN bytes (whole sectors) at LBA as the storage holds them now, not as
+   this process wrote them (recovery's page cache would answer with our
+   own bytes): a block device's buffers dropped (BLKFLSBUF), then read
+   through a second descriptor with O_DIRECT (without it only where the
+   device refuses O_DIRECT); an image file (tests) read again as it is.  */
+static uint8_t *
+read_back (struct disk *d, uint64_t lba, size_t len)
+{
+  void *buf = NULL;
+  uint8_t *p;
+  uint64_t off = lba * d->ss;
+  size_t done = 0;
+  int fd;
+
+  if (posix_memalign (&buf, 4096, len) != 0)
+    die (2, "out of memory reading the table back");
+  p = buf;
+  if (d->is_blk)
+    {
+      ioctl (d->fd, BLKFLSBUF, 0);      /* best effort: O_DIRECT is the guard */
+      fd = open (d->path, O_RDONLY | O_DIRECT | O_CLOEXEC);
+      if (fd < 0 && errno == EINVAL)
+        fd = open (d->path, O_RDONLY | O_CLOEXEC);
+    }
+  else
+    fd = open (d->path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    die (2, "%s: cannot open it again to read the table back: %s", d->path,
+         strerror (errno));
+  while (done < len)
+    {
+      ssize_t r = pread (fd, p + done, len - done, (off_t) (off + done));
+
+      if (r < 0 && errno == EINTR)
+        continue;
+      if (r <= 0)
+        die (2, "reading the table back at LBA %" PRIu64 " failed: %s", lba,
+             r < 0 ? strerror (errno) : "the end of the disk");
+      done += (size_t) r;
+    }
+  close (fd);
+  return p;
+}
+
+/* 1 when the LEN bytes at LBA read back as WANT */
+static int
+reads_as (struct disk *d, uint64_t lba, const void *want, size_t len)
+{
+  uint8_t *p = read_back (d, lba, len);
+  int same = memcmp (p, want, len) == 0;
+
+  free (p);
+  return same;
+}
+
+/* After apply or whole wrote the table (the backup first, the primary
+   last, each fsync'd), before the kernel is told: does the storage hold
+   it?  OH, OE: the primary's header and entries as they were; OBH, OBE the
+   backup's (HAVE_BACKUP).  The new primary there: on (a backup that did
+   not take it only said: the primary is the table everything reads, and a
+   later run refuses the mismatch).  The primary as it was (the storage
+   ignored the write): the backup put back as it was too, so that both
+   halves hold the old table again, and exit 4.  Anything else: exit 5.  */
+static void
+verify_table (struct disk *d, struct gpt *g, struct gpt *b, int have_backup,
+              const uint8_t *oh, const uint8_t *oe, const uint8_t *obh,
+              const uint8_t *obe)
+{
+  size_t ge = g->ent_sects * d->ss;
+  size_t be = have_backup ? b->ent_sects * d->ss : 0;
+
+  if (reads_as (d, g->ent_lba, g->ent, ge) && reads_as (d, g->lba, g->hdr, d->ss))
+    {
+      if (have_backup && !(reads_as (d, b->ent_lba, b->ent, be)
+                           && reads_as (d, b->lba, b->hdr, d->ss)))
+        fprintf (stderr, "warning: the backup partition table at LBA %" PRIu64
+                 " does not read back as written; the primary does\n", b->lba);
+      return;
+    }
+  if (!(reads_as (d, g->ent_lba, oe, ge) && reads_as (d, g->lba, oh, d->ss)))
+    die (5, "the primary partition table reads back as neither the old one"
+         " nor the new one");
+  if (have_backup && !(reads_as (d, b->ent_lba, obe, be)
+                       && reads_as (d, b->lba, obh, d->ss)))
+    {
+      write_half (d, b->ent_lba, obe, be, "restore");
+      write_half (d, b->lba, obh, d->ss, "restore");
+      if (fsync (d->fd) < 0)
+        die (2, "fsync: %s", strerror (errno));
+      if (!(reads_as (d, b->ent_lba, obe, be)
+            && reads_as (d, b->lba, obh, d->ss)))
+        die (5, "this storage kept its old primary partition table (its"
+             " first sectors ignored the write), and the backup at its end"
+             " could not be put back as it was: the two halves differ");
+    }
+  die (4, "this storage kept its old partition table: its first sectors"
+       " ignored the write, although it said the write was done. The table"
+       " is as it was%s: nothing was changed", have_backup
+       ? " (the backup at the end of the storage, which took the write, put"
+         " back too)" : "");
+}
+
 static int
 cmd_plan (struct disk *d, const char *gib_arg, int apply)
 {
@@ -566,6 +712,7 @@ cmd_plan (struct disk *d, const char *gib_arg, int apply)
   int ud, lx, slot = -1, have_backup;
   const char *why;
   char sz1[32], sz2[32];
+  uint8_t *oh, *oe, *obh = NULL, *obe = NULL;   /* the table as it was */
 
   load_primary (d, &g);
 
@@ -654,6 +801,13 @@ cmd_plan (struct disk *d, const char *gib_arg, int apply)
     }
 
   /* ---- every check passed: build the new table in memory ---- */
+  oh = memdup (g.hdr, d->ss);
+  oe = memdup (g.ent, g.ent_sects * d->ss);
+  if (have_backup)
+    {
+      obh = memdup (b.hdr, d->ss);
+      obe = memdup (b.ent, b.ent_sects * d->ss);
+    }
   {
     uint8_t *e = entry (&g, (uint32_t) slot);
     uint8_t *ue = entry (&g, (uint32_t) ud);
@@ -698,15 +852,20 @@ cmd_plan (struct disk *d, const char *gib_arg, int apply)
      its CRC does not describe yet.  */
   if (have_backup)
     {
-      write_at (d, b.ent_lba, b.ent, b.ent_sects * d->ss);
-      write_at (d, b.lba, b.hdr, d->ss);
+      write_half (d, b.ent_lba, b.ent, b.ent_sects * d->ss, "backup");
+      write_half (d, b.lba, b.hdr, d->ss, "backup");
       if (fsync (d->fd) < 0)
         die (2, "fsync: %s", strerror (errno));
     }
-  write_at (d, g.ent_lba, g.ent, g.ent_sects * d->ss);
-  write_at (d, g.lba, g.hdr, d->ss);
+  write_half (d, g.ent_lba, g.ent, g.ent_sects * d->ss, "pentries");
+  write_half (d, g.lba, g.hdr, d->ss, "pheader");
   if (fsync (d->fd) < 0)
     die (2, "fsync: %s", strerror (errno));
+  verify_table (d, &g, &b, have_backup, oh, oe, obh, obe);
+  free (oh);
+  free (oe);
+  free (obh);
+  free (obe);
 
   /* BLKRRPART would fail with partitions mounted; BLKPG edits the
      kernel's view one partition at a time.  Shrink first so the add
@@ -731,15 +890,20 @@ cmd_plan (struct disk *d, const char *gib_arg, int apply)
 
 /* The whole phone for Linux.  userdata must be the last partition, or be
    followed only by a 'linux' of the Linux type (what apply made); that one
-   is deleted, and userdata becomes 'linux' up to the last usable LBA.  */
+   is deleted, and userdata becomes 'linux' up to the last usable LBA.  A
+   'linux' of the Linux type that ends right where a last userdata starts
+   ("before") is kept instead: userdata is deleted, and that 'linux' grows
+   over its space up to the last usable LBA.  Any other place of an
+   earlier 'linux' is refused.  */
 static int
 cmd_whole (struct disk *d, int apply)
 {
   struct gpt g, b;
-  uint64_t ud_start, ud_end, new_end, lx_start = 0, lx_end = 0;
-  int ud, lx, have_backup;
+  uint64_t ud_start, ud_end, new_end, lx_start = 0, lx_end = 0, base;
+  int ud, lx, have_backup, before = 0;
   const char *why;
   char sz1[32], sz2[32];
+  uint8_t *oh, *oe, *obh = NULL, *obe = NULL;   /* the table as it was */
 
   load_primary (d, &g);
 
@@ -757,10 +921,13 @@ cmd_whole (struct disk *d, int apply)
       if (memcmp (entry (&g, (uint32_t) lx), linux_type, 16) != 0)
         die (1, "partition %d is named '%s' but is not of the Linux"
              " file system type; refusing", lx + 1, pname);
-      if (lx_start <= ud_end)
-        die (1, "'%s' (#%d, %" PRIu64 "-%" PRIu64 ") is not behind"
-             " userdata (ends at %" PRIu64 "); refusing", pname, lx + 1,
-             lx_start, lx_end, ud_end);
+      if (lx_end + 1 == ud_start)
+        before = 1;
+      else if (lx_start <= ud_end)
+        die (1, "'%s' (#%d, %" PRIu64 "-%" PRIu64 ") is neither behind"
+             " userdata (ends at %" PRIu64 ") nor directly in front of it"
+             " (starts at %" PRIu64 "); refusing", pname, lx + 1,
+             lx_start, lx_end, ud_end, ud_start);
     }
 
   /* Nothing but that linux may end at or after userdata's start.  */
@@ -774,7 +941,9 @@ cmd_whole (struct disk *d, int apply)
   new_end = g.last;
   if (new_end < ud_end)
     die (1, "userdata ends after the last usable LBA");
-  if ((new_end - ud_start + 1) * d->ss < MIN_LINUX_GIB * GIB)
+  /* where the partition that ends up holding Linux starts */
+  base = before ? lx_start : ud_start;
+  if ((new_end - base + 1) * d->ss < MIN_LINUX_GIB * GIB)
     die (1, "%s would be smaller than %d GiB", pname, MIN_LINUX_GIB);
 
   /* the backup, as in apply: kept in step only when it is really there */
@@ -789,17 +958,31 @@ cmd_whole (struct disk *d, int apply)
              " the primary", g.alt);
     }
 
-  if (lx >= 0)
+  if (before)
     {
+      fmt_size ((ud_end - ud_start + 1) * d->ss, sz1);
+      printf ("userdata (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> deleted\n",
+              ud + 1, ud_start, ud_end, sz1);
       fmt_size ((lx_end - lx_start + 1) * d->ss, sz1);
-      printf ("%-8s (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> deleted\n",
-              pname, lx + 1, lx_start, lx_end, sz1);
+      fmt_size ((new_end - lx_start + 1) * d->ss, sz2);
+      printf ("%s (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> %s %" PRIu64
+              "-%" PRIu64 " (%s), over userdata\n", pname, lx + 1, lx_start,
+              lx_end, sz1, pname, lx_start, new_end, sz2);
     }
-  fmt_size ((ud_end - ud_start + 1) * d->ss, sz1);
-  fmt_size ((new_end - ud_start + 1) * d->ss, sz2);
-  printf ("userdata (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> %s %" PRIu64
-          "-%" PRIu64 " (%s)\n", ud + 1, ud_start, ud_end, sz1, pname,
-          ud_start, new_end, sz2);
+  else
+    {
+      if (lx >= 0)
+        {
+          fmt_size ((lx_end - lx_start + 1) * d->ss, sz1);
+          printf ("%-8s (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> deleted\n",
+                  pname, lx + 1, lx_start, lx_end, sz1);
+        }
+      fmt_size ((ud_end - ud_start + 1) * d->ss, sz1);
+      fmt_size ((new_end - ud_start + 1) * d->ss, sz2);
+      printf ("userdata (#%d): %" PRIu64 "-%" PRIu64 " (%s) -> %s %" PRIu64
+              "-%" PRIu64 " (%s)\n", ud + 1, ud_start, ud_end, sz1, pname,
+              ud_start, new_end, sz2);
+    }
   printf ("backup GPT: %s\n", have_backup ? "present, will be updated"
           : "none, disk end left alone");
 
@@ -812,20 +995,38 @@ cmd_whole (struct disk *d, int apply)
     }
 
   /* ---- every check passed: build the new table in memory ---- */
+  oh = memdup (g.hdr, d->ss);
+  oe = memdup (g.ent, g.ent_sects * d->ss);
+  if (have_backup)
+    {
+      obh = memdup (b.hdr, d->ss);
+      obe = memdup (b.ent, b.ent_sects * d->ss);
+    }
   {
     uint8_t *ue = entry (&g, (uint32_t) ud);
     const char *nm = pname;
     uint32_t ecrc;
 
-    if (lx >= 0)
-      memset (entry (&g, (uint32_t) lx), 0, g.esz);
-    /* same unique GUID, start and attributes; the Linux type, the name,
-       the end */
-    memcpy (ue, linux_type, 16);
-    put64 (ue + 40, new_end);
-    memset (ue + 56, 0, 2 * NAME_UNITS);
-    for (size_t k = 0; nm[k]; k++)
-      ue[56 + 2 * k] = (uint8_t) nm[k];
+    if (before)
+      {
+        /* userdata's entry gone; the linux in front of it keeps its type,
+           name, unique GUID, start and attributes, and gets userdata's
+           space up to the last usable LBA */
+        memset (ue, 0, g.esz);
+        put64 (entry (&g, (uint32_t) lx) + 40, new_end);
+      }
+    else
+      {
+        if (lx >= 0)
+          memset (entry (&g, (uint32_t) lx), 0, g.esz);
+        /* same unique GUID, start and attributes; the Linux type, the
+           name, the end */
+        memcpy (ue, linux_type, 16);
+        put64 (ue + 40, new_end);
+        memset (ue + 56, 0, 2 * NAME_UNITS);
+        for (size_t k = 0; nm[k]; k++)
+          ue[56 + 2 * k] = (uint8_t) nm[k];
+      }
 
     ecrc = crc32 (g.ent, g.ent_bytes);
     put32 (g.hdr + 88, ecrc);
@@ -841,34 +1042,57 @@ cmd_whole (struct disk *d, int apply)
       }
   }
 
-  /* backup first, primary last; entries before header (as in apply) */
+  /* backup first, primary last; entries before header (as in apply); read
+     back before the kernel is told */
   if (have_backup)
     {
-      write_at (d, b.ent_lba, b.ent, b.ent_sects * d->ss);
-      write_at (d, b.lba, b.hdr, d->ss);
+      write_half (d, b.ent_lba, b.ent, b.ent_sects * d->ss, "backup");
+      write_half (d, b.lba, b.hdr, d->ss, "backup");
       if (fsync (d->fd) < 0)
         die (2, "fsync: %s", strerror (errno));
     }
-  write_at (d, g.ent_lba, g.ent, g.ent_sects * d->ss);
-  write_at (d, g.lba, g.hdr, d->ss);
+  write_half (d, g.ent_lba, g.ent, g.ent_sects * d->ss, "pentries");
+  write_half (d, g.lba, g.hdr, d->ss, "pheader");
   if (fsync (d->fd) < 0)
     die (2, "fsync: %s", strerror (errno));
+  verify_table (d, &g, &b, have_backup, oh, oe, obh, obe);
+  free (oh);
+  free (oe);
+  free (obh);
+  free (obe);
 
-  /* the old linux goes first, so that the grown userdata overlaps
-     nothing */
+  /* the partition that goes is deleted first, so that the grown one
+     overlaps nothing (before: userdata; a recovery that still maps
+     Android's data over it refuses, and the restart shows the new table) */
   if (d->is_blk)
     {
-      if (lx >= 0)
-        tell_kernel (d, BLKPG_DEL_PARTITION, (uint32_t) lx + 1, 0, 0,
-                     "delete");
-      tell_kernel (d, BLKPG_RESIZE_PARTITION, (uint32_t) ud + 1, ud_start,
-                   new_end - ud_start + 1, "resize");
+      if (before)
+        {
+          tell_kernel (d, BLKPG_DEL_PARTITION, (uint32_t) ud + 1, 0, 0,
+                       "delete");
+          tell_kernel (d, BLKPG_RESIZE_PARTITION, (uint32_t) lx + 1,
+                       lx_start, new_end - lx_start + 1, "resize");
+        }
+      else
+        {
+          if (lx >= 0)
+            tell_kernel (d, BLKPG_DEL_PARTITION, (uint32_t) lx + 1, 0, 0,
+                         "delete");
+          tell_kernel (d, BLKPG_RESIZE_PARTITION, (uint32_t) ud + 1,
+                       ud_start, new_end - ud_start + 1, "resize");
+        }
     }
 
-  if (lx >= 0)
-    printf ("deleted %d\n", lx + 1);
-  printf ("whole %d %" PRIu64 " %" PRIu64 "\n", ud + 1, ud_start * d->ss,
-          (new_end - ud_start + 1) * d->ss);
+  if (before)
+    printf ("deleted %d\nwhole %d %" PRIu64 " %" PRIu64 "\n", ud + 1,
+            lx + 1, lx_start * d->ss, (new_end - lx_start + 1) * d->ss);
+  else
+    {
+      if (lx >= 0)
+        printf ("deleted %d\n", lx + 1);
+      printf ("whole %d %" PRIu64 " %" PRIu64 "\n", ud + 1,
+              ud_start * d->ss, (new_end - ud_start + 1) * d->ss);
+    }
   if (have_backup)
     gpt_free (&b);
   gpt_free (&g);
@@ -1009,6 +1233,13 @@ cmd_nest (struct disk *d, const char *mib_arg)
   write_at (d, 0, mbr, d->ss);
   if (fsync (d->fd) < 0)
     die (2, "fsync: %s", strerror (errno));
+  /* read back from the storage, as apply and whole do */
+  if (!(reads_as (d, d->nsect - 1 - ent_sects, ent, ent_sects * d->ss)
+        && reads_as (d, d->nsect - 1, bak, d->ss)
+        && reads_as (d, 2, ent, ent_sects * d->ss)
+        && reads_as (d, 1, pri, d->ss) && reads_as (d, 0, mbr, d->ss)))
+    die (2, "the partition table written inside %s does not read back as"
+         " written", d->path);
 
   printf ("nest %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
           esp0 * d->ss, (esp1 - esp0 + 1) * d->ss, root0 * d->ss,

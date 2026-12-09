@@ -1,0 +1,30 @@
+From 5cd7b4c448f737565e36da3de035b75db677cd71 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Dawid=20Wr=C3=B3bel?= <me@dawidwrobel.com>
+Date: Sat, 8 Aug 2026 12:30:59 +0200
+Subject: [PATCH 06/18] goodixqsee: re-arm every IRQ drain invocation
+
+---
+ libfprint/drivers/goodixqsee/goodix-qsee.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/libfprint/drivers/goodixqsee/goodix-qsee.c b/libfprint/drivers/goodixqsee/goodix-qsee.c
+index 530a010..bf486c2 100644
+--- a/libfprint/drivers/goodixqsee/goodix-qsee.c
++++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
+@@ -279,9 +279,13 @@ capture_operation (FpiDeviceGoodixQsee *self, gboolean enrolling,
+       for (drain = 0; drain < IRQ_MAX_DRAIN; drain++)
+         {
+           struct goodix_qsee_irq_result event;
++          goodix_qsee_prepare_irq (irq);
+           if (!invoke (self, 1016, irq, GOODIX_QSEE_IRQ_SIZE, &status, error)) goto out;
+           goodix_qsee_parse_irq (irq, &event);
+           event.status = status;
++          fp_dbg ("IRQ drain %d: mask=0x%08x operation=%u status=%u group=%u finger=%u remaining=%u",
++                  drain, event.mask, event.operation, event.status,
++                  event.group_id, event.finger_id, event.samples_remaining);
+           if (!event.mask) break;
+           if (event.mask & IRQ_FINGER_DOWN)
+             queue_progress (self, FP_FINGER_STATUS_PRESENT, -1, NULL);
+-- 
+2.47.3
+

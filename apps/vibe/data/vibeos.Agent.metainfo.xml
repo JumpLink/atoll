@@ -16,4 +16,17 @@
   <launchable type="desktop-id">vibeos.Agent.desktop</launchable>
   <url type="homepage">https://github.com/pulpoff/vibeos</url>
   <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.8+5" date="2026-12-09">
+      <description>
+        <p>The drop under the text cursor no longer covers the text field above the on-screen keyboard.</p>
+      </description>
+    </release>
+    <release version="0.1.8+4" date="2026-12-09">
+      <description>
+        <p>You can type to Vibe now, as well as talk to it, and what you type gets a written reply. What Vibe hears shows on the screen again while you speak.</p>
+        <p>Vibe Dev mode, in Vibe's settings and off until you turn it on: Vibe makes apps for VibeOS on the phone. It starts a project from a template, a coding agent (Claude Code, Codex or OpenCode) writes the app's code when Vibe asks it to, and Vibe builds, runs, packages and installs it; each step is a card that runs only when you tap it, and after each one Vibe says what came of it and proposes the next. With no coding agent set up, Vibe offers to install one and sign you in to it; the agent works in a sandbox of its own. Dev mode needs the Vibe developer tools: without them, the switch offers to open Software on them.</p>
+      </description>
+    </release>
+  </releases>
 </component>

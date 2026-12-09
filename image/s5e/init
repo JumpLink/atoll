@@ -162,11 +162,23 @@ fits() {
 # The ext4 volume label of a partition (superblock at 1024, s_volume_name at +120).
 fslabel() { dd if=$1 bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000'; }
 mobian() {
-	# userdata can show up a moment after this runs; dmlinear without it fails.
-	i=0; while [ -z "$(part userdata)" ] && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done
-	U=$(part userdata)
-	if [ -n "$U" ] && [ "$(fslabel $U)" = gts4lv_root ]; then
-		# Linux only (the "whole tablet" zip): userdata IS the root file system, Android is gone.
+	# userdata (or linux) can show up a moment after this runs; dmlinear without it fails.
+	i=0; while [ -z "$(part userdata)$(part linux)" ] && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done
+	U=$(part userdata) L=$(part linux)
+	if [ -n "$L" ]; then
+		# The whole-tablet zip (0.1.8 on): userdata became the partition "linux", the root itself, and
+		# Android is gone. Its file system only: no ext4 there, nothing is mounted or checked.
+		[ "$(dd if=$L bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 53ef ] || {
+			log "mobian: no ext4 file system on the partition linux ($L): install the zip again"; return 1; }
+		# Checked before every mount; -p repairs only what is safe to repair unattended.
+		ROOTDEV=$L
+		log "mobian: root is the partition linux ($L)"
+		e2fsck -p $L > /run/e2fsck.log 2>&1; r=$?
+		[ $r -le 1 ] || log "mobian: e2fsck -p $L exited $r (/run/e2fsck.log)"
+		echo linux > /run/gts4lv-root
+	elif [ -n "$U" ] && [ "$(fslabel $U)" = gts4lv_root ]; then
+		# Linux only (the whole-tablet zip before 0.1.8): userdata IS the root file system, labelled
+		# gts4lv_root, and Android is gone.
 		# Checked before every mount; -p repairs only what is safe to repair unattended.
 		ROOTDEV=$U
 		log "mobian: root is the whole userdata partition ($U)"

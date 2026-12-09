@@ -32,11 +32,14 @@ Build-Depends: debhelper-compat (= 13),
                libfontconfig-dev,
                libjson-glib-dev,
                libpam0g-dev,
+               libpolkit-agent-1-dev,
+               libpolkit-gobject-1-dev,
                libgoa-backend-1.0-dev,
                libnm-dev,
                libdrm-dev,
                libgmp-dev,
                libsqlite3-dev,
+               libyaml-dev,
                libudev-dev,
                libecal2.0-dev (>= 3.62),
                libebook1.2-dev (>= 3.62),
@@ -71,39 +74,42 @@ Rules-Requires-Root: no
 Homepage: https://github.com/pulpoff/vibeos
 
 Package: vibeos
+# 1:0.1.8+N publishes only what it changes and the packages that pin those with "=" (+1: the extension, vibeos and
+# vibeos-session; +2: those and vibeos-settings and vibeos-launcher): what they need that is not rebuilt stays 0.1.8's,
+# so it is named at 1:0.1.8
 Architecture: all
 Section: metapackages
 Depends: gnome-shell-extension-vibeos (= ${source:Version}),
-         vibeos-launcher (>= ${source:Version}),
-         vibeos-daemons (>= ${source:Version}),
+         vibeos-launcher (>= 1:0.1.8),
+         vibeos-daemons (>= 1:0.1.8),
          vibeos-archive-keyring,
-         vibeos-sounds (>= ${source:Version}),
+         vibeos-sounds (>= 1:0.1.8),
          ${misc:Depends},
 Recommends: vibeos-session (= ${source:Version}),
-            sim-apn (= ${source:Version}),
-            vibeos-unifiedpush (>= ${source:Version}),
-            vibeos-dialer (>= ${source:Version}),
-            vibeos-messaging (>= ${source:Version}),
-            vibeos-clock (>= ${source:Version}),
-            vibeos-calendar (>= ${source:Version}),
-            vibeos-calculator (>= ${source:Version}),
-            vibeos-compass (>= ${source:Version}),
-            vibeos-contacts (>= ${source:Version}),
-            vibeos-browser (>= ${source:Version}),
-            vibeos-settings (>= ${source:Version}),
-            vibeos-weather (>= ${source:Version}),
-            vibeos-camera (>= ${source:Version}),
-            vibeos-files (>= ${source:Version}),
-            vibeos-dictate (>= ${source:Version}),
-            vibeos-vibe (>= ${source:Version}),
-            vibeos-installer (>= ${source:Version}),
-            vibeos-software (>= ${source:Version}),
-            vibeos-video (>= ${source:Version}),
-            vibeos-terminal (>= ${source:Version}),
-            vibeos-iconpack-vibeos (>= ${source:Version}),
-            vibeos-iconpack-gnome-free (>= ${source:Version}),
-            vibeos-parallax-solar-system (>= ${source:Version}),
-            fonts-vibeos-sansflex (>= ${source:Version}),
+            sim-apn (= 1:0.1.8),
+            vibeos-unifiedpush (>= 1:0.1.8),
+            vibeos-dialer (>= 1:0.1.8),
+            vibeos-messaging (>= 1:0.1.8),
+            vibeos-clock (>= 1:0.1.8),
+            vibeos-calendar (>= 1:0.1.8),
+            vibeos-calculator (>= 1:0.1.8),
+            vibeos-compass (>= 1:0.1.8),
+            vibeos-contacts (>= 1:0.1.8),
+            vibeos-browser (>= 1:0.1.8),
+            vibeos-settings (>= 1:0.1.8),
+            vibeos-weather (>= 1:0.1.8),
+            vibeos-camera (>= 1:0.1.8),
+            vibeos-files (>= 1:0.1.8),
+            vibeos-dictate (>= 1:0.1.8),
+            vibeos-vibe (>= 1:0.1.8),
+            vibeos-installer (>= 1:0.1.8),
+            vibeos-software (>= 1:0.1.8),
+            vibeos-video (>= 1:0.1.8),
+            vibeos-terminal (>= 1:0.1.8),
+            vibeos-iconpack-vibeos (>= 1:0.1.8),
+            vibeos-iconpack-gnome-free (>= 1:0.1.8),
+            vibeos-parallax-solar-system (>= 1:0.1.8),
+            fonts-vibeos-sansflex (>= 1:0.1.8),
             fonts-adwaita-sans,
             fonts-dejavu-core,
             fonts-urw-base35,
@@ -125,11 +131,14 @@ Description: GNOME-based system for touch devices (metapackage)
  helpers, and recommends the session and the apps.
 
 Package: gnome-shell-extension-vibeos
+# 1:0.1.8+N publishes only what it changes and the packages that pin those with "=" (+1: the extension, vibeos and
+# vibeos-session; +2: those and vibeos-settings and vibeos-launcher): what they need that is not rebuilt stays 0.1.8's,
+# so it is named at 1:0.1.8
 Architecture: all
 Depends: gnome-shell (>= 51~),
          gnome-shell (<< 52~),
-         vibeos-launcher (>= ${source:Version}),
-         vibeos-daemons (>= ${source:Version}),
+         vibeos-launcher (>= 1:0.1.8),
+         vibeos-daemons (>= 1:0.1.8),
          python3,
          gir1.2-gnomebluetooth-3.0,
          gir1.2-gnomedesktop-4.0,
@@ -510,6 +519,7 @@ Description: web browser for VibeOS
  WebKitGTK 6.
 
 Package: vibeos-settings
+# 1:0.1.8+2 publishes vibeos-settings without vibeos-daemons, which stays 0.1.8's: named at 1:0.1.8
 Architecture: any
 Conflicts: gnome-control-center
 # sshd_config.d/50-vibeos.conf: PerSourcePenalties came with OpenSSH 9.8, and an older sshd would refuse to start
@@ -519,7 +529,7 @@ Provides: gnome-control-center (= 1:99),
 Depends: python3,
          python3-gi,
          gir1.2-glib-2.0,
-         vibeos-daemons (>= ${binary:Version}),
+         vibeos-daemons (>= 1:0.1.8),
          ${shlibs:Depends},
          ${misc:Depends},
 Recommends: accountsservice,
@@ -688,7 +698,9 @@ Description: app installer for VibeOS
 
 Package: vibeos-software
 Architecture: any
-Depends: vibeos-installer (>= ${source:Version}),
+# 1:0.1.8+4 publishes Software but not App Installer, which stays 0.1.8's: named at 1:0.1.8, as vibeos names what
+# is not rebuilt
+Depends: vibeos-installer (>= 1:0.1.8),
          vibeos-archive-keyring,
          webp-pixbuf-loader,
          ${shlibs:Depends},
@@ -833,3 +845,73 @@ Description: terminal for VibeOS
  finger or two scrolls the history and flings it; and a pinch zooms the
  text. In less, man or vim scrolling sends the cursor keys, and to a program
  that takes the mouse, such as htop or mc, the mouse wheel, as a wheel would.
+
+Package: vibeos-devd
+Architecture: any
+# the sandbox's developer profile (vibeos-sandbox dev) is as new as the daemon; systemd-run comes with systemd
+Depends: vibeos-sandbox (>= ${source:Version}),
+         bubblewrap (>= 0.8),
+         systemd,
+         meson (>= 1.0),
+         ninja-build,
+         ${shlibs:Depends},
+         ${misc:Depends},
+Recommends: vibeos-sdk-templates (>= ${source:Version}),
+# dpkg-dev's dpkg-shlibdeps names the libraries a package needs (without it a package names none); lintian gives its
+# advice on it. dpkg-dev is not recommended: it brings Perl and a C++ compiler, which a phone installing the developer
+# tools from Software would download and upgrade with them
+Suggests: dpkg-dev,
+          git,
+          lintian,
+          vibeos-installer,
+Description: development daemon for apps made on VibeOS
+ vibeos-devd keeps the user's app projects, makes new ones from templates,
+ checks their manifests, builds them, runs what they built and packages them,
+ for vibe-sdk, App Studio and the coding agents' MCP server, over D-Bus. The
+ session bus starts it at the first call; it leaves when nothing has called it
+ for a while.
+ .
+ A project's code never runs with the user's rights: a build runs in
+ vibeos-sandbox's developer sandbox (the project read-only, no network, none of
+ the user's other files), a project's Meson wraps are fetched by Meson alone in
+ a step of their own before it, and a run is the app as an installed one runs,
+ with the permissions its manifest declares. Each step has a memory, task and
+ processor limit in a scope of the user's systemd. One build runs at a time.
+ .
+ A package is the app's own files only, checked before it is made, with the
+ manifest's permissions in its desktop file, so the installed app runs
+ sandboxed with exactly those. Installing it is App Installer's, which asks the
+ user.
+
+Package: vibeos-sdk-templates
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends},
+Description: project templates and documents for apps made on VibeOS
+ The templates vibe-sdk and App Studio make new app projects from: a manifest,
+ a Meson build, the app's desktop file, metainfo and icon, and the notes a
+ coding agent reads first. basic-gtk is a GTK 4 app with libvibeos's widgets.
+ .
+ Also the SDK's documents: the manifest's reference and the coding agents'
+ guide, which says how each agent registers the MCP server; and the coding
+ agents' profiles (Claude Code, Codex, OpenCode with DeepSeek and with Z.ai),
+ which vibeos-devd starts the user's own agent from. No agent comes with them.
+
+Package: vibeos-sdk
+Architecture: any
+# 1:0.1.8+N publishes only what it changes: libvibeos-dev is 0.1.8's
+Depends: vibeos-devd (>= ${binary:Version}),
+         vibeos-sdk-templates (>= ${source:Version}),
+         gcc | c-compiler,
+         pkgconf,
+         libvibeos-dev (>= 1:0.1.8),
+         ${shlibs:Depends},
+         ${misc:Depends},
+Description: tools to make VibeOS apps on the phone
+ vibe-sdk makes a new app project from a template, checks its manifest,
+ builds it, runs it, packages it and has App Installer install it, showing the
+ jobs' output, all through vibeos-devd. vibeos-dev-mcp gives a coding agent
+ (Claude Code, Codex, OpenCode or another that speaks MCP) the same, as MCP
+ tools over stdio. This package also brings what the templates' apps are built
+ with: the C compiler, pkg-config, Meson and the libvibeos and GTK 4
+ development files.

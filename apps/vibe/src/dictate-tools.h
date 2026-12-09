@@ -12,6 +12,15 @@
  *    proposes it, as a DictateAction the user sees on the screen with what exactly will happen, and it runs only
  *    when the user taps its button (dictate_action_run ()). The model's word alone never does it.
  *
+ * Vibe Dev mode's tools (dictate-tools-dev.c) are a gate of the areas' kind (DICTATE_DEV_MODE, dictate-access.h): they
+ * read the user's app projects through vibeos-devd at once, and propose creating, building, running, packaging and
+ * installing one, and asking a coding agent to work on one, each run by its button alone
+ * (dictate_action_get_tap_only ()). Installing a coding agent and signing in to it are cards that hand on to the next
+ * (the sign-in page to open, then the code it gives typed in while Vibe waits): a step's tap may wait, take what the
+ * user types while it does, and give the card that comes after it (dictate_action_take_next ()). Those cards carry
+ * the conversation on (dictate_action_carry_on ()): once one has run and no card comes after it, the model is told
+ * how it went at once, and says so and proposes the next, without waiting for the user to speak.
+ *
  * Calls run on the brain's thread (dictate-talk.c); a proposal is handed to `propose`, which takes it to the main
  * thread. With DICTATE_TEST_DRY_RUN set, an action says in the log that it would run, without its content, and does
  * nothing. */
@@ -81,6 +90,9 @@ typedef struct {
 const DictateActionField *dictate_action_get_fields (DictateAction *self);
 /* it deletes, or cannot be undone: its button says so */
 gboolean             dictate_action_get_destructive (DictateAction *self);
+/* only its button runs it (Vibe Dev mode's build, run, install…: they run code): no countdown, and "send" said to it
+ * or a run other than by its button is refused, the card still waiting */
+gboolean             dictate_action_get_tap_only (DictateAction *self);
 /* it goes to someone, a message or a call; certain: to whom was not guessed (a number given, or the contact's own
  * name), only then may it count down */
 gboolean             dictate_action_get_outward  (DictateAction *self);
@@ -117,6 +129,30 @@ char                *dictate_action_run_finish  (DictateAction *self, GAsyncResu
 char                *dictate_action_outcome     (DictateAction *self);
 /* the user cancelled it */
 void                 dictate_action_cancel      (DictateAction *self);
+
+/* a step (Vibe Dev mode's install and sign-in): its run may wait a long while (for a download, for the user to sign
+ * in on a page), and the card's Cancel stops it then, through the cancellable given to dictate_action_run (); its
+ * line while it runs ("Installing…"), NULL for none */
+gboolean             dictate_action_can_stop    (DictateAction *self);
+const char          *dictate_action_get_running (DictateAction *self);
+/* while it runs, the card takes what the user types (a sign-in code the page shows): the field's label, the hint in
+ * it and its button's, NULL for none. dictate_action_send_input () hands it to the step, which may take more than
+ * one (a code mistyped); FALSE with why when it is not one, or the card does not run. What is typed goes to the step
+ * alone: it is not kept, logged, shown again or told to the model */
+const char          *dictate_action_get_input_label  (DictateAction *self);
+const char          *dictate_action_get_input_hint   (DictateAction *self);
+const char          *dictate_action_get_input_button (DictateAction *self);
+gboolean             dictate_action_is_running       (DictateAction *self);
+gboolean             dictate_action_send_input       (DictateAction *self, const char *text, GError **error);
+/* once it ran: the card that comes after it (the sign-in page after the sign-in started), to show as a proposal of
+ * the same turn's (dictate_talk_propose_next ()); NULL for none. Given once */
+DictateAction       *dictate_action_take_next   (DictateAction *self);
+/* a card that carries the conversation on (a step of making an app), once it has run (done, or failed): whether the
+ * model is to be asked at once, without the user's words; then what it is asked, how it went and what to do next
+ * (dictate_talk_carry_on ()). Given once; FALSE and NULL for a card that waits for the user to speak, one not run
+ * yet or cancelled, and once given */
+gboolean             dictate_action_get_carries_on (DictateAction *self);
+char                *dictate_action_carry_on    (DictateAction *self);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (DictateAction, dictate_action_unref)
 

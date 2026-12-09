@@ -1,0 +1,3 @@
+usr/libexec/vibeos-devd
+usr/share/dbus-1/services/vibeos.Devd.service
+usr/share/dbus-1/interfaces/vibeos.Devd1.xml

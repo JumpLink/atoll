@@ -1,0 +1,28 @@
+#!/bin/sh
+# vibeos-zip-divert: a one-zip install (vibeos-VERSION-DEVICE.zip, full-device.sh) differs from the device package in
+# a few of its files. Before the first boot's vibeos-device-setup installs that package, each gets a local dpkg
+# diversion to PATH.vibeos-deb, where dpkg then writes the package's copy, on this install and on the package's
+# upgrades; dpkg's state stays consistent (dpkg --verify):
+#   /etc/vibeos/zip-divert.list  paths the zip has a newer copy of: no rename, the zip's copy stays where it is
+#   /etc/vibeos/zip-remove.list  paths the zip leaves out (such as /etc/vibeos/android, the power menu's restart into
+#                                Android, on a phone with no Android left): renamed, so the path stays absent
+# One path a line; a second word, where there is one, is where the package's copy goes instead of PATH.vibeos-deb:
+# the 0.1.8 zips divert a file of a package the system image has installed to /etc/vibeos/zip-divert/PATH, out of
+# its directory (systemd's xdg-autostart generator starts every file in /etc/xdg/autostart, .vibeos-deb ones too).
+# A later package that has it right takes its diversion away again in its preinst (dpkg-divert --local
+# [--no-rename] --remove PATH). Runs as vibeos-zip-divert.service (ordered before vibeos-device-setup.service); a
+# path diverted already is left as it is.
+set -u
+divert() {	# divert LIST --rename|--no-rename
+	[ -s "$1" ] || return 0
+	while read -r f to; do
+		case $f in /*) ;; *) continue ;; esac
+		case ${to:=$f.vibeos-deb} in /*) ;; *) continue ;; esac
+		[ -z "$(dpkg-divert --list "$f" 2> /dev/null)" ] || continue
+		dpkg-divert --local $2 --divert "$to" --add "$f" > /dev/null ||
+			echo "vibeos-zip-divert: no diversion for $f: the device package's copy will be there" >&2
+	done < "$1"
+}
+divert /etc/vibeos/zip-divert.list --no-rename
+divert /etc/vibeos/zip-remove.list --rename
+exit 0

@@ -104,6 +104,9 @@ typedef struct {
   GSettings      *shell;        /* vibeos.Shell (lock-type), or NULL without its schema */
   const char     *title;        /* the page's own title: "Set PIN", "Set pattern", "Swipe" */
   NsPatternDone   callback;
+  NsPatternSecret secret_callback;  /* Fingerprint's: the new secret itself */
+  NsPatternBefore before;       /* Swipe's step of the caller's own, before the screen lock changes */
+  gboolean        before_done;  /* ... and it said go on */
   gpointer        user_data;
 } PatternDialog;
 
@@ -344,6 +347,9 @@ report (PatternDialog *pd, gboolean ok)
   pd->reported = TRUE;
   if (pd->callback)
     pd->callback (ok, pd->user_data);
+  /* the new one: the first entry, which the second confirmed (Swipe sets none) */
+  if (pd->secret_callback)
+    pd->secret_callback (ok && !pd->swipe && pd->first[0] ? pd->first : NULL, pd->user_data);
 }
 
 
@@ -487,8 +493,11 @@ secret_bytes (const char *text, gsize length)
 }
 
 
+static void before_run (PatternDialog *pd);
+
 /* vibeos-set-screen-lock swipe reads the current secret and a NUL; then the keyring, from the current secret to none
- * (its input: the new password, empty, and the current one, a line each) */
+ * (its input: the new password, empty, and the current one, a line each). The caller's own step first, once the
+ * helpers can run at all. */
 static void
 set_swipe (PatternDialog *pd)
 {
@@ -501,6 +510,10 @@ set_swipe (PatternDialog *pd)
 
   if (!pkexec) {
     gtk_label_set_text (GTK_LABEL (pd->message), _("pkexec is not installed: the screen lock was not changed."));
+    return;
+  }
+  if (pd->before && !pd->before_done) {
+    before_run (pd);
     return;
   }
   lock_input = secret_bytes (pd->current, current + 1);
@@ -517,6 +530,43 @@ set_swipe (PatternDialog *pd)
   ns_page_set_busy (pd->dialog, TRUE);
   pd->running = TRUE;
   ns_lockstep_run (lock, lock_input, keyring, keyring_input, on_keyring_next, on_swipe_set, pd);
+}
+
+
+/* Swipe's step of the caller's own (the fingerprints deleted), with the current secret accepted: the page waits as it
+ * does for the helpers, and ns_pattern_dialog_go_on () answers */
+static void
+before_run (PatternDialog *pd)
+{
+  gtk_widget_set_sensitive (pd->next, FALSE);
+  gtk_widget_set_sensitive (pd->cancel, FALSE);
+  gtk_widget_set_sensitive (pd->pad, FALSE);
+  gtk_label_set_text (GTK_LABEL (pd->message), _("Setting Swipe…"));
+  ns_page_set_busy (pd->dialog, TRUE);
+  pd->running = TRUE;
+  pd->before (pd->current, pd, pd->user_data);
+}
+
+
+void
+ns_pattern_dialog_go_on (gpointer dialog, gboolean ok)
+{
+  PatternDialog *pd = dialog;
+
+  if (!answered (pd))
+    return;
+  ns_page_set_busy (pd->dialog, FALSE);
+  if (ok) {
+    pd->before_done = TRUE;
+    set_swipe (pd);
+    return;
+  }
+  memset (pd->current, 0, sizeof pd->current);
+  set_stage (pd, STAGE_CURRENT);
+  pd->error = TRUE;
+  gtk_label_set_text (GTK_LABEL (pd->message), _("The screen lock was not changed. Try again."));
+  gtk_widget_set_sensitive (pd->cancel, TRUE);
+  gtk_widget_set_sensitive (pd->pad, TRUE);
 }
 
 
@@ -1055,7 +1105,7 @@ on_closed (PatternDialog *pd)
 }
 
 
-static void
+static PatternDialog *
 present (GtkWidget *parent, gboolean pin, gboolean swipe, NsPatternDone callback, gpointer user_data)
 {
   PatternDialog *pd = g_new0 (PatternDialog, 1);
@@ -1172,6 +1222,7 @@ present (GtkWidget *parent, gboolean pin, gboolean swipe, NsPatternDone callback
 
   set_stage (pd, STAGE_CURRENT);
   ns_push (pd->dialog);
+  return pd;
 }
 
 
@@ -1179,6 +1230,22 @@ void
 ns_pattern_dialog_present (GtkWidget *parent, gboolean pin, NsPatternDone callback, gpointer user_data)
 {
   present (parent, pin, FALSE, callback, user_data);
+}
+
+
+void
+ns_pattern_dialog_present_secret (GtkWidget *parent, gboolean pin, NsPatternSecret callback, gpointer user_data)
+{
+  /* nothing is reported before an entry: the callback set now hears it */
+  present (parent, pin, FALSE, NULL, user_data)->secret_callback = callback;
+}
+
+
+void
+ns_pattern_dialog_present_swipe_after (GtkWidget *parent, NsPatternBefore before, NsPatternDone callback,
+                                       gpointer user_data)
+{
+  present (parent, FALSE, TRUE, callback, user_data)->before = before;
 }
 
 

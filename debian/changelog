@@ -1,3 +1,122 @@
+vibeos (1:0.1.8+5) unstable; urgency=medium
+
+  * The drop under the text cursor stays under its text and no longer
+    covers the text field above the on-screen keyboard, in Vibe, Messages
+    and every other app.
+
+ -- pulpoff <pashkovsky@gmail.com>  Wed, 09 Dec 2026 18:48:50 +0100
+
+vibeos (1:0.1.8+4) unstable; urgency=medium
+
+  * Vibe: you can type to it as well as talk to it, and what you type gets
+    a written reply. What it hears shows on the screen again while you
+    speak.
+  * Vibe Dev mode, in Vibe's settings and off until you turn it on: Vibe
+    makes apps for VibeOS on the phone. It starts a project from a
+    template, checking the app's name and id as the manifest does; a
+    coding agent (Claude Code, Codex or OpenCode) writes the app's code
+    when Vibe asks it to, and Vibe builds, runs, packages and installs it.
+    Each step is a card that runs only when you tap it, and after each
+    card Vibe says what came of it and proposes the next. With no coding
+    agent set up, Vibe offers to install one and sign you in to it; the
+    agent works in the developer sandbox, in a home of its own. Dev mode
+    needs the Vibe developer tools: without them the switch offers to open
+    Software on them, and Vibe never installs them itself.
+  * Software: other apps can open it on an app's page, or on a search's
+    results while the store does not list that app yet. Vibe's settings
+    use that to show the Vibe developer tools; installing stays your tap
+    on the app's page.
+  * New: the Vibe developer tools, vibeos-sdk with vibeos-devd and
+    vibeos-sdk-templates, from Software; the system update installs them
+    nowhere. vibeos-devd keeps the app projects and builds, runs and
+    packages them in the developer sandbox: no network, nothing of the
+    user's but the project, a memory, task and processor limit on every
+    step, and a build is the first thing stopped when memory runs out. App
+    Installer installs a package when you say so, and the app then runs
+    sandboxed with the permissions its manifest declares. vibe-sdk does the
+    same from a terminal, and vibeos-dev-mcp for a coding agent that speaks
+    MCP. vibeos-sdk-templates has the basic-gtk template, the manifest's
+    and the coding agents' guides and the agents' profiles; no agent comes
+    with them. dpkg-dev is only suggested.
+  * vibeos-sandbox: the developer sandbox the tools build and preview in,
+    and previews of apps that are not installed.
+  * Terminal: a full screen button beside the menu. A two-finger tap or
+    Back leaves full screen, and the button does not bring up the keyboard.
+  * Back on a phone held sideways presses the app's own Back button where
+    one shows, as when it is upright, and is Escape otherwise, so it also
+    takes the Terminal out of full screen.
+  * The battery saver's plus in the status bar keeps its room off the
+    charger too, so on the Galaxy S10e it no longer runs into the camera.
+  * vibeos-speech-common holds Vibe Dev mode's setting. vibeos-dictate,
+    vibeos and vibeos-session have no change of their own: they need
+    vibeos-speech-common or the shell extension at the same version.
+  * Only vibeos-vibe, vibeos-terminal, vibeos-speech-common,
+    vibeos-dictate, vibeos-software, vibeos-sandbox, vibeos-devd,
+    vibeos-sdk, vibeos-sdk-templates, gnome-shell-extension-vibeos, vibeos
+    and vibeos-session are published from this version, into the system
+    component; vibeos-settings stays 1:0.1.8+3's, vibeos-launcher
+    1:0.1.8+2's, and everything else, App Installer and the libraries
+    included, 0.1.8's.
+
+ -- pulpoff <pashkovsky@gmail.com>  Wed, 09 Dec 2026 16:10:04 +0100
+
+vibeos (1:0.1.8+3) unstable; urgency=medium
+
+  * A phone's USB link to a computer (the USB network a computer reaches
+    it over) no longer shows as Ethernet: no Ethernet tile, no LAN icon in
+    the status bar, and Settings' Ethernet page does not take it for an
+    adapter. The Ethernet switch never takes that link down. A USB
+    Ethernet adapter (a hub's) shows as before.
+  * Only gnome-shell-extension-vibeos, vibeos, vibeos-session and
+    vibeos-settings are published from this version, into the system
+    component; vibeos-launcher stays 1:0.1.8+2's, everything else 0.1.8's.
+
+ -- pulpoff <pashkovsky@gmail.com>  Tue, 08 Dec 2026 00:09:31 +0100
+
+vibeos (1:0.1.8+2) unstable; urgency=medium
+
+  * Fingerprint unlock on the POCO X3 NFC: Settings, Lock screen,
+    Fingerprint adds up to five fingerprints the way Android does (the PIN
+    or pattern first, then touches on the sensor in the power key), and
+    renames and deletes them. The lock screen unlocks with a recognised
+    finger; after five misses it waits 30 seconds, as Android does. The
+    sensor is claimed only while the lock screen or Settings waits for a
+    finger.
+  * A phone without a fingerprint sensor shows nothing new: the Fingerprint
+    row appears only once a sensor is found.
+  * GNOME's own fingerprint login is off, so only the lock screen and
+    Settings use the sensor.
+  * The POCO X3 NFC's sensor comes with packages of its own in the system
+    component: libfprint 1.94.100 with the goodixqsee driver,
+    qsee-supplicant, and vibeos-fingerprint-qsee (fprintd's setup, the
+    trusted apps copied from the phone's own modem partition, and apt's pin
+    that keeps this libfprint), used with Debian's fprintd and
+    libpam-fprintd. The system update keeps them current where they are
+    installed and installs them nowhere else; a POCO X3 NFC gets them from
+    its install zip.
+  * Only gnome-shell-extension-vibeos, vibeos, vibeos-session,
+    vibeos-settings and vibeos-launcher are published from this version,
+    into the system component; everything else stays 0.1.8's.
+
+ -- pulpoff <pashkovsky@gmail.com>  Mon, 07 Dec 2026 19:49:56 +0100
+
+vibeos (1:0.1.8+1) unstable; urgency=medium
+
+  * Home screen: an app that was already running when the language was
+    changed opens from its icon again, every app. Its window comes to the
+    front, as from Recents; the splash stayed over the screen for 15
+    seconds and the app never showed. The same for an app opened with a
+    key, from a tablet's taskbar, and for its window asking to be shown
+    right after it was opened.
+  * After a language change, a resident notification of the app in front
+    stays silent, as before the change, and Quick Settings no longer
+    counts an app with a window among the apps running in the background.
+  * Only gnome-shell-extension-vibeos, vibeos and vibeos-session are
+    published from this version, into the system component; everything
+    else stays 0.1.8's.
+
+ -- pulpoff <pashkovsky@gmail.com>  Mon, 07 Dec 2026 02:54:35 +0100
+
 vibeos (1:0.1.8) unstable; urgency=medium
 
   * The apps' own icons are VibeOS's. Browser, Calculator, Calendar,

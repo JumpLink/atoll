@@ -16,6 +16,18 @@ G_BEGIN_DECLS
 /* runs `argv` as the app: the exit status of the app */
 int        vs_run            (const char *app_id, gboolean forward_files, char **argv);
 
+/* What a developer's preview of a project adds (vibeos-devd): the app is not installed, so nothing tells the sandbox
+ * what it asked for or where its program is. All NULL: as vs_run. */
+typedef struct {
+  const char *const *ro_bind;  /* host directories made readable inside, at the same path */
+  const char *declared;        /* the permissions the app declared, comma-separated (may be ""): it has no other,
+                                * whatever the permission store says, as an installed app has only what its desktop
+                                * file asks for */
+  const char *chdir;           /* where it starts */
+} VsRunOptions;
+
+int        vs_run_with       (const char *app_id, gboolean forward_files, char **argv, const VsRunOptions *options);
+
 typedef struct {
   char  *instance_id;
   char  *app_id;

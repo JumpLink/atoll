@@ -1,0 +1,25 @@
+[Unit]
+Description=Fingerprint sensor's trusted apps from this phone's modem partition
+# libfprint's goodixqsee driver loads them at fprintd's start
+Before=fprintd.service
+After=local-fs.target
+# a POCO X3 with the Goodix sensor node; on any other phone the script finds nothing to do as well
+ConditionPathExists=/sys/class/misc/goodix_fp
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/vibeos-fingerprint-qsee/ta-import
+# the modem partition is mounted read-only in this unit's own mount namespace, and goes with it
+PrivateMounts=yes
+RuntimeDirectory=vibeos-qsee-ta-import
+RuntimeDirectoryMode=0700
+StateDirectory=vibeos-fingerprint-qsee
+StateDirectoryMode=0755
+ProtectSystem=strict
+ReadWritePaths=/usr/lib/firmware
+ProtectHome=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

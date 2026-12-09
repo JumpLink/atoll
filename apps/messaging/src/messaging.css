@@ -195,6 +195,13 @@
 
 /* the compose bar: ⊕, the pill, the round send button */
 
+/* typing, room under the text's last line for the drop under its cursor (libvibeos's text handle, 26.6dp), with
+   the field's own 16dp and the bar's 8dp: the keyboard slides the window up no further than its own bottom, and the
+   drop has to fit above the keys */
+.msg-compose:focus-within {
+  padding-bottom: 6dp;
+}
+
 .msg-compose-icon {
   color: @vibeos_original_on_surface_variant;
 }
