@@ -1,0 +1,6 @@
+# Atoll's own packages, from https://github.com/JumpLink/atoll-archive; atoll-archive-keyring installs the key
+Types: deb
+URIs: https://jumplink.github.io/atoll-archive/deb
+Suites: atoll
+Components: main
+Signed-By: /usr/share/keyrings/atoll-archive-keyring.gpg
