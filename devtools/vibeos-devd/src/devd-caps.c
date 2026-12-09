@@ -3,13 +3,20 @@
 #include <gio/gio.h>
 #include <string.h>
 
-/* A phone's numbers (docs/developer/architecture.md, A8), for a phone of 4 GB: room for a project several times the
- * template's, and well under what the session needs to stay up. A build gets a fifth of the processor when the rest
- * of the phone wants it, and all of it when nothing else does. */
-#define DEFAULT_MEMORY_MAX  "1536M"
-#define DEFAULT_SWAP_MAX    "512M"
+/* A phone's numbers (docs/developer/architecture.md, A8), measured on a POCO X3 (8 processors, 6 GB) and chosen for a
+ * phone of 4 GB, where the session leaves about 1.5 GB: the template builds in 170 MiB with 22 tasks at most; a project
+ * of 17 GTK files took 1.1 GiB and 48 tasks with ninja's ten jobs, so the compile runs one job per COMPILE_JOB_MIB of
+ * the memory cap (six under 1G). The swap a build may use is compressed memory on a phone, so little of it. A build
+ * gets a fifth of the processor when the rest of the phone wants it, and all of it when nothing else does. */
+#define DEFAULT_MEMORY_MAX  "1G"
+#define DEFAULT_SWAP_MAX    "256M"
 #define DEFAULT_TASKS_MAX   "256"
 #define DEFAULT_CPU_WEIGHT  "20"          /* the user's other programs have 100 */
+/* what one compiler with GTK's headers takes, with room: about 100 MiB measured */
+#define COMPILE_JOB_MIB     160
+/* how long the user manager has to answer: it can be busy for seconds right after a large scope ends (measured on the
+ * POCO: 2 s was not enough, four times in a run of the tests) */
+#define MANAGER_TIMEOUT_MS  10000
 
 gboolean
 devd_caps_enabled (void)
@@ -36,6 +43,7 @@ user_manager_cgroup (GError **error)
   g_autoptr (GDBusConnection) bus = NULL;
   g_autoptr (GVariant) reply = NULL;
   g_autoptr (GVariant) value = NULL;
+  g_autoptr (GError) why = NULL;
   const char *destination = NULL;
 
   if (runtime && *runtime) {
@@ -59,7 +67,7 @@ user_manager_cgroup (GError **error)
       owned = g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
                                            "org.freedesktop.DBus", "NameHasOwner",
                                            g_variant_new ("(s)", "org.freedesktop.systemd1"), G_VARIANT_TYPE ("(b)"),
-                                           G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
+                                           G_DBUS_CALL_FLAGS_NONE, MANAGER_TIMEOUT_MS, NULL, NULL);
     if (owned)
       g_variant_get (owned, "(b)", &has);
     if (!has) {
@@ -71,9 +79,14 @@ user_manager_cgroup (GError **error)
   reply = g_dbus_connection_call_sync (bus, destination, "/org/freedesktop/systemd1",
                                        "org.freedesktop.DBus.Properties", "Get",
                                        g_variant_new ("(ss)", "org.freedesktop.systemd1.Manager", "ControlGroup"),
-                                       G_VARIANT_TYPE ("(v)"), G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
+                                       G_VARIANT_TYPE ("(v)"), G_DBUS_CALL_FLAGS_NONE, MANAGER_TIMEOUT_MS, NULL, &why);
+  /* the private socket's connection is this call's alone (the session bus's is shared) */
+  if (!destination)
+    g_dbus_connection_close_sync (bus, NULL, NULL);
   if (!reply) {
-    g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "the systemd user manager does not answer");
+    g_dbus_error_strip_remote_error (why);
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "the systemd user manager does not answer (%s)",
+                 why->message);
     return NULL;
   }
   g_variant_get (reply, "(v)", &value);
@@ -162,10 +175,43 @@ limit (const char *name, const char *fallback, gboolean size, GError **error)
   return NULL;
 }
 
+/* how many compilers a compile step runs (meson compile's -j): as many as the memory cap holds, one per
+ * COMPILE_JOB_MIB, at most the processors and two (ninja's own number); NULL with no memory cap (ninja decides) */
+static char *
+compile_jobs (const char *memory)
+{
+  guint64 n, mib, jobs;
+  char *end = NULL;
+
+  if (!strcmp (memory, "infinity"))
+    return NULL;
+  n = g_ascii_strtoull (memory, &end, 10);
+  switch (*end) {
+  case 'G': mib = n << 10; break;
+  case 'M': mib = n; break;
+  case 'K': mib = n >> 10; break;
+  default:  mib = n >> 20; break;
+  }
+  jobs = CLAMP (mib / COMPILE_JOB_MIB, 1, (guint64) g_get_num_processors () + 2);
+  return g_strdup_printf ("%" G_GUINT64_FORMAT, jobs);
+}
+
+/* a compile step: meson compile, as the whole command or as the sandbox's (after its "--") */
+static gboolean
+is_compile (char **argv)
+{
+  for (int i = 0; argv[i]; i++)
+    if (!strcmp (argv[i], "meson") && argv[i + 1] && !strcmp (argv[i + 1], "compile") &&
+        (i == 0 || !strcmp (argv[i - 1], "--")))
+      return TRUE;
+  return FALSE;
+}
+
 char **
 devd_caps_wrap (char **argv, const char *description, GError **error)
 {
   g_autofree char *run = NULL;
+  g_autofree char *jobs = NULL;
   const char *memory, *swap, *tasks, *weight;
   GPtrArray *out;
 
@@ -194,9 +240,19 @@ devd_caps_wrap (char **argv, const char *description, GError **error)
   g_ptr_array_add (out, g_strdup_printf ("--property=MemorySwapMax=%s", swap));
   g_ptr_array_add (out, g_strdup_printf ("--property=TasksMax=%s", tasks));
   g_ptr_array_add (out, g_strdup_printf ("--property=CPUWeight=%s", weight));
+  /* over its memory, the whole scope is killed at once (the kernel's memory.oom.group), not one process of it while
+   * the rest goes on: what is stopped is the step, and devd sees it stopped by the signal */
+  g_ptr_array_add (out, g_strdup ("--property=OOMPolicy=kill"));
   g_ptr_array_add (out, g_strdup ("--"));
   for (int i = 0; argv[i]; i++)
     g_ptr_array_add (out, g_strdup (argv[i]));
+  /* a compile step runs as many compilers at once as its memory cap holds, not ninja's one per processor and two more
+   * (the command is last, so its options can follow it) */
+  if (is_compile (argv) && (jobs = compile_jobs (memory))) {
+    g_ptr_array_add (out, g_strdup ("-j"));
+    g_ptr_array_add (out, g_steal_pointer (&jobs));
+  }
   g_ptr_array_add (out, NULL);
   return (char **) g_ptr_array_free (out, FALSE);
 }
+
