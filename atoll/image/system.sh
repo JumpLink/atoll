@@ -1,0 +1,45 @@
+#!/bin/sh
+# system.sh OUT: Atoll's system image: VibeOS's image/build-system.sh with Atoll's inputs, then the default session.
+#
+#   sudo atoll/image/system.sh OUT
+#
+# OUT holds base.img (build-base.sh's) and inputs/ (fetch.sh's); the image is OUT/system/rootfs.img (the base is moved,
+# not copied: it is a copy already), the build's logs OUT/logs/system-*. Atoll's differences from VibeOS's own build:
+#   - KIT is make-kit.sh's (GNOME Software and its Flatpak plugin stay)
+#   - EXTRA_DEBS carries Atoll's packages (fetch.sh), so atoll-session, the extension, the Flatpak defaults and the
+#     archive's key and source are in the image
+#   - the user's session is ATOLL_DEFAULT_SESSION (vibeos until Atoll's daily-use gate passes), not always vibeos
+# The other settings are build-system.sh's (SYSTEM_VERSION 0.1.8, ALLOW_UPGRADES, ...).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+O=${1:?usage: system.sh OUT}
+[ "$(id -u)" = 0 ] || { echo "run as root (sudo)" >&2; exit 1; }
+O=$(cd "$O" && pwd)
+SESSION=${ATOLL_DEFAULT_SESSION:-vibeos}
+IN=$O/inputs
+[ -f "$O/base.img" ] || { echo "$O/base.img: no base image" >&2; exit 1; }
+set -- "$IN"/mobile/vibeos-mobile-shell_*_arm64.deb
+[ $# = 1 ] && [ -f "$1" ] || { echo "$IN/mobile: not exactly one vibeos-mobile-shell" >&2; exit 1; }
+
+mkdir -p "$O/system"
+mv "$O/base.img" "$O/system/rootfs.img"
+rm -rf "$O/kit"
+sh "$here/make-kit.sh" "$O/kit"
+
+VIBEOS_OUT=$O SYSTEM_VERSION=${SYSTEM_VERSION:-0.1.8} VDEBS=$IN/vdebs MUTTER=$IN/mutter SPEECH=$IN/speech WEBKIT=$IN/webkit \
+	MOBILE_DEB=$1 EXTRA_DEBS=$IN/extra KIT=$O/kit \
+	"$repo/image/build-system.sh" "$O/system/rootfs.img"
+
+# the default session: build-system.sh writes vibeos
+M=$(mktemp -d)
+trap 'umount "$M" 2>/dev/null || true; rmdir "$M"' EXIT
+mount -o loop "$O/system/rootfs.img" "$M"
+[ -f "$M/usr/share/wayland-sessions/$SESSION.desktop" ] || [ -f "$M/usr/share/xsessions/$SESSION.desktop" ] ||
+	{ echo "no session $SESSION in the image" >&2; exit 1; }
+F=$M/var/lib/AccountsService/users/user
+sed -i "s/^Session=.*/Session=$SESSION/" "$F"
+grep -qx "Session=$SESSION" "$F" || { echo "the user's Session= is not $SESSION" >&2; exit 1; }
+echo "system: the user's session is $SESSION"
+umount "$M"
+echo "system: $O/system/rootfs.img, $(stat -c %s "$O/system/rootfs.img") bytes"
