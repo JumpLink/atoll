@@ -1,0 +1,69 @@
+#!/bin/sh
+# fetch.sh DIR: the inputs of image/build-system.sh, as DIR (new) holds them:
+#   vdebs/   VibeOS's packages of the release SYSTEM_VERSION (VDEBS), from its GitHub release, checked against its SHA256SUMS
+#   mutter/  mutter 51.0-3+gp1 (MUTTER), from VibeOS's apt archive
+#   webkit/  WebKitGTK 6.0 +neoN (WEBKIT), from the same archive
+#   mobile/  vibeos-mobile-shell (MOBILE_DEB), from the same archive
+#   speech/  the vibeos-dictate-* packages (SPEECH), from the same archive
+#   extra/   EXTRA_DEBS with its SHA256SUMS: libggml0 and libllama0 of the release (Debian dropped them) and Atoll's
+#            packages from Atoll's apt archive. build-system.sh refuses packages it does not know, except these by name
+#            and version; Atoll's names contain none of vibeos, spongy, tonal, so it takes them.
+# Everything from an apt archive comes through apt's own signature check, with the key the repository carries
+# (archive/vibeos-archive-keyring.gpg, atoll/archive/atoll-archive-keyring.gpg) and the archive's address from the
+# .sources file next to it. Needs apt-get, gh (a token in GH_TOKEN) and the network; no root.
+#
+# Settings: SYSTEM_VERSION (0.1.8: the VibeOS release the image carries), MUTTER_VERSION, WEBKIT_VERSION,
+# MOBILE_VERSION (the archive's builds the 0.1.8 image takes), ATOLL_VERSION (Atoll's packages; the archive's newest
+# when unset).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+OUT=${1:?usage: fetch.sh DIR}
+SV=${SYSTEM_VERSION:-0.1.8}
+MUTTER_VERSION=${MUTTER_VERSION:-51.0-3+gp1}
+WEBKIT_VERSION=${WEBKIT_VERSION:-2.54.3-1+neo6}
+MOBILE_VERSION=${MOBILE_VERSION:-51.1.mobile.22-1+vibeos1}
+[ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
+mkdir -p "$OUT/vdebs" "$OUT/mutter" "$OUT/webkit" "$OUT/mobile" "$OUT/speech" "$OUT/extra" "$OUT/release"
+OUT=$(cd "$OUT" && pwd)
+
+S=$(mktemp -d)
+trap 'rm -rf "$S"' EXIT
+mkdir -p "$S/lists/partial" "$S/cache/archives/partial"
+: > "$S/status"
+field() { sed -n "s/^$2: //p" "$1" | head -n 1; }
+{
+	echo "deb [arch=arm64 signed-by=$repo/archive/vibeos-archive-keyring.gpg] $(field "$repo/archive/vibeos.sources" URIs) $(field "$repo/archive/vibeos.sources" Suites) main system mutter"
+	echo "deb [arch=arm64 signed-by=$repo/atoll/archive/atoll-archive-keyring.gpg] $(field "$repo/atoll/archive/atoll.sources" URIs) $(field "$repo/atoll/archive/atoll.sources" Suites) $(field "$repo/atoll/archive/atoll.sources" Components)"
+} > "$S/sources.list"
+A="-q -o Dir::Etc::SourceList=$S/sources.list -o Dir::Etc::SourceParts=/nonexistent -o Dir::Etc::Preferences=/nonexistent
+ -o Dir::Etc::PreferencesParts=/nonexistent -o Dir::Etc::Trusted=/nonexistent -o Dir::Etc::TrustedParts=/nonexistent
+ -o Dir::State::Lists=$S/lists -o Dir::Cache=$S/cache -o Dir::State::status=$S/status -o APT::Architecture=arm64
+ -o APT::Architectures::=arm64 -o Debug::NoLocking=1"
+apt-get $A update
+dl() { d=$1; shift; (cd "$OUT/$d" && apt-get $A download "$@"); }
+
+dl mutter "libmutter-51-0=$MUTTER_VERSION" "gir1.2-mutter-51=$MUTTER_VERSION" "mutter-common=$MUTTER_VERSION" "mutter-common-bin=$MUTTER_VERSION"
+dl webkit "libwebkitgtk-6.0-4=$WEBKIT_VERSION" "libjavascriptcoregtk-6.0-1=$WEBKIT_VERSION"
+dl mobile "vibeos-mobile-shell=$MOBILE_VERSION"
+dl speech vibeos-dictate-de vibeos-dictate-en vibeos-dictate-es vibeos-dictate-fr vibeos-dictate-it vibeos-dictate-moonshine \
+	vibeos-dictate-ru vibeos-dictate-voice-en vibeos-dictate-vosk
+for p in atoll-archive-keyring atoll-flatpak-defaults atoll-session gnome-shell-extension-atoll; do
+	dl extra "$p${ATOLL_VERSION:+=$ATOLL_VERSION}"
+done
+
+# the release: its packages, and the two Debian dropped
+gh release download "v$SV" -R pulpoff/vibeos -D "$OUT/release" -p "*_${SV}_*.deb" -p 'libggml0_*.deb' -p 'libllama0_*.deb' -p SHA256SUMS
+(
+	cd "$OUT/release"
+	for f in *.deb; do
+		awk -v n="$f" '$2 == n' SHA256SUMS | sha256sum -c --quiet - || { echo "$f: not in the release's SHA256SUMS, or it differs" >&2; exit 1; }
+	done
+)
+mv "$OUT"/release/*_"${SV}"_*.deb "$OUT/vdebs/"
+mv "$OUT"/release/libggml0_*.deb "$OUT"/release/libllama0_*.deb "$OUT/extra/"
+(cd "$OUT/extra" && sha256sum *.deb > SHA256SUMS)
+rm -rf "$OUT/release"
+
+(cd "$OUT" && sha256sum */*.deb | sed 's|  \([^/]*\)/|  \1 |' > inputs.txt)
+echo "fetch: $(ls "$OUT"/*/*.deb | wc -l) packages in $OUT (inputs.txt)"

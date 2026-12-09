@@ -1,0 +1,100 @@
+name: Image
+
+# Atoll's system image for the OnePlus 6T's device family (VibeOS's generic arm64 system image, as its build-system.sh
+# makes it) with Atoll's packages from Atoll's apt archive, booted in qemu with VibeOS's image/test/qemu-boot.sh.
+# Nothing is published: the logs stay three days, the image itself is not kept. atoll/image/ has the scripts.
+on:
+  pull_request:
+    paths:
+      - "atoll/image/**"
+      - ".github/workflows/image.yml"
+  workflow_dispatch:
+    inputs:
+      session:
+        description: The user's default session (vibeos until Atoll's daily-use gate passes)
+        default: vibeos
+      boot_wait:
+        description: Seconds qemu runs before the power-down request
+        default: "900"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OUT: ${{ github.workspace }}/../image-out
+  ATOLL_DEFAULT_SESSION: ${{ inputs.session || 'vibeos' }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  image:
+    name: System image, booted in qemu
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          df -h / | tail -n 1
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mmdebstrap e2fsprogs gdisk gpg python3 qemu-system-arm dpkg-dev \
+            systemd curl ca-certificates arch-test
+          # Ubuntu's debian-archive-keyring is older than sid's signing keys: take Debian's own (unpacked, not installed)
+          d=$RUNNER_TEMP/debian-keyring; mkdir -p "$d"
+          p=https://deb.debian.org/debian/pool/main/d/debian-archive-keyring
+          f=$(curl -fsSL "$p/" | grep -o 'debian-archive-keyring_[0-9.]*_all\.deb' | sort -uV | tail -n 1)
+          curl -fsSLo "$d/k.deb" "$p/$f"
+          dpkg-deb -x "$d/k.deb" "$d/x"
+          echo "DEBIAN_KEYRING=$d/x/usr/share/keyrings/debian-archive-keyring.gpg" >> "$GITHUB_ENV"
+          # build-base.sh asks for an arm64 qemu-user binfmt; this runner is arm64, nothing is emulated. An entry of that
+          # name that matches no real file (an extension nothing has) satisfies the check and changes nothing.
+          sudo modprobe binfmt_misc 2>/dev/null || true
+          mountpoint -q /proc/sys/fs/binfmt_misc || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ] ||
+            echo ':qemu-aarch64:E::atoll-native::/bin/true:' | sudo tee /proc/sys/fs/binfmt_misc/register > /dev/null
+          test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
+      - name: Inputs (VibeOS's release and archive, Atoll's archive)
+        run: sh atoll/image/fetch.sh "$OUT/inputs"
+      - name: Base image (VibeOS's build-base.sh)
+        run: |
+          sudo env VIBEOS_OUT="$OUT" DEBIAN_KEYRING="$DEBIAN_KEYRING" image/build-base.sh "$OUT/base.img"
+          ls -l "$OUT/base.img"; df -h / | tail -n 1
+      - name: System image (VibeOS's build-system.sh, Atoll's inputs)
+        run: |
+          sudo atoll/image/system.sh "$OUT"
+          df -h / | tail -n 1
+      - name: Atoll's packages, sessions and Flatpak remotes in the image
+        run: sh atoll/image/check-image.sh "$OUT/system/rootfs.img"
+      - name: Boot in qemu (VibeOS's qemu-boot.sh)
+        run: |
+          sudo rm -rf "$OUT/work"
+          BOOT_WAIT=${{ inputs.boot_wait || '900' }} image/test/qemu-boot.sh "$OUT/system/rootfs.img" "$OUT/boot"
+      - name: What the boot has to show
+        run: sh atoll/image/check-boot.sh "$OUT/boot"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### System image"
+            echo "- default session: \`$ATOLL_DEFAULT_SESSION\`"
+            [ ! -f "$OUT/system/rootfs.img" ] || echo "- image: $(stat -c %s "$OUT/system/rootfs.img") bytes"
+            [ ! -f "$OUT/boot/result.txt" ] || { echo '```'; cat "$OUT/boot/result.txt"; echo '```'; }
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Console's tail
+        if: failure()
+        run: tail -n 60 "$OUT/boot/console.txt" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-logs
+          retention-days: 3
+          path: |
+            ${{ github.workspace }}/../image-out/logs
+            ${{ github.workspace }}/../image-out/inputs/inputs.txt
+            ${{ github.workspace }}/../image-out/boot/result.txt
+            ${{ github.workspace }}/../image-out/boot/journal.txt
+            ${{ github.workspace }}/../image-out/boot/console.txt
+            ${{ github.workspace }}/../image-out/boot/apt.txt
