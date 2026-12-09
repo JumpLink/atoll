@@ -268,8 +268,16 @@ sessions_running (DevMock *self)
   return n;
 }
 
+/* a sign-in is its caller's own: `sender` is not that caller */
+static gboolean
+not_theirs (JsonObject *job, const char *sender)
+{
+  return json_object_has_member (job, "owner") && g_strcmp0 (string_of (job, "owner", NULL), sender);
+}
+
+/* (`sender`: who asks; a sign-in another caller started is given without its links and code) */
 static GVariant *
-session_dict (DevMock *self, guint id, JsonObject *job)
+session_dict (DevMock *self, guint id, JsonObject *job, const char *sender)
 {
   GVariantBuilder b;
   const char *state = string_of (job, "state", "running");
@@ -290,6 +298,11 @@ session_dict (DevMock *self, guint id, JsonObject *job)
   dict_add (&b, "started", g_variant_new_int64 (self->now - 300));
   dict_add (&b, "finished", g_variant_new_int64 (done ? self->now - 30 : 0));
   dict_add (&b, "output-size", g_variant_new_uint64 (strlen (string_of (job, "log", ""))));
+  /* a task's ("agent"), an agent's install or its sign-in: what the sign-in wrote, its links and the code it shows */
+  dict_add (&b, "kind", g_variant_new_string (string_of (job, "session_kind", "agent")));
+  dict_add (&b, "links", not_theirs (job, sender) ? g_variant_new_strv (NULL, 0) : strv_of (job, "links"));
+  if (json_object_has_member (job, "code") && !not_theirs (job, sender))
+    dict_add (&b, "code", g_variant_new_string (string_of (job, "code", "")));
   return g_variant_builder_end (&b);
 }
 
@@ -313,7 +326,101 @@ profile_dict (JsonObject *p)
   dict_add (&b, "writable", strv_of (p, "writable"));
   dict_add (&b, "can-continue", g_variant_new_boolean (json_object_get_boolean_member_with_default (p, "can-continue",
                                                                                                    FALSE)));
+  /* an agent's install and sign-in through devd, only where the fixture has them (a profile without them is a devd's
+   * that does neither) */
+  for (guint i = 0; i < 5; i++)
+    {
+      static const char *const KEYS[] = { "signed-in", "can-install", "can-sign-in", "sign-in-code",
+                                          "sign-in-shows-code" };
+
+      if (json_object_has_member (p, KEYS[i]))
+        dict_add (&b, KEYS[i], g_variant_new_boolean (json_object_get_boolean_member (p, KEYS[i])));
+    }
+  if (json_object_has_member (p, "sign-in-domains"))
+    dict_add (&b, "sign-in-domains", strv_of (p, "sign-in-domains"));
+  for (guint i = 0; i < 3; i++)
+    {
+      static const char *const KEYS[] = { "install-what", "install-from", "install-to" };
+
+      if (json_object_has_member (p, KEYS[i]))
+        dict_add (&b, KEYS[i], g_variant_new_string (string_of (p, KEYS[i], "")));
+    }
   return g_variant_builder_end (&b);
+}
+
+static void devd_error (GDBusMethodInvocation *invocation, const char *name, const char *message);
+
+/* InstallAgent or SignIn (`method`), as the fixture's profile says: an install ends at once, as "install_result"
+ * (default succeeded, the agent then installed); a sign-in runs with "sign_in_output" as its output, "sign_in_links"
+ * as its links and "sign_in_shown_code" as the code it shows, and ends as "sign_in_ends" (succeeded, or failed) after
+ * that many of its GetSession ("sign_in_polls", default never), or once SendInput gives it "sign_in_code" (else it
+ * fails) */
+static void
+start_agent (DevMock *self, GDBusMethodInvocation *invocation, const char *method, const char *profile)
+{
+  gboolean install = !strcmp (method, "InstallAgent");
+  JsonObject *p = profile_of (self, profile), *job;
+  guint id;
+
+  record (self, TRUE, "%s %s", method, profile);
+  if (!json_object_get_boolean_member_with_default (self->fixture, "dev_mode", TRUE))
+    devd_error (invocation, "vibeos.Devd1.Error.DevModeOff", "Vibe Dev mode is off");
+  else if (!p)
+    devd_error (invocation, "org.freedesktop.DBus.Error.InvalidArgs", "there is no such agent");
+  else if (!install && !json_object_get_boolean_member_with_default (p, "installed", FALSE))
+    devd_error (invocation, "vibeos.Devd1.Error.NotInstalled", "it is not installed");
+  else if (!json_object_get_boolean_member_with_default (p, install ? "can-install" : "can-sign-in", FALSE))
+    devd_error (invocation, "org.freedesktop.DBus.Error.NotSupported", install ? "it has no installer"
+                                                                               : "it has no sign-in of its own");
+  else if (sessions_running (self))
+    devd_error (invocation, "vibeos.Devd1.Error.Busy", "another session is running");
+  else
+    {
+      id = job_new (self, "", "session");
+      job = job_of (self, id);
+      json_object_set_string_member (job, "session_kind", install ? "install" : "sign-in");
+      json_object_set_string_member (job, "profile", profile);
+      json_object_set_string_member (job, "name", string_of (p, "name", ""));
+      json_object_set_string_member (job, "provider", string_of (p, "provider", ""));
+      if (install)
+        {
+          const char *result = string_of (p, "install_result", "succeeded");
+
+          json_object_set_string_member (job, "state", result);
+          json_object_set_string_member (job, "message", string_of (p, "install_message", ""));
+          json_object_set_string_member (job, "log", "Installing…\n");
+          if (!strcmp (result, "succeeded"))
+            json_object_set_boolean_member (p, "installed", TRUE);
+        }
+      else
+        {
+          json_object_set_string_member (job, "state", "running");
+          json_object_set_string_member (job, "owner", g_dbus_method_invocation_get_sender (invocation));
+          json_object_set_string_member (job, "log", string_of (p, "sign_in_output", ""));
+          if (json_object_has_member (p, "sign_in_links"))
+            json_object_set_array_member (job, "links",
+                                          json_array_ref (json_object_get_array_member (p, "sign_in_links")));
+          if (json_object_has_member (p, "sign_in_shown_code"))
+            json_object_set_string_member (job, "code", string_of (p, "sign_in_shown_code", ""));
+          json_object_set_int_member (job, "polls", json_object_get_int_member_with_default (p, "sign_in_polls", -1));
+        }
+      g_dbus_method_invocation_return_value (invocation, g_variant_new ("(u)", id));
+    }
+}
+
+/* a sign-in's end: succeeded (the agent then signed in to) or failed */
+static void
+sign_in_end (DevMock *self, JsonObject *job, const char *state, const char *message)
+{
+  JsonObject *p = profile_of (self, string_of (job, "profile", ""));
+
+  json_object_set_string_member (job, "state", state);
+  json_object_set_string_member (job, "message", message);
+  if (p && !strcmp (state, "succeeded"))
+    {
+      json_object_set_boolean_member (p, "signed-in", TRUE);
+      json_object_set_string_member (job, "stopped_by", "signed-in");
+    }
 }
 
 static void
@@ -351,6 +458,13 @@ on_session_call (DevMock *self, const char *method, GVariant *params, GDBusMetho
         g_variant_builder_add_value (&b, profile_dict (json_array_get_object_element (profiles, i)));
       g_dbus_method_invocation_return_value (invocation, g_variant_new ("(aa{sv})", &b));
     }
+  else if (!strcmp (method, "InstallAgent") || !strcmp (method, "SignIn"))
+    {
+      const char *profile;
+
+      g_variant_get (params, "(&s@a{sv})", &profile, NULL);
+      start_agent (self, invocation, method, profile);
+    }
   else if (!strcmp (method, "StartSession"))
     {
       const char *project, *profile, *prompt;
@@ -370,6 +484,9 @@ on_session_call (DevMock *self, const char *method, GVariant *params, GDBusMetho
         devd_error (invocation, "vibeos.Devd1.Error.InvalidArgs", "there is no such agent");
       else if (!json_object_get_boolean_member_with_default (p, "installed", FALSE))
         devd_error (invocation, "vibeos.Devd1.Error.NotInstalled", string_of (p, "install", ""));
+      else if (json_object_has_member (p, "signed-in") && !json_object_get_boolean_member (p, "signed-in"))
+        devd_error (invocation, "vibeos.Devd1.Error.NotSignedIn",
+                    "It is not signed in: sign in to it from Vibe (Vibe Dev mode) first");
       else if (sessions_running (self))
         devd_error (invocation, "vibeos.Devd1.Error.Busy", "another session is running");
       else
@@ -394,12 +511,57 @@ on_session_call (DevMock *self, const char *method, GVariant *params, GDBusMetho
       if (!job || g_strcmp0 (string_of (job, "kind", NULL), "session"))
         g_dbus_method_invocation_return_error (invocation, G_DBUS_ERROR, G_DBUS_ERROR_FILE_NOT_FOUND,
                                                "there is no session %u", n);
+      else if (!strcmp (method, "GetSession") && not_theirs (job, g_dbus_method_invocation_get_sender (invocation)))
+        devd_error (invocation, "org.freedesktop.DBus.Error.AccessDenied", "that sign-in is another caller's");
       else if (!strcmp (method, "GetSession"))
-        g_dbus_method_invocation_return_value (invocation, g_variant_new ("(@a{sv})", session_dict (self, n, job)));
+        {
+          /* a sign-in that ends after so many looks at it */
+          gint64 polls = json_object_get_int_member_with_default (job, "polls", -1);
+
+          if (polls > 0 && !g_strcmp0 (string_of (job, "state", NULL), "running"))
+            {
+              JsonObject *p = profile_of (self, string_of (job, "profile", ""));
+
+              json_object_set_int_member (job, "polls", --polls);
+              if (polls == 0)
+                sign_in_end (self, job, string_of (p, "sign_in_ends", "succeeded"),
+                             string_of (p, "sign_in_message", ""));
+            }
+          g_dbus_method_invocation_return_value (invocation,
+                                                 g_variant_new ("(@a{sv})",
+                                                                session_dict (self, n, job,
+                                                                              g_dbus_method_invocation_get_sender (
+                                                                                invocation))));
+        }
       else
         {
           json_object_set_string_member (job, "state", "cancelled");
           json_object_set_string_member (job, "stopped_by", "user");
+          g_dbus_method_invocation_return_value (invocation, NULL);
+        }
+    }
+  else if (!strcmp (method, "SendInput"))
+    {
+      /* what the user typed back, to a running sign-in (devd adds the Enter) */
+      guint n;
+      const char *text;
+      JsonObject *job, *p;
+
+      g_variant_get (params, "(u&s)", &n, &text);
+      job = job_of (self, n);
+      record (self, TRUE, "SendInput %u %s", n, text);
+      p = job ? profile_of (self, string_of (job, "profile", "")) : NULL;
+      if (!job || g_strcmp0 (string_of (job, "session_kind", NULL), "sign-in")
+          || g_strcmp0 (string_of (job, "state", NULL), "running"))
+        devd_error (invocation, "org.freedesktop.DBus.Error.InvalidArgs", "no sign-in is waiting for that");
+      else if (not_theirs (job, g_dbus_method_invocation_get_sender (invocation)))
+        devd_error (invocation, "org.freedesktop.DBus.Error.AccessDenied", "that sign-in is another caller's");
+      else
+        {
+          if (!strcmp (text, string_of (p, "sign_in_code", "")))
+            sign_in_end (self, job, "succeeded", "");
+          else
+            sign_in_end (self, job, "failed", "That code was not accepted");
           g_dbus_method_invocation_return_value (invocation, NULL);
         }
     }
@@ -418,7 +580,8 @@ on_session_call (DevMock *self, const char *method, GVariant *params, GDBusMetho
 
           if (!g_strcmp0 (string_of (job, "kind", NULL), "session")
               && (!*project || !g_strcmp0 (string_of (job, "project", NULL), project)))
-            g_variant_builder_add_value (&b, session_dict (self, i, job));
+            g_variant_builder_add_value (&b, session_dict (self, i, job,
+                                                           g_dbus_method_invocation_get_sender (invocation)));
         }
       g_dbus_method_invocation_return_value (invocation, g_variant_new ("(aa{sv})", &b));
     }
@@ -561,6 +724,8 @@ on_call (GDBusConnection *bus, const char *sender, const char *path, const char 
       if (!job)
         g_dbus_method_invocation_return_error (invocation, G_DBUS_ERROR, G_DBUS_ERROR_FILE_NOT_FOUND,
                                                "there is no job %u", n);
+      else if (not_theirs (job, g_dbus_method_invocation_get_sender (invocation)))
+        devd_error (invocation, "org.freedesktop.DBus.Error.AccessDenied", "that sign-in is another caller's");
       else
         {
           const char *log = string_of (job, "log", "");

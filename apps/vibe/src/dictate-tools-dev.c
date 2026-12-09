@@ -164,13 +164,19 @@ devd_absent (GError *e)
          || g_error_matches (e, G_DBUS_ERROR, G_DBUS_ERROR_SPAWN_EXEC_FAILED);
 }
 
+/* devd's errors that Vibe answers with a card (devd_call () keeps them apart): the agent is to be installed first, or
+ * signed in to */
+#define DEVD_NOT_INSTALLED      G_IO_ERROR_NOT_INITIALIZED
+#define DEVD_NOT_SIGNED_IN      G_IO_ERROR_NOT_CONNECTED
+
 /* devd's answer, or NULL with its own sentence (its D-Bus error name taken off). `card`: the sentence is for the card
- * (translated where it is Vibe's), else for the model */
+ * (translated where it is Vibe's), else for the model. `on`: the connection to call on (an agent's sign-in, which
+ * devd answers on the connection that started it alone), NULL for the session bus as it is now */
 static GVariant *
-devd_call (const char *interface, const char *method, GVariant *parameters, const char *reply, gboolean card,
-           GCancellable *cancellable, GError **error)
+devd_call_on (GDBusConnection *on, const char *interface, const char *method, GVariant *parameters, const char *reply,
+              gboolean card, GCancellable *cancellable, GError **error)
 {
-  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, cancellable, error);
+  g_autoptr (GDBusConnection) bus = on ? g_object_ref (on) : g_bus_get_sync (G_BUS_TYPE_SESSION, cancellable, error);
   g_autoptr (GError) e = NULL;
   GVariant *result;
 
@@ -197,13 +203,23 @@ devd_call (const char *interface, const char *method, GVariant *parameters, cons
                               : "The developer tools here (vibeos-devd) cannot do this yet: say so.");
   else
     {
-      g_autofree char *said = NULL;
+      g_autofree char *said = NULL, *name = g_dbus_error_get_remote_error (e);
 
       g_dbus_error_strip_remote_error (e);
       said = clean (e->message, TEXT_MAX);
-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, said);
+      /* the agent to install, or to sign in to, first: the cards for those answer it */
+      g_set_error_literal (error, G_IO_ERROR, !g_strcmp0 (name, "vibeos.Devd1.Error.NotInstalled") ? DEVD_NOT_INSTALLED
+                                              : !g_strcmp0 (name, "vibeos.Devd1.Error.NotSignedIn") ? DEVD_NOT_SIGNED_IN
+                                              : G_IO_ERROR_FAILED, said);
     }
   return NULL;
+}
+
+static GVariant *
+devd_call (const char *interface, const char *method, GVariant *parameters, const char *reply, gboolean card,
+           GCancellable *cancellable, GError **error)
+{
+  return devd_call_on (NULL, interface, method, parameters, reply, card, cancellable, error);
 }
 
 static GVariant *
@@ -576,11 +592,16 @@ add_agents (JsonBuilder *b, ToolRun *run)
       g_autofree char *name = clean (dict_string (profile, "name"), 40);
       g_autofree char *provider = clean (dict_string (profile, "provider"), 40);
 
+      gboolean signed_in;
+
       json_builder_begin_object (b);
       add_string (b, "agent", dict_string (profile, "id"));
       add_string (b, "name", name);
       add_string (b, "provider", provider);
       add_bool (b, "installed", dict_bool (profile, "installed"));
+      /* (a devd that signs in to none does not say) */
+      if (g_variant_lookup (profile, "signed-in", "b", &signed_in))
+        add_bool (b, "signed_in", signed_in);
       json_builder_end_object (b);
     }
   json_builder_end_array (b);
@@ -1226,6 +1247,8 @@ static void
 add_session (JsonBuilder *b, ToolRun *run, GVariant *session)
 {
   const char *state = dict_string (session, "state"), *stopped_by = dict_string (session, "stopped-by");
+  /* "agent" (a task), "install" or "sign-in" */
+  const char *kind = dict_string (session, "kind");
   g_autofree char *project = clean (dict_string (session, "project"), 120);
   g_autofree char *name = clean (dict_string (session, "name"), 40);
   g_autofree char *provider = clean (dict_string (session, "provider"), 40);
@@ -1241,12 +1264,15 @@ add_session (JsonBuilder *b, ToolRun *run, GVariant *session)
   g_variant_lookup (session, "finished", "x", &finished);
   g_variant_lookup (session, "output-size", "t", &size);
   add_int (b, "session", id);
+  if (*kind)
+    add_string (b, "kind", kind);
   add_string (b, "project", project);
   add_string (b, "agent", name);
   add_string (b, "provider", provider);
   add_string (b, "state", state);
   add_bool (b, "done", job_finished (state));
-  /* "user", "dev-mode" (Vibe Dev mode was turned off), "timeout" (an hour) */
+  /* "user", "dev-mode" (Vibe Dev mode was turned off), "timeout" (an hour; a sign-in's, ten minutes), "signed-in",
+   * "abandoned" (a sign-in whose caller left) */
   if (*stopped_by)
     add_string (b, "stopped_by", stopped_by);
   if (*message)
@@ -1256,8 +1282,11 @@ add_session (JsonBuilder *b, ToolRun *run, GVariant *session)
   add_when (b, "started", started);
   add_when (b, "finished", finished);
   add_int (b, "output_size", (gint64) size);
+  /* what a sign-in writes (its page, the code typed back) is never the model's */
+  if (!strcmp (kind, "sign-in"))
+    add_string (b, "output", "not read out: it is the sign-in's");
   /* what it wrote last: what it is doing now, or how it ended */
-  if (size > 0)
+  else if (size > 0)
     {
       guint64 from = size > LOG_TAIL ? size - LOG_TAIL : 0, next = 0;
       g_autofree char *tail = read_output (run, DEVD_SESSIONS, "ReadOutput", id, &from, TRUE, LOG_TAIL, &next, NULL);
@@ -1320,24 +1349,6 @@ tool_dev_session_status (JsonObject *args, ToolRun *run, GError **error)
 
 /* `text`: the agent's profile, "1" to go on with its last conversation or "0", and the task, each on a line of its
  * own (the task may have more). devd does not ask the user: the card's tap is the asking */
-static gboolean
-do_session (const char *id, const char *text, GError **error)
-{
-  g_auto (GStrv) parts = g_strsplit (text, "\n", 3);
-  GVariantBuilder options;
-
-  if (g_strv_length (parts) != 3)
-    {
-      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "not a session's card");
-      return FALSE;
-    }
-  g_variant_builder_init (&options, G_VARIANT_TYPE_VARDICT);
-  if (!strcmp (parts[1], "1"))
-    g_variant_builder_add (&options, "{sv}", "continue", g_variant_new_boolean (TRUE));
-  return devd_do (DEVD_SESSIONS, "StartSession", g_variant_new ("(sssa{sv})", id, parts[0], parts[2], &options), "(u)",
-                  error);
-}
-
 /* the agent the model means: `agent` when it named one, else the one installed when there is only one; NULL with
  * what to tell it */
 static GVariant *
@@ -1372,7 +1383,7 @@ which_agent (GVariant *profiles, const char *agent, GError **error)
       g_autofree char *all = profiles_named (profiles, FALSE);
 
       tool_error (error, "No coding agent is installed here. Ask the user which one they want (%s): this tool, with "
-                         "that agent, says how to install it.", all);
+                         "that agent, offers its install first.", all);
     }
   else
     {
@@ -1381,6 +1392,804 @@ which_agent (GVariant *profiles, const char *agent, GError **error)
       tool_error (error, "Which coding agent? Ask the user: %s.", mine);
     }
   return NULL;
+}
+
+/* ---------------- a coding agent installed and signed in to, through devd ----------------
+ *
+ * The agents are installed and signed in to only through devd, in the developer sandbox and in the agent's own home:
+ * nobody runs one in the Terminal, and none gets the user's files beyond the sandbox's. Vibe proposes each on a card,
+ * and only the card's tap starts it: InstallAgent (the vendor's own installer) and SignIn (the agent's own sign-in,
+ * on a terminal of devd's). A sign-in is two cards. Its start; then, once the sign-in has written the page to sign in
+ * at (GetSession's links) and it is on one of the provider's own domains (the profile's sign-in-domains, checked here
+ * again), that page, opened in the browser by the tap: no other address is ever shown or opened. While Vibe waits
+ * for the user to sign in there, the card takes the code the page may give to paste back (sign-in-code), and
+ * SendInput types it into the sign-in, which is all it goes to: not the model, the log or the screen again (a sign-in
+ * that asks for a key and gives no page, OpenCode's, takes it on its first card). A sign-in that has the user enter a
+ * code on the page instead (sign-in-shows-code) has it on the card (GetSession's code). What a sign-in writes is never
+ * given to the model. A sign-in is its caller's own: devd answers its GetSession and SendInput only on the connection
+ * that called SignIn, and stops it when that connection leaves; so the agent keeps the connection it started it on,
+ * and makes every call for it there (agent_start ()). Asking an agent that is still to be installed or signed in to
+ * offers those cards first, and the task's card after them. */
+
+#define POLL_MS         200
+#define INSTALL_WAIT_S  (15 * 60)       /* a download, and its unpacking */
+#define PAGE_WAIT_S     90              /* the agent's start, to the page it writes */
+#define SIGN_IN_WAIT_S  (10 * 60)       /* the user, signing in on that page (devd stops a sign-in then as well) */
+#define URL_MAX         4096
+#define CODE_MAX        512
+#define SHOWN_CODE_MAX  32
+#define DOMAINS_MAX     8
+
+typedef struct {
+  char *profile;                /* its id: claude-code */
+  char *name, *provider;        /* as cards show them */
+  GStrv domains;                /* its sign-in pages' own domains, checked */
+  gboolean code;                /* its sign-in page may give a code to paste back */
+  gboolean shows_code;          /* its sign-in has the user enter a code on the page */
+  guint32 session;              /* the install or the sign-in, once started */
+  char *url, *host;             /* the sign-in page found, and its host */
+  char *shown;                  /* the code to enter there (shows_code) */
+  gboolean foreign;             /* the sign-in gave links to other sites too, which are never opened */
+  GDBusConnection *bus;         /* its install's or sign-in's calls go on it, from the start to the agent's end */
+  GMutex lock;
+  char *typed;                  /* a code the user typed on the card, until it is sent (under lock) */
+  DictateAction *then;          /* the card after it all (the task's, for dev_propose_session); NULL for none */
+} Agent;
+
+/* a code typed in, gone from memory */
+static void
+wipe (char **text)
+{
+  if (*text)
+    {
+      memset (*text, 0, strlen (*text));
+      g_clear_pointer (text, g_free);
+    }
+}
+
+static void
+agent_clear (Agent *a)
+{
+  g_free (a->profile);
+  g_free (a->name);
+  g_free (a->provider);
+  g_strfreev (a->domains);
+  g_free (a->url);
+  g_free (a->host);
+  g_free (a->shown);
+  g_clear_object (&a->bus);
+  wipe (&a->typed);
+  g_mutex_clear (&a->lock);
+  if (a->then)
+    dictate_action_unref (a->then);
+}
+
+static Agent *
+agent_ref (Agent *a)
+{
+  return g_atomic_rc_box_acquire (a);
+}
+
+static void
+agent_unref (Agent *a)
+{
+  g_atomic_rc_box_release_full (a, (GDestroyNotify) agent_clear);
+}
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (Agent, agent_unref)
+
+/* a domain as a profile may name one for its sign-in pages: lower-case letters, digits and hyphens in two or more
+ * dot-separated labels, the last with a letter (no address by number) */
+static gboolean
+domain_ok (const char *d)
+{
+  gsize n = strlen (d);
+  const char *last = strrchr (d, '.');
+  gboolean letter = FALSE;
+
+  if (n < 3 || n > 253 || !last || d[0] == '.' || d[0] == '-' || d[n - 1] == '.' || d[n - 1] == '-'
+      || strstr (d, "..") || strstr (d, ".-") || strstr (d, "-."))
+    return FALSE;
+  for (const char *p = d; *p; p++)
+    if (!g_ascii_islower (*p) && !g_ascii_isdigit (*p) && *p != '-' && *p != '.')
+      return FALSE;
+  for (const char *p = last + 1; *p; p++)
+    letter |= g_ascii_islower (*p);
+  return letter;
+}
+
+static Agent *
+agent_new (GVariant *profile, DictateAction *then)
+{
+  Agent *a = g_atomic_rc_box_new0 (Agent);
+  g_autofree const char **domains = dict_strv (profile, "sign-in-domains");
+  GPtrArray *ok = g_ptr_array_new ();
+
+  g_mutex_init (&a->lock);
+  a->profile = g_strdup (dict_string (profile, "id"));
+  a->name = clean (dict_string (profile, "name"), 40);
+  a->provider = clean (dict_string (profile, "provider"), 40);
+  for (guint i = 0; domains[i] && ok->len < DOMAINS_MAX; i++)
+    if (domain_ok (domains[i]))
+      g_ptr_array_add (ok, g_strdup (domains[i]));
+  g_ptr_array_add (ok, NULL);
+  a->domains = (GStrv) g_ptr_array_free (ok, FALSE);
+  g_variant_lookup (profile, "sign-in-code", "b", &a->code);
+  g_variant_lookup (profile, "sign-in-shows-code", "b", &a->shows_code);
+  a->then = then ? dictate_action_ref (then) : NULL;
+  return a;
+}
+
+/* whether the agent is still to be signed in to here: one with a sign-in of its own that has not been done (a devd
+ * that signs in to none says neither) */
+static gboolean
+needs_sign_in (GVariant *profile)
+{
+  gboolean signed_in = TRUE, can = FALSE;
+
+  g_variant_lookup (profile, "signed-in", "b", &signed_in);
+  g_variant_lookup (profile, "can-sign-in", "b", &can);
+  return !signed_in && can;
+}
+
+/* ---- the page a sign-in gives */
+
+/* `host` is one of `domains`, or below one */
+static gboolean
+host_is_theirs (const char *host, const char *const *domains)
+{
+  gsize n = strlen (host);
+
+  for (guint i = 0; domains[i]; i++)
+    {
+      gsize d = strlen (domains[i]);
+
+      if (!strcmp (host, domains[i])
+          || (n > d + 1 && host[n - d - 1] == '.' && !strcmp (host + n - d, domains[i])))
+        return TRUE;
+    }
+  return FALSE;
+}
+
+/* a character of a link: printable ASCII, but for what never is in one unescaped (spaces, quotes, angle brackets and
+ * the like) */
+static gboolean
+link_char (char c)
+{
+  return c > ' ' && c < 0x7F && !strchr ("\"<>\\^`{|}[]'", c);
+}
+
+/* `link`, a link the sign-in wrote, if it is a sign-in page on one of `domains`: https, a plain host name (no user, no
+ * address by number, no port but 443), nothing a link does not have, at most URL_MAX bytes. A copy, with its host in
+ * *host; NULL for another link, and *foreign is set */
+static char *
+page_of (const char *link, const char *const *domains, char **host, gboolean *foreign)
+{
+  gsize len = strlen (link), end = 8;
+  g_autofree char *name = NULL, *page = NULL;
+
+  /* a full stop or a bracket after a link is the sentence's */
+  while (len > 0 && strchr (".,;:!?)", link[len - 1]))
+    len--;
+  for (gsize i = 0; i < len; i++)
+    if (!link_char (link[i]))
+      len = 0;
+  if (len <= 8 || len > URL_MAX || g_ascii_strncasecmp (link, "https://", 8))
+    {
+      *foreign = TRUE;
+      return NULL;
+    }
+  while (end < len && link[end] != '/' && link[end] != '?' && link[end] != '#')
+    end++;
+  name = g_ascii_strdown (link + 8, end - 8);
+  if (g_str_has_suffix (name, ":443"))
+    name[strlen (name) - 4] = '\0';
+  page = g_strndup (link, len);
+  if (!domain_ok (name) || !host_is_theirs (name, domains) || !g_uri_is_valid (page, G_URI_FLAGS_NONE, NULL))
+    {
+      *foreign = TRUE;
+      return NULL;
+    }
+  *host = g_steal_pointer (&name);
+  return g_steal_pointer (&page);
+}
+
+/* a code as one is typed back, or shown to be entered: one line, of what shows */
+static gboolean
+code_ok (const char *code, glong most)
+{
+  glong n;
+
+  if (!code || !g_utf8_validate (code, -1, NULL) || (n = g_utf8_strlen (code, -1)) < 1 || n > most)
+    return FALSE;
+  for (const char *p = code; *p; p = g_utf8_next_char (p))
+    if (vd_char_is_invisible (g_utf8_get_char (p)))
+      return FALSE;
+  return TRUE;
+}
+
+/* ---- devd's sessions for them, on a card's thread */
+
+/* InstallAgent or SignIn, on a connection the agent keeps: devd answers a sign-in only on the connection that started
+ * it, and stops it when that one leaves the bus. (The session bus's own is not enough: GLib keeps it only while someone
+ * holds it, and a new one has a name of its own) */
+static gboolean
+agent_start (Agent *a, const char *method, GCancellable *cancellable, GError **error)
+{
+  g_autoptr (GVariant) reply = NULL;
+
+  if (!a->bus && !(a->bus = g_bus_get_sync (G_BUS_TYPE_SESSION, cancellable, error)))
+    return FALSE;
+  reply = devd_call_on (a->bus, DEVD_SESSIONS, method, g_variant_new ("(sa{sv})", a->profile, NULL), "(u)", TRUE,
+                        cancellable, error);
+  if (!reply)
+    return FALSE;
+  g_variant_get (reply, "(u)", &a->session);
+  return TRUE;
+}
+
+/* it is stopped: a call of its own, whatever became of the card's (whose cancellable may be cancelled) */
+static void
+agent_stop (Agent *a)
+{
+  g_autoptr (GVariant) reply = NULL;
+
+  if (a->session)
+    reply = devd_call_on (a->bus, DEVD_SESSIONS, "StopSession", g_variant_new ("(u)", a->session), NULL, TRUE, NULL,
+                          NULL);
+}
+
+static GVariant *
+agent_session (Agent *a, GCancellable *cancellable, GError **error)
+{
+  g_autoptr (GVariant) reply = devd_call_on (a->bus, DEVD_SESSIONS, "GetSession", g_variant_new ("(u)", a->session),
+                                             "(a{sv})", TRUE, cancellable, error);
+
+  return reply ? g_variant_get_child_value (reply, 0) : NULL;
+}
+
+/* POLL_MS, or less when the card's Cancel is tapped: FALSE then */
+static gboolean
+agent_pause (GCancellable *cancellable)
+{
+  GPollFD fd;
+
+  if (g_cancellable_make_pollfd (cancellable, &fd))
+    {
+      g_poll (&fd, 1, POLL_MS);
+      g_cancellable_release_fd (cancellable);
+    }
+  else
+    g_usleep (POLL_MS * 1000);
+  return !g_cancellable_is_cancelled (cancellable);
+}
+
+/* the card's Cancel was tapped, or the wait ran out (`late` says so): the session is stopped */
+static void
+agent_given_up (Agent *a, GCancellable *cancellable, const char *late, GError **error)
+{
+  agent_stop (a);
+  if (g_cancellable_is_cancelled (cancellable))
+    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_CANCELLED, _("Cancelled"));
+  else
+    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT, late);
+}
+
+/* a call to devd failed on the way: the session is stopped, and the error is devd's (or the card's Cancel) */
+static void
+agent_broke (Agent *a, GCancellable *cancellable, GError **error)
+{
+  agent_stop (a);
+  if (g_cancellable_is_cancelled (cancellable))
+    {
+      g_clear_error (error);
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_CANCELLED, _("Cancelled"));
+    }
+}
+
+/* what the user typed on the card, if anything, typed into the sign-in (devd adds the Enter); FALSE with why when
+ * devd would not take it while the sign-in still runs */
+static gboolean
+agent_send_typed (Agent *a, GCancellable *cancellable, GError **error)
+{
+  g_autoptr (GVariant) reply = NULL, session = NULL;
+  char *typed;
+
+  g_mutex_lock (&a->lock);
+  typed = g_steal_pointer (&a->typed);
+  g_mutex_unlock (&a->lock);
+  if (!typed)
+    return TRUE;
+  reply = devd_call_on (a->bus, DEVD_SESSIONS, "SendInput", g_variant_new ("(us)", a->session, typed), NULL, TRUE,
+                        cancellable, error);
+  wipe (&typed);
+  if (reply)
+    return TRUE;
+  /* (devd takes none once the sign-in has ended: how it ended is what counts) */
+  if ((session = agent_session (a, cancellable, NULL)) && job_finished (dict_string (session, "state")))
+    {
+      g_clear_error (error);
+      return TRUE;
+    }
+  return FALSE;
+}
+
+/* the session at its end, or NULL with error: stopped when the card's Cancel is tapped or `seconds` run out. What the
+ * user types on the card meanwhile goes to it */
+static GVariant *
+agent_wait (Agent *a, guint seconds, const char *late, GCancellable *cancellable, GError **error)
+{
+  gint64 until = g_get_monotonic_time () + (gint64) seconds * G_USEC_PER_SEC;
+
+  for (;;)
+    {
+      g_autoptr (GVariant) session = NULL;
+
+      if (!agent_send_typed (a, cancellable, error) || !(session = agent_session (a, cancellable, error)))
+        {
+          agent_broke (a, cancellable, error);
+          return NULL;
+        }
+      if (job_finished (dict_string (session, "state")))
+        return g_steal_pointer (&session);
+      if (g_get_monotonic_time () > until || !agent_pause (cancellable))
+        {
+          agent_given_up (a, cancellable, late, error);
+          return NULL;
+        }
+    }
+}
+
+/* a session that did not succeed: devd's sentence for why, or `otherwise` */
+static void
+agent_failed (GVariant *session, const char *otherwise, GError **error)
+{
+  g_autofree char *message = clean (dict_string (session, "message"), TEXT_MAX);
+
+  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, *message ? message : otherwise);
+}
+
+/* the sign-in at its end: what comes after it, or why it failed */
+static gboolean
+agent_signed_in (Agent *a, GVariant *session, DictateAction **next, GError **error)
+{
+  if (strcmp (dict_string (session, "state"), "succeeded"))
+    {
+      /* TRANSLATORS: on a card; %s is a coding agent: Claude Code */
+      g_autofree char *failed = g_strdup_printf (_("%s could not sign you in"), a->name);
+
+      agent_failed (session, failed, error);
+      return FALSE;
+    }
+  *next = a->then ? dictate_action_ref (a->then) : NULL;
+  return TRUE;
+}
+
+/* the page to sign in at in what the sign-in has written so far (its links, as devd found them), with the code to
+ * enter there when it has the user enter one: TRUE once there */
+static gboolean
+agent_page (Agent *a, GVariant *session)
+{
+  g_autofree const char **links = dict_strv (session, "links");
+
+  /* the first on the provider's own sites; any other is never shown or opened, and the card says there were some */
+  for (guint i = 0; links[i]; i++)
+    {
+      g_autofree char *host = NULL;
+      g_autofree char *page = page_of (links[i], (const char *const *) a->domains, &host, &a->foreign);
+
+      if (page && !a->url)
+        {
+          a->url = g_steal_pointer (&page);
+          a->host = g_steal_pointer (&host);
+        }
+    }
+  if (a->shows_code && !a->shown && code_ok (dict_string (session, "code"), SHOWN_CODE_MAX))
+    a->shown = g_strdup (dict_string (session, "code"));
+  return a->url && (!a->shows_code || a->shown);
+}
+
+/* what the user typed on the page's card: a code for the sign-in, taken by the sign-in's step (agent_wait ()) */
+static gboolean
+agent_typed (gpointer data, const char *text, GError **error)
+{
+  Agent *a = data;
+  char *code = g_strstrip (g_strdup (text ? text : ""));
+
+  if (!code_ok (code, CODE_MAX))
+    {
+      wipe (&code);
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, _("That is not a sign-in code"));
+      return FALSE;
+    }
+  g_mutex_lock (&a->lock);
+  wipe (&a->typed);
+  a->typed = code;
+  g_mutex_unlock (&a->lock);
+  return TRUE;
+}
+
+/* ---- the cards, and what their taps do */
+
+static DictateAction *page_card (Agent *a);
+
+/* the card after it, by its title ("Sign in to Claude Code", "Ask Claude Code") */
+static void
+card_then (DictateAction *action, Agent *a)
+{
+  if (a->then)
+    dictate_action_add_field (action, _("Then"), dictate_action_get_title (a->then));
+}
+
+/* Install: devd installs the agent with its vendor's installer, in the sandbox; then its sign-in, or the task */
+static gboolean
+step_install (gpointer data, GCancellable *cancellable, DictateAction **next, GError **error)
+{
+  Agent *a = data;
+  g_autoptr (GVariant) end = NULL;
+
+  if (!agent_start (a, "InstallAgent", cancellable, error)
+      || !(end = agent_wait (a, INSTALL_WAIT_S, _("The install took too long, and was stopped"), cancellable, error)))
+    return FALSE;
+  if (strcmp (dict_string (end, "state"), "succeeded"))
+    {
+      /* TRANSLATORS: on a card; %s is a coding agent: Claude Code */
+      g_autofree char *failed = g_strdup_printf (_("%s could not be installed"), a->name);
+
+      agent_failed (end, failed, error);
+      return FALSE;
+    }
+  *next = a->then ? dictate_action_ref (a->then) : NULL;
+  return TRUE;
+}
+
+/* Sign in: devd starts the agent's own sign-in in the sandbox; then its page, once the agent has written it */
+static gboolean
+step_sign_in (gpointer data, GCancellable *cancellable, DictateAction **next, GError **error)
+{
+  Agent *a = data;
+  /* one that takes a code or a key may give no page at all, and wait for it as long as for a sign-in */
+  gint64 until = g_get_monotonic_time () + (gint64) (a->code ? SIGN_IN_WAIT_S : PAGE_WAIT_S) * G_USEC_PER_SEC;
+
+  if (!agent_start (a, "SignIn", cancellable, error))
+    return FALSE;
+  for (;;)
+    {
+      g_autoptr (GVariant) session = NULL;
+      const char *state;
+
+      if (!agent_send_typed (a, cancellable, error) || !(session = agent_session (a, cancellable, error)))
+        {
+          agent_broke (a, cancellable, error);
+          return FALSE;
+        }
+      if (agent_page (a, session))
+        {
+          *next = page_card (a);
+          return TRUE;
+        }
+      /* it ended with no page: signed in from before, or it failed (giving only links elsewhere, maybe) */
+      state = dict_string (session, "state");
+      if (job_finished (state) && (!strcmp (state, "succeeded") || !a->foreign))
+        return agent_signed_in (a, session, next, error);
+      if (job_finished (state) || g_get_monotonic_time () > until || !agent_pause (cancellable))
+        {
+          /* TRANSLATORS: on a card; %s is a coding agent: Claude Code */
+          g_autofree char *none = g_strdup_printf (a->foreign ? _("%s gave no sign-in page on its own sites, only "
+                                                                  "links elsewhere, which Vibe does not open")
+                                                              : _("%s gave no sign-in page"), a->name);
+
+          agent_given_up (a, cancellable, a->code && !a->foreign ? _("The sign-in took too long, and was stopped")
+                                                                 : none, error);
+          return FALSE;
+        }
+    }
+}
+
+/* Open sign-in page: the browser opens it, and Vibe waits for the user to sign in there, typing into the sign-in the
+ * code the page may give */
+static gboolean
+step_page (gpointer data, GCancellable *cancellable, DictateAction **next, GError **error)
+{
+  Agent *a = data;
+  g_autoptr (GError) failed = NULL;
+  g_autoptr (GVariant) end = NULL;
+
+  if (!g_app_info_launch_default_for_uri (a->url, NULL, &failed))
+    {
+      g_message ("dev: the sign-in page did not open: %s", failed->message);
+      agent_stop (a);
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("The browser could not open the page"));
+      return FALSE;
+    }
+  if (!(end = agent_wait (a, SIGN_IN_WAIT_S, _("The sign-in took too long, and was stopped"), cancellable, error)))
+    return FALSE;
+  return agent_signed_in (a, end, next, error);
+}
+
+/* a field for one of devd's texts on a card, when it has the text */
+static void
+add_text_field (DictateAction *action, const char *label, GVariant *profile, const char *key)
+{
+  g_autofree char *text = clean (dict_string (profile, key), TEXT_MAX);
+
+  if (*text)
+    dictate_action_add_field (action, label, text);
+}
+
+static DictateAction *
+install_card (Agent *a, GVariant *profile)
+{
+  /* TRANSLATORS: a card's title; %s is a coding agent: Claude Code */
+  g_autofree char *title = g_strdup_printf (_("Install %s"), a->name);
+  g_autofree char *about = g_strdup_printf ("installing %s with its maker's own installer, into a folder of its own "
+                                            "in the developer sandbox%s", a->name,
+                                            a->then ? ": the next card comes on its own once it has" : "");
+  DictateAction *action = dictate_action_new_step ("install a coding agent", title, _("Install"), _("Installed"),
+                                                   about, step_install, agent_ref (a),
+                                                   (GDestroyNotify) agent_unref);
+
+  dictate_action_set_tap_only (action);
+  dictate_action_set_log (action, "dev_propose_agent_install", NULL);
+  dictate_action_set_running (action, _("Installing…"));
+  dictate_action_add_field (action, _("Agent"), a->name);
+  /* what is downloaded, from whom, and where it goes, in devd's words (its sentence for all of it, from a devd that
+   * does not say item by item) */
+  add_text_field (action, _("Downloads"), profile, "install-what");
+  add_text_field (action, _("From"), profile, "install-from");
+  if (!*dict_string (profile, "install-what"))
+    add_text_field (action, _("What it does"), profile, "install");
+  add_text_field (action, _("Goes to"), profile, "install-to");
+  card_then (action, a);
+  return action;
+}
+
+static DictateAction *
+sign_in_card (Agent *a, GVariant *profile)
+{
+  /* TRANSLATORS: a card's title; %s is a coding agent: Claude Code */
+  g_autofree char *title = g_strdup_printf (_("Sign in to %s"), a->name);
+  /* TRANSLATORS: on a card; %s is a coding agent's provider: Anthropic */
+  g_autofree char *account = g_strdup_printf (_("Your %s account"), a->provider);
+  g_autofree char *pages = g_strjoinv (", ", a->domains);
+  /* TRANSLATORS: on a card, where a coding agent's sign-in is kept; %s is the agent: Claude Code */
+  g_autofree char *kept = g_strdup_printf (_("In the developer sandbox, for %s alone"), a->name);
+  g_autofree char *about = g_strdup_printf ("signing in to %s with the user's %s account: the card for its sign-in "
+                                            "page comes on its own once it has started", a->name, a->provider);
+  DictateAction *action = dictate_action_new_step ("sign in to a coding agent", title, _("Sign in"), _("Started"),
+                                                   about, step_sign_in, agent_ref (a),
+                                                   (GDestroyNotify) agent_unref);
+
+  dictate_action_set_tap_only (action);
+  dictate_action_set_log (action, "dev_propose_agent_sign_in", NULL);
+  dictate_action_set_running (action, _("Starting the sign-in…"));
+  dictate_action_add_field (action, _("Agent"), a->name);
+  dictate_action_add_field (action, _("Account"), account);
+  /* TRANSLATORS: on a card, the only sites a sign-in may open: "claude.ai, anthropic.com" */
+  dictate_action_add_field (action, _("Opens only"), pages);
+  dictate_action_add_field (action, _("Your sign-in stays"), kept);
+  if (profile)
+    add_text_field (action, _("What it does"), profile, "sign-in");
+  card_then (action, a);
+  /* a sign-in that asks for a code or a key may give no page to open first: it is typed in here then */
+  if (a->code)
+    dictate_action_set_input (action, _("Code"), _("Paste the code or key it asks for"), _("Send code"),
+                              agent_typed);
+  return action;
+}
+
+static DictateAction *
+page_card (Agent *a)
+{
+  g_autofree char *title = g_strdup_printf (_("Sign in to %s"), a->name);
+  g_autofree char *about = g_strdup_printf ("opening %s's sign-in page, on %s, in the browser, and waiting for the "
+                                            "user to sign in there%s", a->name, a->host,
+                                            a->code ? " (the code the page may give is typed in on the card, and "
+                                                      "never comes to you)" : "");
+  DictateAction *action = dictate_action_new_step ("open a coding agent's sign-in page", title,
+                                                   _("Open sign-in page"), _("Signed in"), about, step_page,
+                                                   agent_ref (a), (GDestroyNotify) agent_unref);
+
+  dictate_action_set_tap_only (action);
+  dictate_action_set_log (action, "dev_propose_agent_sign_in", NULL);
+  dictate_action_set_running (action, _("Waiting for you to sign in…"));
+  dictate_action_add_field (action, _("Agent"), a->name);
+  dictate_action_add_field (action, _("Page"), a->host);
+  if (a->shown)
+    {
+      /* TRANSLATORS: on a card, the code the user types on the provider's sign-in page */
+      dictate_action_add_field (action, _("Code to enter there"), a->shown);
+      dictate_action_add_field (action, _("Then"), _("Enter the code there, and Vibe goes on by itself"));
+    }
+  else
+    dictate_action_add_field (action, _("Then"), a->code ? _("Sign in there. If the page then shows a code, paste "
+                                                             "it here")
+                                                         : _("Sign in there, and Vibe goes on by itself"));
+  if (a->foreign)
+    dictate_action_add_field (action, _("Note"), _("It also gave links to other sites, which Vibe does not open"));
+  if (a->code)
+    dictate_action_set_input (action, _("Code"), _("Paste the code from the sign-in page"), _("Send code"),
+                              agent_typed);
+  return action;
+}
+
+/* the first of the cards an agent needs before `then` (the task's card, or NULL): its install, its sign-in, as far as
+ * it needs them, the one handing on to the other; NULL when it needs neither, or one Vibe cannot offer (`error` says,
+ * for the model) */
+static DictateAction *
+agent_steps (GVariant *profile, DictateAction *then, GError **error)
+{
+  g_autofree char *name = clean (dict_string (profile, "name"), 40);
+  g_autoptr (DictateAction) sign_in = NULL;
+
+  if (needs_sign_in (profile))
+    {
+      g_autoptr (Agent) a = agent_new (profile, then);
+
+      if (!a->domains[0])
+        {
+          tool_error (error, "%s cannot be signed in to from Vibe: there is no sign-in page of its provider's that "
+                             "Vibe may open. Say so.", name);
+          return NULL;
+        }
+      sign_in = sign_in_card (a, profile);
+    }
+  if (!dict_bool (profile, "installed"))
+    {
+      g_autoptr (Agent) a = NULL;
+
+      if (!dict_bool (profile, "can-install"))
+        {
+          tool_error (error, "%s is not installed, and the developer tools here cannot install it: say so.", name);
+          return NULL;
+        }
+      a = agent_new (profile, sign_in ? sign_in : then);
+      return install_card (a, profile);
+    }
+  if (!sign_in)
+    tool_error (error, "%s is installed and signed in to already.", name);
+  return g_steal_pointer (&sign_in);
+}
+
+/* the cards before `then`, the first proposed, and said to the model in `b`. FALSE with what to tell the model when
+ * it needs one Vibe cannot offer */
+static gboolean
+propose_steps (ToolRun *run, GVariant *profile, DictateAction *then, JsonBuilder *b, GError **error)
+{
+  g_autofree char *name = clean (dict_string (profile, "name"), 40);
+  g_autofree char *provider = clean (dict_string (profile, "provider"), 40);
+  g_autoptr (DictateAction) first = agent_steps (profile, then, error);
+  gboolean installed = dict_bool (profile, "installed"), sign_in = needs_sign_in (profile);
+  g_autofree char *what = NULL, *after = NULL;
+
+  if (!first)
+    return FALSE;
+  what = !installed ? g_strdup_printf ("installing %s with its maker's own installer, into a folder of its own in the "
+                                       "developer sandbox", name)
+                    : g_strdup_printf ("signing in to %s with the user's %s account", name, provider);
+  after = g_strdup_printf ("%s%s%s", !installed && sign_in
+                                       ? "Once it is installed, the card for signing in to it comes on its own. " : "",
+                           sign_in ? "Signing in opens the provider's sign-in page in the browser, on a card of its "
+                                     "own; a code the page gives is typed in by the user on that card and never comes "
+                                     "to you, so never ask for it. " : "",
+                           then ? "The task's card comes on its own after them." : "");
+  tool_run_propose (run, first);
+  add_string (b, "agent", dict_string (profile, "id"));
+  add_string (b, "agent_name", name);
+  add_string (b, "provider", provider);
+  add_bool (b, "installed", installed);
+  add_bool (b, "signed_in", !sign_in);
+  card_status (b, what, dictate_action_get_button (first), *after ? after : NULL);
+  return TRUE;
+}
+
+/* the agent the model named, as devd has it (*profiles its list); NULL with what to tell the model */
+static GVariant *
+named_agent (JsonObject *args, ToolRun *run, GVariant **profiles, GError **error)
+{
+  const char *agent = tool_arg_string (args, "agent");
+
+  if (!(*profiles = profiles_get (run, error)))
+    return NULL;
+  if (!agent)
+    {
+      g_autofree char *all = profiles_named (*profiles, FALSE);
+
+      tool_error (error, "Which coding agent? Ask the user: %s.", all);
+      return NULL;
+    }
+  return which_agent (*profiles, agent, error);
+}
+
+JsonNode *
+tool_dev_propose_agent_install (JsonObject *args, ToolRun *run, GError **error)
+{
+  g_autoptr (GVariant) profiles = NULL, profile = named_agent (args, run, &profiles, error);
+  g_autoptr (JsonBuilder) b = json_builder_new ();
+
+  if (!profile)
+    return NULL;
+  if (dict_bool (profile, "installed"))
+    {
+      g_autofree char *name = clean (dict_string (profile, "name"), 40);
+
+      tool_error (error, "%s is installed already%s", name,
+                  needs_sign_in (profile) ? ", but not signed in to: dev_propose_agent_sign_in does that." : ".");
+      return NULL;
+    }
+  json_builder_begin_object (b);
+  if (!propose_steps (run, profile, NULL, b, error))
+    return NULL;
+  return finish (b);
+}
+
+JsonNode *
+tool_dev_propose_agent_sign_in (JsonObject *args, ToolRun *run, GError **error)
+{
+  g_autoptr (GVariant) profiles = NULL, profile = named_agent (args, run, &profiles, error);
+  g_autoptr (JsonBuilder) b = json_builder_new ();
+
+  if (!profile)
+    return NULL;
+  if (!needs_sign_in (profile))
+    {
+      g_autofree char *name = clean (dict_string (profile, "name"), 40);
+
+      tool_error (error, "%s needs no sign-in here%s", name,
+                  dict_bool (profile, "installed") ? ": it is signed in to already, or has no sign-in of its own."
+                                                   : ", or not yet: dev_propose_agent_install installs it first.");
+      return NULL;
+    }
+  /* one not installed yet: its install first, then the sign-in */
+  json_builder_begin_object (b);
+  if (!propose_steps (run, profile, NULL, b, error))
+    return NULL;
+  return finish (b);
+}
+
+/* ---- the task's own card */
+
+typedef struct {
+  char *project, *profile, *task;
+  gboolean go_on;
+} Ask;
+
+static void
+ask_free (Ask *ask)
+{
+  g_free (ask->project);
+  g_free (ask->profile);
+  g_free (ask->task);
+  g_free (ask);
+}
+
+/* Ask: devd starts the session. When devd finds the agent not installed or not signed in to after all (it changed
+ * since the card was made), the card fails saying so, and the cards for that come next */
+static gboolean
+step_ask (gpointer data, GCancellable *cancellable, DictateAction **next, GError **error)
+{
+  Ask *ask = data;
+  GVariantBuilder options;
+  g_autoptr (GVariant) reply = NULL, profiles = NULL;
+
+  g_variant_builder_init (&options, G_VARIANT_TYPE_VARDICT);
+  if (ask->go_on)
+    g_variant_builder_add (&options, "{sv}", "continue", g_variant_new_boolean (TRUE));
+  reply = devd_call (DEVD_SESSIONS, "StartSession", g_variant_new ("(sssa{sv})", ask->project, ask->profile, ask->task,
+                                                                   &options), "(u)", TRUE, cancellable, error);
+  if (reply)
+    return TRUE;
+  if ((g_error_matches (*error, G_IO_ERROR, DEVD_NOT_INSTALLED) || g_error_matches (*error, G_IO_ERROR,
+                                                                                    DEVD_NOT_SIGNED_IN))
+      && (profiles = devd_call (DEVD_SESSIONS, "ListProfiles", NULL, "(aa{sv})", TRUE, cancellable, NULL)))
+    {
+      g_autoptr (GVariant) list = g_variant_get_child_value (profiles, 0);
+      g_autoptr (GVariant) profile = profile_find (list, ask->profile);
+
+      if (profile)
+        *next = agent_steps (profile, NULL, NULL);
+    }
+  return FALSE;
 }
 
 JsonNode *
@@ -1393,8 +2202,9 @@ tool_dev_propose_session (JsonObject *args, ToolRun *run, GError **error)
   g_autoptr (JsonBuilder) b = json_builder_new ();
   g_autoptr (DictateAction) action = NULL;
   g_autofree char *shown = NULL, *named = NULL, *name = NULL, *provider = NULL, *disclosure = NULL;
-  g_autofree char *sent_to = NULL, *title = NULL, *text = NULL, *about = NULL, *what = NULL, *sign_in = NULL;
-  gboolean hidden = FALSE;
+  g_autofree char *sent_to = NULL, *title = NULL, *about = NULL, *what = NULL;
+  Ask *ask;
+  gboolean hidden = FALSE, ready;
   guint32 running = 0;
 
   if (!task)
@@ -1416,12 +2226,11 @@ tool_dev_propose_session (JsonObject *args, ToolRun *run, GError **error)
   named = project_named (p);
   name = clean (dict_string (profile, "name"), 40);
   provider = clean (dict_string (profile, "provider"), 40);
-  if (!dict_bool (profile, "installed"))
+  /* an agent still to be installed or signed in to: those cards first, and this one after them */
+  ready = dict_bool (profile, "installed") && !needs_sign_in (profile);
+  if (!dict_bool (profile, "installed") && !dict_bool (profile, "can-install"))
     {
-      g_autofree char *install = clean (dict_string (profile, "install"), 400);
-
-      tool_error (error, "%s is not installed here, and neither Vibe nor the developer tools install it. Tell the user "
-                         "how: %s", name, install);
+      tool_error (error, "%s is not installed, and the developer tools here cannot install it: say so.", name);
       return NULL;
     }
   if (go_on && !dict_bool (profile, "can-continue"))
@@ -1452,11 +2261,15 @@ tool_dev_propose_session (JsonObject *args, ToolRun *run, GError **error)
                                                                    provider);
   /* TRANSLATORS: a card's title; %s is a coding agent: Claude Code */
   title = g_strdup_printf (_("Ask %s"), name);
-  text = g_strdup_printf ("%s\n%s\n%s", dict_string (profile, "id"), go_on ? "1" : "0", task);
   about = g_strdup_printf ("asking %s (%s) to work on %s: it works on its own now, dev_session_status says how it "
                            "goes", name, provider, named);
-  action = dictate_action_new ("ask a coding agent", title, NULL, _("Ask"), _("Started"), about, do_session, p->id,
-                               text);
+  ask = g_new0 (Ask, 1);
+  ask->project = g_strdup (p->id);
+  ask->profile = g_strdup (dict_string (profile, "id"));
+  ask->task = g_strdup (task);
+  ask->go_on = go_on;
+  action = dictate_action_new_step ("ask a coding agent", title, _("Ask"), _("Started"), about, step_ask, ask,
+                                    (GDestroyNotify) ask_free);
   dictate_action_set_tap_only (action);
   dictate_action_set_log (action, "dev_propose_session", NULL);
   dictate_action_add_field (action, _("Agent"), name);
@@ -1471,20 +2284,23 @@ tool_dev_propose_session (JsonObject *args, ToolRun *run, GError **error)
                               ? _("This app's files and the agent's own settings, nothing else of yours")
                               : _("Anything of yours: the sandbox is off"));
   card_notes (action, p, FALSE);
-  tool_run_propose (run, action);
-  sign_in = clean (dict_string (profile, "sign-in"), 300);
-  what = g_strdup_printf ("asking %s to work on %s, the task, and that the app's files and the task go to %s", name,
-                          named, provider);
   json_builder_begin_object (b);
   add_string (b, "project", p->id);
   add_string (b, "name", p->name);
+  add_bool (b, "continue", go_on);
+  add_notes (b, p, FALSE);
+  if (!ready)
+    {
+      if (!propose_steps (run, profile, action, b, error))
+        return NULL;
+      return finish (b);
+    }
+  tool_run_propose (run, action);
+  what = g_strdup_printf ("asking %s to work on %s, the task, and that the app's files and the task go to %s", name,
+                          named, provider);
   add_string (b, "agent", dict_string (profile, "id"));
   add_string (b, "agent_name", name);
   add_string (b, "provider", provider);
-  add_bool (b, "continue", go_on);
-  if (*sign_in)
-    add_string (b, "sign_in", sign_in);
-  add_notes (b, p, FALSE);
   card_status (b, what, "Ask", "Then it works on its own, for up to an hour: dev_session_status says how it goes. You "
                                "cannot see or change its work as it goes.");
   return finish (b);

@@ -25,8 +25,16 @@ typedef struct _DevMock DevMock;
  *                 "log": "…" } ],
  *     "dev_mode": true, "disclosure": "…", "switch_off": "…",
  *     "profiles": [ { "id": "claude-code", "name": "Claude Code", "provider": "Anthropic", "disclosure": "…",
- *                     "installed": true, "install": "…", "sign-in": "…", "can-continue": true } ] }
+ *                     "installed": true, "install": "…", "sign-in": "…", "can-continue": true,
+ *                     "signed-in": false, "can-install": true, "can-sign-in": true, "sign-in-domains": ["claude.ai"],
+ *                     "sign-in-code": true, "sign-in-shows-code": false,
+ *                     "install-what": "…", "install-from": "…", "install-to": "…",
+ *                     "install_result": "succeeded", "install_message": "…", "sign_in_output": "…",
+ *                     "sign_in_links": ["https://…"], "sign_in_shown_code": "…", "sign_in_code": "…",
+ *                     "sign_in_polls": 3, "sign_in_ends": "succeeded", "sign_in_message": "…" } ] }
  * A session is a job of kind "session" with "name", "provider", "stopped_by" and "message"; its log is its output.
+ * An agent's install or sign-in (InstallAgent, SignIn) is one with "session_kind" too; the profile's keys with
+ * underscores say how it goes (dev-mock.c, start_agent ()), and SendInput gives a sign-in its code.
  * (`fixture` is copied). The bus must be a private one: the name taken from someone else is an error */
 DevMock *dev_mock_new      (GDBusConnection *bus, JsonObject *fixture);
 void     dev_mock_free     (DevMock *self);

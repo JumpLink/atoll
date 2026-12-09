@@ -246,6 +246,8 @@ static const struct {
   { "dev_propose_install", DICTATE_RISK_ACTIONS },
   { "dev_propose_session", DICTATE_RISK_ACTIONS },
   { "dev_session_status", DICTATE_RISK_PERSONAL },
+  { "dev_propose_agent_install", DICTATE_RISK_ACTIONS },
+  { "dev_propose_agent_sign_in", DICTATE_RISK_ACTIONS },
 };
 
 DictateRisk
@@ -800,6 +802,15 @@ struct _DictateAction {
   GArray *fields;               /* DictateActionField, its strings owned; NULL for none */
   gboolean destructive;
   gboolean tap_only;            /* only its button runs it: no countdown, no "send" said */
+  /* a step (dictate_action_new_step ()): what it does with its data, its line while it runs, its field to type in
+   * while it runs (and what takes what is typed there: never logged) and the card it gave to come after it */
+  DictateActionStep step;
+  gpointer data;
+  GDestroyNotify destroy;
+  char *running;
+  char *input_label, *input_hint, *input_button;
+  DictateActionInput input;
+  DictateAction *next;
 };
 
 DictateAction *
@@ -819,6 +830,18 @@ dictate_action_new (const char *kind, const char *title, const char *const *line
   self->func = func;
   self->destination = g_strdup (destination);
   self->text = g_strdup (text);
+  return self;
+}
+
+DictateAction *
+dictate_action_new_step (const char *kind, const char *title, const char *button, const char *done, const char *about,
+                         DictateActionStep step, gpointer data, GDestroyNotify destroy)
+{
+  DictateAction *self = dictate_action_new (kind, title, NULL, button, done, about, NULL, NULL, NULL);
+
+  self->step = step;
+  self->data = data;
+  self->destroy = destroy;
   return self;
 }
 
@@ -847,6 +870,14 @@ dictate_action_unref (DictateAction *self)
   g_free (self->sent);
   if (self->fields)
     g_array_unref (self->fields);
+  if (self->destroy)
+    self->destroy (self->data);
+  g_free (self->running);
+  g_free (self->input_label);
+  g_free (self->input_hint);
+  g_free (self->input_button);
+  if (self->next)
+    dictate_action_unref (self->next);
   g_free (self);
 }
 
@@ -930,6 +961,35 @@ dictate_action_set_destructive (DictateAction *self)
 {
   self->destructive = TRUE;
 }
+
+gboolean dictate_action_can_stop (DictateAction *self) { return self->step != NULL; }
+const char *dictate_action_get_running (DictateAction *self) { return self->running; }
+const char *dictate_action_get_input_label (DictateAction *self) { return self->input_label; }
+const char *dictate_action_get_input_hint (DictateAction *self) { return self->input_hint; }
+const char *dictate_action_get_input_button (DictateAction *self) { return self->input_button; }
+gboolean dictate_action_is_running (DictateAction *self) { return self->state == ACTION_RUNNING; }
+
+void
+dictate_action_set_running (DictateAction *self, const char *running)
+{
+  g_free (self->running), self->running = g_strdup (running);
+}
+
+void
+dictate_action_set_input (DictateAction *self, const char *label, const char *hint, const char *button,
+                          DictateActionInput input)
+{
+  g_free (self->input_label), self->input_label = g_strdup (label);
+  g_free (self->input_hint), self->input_hint = g_strdup (hint);
+  g_free (self->input_button), self->input_button = g_strdup (button);
+  self->input = input;
+}
+
+DictateAction *
+dictate_action_take_next (DictateAction *self)
+{
+  return g_steal_pointer (&self->next);
+}
 gboolean dictate_action_get_outward (DictateAction *self) { return self->outward; }
 gboolean dictate_action_get_certain (DictateAction *self) { return self->certain; }
 guint dictate_action_get_countdown (DictateAction *self) { return self->countdown; }
@@ -962,6 +1022,19 @@ action_thread (GTask *task, gpointer object, gpointer data, GCancellable *cancel
       g_message ("action: would %s (dry run)", self->kind);
       g_task_return_boolean (task, TRUE);
     }
+  else if (self->step)
+    {
+      DictateAction *next = NULL;
+      gboolean done = self->step (self->data, cancellable, &next, &error);
+
+      /* read on the caller's thread once the task has returned; a step that failed may give one too (the agent's
+       * install, when asking it found it not installed) */
+      self->next = next;
+      if (done)
+        g_task_return_boolean (task, TRUE);
+      else
+        g_task_return_error (task, error);
+    }
   else if (self->func (self->destination, self->text, &error))
     g_task_return_boolean (task, TRUE);
   else
@@ -972,6 +1045,17 @@ void
 dictate_action_run (DictateAction *self, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer data)
 {
   dictate_action_run_by (self, DICTATE_ACTION_BY_TAP, cancellable, callback, data);
+}
+
+gboolean
+dictate_action_send_input (DictateAction *self, const char *text, GError **error)
+{
+  if (!self->input || self->state != ACTION_RUNNING)
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "it takes nothing typed now");
+      return FALSE;
+    }
+  return self->input (self->data, text, error);
 }
 
 void
@@ -994,6 +1078,9 @@ dictate_action_run_by (DictateAction *self, DictateActionBy by, GCancellable *ca
                                _("Tap its button to go ahead"));
       return;
     }
+  /* a step stopped by the card's Cancel says so itself, once nothing of it is left running */
+  if (self->step)
+    g_task_set_check_cancellable (task, FALSE);
   self->state = ACTION_RUNNING;
   self->by = by;
   g_task_run_in_thread (task, action_thread);
@@ -1006,7 +1093,13 @@ dictate_action_run_finish (DictateAction *self, GAsyncResult *result, GError **e
 
   if (!g_task_propagate_boolean (G_TASK (result), &failure))
     {
-      if (self->state == ACTION_RUNNING)
+      if (self->state == ACTION_RUNNING && g_error_matches (failure, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+        {
+          /* a step stopped by the card's Cancel: as a card cancelled */
+          self->state = ACTION_CANCELLED;
+          action_log (self, "the user tapped it, then cancelled it while it ran", FALSE);
+        }
+      else if (self->state == ACTION_RUNNING)
         {
           g_autofree char *outcome = g_strdup_printf ("%s, and it failed", by_text (self));
 

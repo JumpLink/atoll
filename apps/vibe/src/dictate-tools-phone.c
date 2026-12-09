@@ -4451,7 +4451,8 @@ static const DictateTool TOOLS[] = {
     "Prepares asking a coding agent (Claude Code, Codex, OpenCode) to change an app project's code: shows the user a "
     "card with the agent, the task word for word, and where the app's files and the task go (the agent's own "
     "provider). It starts only when the user taps Ask; then the agent works on its own, and dev_session_status says "
-    "how it goes. For \"add a dark mode to my notes app\". Write the task in the user's words, plainly.",
+    "how it goes. For \"add a dark mode to my notes app\". Write the task in the user's words, plainly. An agent "
+    "still to be installed or signed in to gets those cards first, and the task's card after them.",
     "{\"type\":\"object\",\"properties\":{" DEV_PROJECT ","
     "\"task\":{\"type\":\"string\",\"maxLength\":2000,\"description\":\"What the agent should do, as the user "
     "said it: Add a dark mode.\"},"
@@ -4469,6 +4470,25 @@ static const DictateTool TOOLS[] = {
     "newest.\"}"
     "}}", tool_dev_session_status,
     DICTATE_TIER_READ, N_("looked at the app projects"), TRUE },
+#define DEV_AGENT "\"agent\":{\"type\":\"string\",\"description\":\"An agent's id from dev_list_projects: " \
+                  "claude-code.\"}"
+  { "dev_propose_agent_install", DICTATE_DEV_MODE, N_("Getting it ready…"),
+    "Prepares installing a coding agent (Claude Code, Codex, OpenCode): shows the user a card with what is "
+    "downloaded, from whom, and where it goes (the developer sandbox). It is installed only when the user taps "
+    "Install, and its sign-in comes after it on cards of its own. Agents are installed only this way, never in the "
+    "Terminal. dev_propose_session offers it by itself when its agent is not installed.",
+    "{\"type\":\"object\",\"properties\":{" DEV_AGENT "},\"required\":[\"agent\"]}", tool_dev_propose_agent_install,
+    DICTATE_TIER_CONFIRMED, N_("a coding agent's install, on a card"), FALSE },
+  { "dev_propose_agent_sign_in", DICTATE_DEV_MODE, N_("Getting it ready…"),
+    "Prepares signing in to a coding agent with the user's account at its provider: shows the user a card, and when "
+    "they tap Sign in the agent's own sign-in starts in the developer sandbox. Then a card opens its sign-in page in "
+    "the browser (only on the provider's own sites) and waits for the user to sign in there; a code the page gives is "
+    "typed in on that card and never comes to you, so never ask for it. Agents are signed in to only this way, never "
+    "in the Terminal. "
+    "dev_propose_session offers it by itself when its agent is not signed in to.",
+    "{\"type\":\"object\",\"properties\":{" DEV_AGENT "},\"required\":[\"agent\"]}", tool_dev_propose_agent_sign_in,
+    DICTATE_TIER_CONFIRMED, N_("a coding agent's sign-in, on a card"), FALSE },
+#undef DEV_AGENT
 #undef DEV_PROJECT
 #undef DEV_JOB
 };

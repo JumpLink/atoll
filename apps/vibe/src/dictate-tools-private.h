@@ -60,6 +60,27 @@ typedef gboolean (*DictateActionFunc) (const char *destination, const char *text
 DictateAction *dictate_action_new (const char *kind, const char *title, const char *const *lines,
                                    const char *button, const char *done, const char *about,
                                    DictateActionFunc func, const char *destination, const char *text);
+/* what a step does when the user taps its button (dictate_action_can_stop ()), on a thread of its own: it may wait,
+ * until `cancellable` is cancelled (its card's Cancel: then it fails with G_IO_ERROR_CANCELLED and leaves nothing
+ * running). *next: the card that comes after it, NULL for none */
+typedef gboolean (*DictateActionStep) (gpointer data, GCancellable *cancellable, DictateAction **next,
+                                       GError **error);
+/* what the user typed on a step's card while it runs, for the step (on the main thread, while the step's thread
+ * runs: the step's data takes it under a lock of its own); FALSE with why when it is not what the step takes */
+typedef gboolean (*DictateActionInput) (gpointer data, const char *text, GError **error);
+
+/* a step's card: as dictate_action_new (), with `data` for the step (freed with `destroy` when the card is) and no
+ * lines: its fields say what it does */
+DictateAction *dictate_action_new_step (const char *kind, const char *title, const char *button, const char *done,
+                                        const char *about, DictateActionStep step, gpointer data,
+                                        GDestroyNotify destroy);
+/* its line while it runs ("Installing…") */
+void           dictate_action_set_running (DictateAction *self, const char *running);
+/* a field to type in on the card while it runs: `label` over it, `hint` in it, `button` to send it with, and `input`
+ * given what is sent */
+void           dictate_action_set_input   (DictateAction *self, const char *label, const char *hint,
+                                           const char *button, DictateActionInput input);
+
 /* for the action log, once the user has decided: the tool that proposed it, and where its doing sends something
  * ("the message, by SMS to its recipient"; NULL: it stays on the phone) */
 void           dictate_action_set_log (DictateAction *action, const char *tool, const char *sent);
@@ -93,7 +114,8 @@ JsonArray *tool_place_search      (JsonParser *parser, const char *query, const 
 gboolean  tool_device_undo        (JsonObject *undo, ToolRun *run, char **done, GError **error);
 
 /* Vibe Dev mode's tools (dictate-tools-dev.c), through vibeos-devd on the session bus: the user's app projects, their
- * jobs and logs read at once; a new project, a build, a run, a package and an install proposed on cards */
+ * jobs and logs read at once; a new project, a build, a run, a package and an install proposed on cards, and a coding
+ * agent's task, install and sign-in */
 JsonNode *tool_dev_list_projects  (JsonObject *args, ToolRun *run, GError **error);
 JsonNode *tool_dev_project_info   (JsonObject *args, ToolRun *run, GError **error);
 JsonNode *tool_dev_job_status     (JsonObject *args, ToolRun *run, GError **error);
@@ -105,6 +127,8 @@ JsonNode *tool_dev_propose_package (JsonObject *args, ToolRun *run, GError **err
 JsonNode *tool_dev_propose_install (JsonObject *args, ToolRun *run, GError **error);
 JsonNode *tool_dev_propose_session (JsonObject *args, ToolRun *run, GError **error);
 JsonNode *tool_dev_session_status (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_propose_agent_install (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_propose_agent_sign_in (JsonObject *args, ToolRun *run, GError **error);
 
 /* `name` has its own risk class (dictate_tools_risk ()), for the tests */
 gboolean       dictate_tools_risk_known (const char *name);

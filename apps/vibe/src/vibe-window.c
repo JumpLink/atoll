@@ -350,7 +350,13 @@ typedef struct {
   DictateAction *action;
   GtkWidget *state;             /* what became of it */
   GtkWidget *go;                /* its button, while it is on the stage (weak) */
+  GtkWidget *entry;             /* its field to type in while it runs (a sign-in code), NULL for none */
+  GtkWidget *entry_label;       /* over it */
+  GtkWidget *send;              /* what was typed goes with it (weak) */
+  GCancellable *stop;           /* a step that waits (dictate_action_can_stop ()): its Cancel stops it */
 } Card;
+
+static void card_stop (Card *card);
 
 static void countdown_stop (Window *self);
 static void countdown_wait (Window *self);
@@ -364,11 +370,12 @@ vibe_archive (Window *self)
 
   if (self->card)
     {
-      /* a proposal nobody tapped: it is dropped, nothing runs */
+      /* a proposal nobody tapped: it is dropped, nothing runs (and a step that waits stops) */
       Card *card = g_object_get_data (G_OBJECT (self->card), "dictate-card");
 
       countdown_stop (self);
       dictate_action_cancel (card->action);
+      card_stop (card);
       if (!self->ex_note)
         self->ex_note = g_strdup (_("Not carried out"));
       self->card = NULL;
@@ -626,8 +633,18 @@ card_free (gpointer data)
 {
   Card *card = data;
   g_clear_weak_pointer (&card->go);
+  g_clear_weak_pointer (&card->send);
   dictate_action_unref (card->action);
+  g_clear_object (&card->stop);
   g_free (card);
+}
+
+/* a step that waits is stopped (it ends as cancelled, leaving nothing of it running) */
+static void
+card_stop (Card *card)
+{
+  if (card->stop)
+    g_cancellable_cancel (card->stop);
 }
 
 static void
@@ -796,21 +813,58 @@ on_card_done (GObject *source, GAsyncResult *result, gpointer data)
   Window *self = root ? g_object_get_data (G_OBJECT (root), "dictate-window") : NULL;
   g_autoptr (GError) error = NULL;
   g_autofree char *done = dictate_action_run_finish (card->action, result, &error);
+  /* a step's next card (the sign-in page after the sign-in started; the agent's install when asking it found it not
+   * installed), shown while this one was still the one there, and not after the user cancelled it */
+  g_autoptr (DictateAction) next = !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)
+                                     ? dictate_action_take_next (card->action) : NULL;
+  gboolean current = self && self->card == widget;
 
-  if (self)
-    card_settle (self, widget, done ? done : error->message, done != NULL);
+  /* its field is for nothing now */
+  if (card->entry)
+    {
+      gtk_editable_set_text (GTK_EDITABLE (card->entry), "");
+      gtk_widget_set_visible (card->entry, FALSE);
+      gtk_widget_set_visible (card->entry_label, FALSE);
+    }
+  if (card->send)
+    gtk_widget_set_sensitive (card->send, FALSE);
+  if (!self)
+    return;
+  card_settle (self, widget, done ? done : g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) ? _("Cancelled")
+                                                                                                   : error->message,
+               done != NULL);
+  if (current && next)
+    dictate_talk_propose_next (self->talk, next);
 }
 
-/* the card's buttons go insensitive while it runs */
+/* the card's buttons go insensitive while it runs, but for the Cancel of a step that waits; its line says what goes
+ * on */
 static void
 card_running (Window *self, GtkWidget *widget)
 {
   Card *card = g_object_get_data (G_OBJECT (widget), "dictate-card");
+  const char *running = dictate_action_get_running (card->action);
 
   if (self && self->card == widget)
     countdown_stop (self);
   if (card->go)
-    gtk_widget_set_sensitive (gtk_widget_get_parent (card->go), FALSE);
+    gtk_widget_set_sensitive (card->stop ? card->go : gtk_widget_get_parent (card->go), FALSE);
+  /* a card that takes what is typed while it runs (a sign-in code): its field, and the button to send it, in place of
+   * the one tapped */
+  if (card->entry)
+    {
+      gtk_widget_set_visible (card->entry_label, TRUE);
+      gtk_widget_set_visible (card->entry, TRUE);
+      if (card->go)
+        gtk_widget_set_visible (card->go, FALSE);
+      if (card->send)
+        gtk_widget_set_visible (card->send, TRUE);
+    }
+  if (running)
+    {
+      gtk_label_set_text (GTK_LABEL (card->state), running);
+      gtk_widget_set_visible (card->state, TRUE);
+    }
 }
 
 /* its button: Send, or "Send now" in the countdown */
@@ -821,7 +875,51 @@ on_card_do (VibeosPressable *button, GtkWidget *widget)
   GtkRoot *root = gtk_widget_get_root (widget);
 
   card_running (root ? g_object_get_data (G_OBJECT (root), "dictate-window") : NULL, widget);
-  dictate_action_run (card->action, NULL, on_card_done, g_object_ref (widget));
+  dictate_action_run (card->action, card->stop, on_card_done, g_object_ref (widget));
+}
+
+/* what was typed in the field, while the card runs: to the step, and nowhere else; the field is emptied, and the
+ * card's line says why when the step does not take it */
+static void
+on_card_send (VibeosPressable *button, GtkWidget *widget)
+{
+  Card *card = g_object_get_data (G_OBJECT (widget), "dictate-card");
+  g_autofree char *typed = g_strdup (gtk_editable_get_text (GTK_EDITABLE (card->entry)));
+  g_autoptr (GError) error = NULL;
+  const char *running = dictate_action_get_running (card->action);
+
+  g_strstrip (typed);
+  if (!*typed || !dictate_action_is_running (card->action))
+    {
+      memset (typed, 0, strlen (typed));
+      return;
+    }
+  dictate_action_send_input (card->action, typed, &error);
+  memset (typed, 0, strlen (typed));
+  gtk_editable_set_text (GTK_EDITABLE (card->entry), "");
+  gtk_label_set_text (GTK_LABEL (card->state), error ? error->message : running ? running : "");
+}
+
+/* its button is for something only once something is typed in the field */
+static void
+on_card_typed (GtkEditable *entry, GtkWidget *widget)
+{
+  Card *card = g_object_get_data (G_OBJECT (widget), "dictate-card");
+  g_autofree char *typed = g_strdup (gtk_editable_get_text (entry));
+
+  if (card->send)
+    gtk_widget_set_sensitive (card->send, *g_strstrip (typed) != '\0' && dictate_action_is_running (card->action));
+  memset (typed, 0, strlen (typed));
+}
+
+/* Enter in the field: its button */
+static void
+on_card_entered (GtkEntry *entry, GtkWidget *widget)
+{
+  Card *card = g_object_get_data (G_OBJECT (widget), "dictate-card");
+
+  if (card->send && gtk_widget_get_sensitive (card->send))
+    on_card_send (NULL, widget);
 }
 
 /* the countdown ran out */
@@ -888,6 +986,7 @@ card_said (Window *self, const char *said, GBytes *audio)
       g_message ("window: \"cancel\" said to the card");
       countdown_stop (self);
       dictate_action_cancel (card->action);
+      card_stop (card);
       dictate_stage_set_who (DICTATE_STAGE (self->stage), _("Vibe says"), FALSE);
       card_settle (self, widget, _("Cancelled"), FALSE);
       return TRUE;
@@ -904,6 +1003,7 @@ on_card_cancel (VibeosPressable *button, GtkWidget *widget)
   Window *self = root ? g_object_get_data (G_OBJECT (root), "dictate-window") : NULL;
 
   dictate_action_cancel (card->action);
+  card_stop (card);
   if (self)
     {
       /* the countdown was stopped in time: what was not done is said */
@@ -943,9 +1043,12 @@ on_talk_propose (DictateTalk *talk, DictateAction *action, Window *self)
 
       countdown_stop (self);
       dictate_action_cancel (old->action);
+      card_stop (old);
       self->card = NULL;
     }
   card->action = dictate_action_ref (action);
+  if (dictate_action_can_stop (action))
+    card->stop = g_cancellable_new ();
   gtk_widget_add_css_class (widget, "dictate-stage-card");
   if (fields && fields[0].label)
     /* field by field: "Message to" / "Kim Novak", "Text" / "“I'm running late.”" */
@@ -966,6 +1069,24 @@ on_talk_propose (DictateTalk *talk, DictateAction *action, Window *self)
       gtk_box_append (GTK_BOX (widget), card_line (dictate_action_get_title (action), "dictate-stage-card-label"));
       for (guint i = 0; lines && lines[i]; i++)
         gtk_box_append (GTK_BOX (widget), card_line (lines[i], "dictate-stage-card-value"));
+    }
+  if (dictate_action_get_input_label (action))
+    {
+      /* a field to type in while it runs: a sign-in code. What is typed goes to the step only
+       * (dictate_action_send_input ()); it shows once the card runs */
+      card->entry_label = card_line (dictate_action_get_input_label (action), "dictate-stage-card-label");
+      gtk_widget_add_css_class (card->entry_label, "dictate-stage-card-next");
+      gtk_widget_set_visible (card->entry_label, FALSE);
+      gtk_box_append (GTK_BOX (widget), card->entry_label);
+      card->entry = gtk_entry_new ();
+      gtk_widget_set_visible (card->entry, FALSE);
+      gtk_widget_add_css_class (card->entry, "vibeos-entry");
+      gtk_entry_set_placeholder_text (GTK_ENTRY (card->entry), dictate_action_get_input_hint (action));
+      gtk_entry_set_input_hints (GTK_ENTRY (card->entry), GTK_INPUT_HINT_NO_SPELLCHECK | GTK_INPUT_HINT_NO_EMOJI
+                                                          | GTK_INPUT_HINT_PRIVATE);
+      gtk_accessible_update_property (GTK_ACCESSIBLE (card->entry), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                      dictate_action_get_input_label (action), -1);
+      gtk_box_append (GTK_BOX (widget), card->entry);
     }
   card->state = card_line (NULL, "dictate-stage-card-state");
   gtk_widget_set_visible (card->state, FALSE);
@@ -991,6 +1112,18 @@ on_talk_propose (DictateTalk *talk, DictateAction *action, Window *self)
   g_set_weak_pointer (&card->go, button);
   card_hint (self);
   g_signal_connect_object (button, "clicked", G_CALLBACK (on_card_do), widget, 0);
+  if (card->entry)
+    {
+      GtkWidget *send = dictate_stage_add_button (stage, dictate_action_get_input_button (action),
+                                                  DICTATE_STAGE_BUTTON_PRIMARY);
+
+      gtk_widget_set_visible (send, FALSE);
+      gtk_widget_set_sensitive (send, FALSE);
+      g_set_weak_pointer (&card->send, send);
+      g_signal_connect_object (send, "clicked", G_CALLBACK (on_card_send), widget, 0);
+      g_signal_connect_object (card->entry, "changed", G_CALLBACK (on_card_typed), widget, 0);
+      g_signal_connect_object (card->entry, "activate", G_CALLBACK (on_card_entered), widget, 0);
+    }
   g_signal_connect_object (cancel, "clicked", G_CALLBACK (on_card_cancel), widget, 0);
   /* a call announced with the window not on the screen ("decline and text…"): the card needs it */
   if (!gtk_widget_get_visible (self->window))

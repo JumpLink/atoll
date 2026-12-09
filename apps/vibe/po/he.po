@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: vibeos-dictate\n"
 "Report-Msgid-Bugs-To: https://github.com/pulpoff/vibeos/issues\n"
-"POT-Creation-Date: 2026-12-08 23:56+0100\n"
+"POT-Creation-Date: 2026-12-09 03:21+0100\n"
 "PO-Revision-Date: 2026-11-25 22:34+0100\n"
 "Last-Translator: VibeOS translators\n"
 "Language-Team: Hebrew\n"
@@ -1314,6 +1314,185 @@ msgstr "אחר כך"
 msgid "App Installer asks you once more, with your password"
 msgstr "מתקין האפליקציות ישאל שוב, עם הסיסמה שלך"
 
+# android: Framework write_fail_reason_cancelled (short)
+#: src/dictate-tools-dev.c src/vibe-window.c
+msgid "Cancelled"
+msgstr "בוטלה"
+
+#. TRANSLATORS: on a card; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "%s could not sign you in"
+msgstr "ההתחברות ל-%s נכשלה"
+
+#: src/dictate-tools-dev.c
+msgid "That is not a sign-in code"
+msgstr "זה לא קוד התחברות"
+
+#: src/dictate-tools-dev.c
+msgid "Then"
+msgstr "אחר כך"
+
+#: src/dictate-tools-dev.c
+msgid "The install took too long, and was stopped"
+msgstr "ההתקנה ארכה זמן רב מדי והופסקה"
+
+#. TRANSLATORS: on a card; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "%s could not be installed"
+msgstr "לא ניתן היה להתקין את %s"
+
+#. TRANSLATORS: on a card; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid ""
+"%s gave no sign-in page on its own sites, only links elsewhere, which Vibe "
+"does not open"
+msgstr ""
+"לא התקבל מ-%s דף התחברות באתרים שלו, רק קישורים לאתרים אחרים, ש-Vibe לא פותח"
+
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "%s gave no sign-in page"
+msgstr "לא התקבל מ-%s דף התחברות"
+
+#: src/dictate-tools-dev.c
+msgid "The sign-in took too long, and was stopped"
+msgstr "ההתחברות ארכה זמן רב מדי והופסקה"
+
+#: src/dictate-tools-dev.c
+msgid "The browser could not open the page"
+msgstr "הדפדפן לא הצליח לפתוח את הדף"
+
+#. TRANSLATORS: a card's title; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "Install %s"
+msgstr "התקנת %s"
+
+#: src/dictate-tools-dev.c
+msgid "Installed"
+msgstr "הותקן"
+
+#: src/dictate-tools-dev.c ../dictate/src/dictate-download-dialog.c
+msgid "Installing…"
+msgstr "מתבצעת התקנה…"
+
+#: src/dictate-tools-dev.c
+msgid "Agent"
+msgstr "סוכן"
+
+#. what is downloaded, from whom, and where it goes, in devd's words (its sentence for all of it, from a devd that
+#. * does not say item by item)
+#: src/dictate-tools-dev.c
+msgid "Downloads"
+msgstr "מוריד"
+
+#: src/dictate-tools-dev.c
+msgid "From"
+msgstr "מאת"
+
+#: src/dictate-tools-dev.c
+msgid "What it does"
+msgstr "מה זה עושה"
+
+#: src/dictate-tools-dev.c
+msgid "Goes to"
+msgstr "יעד"
+
+#. TRANSLATORS: a card's title; %s is a coding agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "Sign in to %s"
+msgstr "התחברות ל-%s"
+
+#. TRANSLATORS: on a card; %s is a coding agent's provider: Anthropic
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "Your %s account"
+msgstr "החשבון שלך ב-%s"
+
+#. TRANSLATORS: on a card, where a coding agent's sign-in is kept; %s is the agent: Claude Code
+#: src/dictate-tools-dev.c
+#, c-format
+msgid "In the developer sandbox, for %s alone"
+msgstr "בארגז החול למפתחים, עבור %s בלבד"
+
+#: src/dictate-tools-dev.c
+msgid "Sign in"
+msgstr "התחברות"
+
+#: src/dictate-tools-dev.c
+msgid "Starting the sign-in…"
+msgstr "ההתחברות מתחילה…"
+
+#: src/dictate-tools-dev.c
+msgid "Account"
+msgstr "חשבון"
+
+#. TRANSLATORS: on a card, the only sites a sign-in may open: "claude.ai, anthropic.com"
+#: src/dictate-tools-dev.c
+msgid "Opens only"
+msgstr "פותח רק"
+
+#: src/dictate-tools-dev.c
+msgid "Your sign-in stays"
+msgstr "ההתחברות שלך נשמרת"
+
+#: src/dictate-tools-dev.c
+msgid "Code"
+msgstr "קוד"
+
+#: src/dictate-tools-dev.c
+msgid "Paste the code or key it asks for"
+msgstr "יש להדביק את הקוד או המפתח שהוא מבקש"
+
+#: src/dictate-tools-dev.c
+msgid "Send code"
+msgstr "שליחת הקוד"
+
+#: src/dictate-tools-dev.c
+msgid "Open sign-in page"
+msgstr "פתיחת דף ההתחברות"
+
+#: src/dictate-tools-dev.c
+msgid "Signed in"
+msgstr "מחובר"
+
+#: src/dictate-tools-dev.c
+msgid "Waiting for you to sign in…"
+msgstr "ממתין להתחברות שלך…"
+
+#: src/dictate-tools-dev.c
+msgid "Page"
+msgstr "דף"
+
+#. TRANSLATORS: on a card, the code the user types on the provider's sign-in page
+#: src/dictate-tools-dev.c
+msgid "Code to enter there"
+msgstr "הקוד להזנה שם"
+
+#: src/dictate-tools-dev.c
+msgid "Enter the code there, and Vibe goes on by itself"
+msgstr "יש להזין שם את הקוד, ו-Vibe ימשיך מעצמו"
+
+#: src/dictate-tools-dev.c
+msgid "Sign in there. If the page then shows a code, paste it here"
+msgstr "יש להתחבר שם. אם הדף יציג אחר כך קוד, יש להדביק אותו כאן"
+
+#: src/dictate-tools-dev.c
+msgid "Sign in there, and Vibe goes on by itself"
+msgstr "יש להתחבר שם, ו-Vibe ימשיך מעצמו"
+
+#: src/dictate-tools-dev.c
+msgid "It also gave links to other sites, which Vibe does not open"
+msgstr "התקבלו גם קישורים לאתרים אחרים, ש-Vibe לא פותח"
+
+#: src/dictate-tools-dev.c
+msgid "Paste the code from the sign-in page"
+msgstr "יש להדביק את הקוד מדף ההתחברות"
+
 #. TRANSLATORS: on the card asking a coding agent, when the agent has no sentence of its own; %s is its provider:
 #. * Anthropic
 #: src/dictate-tools-dev.c
@@ -1330,10 +1509,6 @@ msgstr "בקשה מ-%s"
 #: src/dictate-tools-dev.c
 msgid "Ask"
 msgstr "בקשה"
-
-#: src/dictate-tools-dev.c
-msgid "Agent"
-msgstr "סוכן"
 
 #: src/dictate-tools-dev.c
 msgid "Task"
@@ -2098,6 +2273,14 @@ msgstr "התקנת אפליקציה, בכרטיס"
 msgid "a task for a coding agent, on a card"
 msgstr "משימה לסוכן תכנות, בכרטיס"
 
+#: src/dictate-tools-phone.c
+msgid "a coding agent's install, on a card"
+msgstr "התקנת סוכן תכנות, בכרטיס"
+
+#: src/dictate-tools-phone.c
+msgid "a coding agent's sign-in, on a card"
+msgstr "התחברות לסוכן תכנות, בכרטיס"
+
 #: src/dictate-tools.c
 msgid "That was already done"
 msgstr "זה כבר בוצע"
@@ -2536,11 +2719,6 @@ msgstr "אפשר לומר \"שליחה\" או \"ביטול\""
 msgid "Nothing happens until you tap “%s”"
 msgstr "שום דבר לא יקרה עד שמקישים על \"%s\""
 
-# android: Framework write_fail_reason_cancelled (short)
-#: src/vibe-window.c
-msgid "Cancelled"
-msgstr "בוטלה"
-
 #: src/vibe-window.c
 msgid "Send now"
 msgstr "שליחה עכשיו"
@@ -2976,10 +3154,6 @@ msgstr "%s מתוך %s"
 #: ../dictate/src/dictate-download-dialog.c
 msgid "Unpacking and installing…"
 msgstr "מתבצעים חילוץ והתקנה…"
-
-#: ../dictate/src/dictate-download-dialog.c
-msgid "Installing…"
-msgstr "מתבצעת התקנה…"
 
 #: ../dictate/src/dictate-download-dialog.c
 msgid "Speech recognition"

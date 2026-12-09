@@ -59,6 +59,9 @@ void             dictate_talk_confirm_async  (DictateTalk *self, DictateAction *
                                               DictateAskFlags flags, GCancellable *cancellable,
                                               GAsyncReadyCallback callback, gpointer data);
 char            *dictate_talk_confirm_finish (DictateTalk *self, GAsyncResult *result, GError **error);
+/* the card that came after one the user tapped (dictate_action_take_next ()): "propose" is emitted for it, and what
+ * becomes of it is told to the model with the turn's other proposals. On the main thread */
+void             dictate_talk_propose_next   (DictateTalk *self, DictateAction *action);
 
 /* an exchange of the conversation as the screen keeps it */
 typedef struct {

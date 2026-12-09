@@ -318,7 +318,8 @@ press (DictateAction *action, DictateActionBy by, GError **error)
 static const char *const DEV_TOOLS[] = { "dev_list_projects", "dev_project_info", "dev_job_status", "dev_job_log",
                                          "dev_session_status", "dev_propose_create", "dev_propose_build",
                                          "dev_propose_run", "dev_propose_package", "dev_propose_install",
-                                         "dev_propose_session", NULL };
+                                         "dev_propose_session", "dev_propose_agent_install",
+                                         "dev_propose_agent_sign_in", NULL };
 
 /* devd not installed: the switch, even on, gives nothing; the settings row is not there; nothing reaches devd */
 static void
@@ -831,7 +832,8 @@ test_session (void)
   /* only Claude Code is installed: it is the one */
   shown = call (&v, "dev_propose_session", "{\"project\":\"" PROJECT "\",\"task\":\"Add a dark mode.\"}");
   g_assert_true (contains (shown, "taps Ask"));
-  g_assert_true (contains (shown, "Run claude once in a terminal."));
+  /* devd's own texts for installing and signing in are not relayed: nobody runs an agent in the Terminal */
+  g_assert_false (contains (shown, "terminal"));
   g_assert_nonnull (v.action);
   g_assert_cmpstr (dictate_action_get_title (v.action), ==, "Ask Claude Code");
   g_assert_cmpstr (dictate_action_get_button (v.action), ==, "Ask");
@@ -857,9 +859,10 @@ test_session (void)
   /* one at a time */
   busy = call (&v, "dev_propose_session", "{\"project\":\"" PROJECT "\",\"task\":\"And a menu.\"}");
   g_assert_true (contains (busy, "only one works at a time"));
-  /* an agent that is not installed: how to install it, and no card */
+  /* an agent that is not installed, by a devd that cannot install it: said so, and no card */
   codex = call (&v, "dev_propose_session", "{\"project\":\"" PROJECT "\",\"task\":\"x\",\"agent\":\"codex\"}");
-  g_assert_true (contains (codex, "Install Codex from its maker's site."));
+  g_assert_true (contains (codex, "Codex is not installed, and the developer tools here cannot install it"));
+  g_assert_false (contains (codex, "Install Codex from its maker's site."));
   unknown = call (&v, "dev_propose_session", "{\"project\":\"" PROJECT "\",\"task\":\"x\",\"agent\":\"rm -rf\"}");
   g_assert_true (contains (unknown, "There is no coding agent"));
   /* a task the card could not show as it goes */
@@ -937,6 +940,736 @@ static const char HOSTILE_YAML[] =
   "  - network\n  - location\n  - camera\n  - microphone\n  - contacts\n  - calendar\n  - phone\n  - sms\n"
   "  - files\n  - background\n";
 
+/* ---------------- a coding agent installed and signed in to, through devd ---------------- */
+
+#define SIGN_IN_PAGE "https://claude.ai/oauth/authorize?code=true&client_id=abc&state=x%2Fy"
+#define SIGN_IN_CODE "abc#123"
+
+/* the links a sign-in wrote, as devd hands them on, with those a hostile agent could add before its page: to a name
+ * that only starts like the provider's, with the provider's name as a user, by number, on another port, by plain http,
+ * in Cyrillic letters that look like Latin ones, with a quote in it; then the page itself, a full stop after it */
+static JsonArray *
+sign_in_links (void)
+{
+  static const char *const LINKS[] = {
+    "https://claude.ai.example.net/login", "https://claude.ai@example.net/", "https://192.0.2.1/claude.ai",
+    "https://claude.ai:8443/login", "http://claude.ai/login", "https://cl\xd0\xb0ude.ai/login",
+    "https://claude.ai/login\"onclick=x", SIGN_IN_PAGE ".", NULL
+  };
+  JsonArray *links = json_array_new ();
+
+  for (guint i = 0; LINKS[i]; i++)
+    json_array_add_string_element (links, LINKS[i]);
+  return links;
+}
+
+static JsonObject *
+claude_of (JsonObject *fixture)
+{
+  return json_array_get_object_element (json_object_get_array_member (fixture, "profiles"), 0);
+}
+
+static JsonObject *
+codex_of (JsonObject *fixture)
+{
+  return json_array_get_object_element (json_object_get_array_member (fixture, "profiles"), 1);
+}
+
+/* Claude Code installed, and still to be signed in to through devd, as devd's profile has it: its sign-in pages on
+ * claude.ai, claude.com or anthropic.com, and the page may give a code to paste back */
+static void
+agent_to_sign_in (JsonObject *fixture)
+{
+  JsonObject *claude = claude_of (fixture);
+  JsonArray *domains = json_array_new ();
+
+  json_array_add_string_element (domains, "claude.ai");
+  json_array_add_string_element (domains, "claude.com");
+  json_array_add_string_element (domains, "anthropic.com");
+  json_object_set_array_member (claude, "sign-in-domains", domains);
+  json_object_set_boolean_member (claude, "sign-in-code", TRUE);
+  json_object_set_boolean_member (claude, "sign-in-shows-code", FALSE);
+  json_object_set_string_member (claude, "install-what", "Claude Code, Anthropic's coding agent: one program");
+  json_object_set_string_member (claude, "install-from", "Anthropic's own installer, claude.ai/install.sh");
+  json_object_set_string_member (claude, "install-to", "~/.local/share/vibeos/agents/claude-code");
+  json_object_set_boolean_member (claude, "signed-in", FALSE);
+  json_object_set_boolean_member (claude, "can-install", TRUE);
+  json_object_set_boolean_member (claude, "can-sign-in", TRUE);
+  json_object_set_string_member (claude, "install", "Installs Claude Code with Anthropic's own installer, in a "
+                                                    "folder of its own.");
+  json_object_set_string_member (claude, "sign-in", "Signs in to your Claude account in the browser.");
+  json_object_set_string_member (claude, "sign_in_output", "Browser didn't open? Use the url below to sign in:\n"
+                                                           SIGN_IN_PAGE "\nPaste code here if prompted > ");
+  json_object_set_array_member (claude, "sign_in_links", sign_in_links ());
+  json_object_set_string_member (claude, "sign_in_code", SIGN_IN_CODE);
+}
+
+/* and not installed yet */
+static void
+agent_to_install (JsonObject *fixture)
+{
+  agent_to_sign_in (fixture);
+  json_object_set_boolean_member (claude_of (fixture), "installed", FALSE);
+}
+
+/* a browser for https links, in this test's own directories: it writes down the link it is given, in the file whose
+ * name it returns */
+static char *
+install_browser (void)
+{
+  g_autofree char *apps = g_build_filename (g_get_user_data_dir (), "applications", NULL);
+  g_autofree char *script = g_build_filename (g_get_user_data_dir (), "browser.sh", NULL);
+  g_autofree char *desktop = g_build_filename (apps, "test-browser.desktop", NULL);
+  g_autofree char *mimeapps = g_build_filename (g_get_user_config_dir (), "mimeapps.list", NULL);
+  char *opened = g_build_filename (g_get_user_data_dir (), "opened", NULL);
+  g_autofree char *code = g_strdup_printf ("#!/bin/sh\nprintf '%%s' \"$1\" > '%s.part' && mv '%s.part' '%s'\n",
+                                           opened, opened, opened);
+  g_autofree char *entry = g_strdup_printf ("[Desktop Entry]\nType=Application\nName=Browser\nExec=%s %%u\n"
+                                            "MimeType=x-scheme-handler/https;\n", script);
+
+  g_assert_cmpint (g_mkdir_with_parents (apps, 0700), ==, 0);
+  g_assert_cmpint (g_mkdir_with_parents (g_get_user_config_dir (), 0700), ==, 0);
+  g_assert_true (g_file_set_contents (script, code, -1, NULL));
+  g_assert_cmpint (g_chmod (script, 0700), ==, 0);
+  g_assert_true (g_file_set_contents (desktop, entry, -1, NULL));
+  g_assert_true (g_file_set_contents (mimeapps, "[Default Applications]\nx-scheme-handler/https=test-browser.desktop\n",
+                                      -1, NULL));
+  return opened;
+}
+
+/* the link the browser was given, once it has written it down; NULL when it was given none in `ms` */
+static char *
+opened_link (const char *opened, guint ms)
+{
+  char *link = NULL;
+
+  for (guint i = 0; i < ms / 20 && !g_file_get_contents (opened, &link, NULL, NULL); i++)
+    g_usleep (20 * 1000);
+  return link;
+}
+
+static gboolean
+cancel_later (gpointer data)
+{
+  g_cancellable_cancel (data);
+  return G_SOURCE_REMOVE;
+}
+
+/* the card's button tapped, until `cancellable`; while it runs, `typed` is typed on the card once the browser has the
+ * page in `opened` (NULL: at once), or nothing for NULL, and *took says whether the card took it */
+static char *
+press_typing (DictateAction *action, GCancellable *cancellable, const char *opened, const char *typed,
+              gboolean *took, GError **error)
+{
+  Ran ran = { action, NULL, NULL, FALSE };
+  gboolean sent = typed == NULL;
+
+  dictate_action_run (action, cancellable, on_ran, &ran);
+  while (!ran.finished)
+    {
+      /* (with no page to open: as soon as it runs) */
+      if (!sent && (!opened || g_file_test (opened, G_FILE_TEST_EXISTS)))
+        {
+          g_autoptr (GError) refused = NULL;
+
+          g_assert_true (dictate_action_is_running (action));
+          *took = dictate_action_send_input (action, typed, &refused);
+          if (!*took)
+            {
+              g_assert_error (refused, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT);
+              g_assert_cmpstr (refused->message, ==, "That is not a sign-in code");
+            }
+          sent = TRUE;
+        }
+      g_main_context_iteration (NULL, FALSE);
+      g_usleep (10 * 1000);
+    }
+  if (ran.error)
+    g_propagate_error (error, ran.error);
+  return ran.done;
+}
+
+/* a card that has to be tapped and gives the next: that one */
+static DictateAction *
+tap_for_next (DictateAction *action, const char *done)
+{
+  g_autoptr (GError) error = NULL;
+  g_autofree char *said = NULL;
+
+  g_assert_true (dictate_action_get_tap_only (action));
+  said = press (action, DICTATE_ACTION_BY_TAP, &error);
+  g_assert_no_error (error);
+  g_assert_cmpstr (said, ==, done);
+  return dictate_action_take_next (action);
+}
+
+/* no field of the card says more of a link than its host */
+static void
+assert_no_link (DictateAction *action)
+{
+  const DictateActionField *fields = dictate_action_get_fields (action);
+
+  for (guint i = 0; fields && fields[i].label; i++)
+    {
+      g_assert_false (contains (fields[i].value, "://"));
+      g_assert_false (contains (fields[i].value, "example.net"));
+      g_assert_false (contains (fields[i].value, "oauth"));
+    }
+}
+
+static void
+test_agent_install (void)
+{
+  Devd *d;
+  Vibe v;
+  g_autofree char *shown = NULL, *list = NULL, *again = NULL, *cannot = NULL;
+  g_autoptr (DictateAction) next = NULL;
+
+  install_devd ();
+  d = devd_start_with (agent_to_install);
+  vibe_init (&v, TRUE);
+
+  shown = call (&v, "dev_propose_agent_install", "{\"agent\":\"claude-code\"}");
+  g_assert_true (contains (shown, "taps Install"));
+  g_assert_true (contains (shown, "never ask for it"));
+  g_assert_nonnull (v.action);
+  g_assert_cmpstr (dictate_action_get_title (v.action), ==, "Install Claude Code");
+  g_assert_cmpstr (dictate_action_get_button (v.action), ==, "Install");
+  g_assert_cmpstr (field (v.action, "Agent", 0), ==, "Claude Code");
+  /* what is downloaded, from whom, and where it goes, in devd's words */
+  g_assert_cmpstr (field (v.action, "Downloads", 0), ==, "Claude Code, Anthropic's coding agent: one program");
+  g_assert_cmpstr (field (v.action, "From", 0), ==, "Anthropic's own installer, claude.ai/install.sh");
+  g_assert_cmpstr (field (v.action, "Goes to", 0), ==, "~/.local/share/vibeos/agents/claude-code");
+  g_assert_null (field (v.action, "What it does", 0));
+  g_assert_cmpstr (field (v.action, "Then", 0), ==, "Sign in to Claude Code");
+  g_assert_true (dictate_action_can_stop (v.action));
+  g_assert_null (dictate_action_get_input_label (v.action));
+  g_assert_cmpstr (dictate_action_get_running (v.action), ==, "Installing…");
+  /* a spoken "yes" does nothing; the tap installs it, and the sign-in's card comes next */
+  assert_tap_only (d, v.action, "InstallAgent claude-code");
+  next = dictate_action_take_next (v.action);
+  g_assert_nonnull (next);
+  g_assert_cmpstr (dictate_action_get_title (next), ==, "Sign in to Claude Code");
+  g_assert_true (dictate_action_is_waiting (next));
+  g_assert_null (dictate_action_take_next (v.action));
+  g_clear_pointer (&v.action, dictate_action_unref);
+
+  list = call (&v, "dev_list_projects", "{}");
+  g_assert_true (contains (list, "\"installed\":true,\"signed_in\":false"));
+  again = call (&v, "dev_propose_agent_install", "{\"agent\":\"claude-code\"}");
+  g_assert_true (contains (again, "installed already, but not signed in to"));
+  /* one devd has no installer for: no card */
+  cannot = call (&v, "dev_propose_agent_install", "{\"agent\":\"codex\"}");
+  g_assert_true (contains (cannot, "cannot install it"));
+  g_assert_null (v.action);
+  vibe_clear (&v);
+  devd_stop (d);
+}
+
+/* a devd whose profile says what installing does in one sentence, not item by item; an install that fails */
+static void
+install_fails (JsonObject *fixture)
+{
+  JsonObject *claude;
+
+  agent_to_install (fixture);
+  claude = claude_of (fixture);
+  json_object_remove_member (claude, "install-what");
+  json_object_remove_member (claude, "install-from");
+  json_object_set_string_member (claude, "install_result", "failed");
+  json_object_set_string_member (claude, "install_message", "The download failed: the network cannot be reached");
+}
+
+/* an install that fails says devd's why on its card, and nothing comes after it */
+static void
+test_agent_install_fails (void)
+{
+  Devd *d;
+  Vibe v;
+  g_autoptr (GError) error = NULL;
+  g_autofree char *shown = NULL, *done = NULL, *outcome = NULL;
+
+  install_devd ();
+  d = devd_start_with (install_fails);
+  vibe_init (&v, TRUE);
+  shown = call (&v, "dev_propose_agent_install", "{\"agent\":\"claude-code\"}");
+  g_assert_nonnull (v.action);
+  g_assert_null (field (v.action, "Downloads", 0));
+  g_assert_cmpstr (field (v.action, "What it does", 0), ==, "Installs Claude Code with Anthropic's own installer, in a "
+                                                            "folder of its own.");
+  g_assert_cmpstr (field (v.action, "Goes to", 0), ==, "~/.local/share/vibeos/agents/claude-code");
+  done = press (v.action, DICTATE_ACTION_BY_TAP, &error);
+  g_assert_null (done);
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
+  g_assert_cmpstr (error->message, ==, "The download failed: the network cannot be reached");
+  g_assert_null (dictate_action_take_next (v.action));
+  outcome = dictate_action_outcome (v.action);
+  g_assert_true (contains (outcome, "failed"));
+  vibe_clear (&v);
+  devd_stop (d);
+}
+
+/* the sign-in: its card, its page (on the provider's own site, nothing else), the code typed in while Vibe waits, to
+ * the sign-in alone */
+static void
+test_agent_sign_in (void)
+{
+  Devd *d;
+  Vibe v;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (DictateAction) page = NULL;
+  g_autoptr (GPtrArray) log = NULL;
+  g_autofree char *opened = NULL, *shown = NULL, *link = NULL, *said = NULL, *sent = NULL, *outcome = NULL;
+  g_autofree char *list = NULL, *status = NULL, *again = NULL;
+  gboolean took = FALSE;
+
+  install_devd ();
+  opened = install_browser ();
+  d = devd_start_with (agent_to_sign_in);
+  vibe_init (&v, TRUE);
+
+  shown = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"claude-code\"}");
+  g_assert_true (contains (shown, "taps Sign in"));
+  g_assert_true (contains (shown, "never ask for it"));
+  g_assert_nonnull (v.action);
+  g_assert_cmpstr (dictate_action_get_title (v.action), ==, "Sign in to Claude Code");
+  g_assert_cmpstr (field (v.action, "Account", 0), ==, "Your Anthropic account");
+  g_assert_cmpstr (field (v.action, "Opens only", 0), ==, "claude.ai, claude.com, anthropic.com");
+  g_assert_cmpstr (field (v.action, "Your sign-in stays", 0), ==, "In the developer sandbox, for Claude Code alone");
+  g_assert_cmpstr (field (v.action, "What it does", 0), ==, "Signs in to your Claude account in the browser.");
+  g_assert_null (field (v.action, "Then", 0));
+  /* (a sign-in that gives no page takes the code or key here: OpenCode's) */
+  g_assert_cmpstr (dictate_action_get_input_hint (v.action), ==, "Paste the code or key it asks for");
+  assert_tap_only (d, v.action, "SignIn claude-code");
+
+  /* its page: the provider's, by its host; the other links are not shown, and are said to be there */
+  page = dictate_action_take_next (v.action);
+  g_assert_nonnull (page);
+  g_assert_cmpstr (dictate_action_get_button (page), ==, "Open sign-in page");
+  g_assert_cmpstr (field (page, "Page", 0), ==, "claude.ai");
+  g_assert_cmpstr (field (page, "Then", 0), ==, "Sign in there. If the page then shows a code, paste it here");
+  g_assert_cmpstr (field (page, "Note", 0), ==, "It also gave links to other sites, which Vibe does not open");
+  g_assert_cmpstr (dictate_action_get_running (page), ==, "Waiting for you to sign in…");
+  g_assert_cmpstr (dictate_action_get_input_label (page), ==, "Code");
+  g_assert_cmpstr (dictate_action_get_input_hint (page), ==, "Paste the code from the sign-in page");
+  g_assert_cmpstr (dictate_action_get_input_button (page), ==, "Send code");
+  assert_no_link (page);
+  /* the sign-in is Vibe's own: no other connection reads it, or sees its links */
+  {
+    g_autoptr (GDBusConnection) other = g_dbus_connection_new_for_address_sync (
+      g_test_dbus_get_bus_address (bus), G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT
+                                         | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, NULL, &error);
+    g_autoptr (GVariant) sessions = NULL, all = NULL, theirs = NULL, first = NULL;
+    guint32 id = 0;
+
+    g_assert_no_error (error);
+    sessions = g_dbus_connection_call_sync (other, "vibeos.Devd", "/vibeos/Devd", "vibeos.Devd1.Sessions",
+                                            "ListSessions", g_variant_new ("(s)", ""), G_VARIANT_TYPE ("(aa{sv})"),
+                                            G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error);
+    g_assert_no_error (error);
+    all = g_variant_get_child_value (sessions, 0);
+    first = g_variant_get_child_value (all, 0);
+    g_assert_true (g_variant_lookup (first, "id", "u", &id));
+    {
+      g_autoptr (GVariant) links = g_variant_lookup_value (first, "links", G_VARIANT_TYPE_STRING_ARRAY);
+
+      g_assert_cmpuint (g_variant_n_children (links), ==, 0);
+    }
+    theirs = g_dbus_connection_call_sync (other, "vibeos.Devd", "/vibeos/Devd", "vibeos.Devd1.Sessions", "GetSession",
+                                          g_variant_new ("(u)", id), G_VARIANT_TYPE ("(a{sv})"),
+                                          G_DBUS_CALL_FLAGS_NONE, -1, NULL, &error);
+    g_assert_null (theirs);
+    g_assert_error (error, G_DBUS_ERROR, G_DBUS_ERROR_ACCESS_DENIED);
+    g_clear_error (&error);
+  }
+  /* nothing typed is taken before the page is opened, and nothing but a tap opens it */
+  g_assert_false (dictate_action_send_input (page, SIGN_IN_CODE, NULL));
+  said = press (page, DICTATE_ACTION_BY_VOICE, &error);
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED);
+  g_clear_error (&error);
+  g_assert_false (g_file_test (opened, G_FILE_TEST_EXISTS));
+
+  /* the tap opens it, and the code typed meanwhile goes to the sign-in, as it is (devd adds the Enter) */
+  dev_mock_forget (d->mock);
+  g_free (said);
+  said = press_typing (page, NULL, opened, SIGN_IN_CODE, &took, &error);
+  g_assert_no_error (error);
+  g_assert_true (took);
+  g_assert_cmpstr (said, ==, "Signed in");
+  g_assert_null (dictate_action_take_next (page));
+  link = opened_link (opened, 5000);
+  g_assert_cmpstr (link, ==, SIGN_IN_PAGE);
+  sent = doing (d);
+  g_assert_true (g_str_has_prefix (sent, "SendInput "));
+  g_assert_true (g_str_has_suffix (sent, " " SIGN_IN_CODE));
+
+  /* the code is nowhere else: not in what the model is told, nor in the action log */
+  outcome = dictate_action_outcome (page);
+  g_assert_true (contains (outcome, "The user tapped Open sign-in page"));
+  g_assert_false (contains (outcome, SIGN_IN_CODE));
+  log = dictate_actions_recent (20);
+  g_assert_cmpuint (log->len, >=, 2);
+  for (guint i = 0; i < log->len; i++)
+    {
+      g_autoptr (JsonNode) node = json_node_init_object (json_node_alloc (), log->pdata[i]);
+      g_autofree char *entry = json_to_string (node, FALSE);
+
+      g_assert_false (contains (entry, SIGN_IN_CODE));
+      g_assert_false (contains (entry, "oauth"));
+    }
+  /* signed in to; and what the sign-in wrote, and its links, are not the model's */
+  list = call (&v, "dev_list_projects", "{}");
+  g_assert_true (contains (list, "\"signed_in\":true"));
+  status = call (&v, "dev_session_status", "{}");
+  g_assert_true (contains (status, "\"kind\":\"sign-in\""));
+  g_assert_true (contains (status, "not read out"));
+  g_assert_false (contains (status, "oauth"));
+  g_assert_false (contains (status, "example.net"));
+  again = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"claude-code\"}");
+  g_assert_true (contains (again, "signed in to already"));
+  vibe_clear (&v);
+  devd_stop (d);
+}
+
+/* a sign-in whose page never comes: only other sites' links, then it fails */
+static void
+sign_in_hostile (JsonObject *fixture)
+{
+  JsonArray *links = json_array_new ();
+
+  agent_to_sign_in (fixture);
+  json_array_add_string_element (links, "https://claude.ai.example.net/login");
+  json_array_add_string_element (links, "https://example.net/?claude.ai");
+  json_object_set_array_member (claude_of (fixture), "sign_in_links", links);
+  json_object_set_int_member (claude_of (fixture), "sign_in_polls", 3);
+  json_object_set_string_member (claude_of (fixture), "sign_in_ends", "failed");
+  json_object_set_string_member (claude_of (fixture), "sign_in_message", "the sign-in timed out");
+}
+
+/* a page elsewhere is never opened, and the card says why; a code the agent does not take is said so; one that would
+ * type lines of its own into the sign-in is not taken at all */
+static void
+test_agent_sign_in_refused (void)
+{
+  Devd *d;
+  Vibe v;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (DictateAction) page = NULL;
+  g_autoptr (GCancellable) stop = g_cancellable_new ();
+  g_autofree char *opened = NULL, *shown = NULL, *done = NULL, *calls = NULL, *wrong = NULL;
+  gboolean took = FALSE;
+
+  install_devd ();
+  opened = install_browser ();
+  d = devd_start_with (sign_in_hostile);
+  vibe_init (&v, TRUE);
+  shown = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"claude-code\"}");
+  g_assert_nonnull (v.action);
+  done = press (v.action, DICTATE_ACTION_BY_TAP, &error);
+  g_assert_null (done);
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+  g_assert_cmpstr (error->message, ==, "Claude Code gave no sign-in page on its own sites, only links elsewhere, "
+                                       "which Vibe does not open");
+  g_clear_error (&error);
+  g_assert_null (dictate_action_take_next (v.action));
+  calls = doing (d);
+  g_assert_true (contains (calls, "StopSession "));
+  g_assert_false (g_file_test (opened, G_FILE_TEST_EXISTS));
+  vibe_clear (&v);
+  devd_stop (d);
+
+  /* the right page, and a code the agent does not take */
+  d = devd_start_with (agent_to_sign_in);
+  vibe_init (&v, TRUE);
+  g_free (shown);
+  shown = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"claude-code\"}");
+  page = tap_for_next (v.action, "Started");
+  wrong = press_typing (page, NULL, opened, "nope", &took, &error);
+  g_assert_true (took);
+  g_assert_null (wrong);
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
+  g_assert_cmpstr (error->message, ==, "That code was not accepted");
+  g_clear_error (&error);
+  vibe_clear (&v);
+  devd_stop (d);
+  g_clear_pointer (&page, dictate_action_unref);
+
+  /* nor one that would type lines of its own into the sign-in: not taken, not sent; the card's Cancel stops it */
+  /* (the page the browser had: moved aside, so that the next is seen) */
+  g_free (calls);
+  calls = g_strconcat (opened, ".before", NULL);
+  g_assert_cmpint (g_rename (opened, calls), ==, 0);
+  d = devd_start_with (agent_to_sign_in);
+  vibe_init (&v, TRUE);
+  g_free (shown);
+  shown = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"claude-code\"}");
+  page = tap_for_next (v.action, "Started");
+  dev_mock_forget (d->mock);
+  g_timeout_add (1500, cancel_later, stop);
+  g_free (wrong);
+  wrong = press_typing (page, stop, opened, "123\n/exit", &took, &error);
+  g_assert_false (took);
+  g_assert_null (wrong);
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+  g_free (calls);
+  calls = doing (d);
+  g_assert_false (contains (calls, "SendInput"));
+  g_assert_true (contains (calls, "StopSession "));
+  vibe_clear (&v);
+  devd_stop (d);
+}
+
+/* a sign-in that has the user enter a code on the page (a device sign-in), on the domains its profile names: the code
+ * is on the page's card, and Vibe goes on once devd has the sign-in */
+static void
+sign_in_device (JsonObject *fixture)
+{
+  JsonObject *codex = codex_of (fixture);
+  JsonArray *domains = json_array_new (), *links = json_array_new ();
+
+  json_array_add_string_element (domains, "auth.openai.com");
+  json_array_add_string_element (links, "https://auth.openai.com/codex/device");
+  json_object_set_boolean_member (codex, "installed", TRUE);
+  json_object_set_boolean_member (codex, "signed-in", FALSE);
+  json_object_set_boolean_member (codex, "can-sign-in", TRUE);
+  json_object_set_array_member (codex, "sign-in-domains", domains);
+  json_object_set_boolean_member (codex, "sign-in-code", FALSE);
+  json_object_set_boolean_member (codex, "sign-in-shows-code", TRUE);
+  json_object_set_array_member (codex, "sign_in_links", links);
+  json_object_set_string_member (codex, "sign_in_shown_code", "ABCD-1234");
+  json_object_set_int_member (codex, "sign_in_polls", 3);
+}
+
+static void
+test_agent_sign_in_device (void)
+{
+  Devd *d;
+  Vibe v;
+  g_autoptr (DictateAction) page = NULL;
+  g_autofree char *opened = NULL, *shown = NULL, *link = NULL, *outcome = NULL;
+
+  install_devd ();
+  opened = install_browser ();
+  d = devd_start_with (sign_in_device);
+  vibe_init (&v, TRUE);
+  shown = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"codex\"}");
+  g_assert_nonnull (v.action);
+  /* the profile's own domains, not Vibe's list for Codex */
+  g_assert_cmpstr (field (v.action, "Opens only", 0), ==, "auth.openai.com");
+  page = tap_for_next (v.action, "Started");
+  g_assert_nonnull (page);
+  g_assert_cmpstr (field (page, "Page", 0), ==, "auth.openai.com");
+  g_assert_cmpstr (field (page, "Code to enter there", 0), ==, "ABCD-1234");
+  g_assert_cmpstr (field (page, "Then", 0), ==, "Enter the code there, and Vibe goes on by itself");
+  g_assert_null (field (page, "Note", 0));
+  g_assert_null (dictate_action_get_input_label (page));
+  g_assert_null (tap_for_next (page, "Signed in"));
+  link = opened_link (opened, 5000);
+  g_assert_cmpstr (link, ==, "https://auth.openai.com/codex/device");
+  outcome = dictate_action_outcome (page);
+  g_assert_false (contains (outcome, "ABCD-1234"));
+  vibe_clear (&v);
+  devd_stop (d);
+}
+
+/* a sign-in that asks for a key and gives no page (OpenCode's): the key is typed on its first card, and nothing opens;
+ * one whose profile names no sign-in domains is not offered */
+static void
+sign_in_key (JsonObject *fixture)
+{
+  JsonObject *codex = codex_of (fixture);
+  JsonArray *domains = json_array_new ();
+
+  json_array_add_string_element (domains, "deepseek.com");
+  json_object_set_string_member (codex, "name", "DeepSeek (OpenCode)");
+  json_object_set_string_member (codex, "provider", "DeepSeek");
+  json_object_set_boolean_member (codex, "installed", TRUE);
+  json_object_set_boolean_member (codex, "signed-in", FALSE);
+  json_object_set_boolean_member (codex, "can-sign-in", TRUE);
+  json_object_set_array_member (codex, "sign-in-domains", domains);
+  json_object_set_boolean_member (codex, "sign-in-code", TRUE);
+  json_object_set_string_member (codex, "sign_in_output", "Enter your API key: ");
+  json_object_set_string_member (codex, "sign_in_code", "sk-test-key");
+  /* Claude Code from a devd that names no sign-in domains for it */
+  json_object_set_boolean_member (claude_of (fixture), "signed-in", FALSE);
+  json_object_set_boolean_member (claude_of (fixture), "can-sign-in", TRUE);
+}
+
+static void
+test_agent_sign_in_key (void)
+{
+  Devd *d;
+  Vibe v;
+  g_autoptr (GError) error = NULL;
+  g_autofree char *opened = NULL, *shown = NULL, *said = NULL, *sent = NULL, *outcome = NULL, *none = NULL;
+  gboolean took = FALSE;
+
+  install_devd ();
+  opened = install_browser ();
+  d = devd_start_with (sign_in_key);
+  vibe_init (&v, TRUE);
+  shown = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"codex\"}");
+  g_assert_nonnull (v.action);
+  g_assert_cmpstr (field (v.action, "Opens only", 0), ==, "deepseek.com");
+  g_assert_cmpstr (dictate_action_get_input_label (v.action), ==, "Code");
+  dev_mock_forget (d->mock);
+  said = press_typing (v.action, NULL, NULL, "  sk-test-key  ", &took, &error);
+  g_assert_no_error (error);
+  g_assert_true (took);
+  g_assert_cmpstr (said, ==, "Started");
+  g_assert_null (dictate_action_take_next (v.action));
+  sent = doing (d);
+  g_assert_true (contains (sent, "SendInput "));
+  g_assert_true (g_str_has_suffix (sent, " sk-test-key"));
+  g_assert_false (g_file_test (opened, G_FILE_TEST_EXISTS));
+  outcome = dictate_action_outcome (v.action);
+  g_assert_false (contains (outcome, "sk-test-key"));
+  g_clear_pointer (&v.action, dictate_action_unref);
+  none = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"claude-code\"}");
+  g_assert_true (contains (none, "cannot be signed in to from Vibe"));
+  g_assert_null (v.action);
+  vibe_clear (&v);
+  devd_stop (d);
+}
+
+/* a sign-in whose page has not come, stopped from its card: devd stops it too */
+static void
+sign_in_slow (JsonObject *fixture)
+{
+  agent_to_sign_in (fixture);
+  json_object_set_array_member (claude_of (fixture), "sign_in_links", json_array_new ());
+}
+
+static void
+test_agent_cancel (void)
+{
+  Devd *d;
+  Vibe v;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (GCancellable) stop = g_cancellable_new ();
+  g_autofree char *shown = NULL, *done = NULL, *calls = NULL, *outcome = NULL;
+  Ran ran = { NULL, NULL, NULL, FALSE };
+
+  install_devd ();
+  d = devd_start_with (sign_in_slow);
+  vibe_init (&v, TRUE);
+  shown = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"claude-code\"}");
+  g_assert_nonnull (v.action);
+  ran.action = v.action;
+  g_timeout_add (500, cancel_later, stop);
+  dictate_action_run (v.action, stop, on_ran, &ran);
+  while (!ran.finished)
+    g_main_context_iteration (NULL, TRUE);
+  g_assert_null (ran.done);
+  g_assert_error (ran.error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+  g_clear_error (&ran.error);
+  g_assert_null (dictate_action_take_next (v.action));
+  calls = doing (d);
+  g_assert_true (g_str_has_prefix (calls, "SignIn claude-code\nStopSession "));
+  outcome = dictate_action_outcome (v.action);
+  g_assert_true (contains (outcome, "The user cancelled it"));
+  vibe_clear (&v);
+  devd_stop (d);
+}
+
+/* asking an agent still to be installed and signed in to: those cards first, each by its tap, and the task's last */
+static void
+test_session_needs_agent (void)
+{
+  Devd *d;
+  Vibe v;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (DictateAction) sign_in = NULL, page = NULL, ask = NULL;
+  g_autofree char *opened = NULL, *shown = NULL, *link = NULL, *calls = NULL, *first = NULL, *said = NULL;
+  gboolean took = FALSE;
+
+  install_devd ();
+  opened = install_browser ();
+  d = devd_start_with (agent_to_install);
+  vibe_init (&v, TRUE);
+  /* none installed: the model names the one the user wants */
+  first = call (&v, "dev_propose_session", "{\"project\":\"" PROJECT "\",\"task\":\"Add a dark mode.\"}");
+  g_assert_true (contains (first, "offers its install first"));
+  g_assert_null (v.action);
+  shown = call (&v, "dev_propose_session", "{\"project\":\"" PROJECT "\",\"task\":\"Add a dark mode.\","
+                                           "\"agent\":\"claude-code\"}");
+  g_assert_true (contains (shown, "taps Install"));
+  g_assert_true (contains (shown, "The task's card comes on its own after them"));
+  g_assert_nonnull (v.action);
+  g_assert_cmpstr (dictate_action_get_title (v.action), ==, "Install Claude Code");
+  g_assert_cmpstr (field (v.action, "Then", 0), ==, "Sign in to Claude Code");
+
+  sign_in = tap_for_next (v.action, "Installed");
+  g_assert_cmpstr (field (sign_in, "Then", 0), ==, "Ask Claude Code");
+  page = tap_for_next (sign_in, "Started");
+  said = press_typing (page, NULL, opened, SIGN_IN_CODE, &took, &error);
+  g_assert_no_error (error);
+  g_assert_cmpstr (said, ==, "Signed in");
+  link = opened_link (opened, 5000);
+  g_assert_cmpstr (link, ==, SIGN_IN_PAGE);
+
+  /* the task's card, as dev_propose_session made it: it too waits for its tap */
+  ask = dictate_action_take_next (page);
+  g_assert_nonnull (ask);
+  g_assert_cmpstr (dictate_action_get_title (ask), ==, "Ask Claude Code");
+  g_assert_cmpstr (field (ask, "Task", 0), ==, "Add a dark mode.");
+  dev_mock_forget (d->mock);
+  assert_tap_only (d, ask, "StartSession " PROJECT " claude-code continue=0 Add a dark mode.");
+  g_clear_pointer (&v.action, dictate_action_unref);
+  vibe_clear (&v);
+  devd_stop (d);
+
+  /* installed, still to be signed in to: the sign-in first */
+  d = devd_start_with (agent_to_sign_in);
+  vibe_init (&v, TRUE);
+  g_free (first);
+  first = call (&v, "dev_propose_session", "{\"project\":\"" PROJECT "\",\"task\":\"Add a dark mode.\"}");
+  g_assert_true (contains (first, "taps Sign in"));
+  g_assert_cmpstr (dictate_action_get_title (v.action), ==, "Sign in to Claude Code");
+  g_assert_cmpstr (field (v.action, "Then", 0), ==, "Ask Claude Code");
+  calls = doing (d);
+  g_assert_cmpstr (calls, ==, "");
+  vibe_clear (&v);
+  devd_stop (d);
+}
+
+/* signed in to when the card was made, not when it is tapped: devd says NotSignedIn, and the sign-in's card comes */
+static void
+signed_in (JsonObject *fixture)
+{
+  agent_to_sign_in (fixture);
+  json_object_set_boolean_member (claude_of (fixture), "signed-in", TRUE);
+}
+
+static void
+test_session_signed_out (void)
+{
+  Devd *d;
+  Vibe v;
+  g_autoptr (GError) error = NULL;
+  g_autoptr (DictateAction) next = NULL;
+  g_autofree char *shown = NULL, *done = NULL;
+
+  install_devd ();
+  d = devd_start_with (signed_in);
+  vibe_init (&v, TRUE);
+  shown = call (&v, "dev_propose_session", "{\"project\":\"" PROJECT "\",\"task\":\"Add a dark mode.\"}");
+  g_assert_true (contains (shown, "taps Ask"));
+  g_assert_cmpstr (dictate_action_get_title (v.action), ==, "Ask Claude Code");
+  devd_stop (d);
+  d = devd_start_with (agent_to_sign_in);
+  done = press (v.action, DICTATE_ACTION_BY_TAP, &error);
+  g_assert_null (done);
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_NOT_CONNECTED);
+  g_assert_cmpstr (error->message, ==, "It is not signed in: sign in to it from Vibe (Vibe Dev mode) first");
+  next = dictate_action_take_next (v.action);
+  g_assert_nonnull (next);
+  g_assert_cmpstr (dictate_action_get_title (next), ==, "Sign in to Claude Code");
+  g_assert_null (field (next, "Then", 0));
+  vibe_clear (&v);
+  devd_stop (d);
+}
+
 static void
 test_real_devd (void)
 {
@@ -946,7 +1679,7 @@ test_real_devd (void)
   g_autoptr (GError) error = NULL;
   g_autoptr (GDBusConnection) session = NULL;
   g_autofree char *root = NULL, *dir = NULL, *file = NULL, *list = NULL, *info = NULL, *build = NULL, *run = NULL;
-  g_autofree char *done = NULL, *status = NULL;
+  g_autofree char *done = NULL, *status = NULL, *sdk = NULL, *agents = NULL;
   gboolean up = FALSE;
   Vibe v;
 
@@ -973,6 +1706,13 @@ test_real_devd (void)
   g_subprocess_launcher_setenv (launcher, "VIBEOS_DEVD_CAPS", "off", TRUE);
   g_subprocess_launcher_setenv (launcher, "VIBEOS_DEVD_IDLE", "0", TRUE);
   g_subprocess_launcher_setenv (launcher, "VIBEOS_SDK_TEMPLATES", templates, TRUE);
+  /* the coding agents' profiles VibeOS ships, beside the templates in the SDK's source */
+  sdk = g_path_get_dirname (templates);
+  agents = g_build_filename (sdk, "agents", NULL);
+  if (g_file_test (agents, G_FILE_TEST_IS_DIR))
+    g_subprocess_launcher_setenv (launcher, "VIBEOS_SDK_AGENTS", agents, TRUE);
+  else
+    g_clear_pointer (&agents, g_free);
   devd = g_subprocess_launcher_spawn (launcher, &error, program, NULL);
   g_assert_no_error (error);
   session = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
@@ -1070,6 +1810,30 @@ test_real_devd (void)
       g_assert_error (error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS);
       g_clear_error (&error);
     }
+
+  /* the agents as devd's own profiles have them, none installed here: Vibe offers the install with devd's words, then
+   * the sign-in. None is tapped (an install downloads) */
+  if (agents)
+    {
+      g_autofree char *listed = call (&v, "dev_list_projects", "{}");
+      g_autofree char *install = NULL, *codex = NULL;
+
+      g_assert_true (contains (listed, "\"agent\":\"claude-code\""));
+      g_assert_true (contains (listed, "\"installed\":false,\"signed_in\":false"));
+      install = call (&v, "dev_propose_agent_install", "{\"agent\":\"claude-code\"}");
+      g_assert_true (contains (install, "taps Install"));
+      g_assert_nonnull (v.action);
+      g_assert_true (g_str_has_prefix (field (v.action, "Downloads", 0), "Claude Code, Anthropic's coding agent"));
+      g_assert_true (g_str_has_prefix (field (v.action, "From", 0), "Anthropic's own installer, claude.ai/install.sh"));
+      g_assert_true (g_str_has_suffix (field (v.action, "Goes to", 0), "/agents/claude-code"));
+      g_assert_cmpstr (field (v.action, "Then", 0), ==, "Sign in to Claude Code");
+      g_clear_pointer (&v.action, dictate_action_unref);
+      codex = call (&v, "dev_propose_agent_sign_in", "{\"agent\":\"codex\"}");
+      g_assert_true (contains (codex, "taps Install"));
+      g_assert_cmpstr (dictate_action_get_title (v.action), ==, "Install Codex");
+      g_assert_cmpstr (field (v.action, "Then", 0), ==, "Sign in to Codex");
+      g_clear_pointer (&v.action, dictate_action_unref);
+    }
   vibe_clear (&v);
   g_subprocess_send_signal (devd, SIGTERM);
   g_subprocess_wait (devd, NULL, NULL);
@@ -1080,6 +1844,9 @@ main (int argc, char **argv)
 {
   int result;
 
+  /* the sign-in page opens in the test's own browser (install_browser ()) with no virtual file systems loaded: gvfs
+   * keeps what it loads for the process's life */
+  g_setenv ("GIO_USE_VFS", "local", TRUE);
   g_test_init (&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
   /* the private bus, for the whole run: the session bus Vibe's tools find */
   bus = g_test_dbus_new (G_TEST_DBUS_NONE);
@@ -1095,6 +1862,15 @@ main (int argc, char **argv)
   g_test_add_func ("/dev/hostile", test_hostile);
   g_test_add_func ("/dev/session", test_session);
   g_test_add_func ("/dev/session-ended", test_session_ended);
+  g_test_add_func ("/dev/agent-install", test_agent_install);
+  g_test_add_func ("/dev/agent-install-fails", test_agent_install_fails);
+  g_test_add_func ("/dev/agent-sign-in", test_agent_sign_in);
+  g_test_add_func ("/dev/agent-sign-in-refused", test_agent_sign_in_refused);
+  g_test_add_func ("/dev/agent-sign-in-device", test_agent_sign_in_device);
+  g_test_add_func ("/dev/agent-sign-in-key", test_agent_sign_in_key);
+  g_test_add_func ("/dev/agent-cancel", test_agent_cancel);
+  g_test_add_func ("/dev/session-needs-agent", test_session_needs_agent);
+  g_test_add_func ("/dev/session-signed-out", test_session_signed_out);
   g_test_add_func ("/dev/real-devd", test_real_devd);
   result = g_test_run ();
   g_test_dbus_down (bus);

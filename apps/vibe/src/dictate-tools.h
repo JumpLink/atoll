@@ -15,7 +15,9 @@
  * Vibe Dev mode's tools (dictate-tools-dev.c) are a gate of the areas' kind (DICTATE_DEV_MODE, dictate-access.h): they
  * read the user's app projects through vibeos-devd at once, and propose creating, building, running, packaging and
  * installing one, and asking a coding agent to work on one, each run by its button alone
- * (dictate_action_get_tap_only ()).
+ * (dictate_action_get_tap_only ()). Installing a coding agent and signing in to it are cards that hand on to the next
+ * (the sign-in page to open, then the code it gives typed in while Vibe waits): a step's tap may wait, take what the
+ * user types while it does, and give the card that comes after it (dictate_action_take_next ()).
  *
  * Calls run on the brain's thread (dictate-talk.c); a proposal is handed to `propose`, which takes it to the main
  * thread. With DICTATE_TEST_DRY_RUN set, an action says in the log that it would run, without its content, and does
@@ -125,6 +127,24 @@ char                *dictate_action_run_finish  (DictateAction *self, GAsyncResu
 char                *dictate_action_outcome     (DictateAction *self);
 /* the user cancelled it */
 void                 dictate_action_cancel      (DictateAction *self);
+
+/* a step (Vibe Dev mode's install and sign-in): its run may wait a long while (for a download, for the user to sign
+ * in on a page), and the card's Cancel stops it then, through the cancellable given to dictate_action_run (); its
+ * line while it runs ("Installing…"), NULL for none */
+gboolean             dictate_action_can_stop    (DictateAction *self);
+const char          *dictate_action_get_running (DictateAction *self);
+/* while it runs, the card takes what the user types (a sign-in code the page shows): the field's label, the hint in
+ * it and its button's, NULL for none. dictate_action_send_input () hands it to the step, which may take more than
+ * one (a code mistyped); FALSE with why when it is not one, or the card does not run. What is typed goes to the step
+ * alone: it is not kept, logged, shown again or told to the model */
+const char          *dictate_action_get_input_label  (DictateAction *self);
+const char          *dictate_action_get_input_hint   (DictateAction *self);
+const char          *dictate_action_get_input_button (DictateAction *self);
+gboolean             dictate_action_is_running       (DictateAction *self);
+gboolean             dictate_action_send_input       (DictateAction *self, const char *text, GError **error);
+/* once it ran: the card that comes after it (the sign-in page after the sign-in started), to show as a proposal of
+ * the same turn's (dictate_talk_propose_next ()); NULL for none. Given once */
+DictateAction       *dictate_action_take_next   (DictateAction *self);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (DictateAction, dictate_action_unref)
 

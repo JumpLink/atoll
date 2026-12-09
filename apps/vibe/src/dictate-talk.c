@@ -1804,6 +1804,13 @@ dictate_talk_set_context (DictateTalk *self, const char *context)
 }
 
 void
+dictate_talk_propose_next (DictateTalk *self, DictateAction *action)
+{
+  g_ptr_array_add (self->proposals, dictate_action_ref (action));
+  g_signal_emit (self, signals[SIGNAL_PROPOSE], 0, action);
+}
+
+void
 dictate_talk_reset (DictateTalk *self)
 {
   dictate_talk_stop (self);
