@@ -158,7 +158,8 @@ PNS="$(seq 1 $NP) $NE"	# every partition looked at, both disks'
 HOST=${ZT_PART:-$W/s10e-part-x86static}	# ZT_PART: another static x86-64 build of src/s10e-part.c
 [ -s $W/$GPTM ] || { echo "no $W/$GPTM (test/gpt-model.py makes the S20's, test/gpt-s5e.py the Tab S5e's)" >&2; exit 2; }
 [ -z "$GPTM2" ] || [ -s $W/$GPTM2 ] || { echo "no $W/$GPTM2 (test/gpt-nabu.py makes it with $GPTM)" >&2; exit 2; }
-F=$W/t${ID:+-$ID}; rm -rf $F; mkdir -p $F
+F=$W/t${ID:+-$ID}; [ -z "${ZT_KEEP:-}" ] || [ ! -e $F ] || { echo "ZT_KEEP: $F exists: another ZT_ID" >&2; exit 2; }
+rm -rf $F; mkdir -p $F
 if [ -n "$ID" ] && [ ! -d $R ]; then
 	sudo -n rsync -a --exclude='/sideload/*' --exclude='/tmp/*' $W/$REC/ $R.new/ &&
 		{ [ $REC = r ] || echo $REC | sudo -n tee $R.new/.zt-rec > /dev/null; } && sudo -n mv $R.new $R || exit 1
@@ -227,7 +228,9 @@ cleanup() {
 	[ -n "$L" ] && sudo -n losetup -d $L
 	[ -n "$LD2" ] && sudo -n losetup -d $LD2
 	sudo -n chown -R $(id -u):$(id -g) $R/tmp $R/t 2>/dev/null
-	rm -f $D $D2 $R/sideload/sys.zip $R/sideload/dev.zip $R/sideload/dev2.zip
+	# ZT_KEEP=1: the fake disks and the test copies of the zips moved into this run's folder, not removed
+	if [ -n "${ZT_KEEP:-}" ]; then for x in $D $D2 $R/sideload/sys.zip $R/sideload/dev.zip $R/sideload/dev2.zip; do [ ! -e $x ] || mv $x $F/; done
+	else rm -f $D $D2 $R/sideload/sys.zip $R/sideload/dev.zip $R/sideload/dev2.zip; fi
 }
 trap cleanup EXIT
 echo "==== $(basename $SYSZIP) + $(basename $DEVZIP) pre=$PRE keys=[$KEYS ] device=$DEVICE"

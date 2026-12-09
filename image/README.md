@@ -27,13 +27,32 @@ same session, with `adb sideload`.
 
 ## How an installation works
 
-1. **The system zip** (`zip/system-install.sh`) asks where VibeOS goes, with the volume keys and the power key:
-   a partition named `linux` from an earlier install (only its system is replaced), a new partition cut from Android's
-   data (10–50 GB, erases Android's data), the whole data partition (renamed `linux`, a second press to confirm), or
-   an image file in Android's data (10–100 GB, Android and its data stay). It offers only what the phone's device zip
-   can boot. On the POCO X3 NFC it asks nothing: VibeOS takes the whole phone, in a partition named `linux` if
-   there is one (its contents erased), or else in Android's data partition, renamed `linux` (Android and its data
-   erased); `linux` gets a partition table of its own, an ESP and the root, as the POCO's boot needs. Where the
+1. **The system zip** (`zip/system/updater-script`: `install.sh auto system`, from 0.1.8) asks nothing, and it
+   ERASES EVERYTHING on the internal storage: VibeOS takes Android's data partition (`userdata`), renamed `linux`
+   and extended to the last usable block of its disk, the root file system itself (ext4, label `vibeos`), as 0.1.6's
+   "whole data partition" left it. An earlier `linux` behind userdata goes; an earlier `linux` or `vibeos` directly
+   in front of it is kept and extended over it instead (`vibeos-part whole`); with no userdata, an earlier `linux` or
+   `vibeos` is used again. On the devices of the one-zips it takes that device's layout: the S20 FE's partition is
+   named `vibeos` (and its device zip runs first, see "Device zips"), the POCO X3 NFC's `linux` gets a partition table
+   of its own (an ESP and the root, as the POCO's boot needs), the Tab S5e's root goes into `userdata` itself (labelled
+   `gts4lv_root`). Before anything is written it stops, changing nothing and saying why: when the zip is read from the
+   internal storage (a path under `/data` or `/sdcard`, a block map, or an open file there), when no userdata and no
+   earlier VibeOS partition is there, when the partition table cannot be read whole (`vibeos-part plan-whole`, and
+   the copy below), and on the S10e and the S20 FE when the recovery's `dd` has no O_DIRECT (any other device then
+   writes through the page cache). It keeps the partition table from before (`gpt-before.bin` and `.txt`, as the
+   POCO's one-zip: GOING BACK in `INSTALL-system.txt`): 4 MiB into the partition until the root is written, then in
+   the root, `/var/lib/vibeos/install/`; an install again takes the earlier root's copy. Where the recovery's kernel
+   cannot take the new table while it runs (exit 3 of `vibeos-part`: something still holds userdata), it stops once,
+   not as an error, after the table: restart into recovery and install the zip again, which then finds `linux` and
+   installs into it. It ends with the marker of where the root is, read back from the storage: in the root
+   `/etc/vibeos/installed-to`, and for this session `/tmp/vibeos.prop`: `kind`, `name`, `mode`, `size`, `image` and
+   `device` as before, then `partnum` and `disk` (the partition's number and its disk), `label` and `uuid` (the root's
+   ext4 label and UUID, the UUID the image's own); then the screen says that the device zip (part 2: kernel and boot)
+   has to follow now, as without it the phone does not start. It leaves `full` unset (except for the Tab S5e's
+   `userdata`), so a device zip does what it did after 0.1.6's whole data partition. Up to 0.1.6 it asked with the
+   volume keys where VibeOS goes (a partition `linux` of an earlier install, a new partition cut from Android's data,
+   the whole data partition, or an image file in Android's data: the `choose` step, still in `system-install.sh`);
+   the POCO's asked nothing. Where the
    recovery's kernel enforces SELinux (LineageOS 22.2 on the POCO), both zips make it permissive while their loop
    devices exist, and enforcing again after. The root file system is in the zip in 1 GiB parts, because LineageOS's
    updater cannot extract an entry of 4 GiB or more; each part is checked against `vibeos-sums.txt` after it is
@@ -57,7 +76,7 @@ same session, with `adb sideload`.
    start and end and each flush; after a panic it is in `/sys/fs/pstore/pmsg-ramoops-0`. `finish`, `abort` and any
    error stop it and put the old vm values back (kept in `/tmp/vibeos-vm.saved`). The tests give the recovery chroot a `/proc/sys/vm` of its own, so none
    of this reaches the desk. It leaves `/tmp/vibeos.prop` (where it wrote the system) for the device zip, and says to install the
-   device zip next.
+   device zip next, in the same session.
 2. **The device zip** (`zip/device-install.sh`, or `nura/zip/nura-install.sh` for a converted one) finds that root,
    unpacks its payload into it (the kernel's modules, all the firmware, the device's settings, its Debian packages
    for the first boot), and writes the boot image where the phone starts it: on the POCO X3 NFC the ESP inside
@@ -542,14 +561,21 @@ cp WORK.img "$VIBEOS_OUT/system/rootfs.img"
 image/build-zips.sh system                          # -> $VIBEOS_OUT/system/vibeos-system-0.1.3-arm64.zip
 ```
 
-`build-system.sh` installs VibeOS's packages (`VDEBS`: `dpkg-buildpackage` of this repository), mutter with
+`build-system.sh` installs VibeOS's packages (`VDEBS`: `dpkg-buildpackage` of this repository, version `1:SV`; or
+the release's point updates as the archive publishes them, `1:SV+N`, one version of each package, for an image that
+is the release as a new install from the archive has it on the day: the 0.1.8 system zip of 2026-12-09, whose
+`/etc/vibeos/system-image` still says `VERSION=1:0.1.8`, its `added.txt` the updates), mutter with
 `patches/mutter` (`MUTTER`), the speech packages (`SPEECH`: `tools/vibeos-dictate-speech/build-debs.sh`) and GNOME
 Shell mobile with `patches/gnome-shell` (`MOBILE_DEB`, the `vibeos-mobile-shell` package of `build-mobile-deb.sh`, from
 0.1.8; `MOBILE`, `build-mobile.sh`'s tar, before) in an arm64 chroot (qemu-user), removes GNOME Settings, Showtime
 and the GNOME apps in `kit/ourapps-remove`, sets the home screen from `kit/`, and checks, labels (`vibeos`) and
 shrinks the image. It refuses any development version, a relaxed version pin on a VibeOS library, and any package or
 file named in `FORBID`. The third-party icon packs and parallax sets the 0.1.3 zip carries (`ART`) are not in this
-repository; left unset, the image has VibeOS's own icons and the NASA solar-system wallpaper only.
+repository; left unset, the image has VibeOS's own icons and the NASA solar-system wallpaper only. `SYSDIVERT=DIR`
+puts newer copies of packaged files into the image the way a one-zip's first boot does (`vibeos-zip-divert`): a local
+dpkg diversion of each, no rename, the package's copy in `/etc/vibeos/zip-divert/PATH`, the tree's at `PATH`. The
+0.1.8 system zip takes `zip/full/ov-018/all`, as the one-zips: Vibe's login entry (Vibe starts at login only with
+"Announce calls" on, in the background) and the ext4 microSD rule.
 
 `build-zips.sh` from this tree gives the system zip and the S10e zip on Releases byte for byte (the same sha256) from
 their rootfs.img and device folders: the zip stores fixed timestamps and, with its own `umask 022`, the same modes.
@@ -679,7 +705,17 @@ LineageOS recovery image), qemu-user-static with binfmt, and `sudo -n`. Two seco
 be gone and the rest of recovery untouched; `TAIL_OUT` keeps that tail for `init-test.sh`), and `NEWDEV=ZIP` runs a
 newer device zip alone over the system the first session installed, as on a phone already on VibeOS: a file in
 `/home/user` and a NetworkManager connection planted in between must stay as they were, and the root's payload, its
-debs and the boot pieces must be the new zip's.
+debs and the boot pieces must be the new zip's. The system zip of 0.1.8 on (part 1 of 2) asks nothing: SYSKEYS is
+empty, and on the S10e's table (getprop answers nothing: a device it does not know) it must take the whole of userdata
+as `linux` (`fresh`, mode `whole`) or use an earlier `linux` again (`wholed`, mode `existing`). For `fresh` the
+table needs its backup half, which `gpt-model.py`'s copy of a phone's first sectors does not have: the zip keeps the
+whole table for the way back, and on a table without it stops with nothing changed ("cannot read this phone's
+partition table"), so `fresh` runs on a copy of `sda-real.img` with the backup header and entries written where the
+primary header says (its alternate LBA, the last sector) in another `VIBEOS_OUT`; with `S20=1` and
+`EXPECT=refused` (r8s) it must refuse without the S20 FE's device zip first. `nura/test/zip-test.sh` with `SYSZIP=`
+runs it with a converted device zip after it, on A/B and A-only disks (see nura/README.md). `ZT_KEEP=1` (both
+harnesses) moves the fake disks and the zips' test copies into the run's own folder instead of removing them, and
+refuses a `ZT_ID` whose folder is there already.
 
 `test/zip-test.sh FULLZIP full PRE -- s10e|s20|s5e|nabu` runs a one-zip install (`build-zips.sh full`) the same way, with no
 keys: no question may show, the partition must be the only one of its name and end at the disk's last usable block,

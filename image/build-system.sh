@@ -24,6 +24,14 @@
 # that Debian no longer carries, each named in EXTRA_DEBS/SHA256SUMS (0.1.5: libggml0 0.29.0-1 and libllama0
 # 1:0.9.0+dfsg-1, which Debian unstable dropped in November 2026 when ggml 1.0 and llama.cpp 1.0 renamed them
 # libggml1 and libllama1; vibeos-dictate 0.1.5 is built against them).
+# VDEBS may hold the release's point updates as the archive publishes them (1:SV+N, such as 1:0.1.8+4), one version of
+# each package: an image of the release as a new install from the archive gets it on the day it is built (the 0.1.8
+# system zip, 2026-12-09). The image still says VERSION=1:SV; the updates are listed in its build log (added.txt).
+# SYSDIVERT (optional): a root tree of newer copies of files the image's packages own (the 0.1.8 one-zips'
+# zip/full/ov-018/all: Vibe's login entry, the ext4 microSD rule). Each file gets what a one-zip's first boot gives it
+# (vibeos-zip-divert): a local dpkg diversion, no rename, to /etc/vibeos/zip-divert/PATH, where the package's own
+# copy goes (checked against dpkg's md5 first), and the tree's copy at PATH. A later package that ships the newer
+# file itself removes the diversion in its preinst (dpkg-divert --local --no-rename --remove PATH).
 #
 #   1. grows the copy to 12 GiB (room for apt)
 #   2. (the r7 base) removes the S10e device layer: every file of the device stage, the kernel and modules, the boot
@@ -61,6 +69,8 @@ MUTTER=${MUTTER:?set MUTTER: the directory with mutter 51.0-3+gp1}
 SPEECH=${SPEECH:?set SPEECH: the directory with the vibeos-dictate-* .debs}
 ART=${ART:-}	# the third-party icon packs and parallax sets (not in this repository): left out when unset
 EXTRA_DEBS=${EXTRA_DEBS:-}	# Debian .debs Debian dropped (above): left out when unset
+SYSDIVERT=${SYSDIVERT:-}	# newer copies of packaged files, diverted as a one-zip's first boot does (above): none when unset
+[ -z "$SYSDIVERT" ] || [ -d "$SYSDIVERT" ] || { echo "SYSDIVERT=$SYSDIVERT: not a directory" >&2; exit 1; }
 case $SV in 0.1.[0-6]) WEBKIT=${WEBKIT:-} ;; *) WEBKIT=${WEBKIT:?set WEBKIT: the directory with WebKitGTK 6.0 +neoN} ;; esac
 WK="libwebkitgtk-6.0-4 libjavascriptcoregtk-6.0-1"
 case $SV in 0.1.[0-7] | 0.1.[0-7].*) MM=${MM:-}; [ -z "$MM" ] || { echo "MM: 0.1.8 and later" >&2; exit 1; } ;; *) MM=${MM:-} ;; esac
@@ -90,13 +100,21 @@ mountpoint -q "$M" 2>/dev/null && { echo "$M is mounted already" >&2; exit 1; }
 
 # the package set, before anything changes
 P=$L/debs; mkdir -p "$P"
-for f in "$VDEBS"/*_1:${SV}_*.deb "$VDEBS"/*_${SV}_*.deb; do
+PU=	# the point updates (1:SV+N) among them
+for f in "$VDEBS"/*_1:${SV}_*.deb "$VDEBS"/*_${SV}_*.deb "$VDEBS"/*_${SV}+[0-9]*_*.deb; do
 	[ -f "$f" ] || continue
 	p=$(dpkg-deb -f "$f" Package); v=$(dpkg-deb -f "$f" Version)
-	[ "$v" = 1:$SV ] || { echo "$f: version $v, not 1:$SV" >&2; exit 1; }
+	case $v in
+	1:$SV) ;;
+	1:$SV+[1-9]|1:$SV+[1-9][0-9]) PU="$PU $p=$v" ;;
+	*) echo "$f: version $v, not 1:$SV or a point update of it (1:$SV+N)" >&2; exit 1 ;;
+	esac
 	case $p in *-dbgsym|*-dev) continue ;; esac
+	[ ! -e "$P/$(basename "$f")" ] || continue
+	! ls "$P" | grep -q "^${p}_" || { echo "$VDEBS: more than one version of $p" >&2; exit 1; }
 	cp "$f" "$P/"
 done
+[ -z "$PU" ] || { log "point updates of $SV:$PU"; add "point updates of $SV, as the archive has them:$PU"; }
 for p in gir1.2-mutter-51 libmutter-51-0 mutter-common mutter-common-bin; do
 	cp "$MUTTER"/${p}_51.0-3+gp1_*.deb "$P/"
 done
@@ -165,12 +183,12 @@ if [ -n "$EXTRA_DEBS" ]; then
 	done
 	log "extra Debian packages:$EXTRA_OK"
 fi
-# no development builds (0.1.3~next*, relaxed pins) and nothing that is not ours: the release's packages (1:SV), the
+# no development builds (0.1.3~next*, relaxed pins) and nothing that is not ours: the release's packages (1:SV, 1:SV+N), the
 # mutter build, the speech packages, the art packages and the extra Debian packages by name and version, nothing else
 for f in "$P"/*.deb; do
 	p=$(dpkg-deb -f "$f" Package); v=$(dpkg-deb -f "$f" Version)
 	case $p=$v in
-	*=1:$SV|gir1.2-mutter-51=51.0-3+gp1|libmutter-51-0=51.0-3+gp1|mutter-common=51.0-3+gp1|mutter-common-bin=51.0-3+gp1) ;;
+	*=1:$SV|*=1:$SV+[1-9]|*=1:$SV+[1-9][0-9]|gir1.2-mutter-51=51.0-3+gp1|libmutter-51-0=51.0-3+gp1|mutter-common=51.0-3+gp1|mutter-common-bin=51.0-3+gp1) ;;
 	libwebkitgtk-6.0-4=$WKV|libjavascriptcoregtk-6.0-1=$WKV) [ -n "$WKV" ] || { echo "refusing $f: no WEBKIT" >&2; exit 1; } ;;
 	modemmanager=$MMV|libmm-glib0=$MMV|gir1.2-modemmanager-1.0=$MMV) [ -n "$MMV" ] || { echo "refusing $f: no MM" >&2; exit 1; } ;;
 	vibeos-dictate-*=*|vibeos-iconpack-h2o=*|vibeos-iconpack-oneui=*|vibeos-parallax-sets=*) ;;
@@ -285,7 +303,9 @@ add "first boot: vibeos-growroot (root fills its partition or file), vibeos-devi
 
 # 4. VibeOS, in an arm64 chroot (qemu binfmt)
 for d in proc sys dev dev/pts run; do mkdir -p "$M/$d"; done
-mount -t proc proc "$M/proc"; mount -t sysfs sys "$M/sys"; mount --bind /dev "$M/dev"; mount --bind /dev/pts "$M/dev/pts"
+# (the binds slaves of the host's mounts, never shared back, though this mount namespace is private already)
+mount -t proc proc "$M/proc"; mount -t sysfs sys "$M/sys"; mount --bind /dev "$M/dev"; mount --make-rslave "$M/dev"
+mount --bind /dev/pts "$M/dev/pts"; mount --make-rslave "$M/dev/pts"
 mount -t tmpfs tmpfs "$M/run"
 RESOLV=; if [ -e "$M/etc/resolv.conf" ] || [ -L "$M/etc/resolv.conf" ]; then mv "$M/etc/resolv.conf" "$M/etc/resolv.conf.vibeos-build"; RESOLV=1; fi
 cp -L /etc/resolv.conf "$M/etc/resolv.conf"
@@ -472,6 +492,34 @@ if [ ! -e "$F" ] || ! grep -q '^\[User\]' "$F"; then printf '[User]\nSession=vib
 elif grep -q '^Session=' "$F"; then sed -i 's/^Session=.*/Session=vibeos/' "$F"
 else sed -i '/^\[User\]/a Session=vibeos' "$F"; fi
 chmod 600 "$F"; add "user's session: vibeos (AccountsService)"
+# SYSDIVERT: each regular file of the tree is one installed package's (dpkg -S), its copy in the image dpkg's own
+# (md5sums, or the status's Conffiles for a conffile) and not the tree's; then the diversion, the package's copy to /etc/vibeos/zip-divert/PATH (its mode kept),
+# the tree's copy at PATH (the package's mode), and dpkg --verify of that package clean
+if [ -n "$SYSDIVERT" ]; then
+	(cd "$SYSDIVERT" && find . ! -type d | sed 's|^\.||' | LC_ALL=C sort) > "$L/sysdivert.txt"
+	[ -s "$L/sysdivert.txt" ] || { echo "SYSDIVERT=$SYSDIVERT: no file in it" >&2; exit 1; }
+	while read -r f; do
+		[ -f "$SYSDIVERT$f" ] && [ ! -L "$SYSDIVERT$f" ] || { echo "SYSDIVERT: $f is not a plain file" >&2; exit 1; }
+		case $f in *[!A-Za-z0-9_./@+-]*) echo "SYSDIVERT: $f: a name this does not take" >&2; exit 1 ;; esac
+		to=/etc/vibeos/zip-divert$f
+		[ ! -e "$M$to" ] && [ -z "$($CH dpkg-divert --list "$f")" ] || { echo "SYSDIVERT: $f is diverted already" >&2; exit 1; }
+		o=$($CH dpkg-query -S "$f" 2> /dev/null) || { echo "SYSDIVERT: no package of the image has $f" >&2; exit 1; }
+		pk=${o%%: *}; pk=${pk%:arm64}; pk=${pk%:all}
+		[ "$o" = "$pk: $f" ] || [ "$o" = "$pk:arm64: $f" ] || { echo "SYSDIVERT: $f: dpkg-query -S says \"$o\"" >&2; exit 1; }
+		# (a conffile's md5 is in dpkg's status, not in md5sums)
+		m=$(sed -n "s|^\([0-9a-f]\{32\}\)  ${f#/}\$|\1|p" "$M"/var/lib/dpkg/info/$pk.md5sums "$M"/var/lib/dpkg/info/$pk:arm64.md5sums 2> /dev/null | head -n 1)
+		[ -n "$m" ] || m=$($CH dpkg-query -W -f '${Conffiles}\n' "$pk" | awk -v f="$f" '$1 == f && $2 ~ /^[0-9a-f]{32}$/ {print $2; exit}')
+		[ -n "$m" ] && [ "$(md5sum < "$M$f" | cut -d' ' -f1)" = "$m" ] || { echo "SYSDIVERT: $f in the image is not $pk's own copy" >&2; exit 1; }
+		! cmp -s "$M$f" "$SYSDIVERT$f" || { echo "SYSDIVERT: the tree's $f is $pk's own" >&2; exit 1; }
+		$CH dpkg-divert --local --no-rename --divert "$to" --add "$f" > /dev/null
+		mkdir -p "$M${to%/*}"
+		mv "$M$f" "$M$to"
+		install -m "$(stat -c %a "$M$to")" -o root -g root "$SYSDIVERT$f" "$M$f"
+		v=$($CH dpkg --verify "$pk" 2>&1 || true)
+		[ -z "$v" ] || { echo "SYSDIVERT: dpkg --verify $pk: $v" >&2; exit 1; }
+		add "diverted: $f ($pk's own copy in $to; this image's from SYSDIVERT, sha256 $(sha256sum < "$M$f" | cut -c1-16))"
+	done < "$L/sysdivert.txt"
+fi
 $CH glib-compile-schemas /usr/share/glib-2.0/schemas
 # what the image says about itself
 { echo "VERSION=1:$SV"; echo "BUILT=$(date -u +%Y-%m-%dT%H:%MZ)"; echo "BASE=$BASE"; echo "VARIANT=$VARIANT"; } > "$M/etc/vibeos/system-image"

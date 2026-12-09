@@ -17,6 +17,20 @@
 #            2. size:   new and image only (GB)
 #            Only what this device's zip can boot is offered (devices this zip knows; any other: everything).
 #            Nothing pressed for two minutes: cancel, nothing written.
+#   auto system  the system zip alone, part 1 of a 2-part install (0.1.8, owner, 2026-12-09: "it should format all
+#            of phone data and install on it as linux filesystem" and "expect second part (bootloader + kernel)"):
+#            auto's choice below on any device, no question. On a device the one-zips do not know, the partition
+#            is "linux" (kind part, the root ext4 labelled vibeos, as 0.1.6's "whole" left it): userdata becomes
+#            it, to the end of its disk, or an earlier "linux" or "vibeos" is used again. Before anything is
+#            written it stops, changing nothing, when the package is read from the internal storage (zip_on_data),
+#            when recovery's dd cannot read the storage the way the zip writes it (dio_check: the S10e and S20 FE
+#            need O_DIRECT; any other device writes through the page cache where its dd has none), when the
+#            partition table cannot be read whole (gpt_save, vibeos-part), and with no userdata and no earlier
+#            VibeOS partition. The table from before is kept (gpt-before.bin and .txt, see gpt_save): 4 MiB into
+#            the partition until the root is written (a run after a restart finds it there), then in the root,
+#            /var/lib/vibeos/install/; an install again takes the earlier root's copy. finish leaves the marker
+#            (installed-to and /tmp/vibeos.prop: the partition's name, number and disk, the root's label and UUID)
+#            and the updater-script says that part 2, the device's zip (its kernel and boot), has to follow now
 #   auto     the one-zip install's choice, made without a question (owner, 2026-12-06: "no questions asked",
 #            "automatic creating of linux partition for complete storage on device"): VibeOS takes the whole phone.
 #            With userdata, it and an earlier partition of VibeOS's name behind it (a dual-boot install's) become that
@@ -87,8 +101,15 @@ r8s|r8sxx)          KINDS="existing whole"; PNAME=vibeos ;;
 # written besides the per-unit ones: persistbak, the other slot's boot and dtbo, vendor_boot, vbmeta, super
 nabu)               KINDS="existing whole"; DIO_CACHED=1
                     NEVER="$NEVER persistbak boot$NOT dtbo$NOT vendor_boot_a vendor_boot_b vbmeta_a vbmeta_b vbmeta_system_a vbmeta_system_b super" ;;
-*)                  KINDS="existing nested new image whole" ;;
+# any other device: O_DIRECT where its recovery's dd has it, else through the page cache (dio, DIO_CACHED), as on the
+# devices whose own recoveries lack it; never the stop after the table is written that a dd without it would cause
+*)                  KINDS="existing nested new image whole"; DIO_CACHED=1 ;;
 esac
+# ALONE: the system zip on its own, part 1 of 2 (auto system leaves alone=1 for the steps after it; auto itself
+# starts the session's record again, so an earlier zip's alone=1 is not taken)
+ALONE=; [ "$ACTION" = auto ] || ALONE=$(get alone)
+# the system zip alone on any other device: the name auto took (an earlier "vibeos" keeps its own)
+[ -z "$ALONE" ] || { _pn=$(get pname); [ -z "$_pn" ] || PNAME=$_pn; }
 # the GPT tool's --name only where the name is not its own default (every call as before elsewhere)
 NAMEOPT=; [ $PNAME = linux ] || NAMEOPT="--name $PNAME"
 # The S20 FE's whole phone erases Android's data, and only the S20's own device zip makes the phone start again (it
@@ -112,6 +133,8 @@ surya|karna) GPTDOC=INSTALL-poco.txt ;;
 gts4lvwifi|gts4lv) GPTDOC=INSTALL-s5e.txt GPT_AGAIN="Advanced, Power off, LineageOS recovery from the boot menu (Volume Down at power-on)" ;;
 nabu) GPTDOC=INSTALL-nabu.txt ;;
 esac
+# the system zip alone keeps the table on every device (its copy is the way back, and gpt_save's read is its check)
+[ -z "$ALONE" ] || [ -n "$GPTDOC" ] || GPTDOC=INSTALL-system.txt
 gpt_where() {
 	case $DEVICE in
 	gts4lvwifi|gts4lv) GSP=$(part recovery) || die "no recovery partition"; guard "$GSP"; GSA=$(gpt_tail_at "$GSP") ;;
@@ -268,23 +291,66 @@ gbytes() {	# literal byte counts (mksh math is 32-bit)
 	50) echo 53687091200 ;; 100) echo 107374182400 ;; *) die "bad size $1" ;;
 	esac
 }
+# zip_on_data: 0 when the package is read from Android's data (the internal storage), which this install erases:
+# by its path (under /data or /sdcard, or a block map, "@/cache/recovery/block.map", which reads it from userdata's
+# blocks), or by what the updater has open (such a zip, or userdata's block device or a map over it). adb sideload
+# (/sideload/package.zip, served by minadbd) and a microSD card are neither
+zip_on_data() {
+	case $ZIP in @*|/data/*|/sdcard/*|/storage/emulated/*|/storage/self/*|/mnt/user/*|/mnt/runtime/*|/mnt/pass_through/*) return 0 ;; esac
+	_zu=$(part userdata) || return 1
+	_zh=" $_zu "; for _x in /sys/class/block/$(sysname "$_zu")/holders/*; do [ -e "$_x" ] && _zh="$_zh/dev/block/${_x##*/} /dev/${_x##*/} "; done
+	for _zf in /proc/$PPID/fd/*; do
+		_zl=$(readlink "$_zf" 2>/dev/null) || continue
+		case $_zl in /data/*.zip|/sdcard/*.zip|/storage/emulated/*.zip|/storage/self/*.zip|/mnt/*/emulated/*.zip) return 0 ;; esac
+		case $_zh in *" $(readlink -f "$_zl" 2>/dev/null) "*) return 0 ;; esac
+	done
+	return 1
+}
+# gpt_from_root DEV: the copy of the partition table from before VibeOS that an earlier install left in its root on DEV
+# (/var/lib/vibeos/install/gpt-before.bin and .txt), as $GPTB.bin and .txt; mounted read-only (no journal replay), 0
+# when both are there and agree (gpt_check)
+gpt_from_root() {
+	rm -f $GPTB.bin $GPTB.txt
+	mkdir -p $T-old
+	mount -t ext4 -o ro,noload "$1" $T-old 2> /dev/null || return 1
+	cp $T-old/var/lib/vibeos/install/gpt-before.bin $GPTB.bin 2> /dev/null && cp $T-old/var/lib/vibeos/install/gpt-before.txt $GPTB.txt 2> /dev/null
+	umount -D $T-old 2> /dev/null || umount $T-old 2> /dev/null
+	gpt_check || { rm -f $GPTB.bin $GPTB.txt; return 1; }
+}
 
 case "$ACTION" in
 auto)
 	: > $P
+	ALONE=; if [ "$PART" = system ]; then ALONE=1; put alone 1; [ -n "$GPTDOC" ] || GPTDOC=INSTALL-system.txt; fi
 	chmod 755 $VP
-	[ -n "$BY" ] || die "no partitions by name (no userdata, linux or recovery)"
+	[ -n "$BY" ] || die "no partitions by name (no userdata, linux or recovery). Nothing was changed"
 	[ -s $SUMS ] && [ -n "$RB" ] || die "the zip's sums are missing"
-	INPLACE=
+	INPLACE= GENERIC=
 	case $DEVICE in
 	beyond0lte|beyond0|r8s|r8sxx|nabu) FK=part ;;
 	gts4lvwifi|gts4lv) FK=part INPLACE=1 ;;	# userdata itself (see the top)
 	surya|karna) FK=nested ;;
-	*) die "the one-zip install is for the Galaxy S10e, the Galaxy S20 FE, the Galaxy Tab S5e, the POCO X3 NFC and the Xiaomi Pad 5, not ${DEVICE:-this device}. Nothing was changed" ;;
+	*) [ -n "$ALONE" ] || die "the one-zip install is for the Galaxy S10e, the Galaxy S20 FE, the Galaxy Tab S5e, the POCO X3 NFC and the Xiaomi Pad 5, not ${DEVICE:-this device}. Nothing was changed"
+	   FK=part GENERIC=1 ;;	# the system zip alone: "linux", the root itself (0.1.6's whole)
 	esac
 	say " "
-	say "VibeOS for: $DEVICE. It takes the whole phone."
+	say "VibeOS for: ${DEVICE:-this device}. It takes the whole internal storage."
+	if [ -n "$ALONE" ]; then
+		# what the one-zips' device check does before anything (the device part of this install comes after it)
+		! zip_on_data || die "this zip is read from the internal storage ($ZIP), which this install erases. Install it with adb sideload (Apply update, Apply from ADB) or from a microSD card. Nothing was changed"
+		_dp=$(part userdata || part $PNAME || part linux || part vibeos) || die "no userdata partition and no earlier VibeOS partition: nothing this zip can install onto. Nothing was changed"
+		dio_check "$_dp" || pmsg "auto: no O_DIRECT in this recovery's dd: the root goes through the page cache"
+	fi
 	existing
+	# the S20 FE, as choose: the whole phone only after its device zip has checked it in this session (S20READY), or
+	# into the "vibeos" an earlier install made
+	[ -z "$ALONE" ] || [ -z "$S20WAIT" ] || [ -n "$EX" ] || die "on the Galaxy S20 FE VibeOS takes the whole phone, and only VibeOS's device zip for the S20 FE makes it start afterwards. Install that zip first (it checks the phone and changes nothing), then this one, then the device zip again. Nothing was changed"
+	if [ -n "$GENERIC" ] && [ -n "$EX" ] && [ "$EX" != "$PNAME" ]; then
+		# any other device: an earlier "vibeos" (a Nura device zip's initramfs boots "linux" or "vibeos") keeps its name,
+		# behind userdata, in front of it (merged over it), or alone
+		PNAME=$EX; NAMEOPT="--name $PNAME"
+	fi
+	[ -z "$ALONE" ] || put pname "$PNAME"
 	if [ -e $BY/userdata ] && [ -n "$INPLACE" ]; then
 		# the Tab S5e: the root into userdata itself; the partition table is kept as it is (a copy goes along, for the record)
 		[ -z "$EX" ] || die "a partition named '$EX' is there beside userdata: this tablet starts '$EX' before a VibeOS in userdata. Nothing was changed"
@@ -337,6 +403,10 @@ auto)
 			if gpt_unstash "$GSP" $GSA; then
 				say "The partition table from before VibeOS is still kept in $GSN (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...)."
 				pmsg "auto: partition table from before found in $GSN: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
+			elif [ -n "$ALONE" ] && [ $EXK = part ] && gpt_from_root "$(part $EX)"; then
+				# an install again over a finished one: the copy its root kept goes into the new root
+				say "The partition table from before VibeOS is kept from the earlier system in '$EX' (sha256 $(sed -n 's/^sha256 //p' $GPTB.txt | cut -c1-16)...)."
+				pmsg "auto: partition table from before found in the earlier root: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
 			else
 				say "(No copy of a partition table from before VibeOS in $GSN.)"
 			fi
@@ -355,6 +425,11 @@ auto)
 	else
 		die "no userdata and no partition '$PNAME': nothing this zip can install onto. Nothing was changed"
 	fi
+	# full=1 tells a device zip that its own one-zip checked the device first (device-install.sh: the S10e's leaves
+	# recovery, dtbo and vbmeta as they are then). The system zip alone has not: its device zip does everything it does
+	# after 0.1.6's whole (mode=whole, full unset), except on the Tab S5e, whose device zip finds the root in userdata
+	# itself only with full=1
+	[ -z "$ALONE" ] || [ -n "$INPLACE" ] || put full ""
 	say "$SEP"
 	;;
 choose)
@@ -474,7 +549,7 @@ prepare)
 	whole)
 		DISK=$(disk_of $BY/userdata)
 		unmount_android
-		if [ "$(get full)" = 1 ] && [ -n "$GPTDOC" ]; then
+		if { [ "$(get full)" = 1 ] || [ -n "$ALONE" ]; } && [ -n "$GPTDOC" ]; then
 			# the copy of its partition table auto made goes where a run after a restart finds it again, read back:
 			# the POCO's 4 MiB into what becomes "linux" (userdata, or the VibeOS partition in front of it), the Tab
 			# S5e's into the last 512 KiB of recovery (its root starts at the first byte of "linux")
@@ -496,8 +571,10 @@ prepare)
 		done
 		OUT=$($VP $NAMEOPT whole $DISK 2> $T-part.err)
 		RC=$?
-		[ $RC = 3 ] && [ "$(get full)" = 1 ] && [ $DEVICE = nabu ] && again2 "$(cat $T-part.err)"
+		[ $RC = 3 ] && { [ "$(get full)" = 1 ] || [ -n "$ALONE" ]; } && [ $DEVICE = nabu ] && again2 "$(cat $T-part.err)"
 		[ $RC = 3 ] && [ -n "$AUTO" ] && die "$(cat $T-part.err). userdata is \"linux\" in the table now: restart into recovery and install again"
+		# (the system zip alone: no "ERROR" in front of it, as the Xiaomi Pad 5's again2)
+		[ $RC = 3 ] && [ -n "$ALONE" ] && { put again 1; pmsg "prepare: stop for the restart: $(cat $T-part.err)"; die "The partition table is written (not an error): \"$PNAME\" now reaches to the end of the storage, but this recovery could not take the new table while it runs. Restart into recovery (Advanced, Reboot to recovery) and install this zip again, then the device's zip. Nothing else was written"; }
 		[ $RC = 3 ] && [ "$(get full)" = 1 ] && die "$(cat $T-part.err). \"$PNAME\" reaches to the end of the storage in the table now: restart into recovery and install this zip again"
 		[ $RC = 3 ] && die "$(cat $T-part.err). userdata is \"$PNAME\" in the table now: restart into recovery, install again and choose the existing partition"
 		part_45 $RC
@@ -563,9 +640,9 @@ prepare)
 		# new partition is userdata's, still under it, and nothing could check or mount the root there. The table is
 		# written; after a restart the map is gone (there is no userdata any more) and the existing partition is chosen
 		HELD=$(holders "$RDEV")
-		[ -z "$HELD" ] || [ "$(get full)" != 1 ] || [ $DEVICE != nabu ] || again2 "Android's data is still mapped over $RDEV ($HELD)"
+		[ -z "$HELD" ] || { [ "$(get full)" != 1 ] && [ -z "$ALONE" ]; } || [ $DEVICE != nabu ] || again2 "Android's data is still mapped over $RDEV ($HELD)"
 		[ -z "$HELD" ] || [ "$MODE" != inplace ] || die "Android's data is still mapped over $RDEV ($HELD). Nothing was written: restart into recovery and install again"
-		[ -z "$HELD" ] || die "Android's data is still mapped over $RDEV ($HELD): recovery keeps that map after /data is unmounted, and the root cannot be checked under it. The partition table is written: restart into recovery$( { [ -n "$AUTO" ] || [ "$(get full)" = 1 ]; } && echo ' and install again' || echo ', install again and choose the existing partition')"
+		[ -z "$HELD" ] || die "Android's data is still mapped over $RDEV ($HELD): recovery keeps that map after /data is unmounted, and the root cannot be checked under it. The partition table is written: restart into recovery$( { [ -n "$AUTO" ] || [ "$(get full)" = 1 ] || [ -n "$ALONE" ]; } && echo ' and install again' || echo ', install again and choose the existing partition')"
 		wipe_ends "$RDEV"
 		ln -sf $RDEV $T-root || die "cannot link $RDEV"
 		put dev "${ODEV:-$RDEV}"; put loop "$LOOP"
@@ -700,9 +777,39 @@ finish)
 	done < $T-files
 	[ $nf -gt 0 ] || fail "the zip names no files to check"
 	pmsg "finish: $nf files of the image read back right from the root"
+	# the marker: where the root is, for the device's zip (part 2) and for whoever starts it. The first six lines as
+	# every install since 0.1.3 has them; then the partition's number and disk (part, nested: the partition named
+	# NAME; image: none), the root file system's ext4 label (gts4lv_root for inplace, which it gets last, below) and UUID
+	PDEV=$(get dev); [ -n "$PDEV" ] || PDEV=$RDEV
+	PNUM= PDISK=
+	if [ $KIND != image ]; then
+		PNUM=$(cat /sys/class/block/$(sysname "$PDEV")/partition 2> /dev/null)
+		PDISK=$(basename "$(disk_of "$PDEV")")
+	fi
+	FSUUID=$(od -An -tx1 -j 1128 -N 16 $RDEV 2> /dev/null | tr -d ' \n' | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/')
+	FSLABEL=$(dd if=$RDEV bs=1 skip=1144 count=16 2> /dev/null | tr -d '\000')
+	[ "$MODE" != inplace ] || FSLABEL=gts4lv_root
 	{ echo "kind=$KIND"; echo "name=$NAME"; echo "mode=$MODE"; echo "size=$(get size)"
-	  echo "image=$( [ $KIND = image ] && echo $IMG)"; echo "device=$DEVICE"; } > $ROOT/etc/vibeos/installed-to ||
+	  echo "image=$( [ $KIND = image ] && echo $IMG)"; echo "device=$DEVICE"
+	  echo "partnum=$PNUM"; echo "disk=$PDISK"; echo "label=$FSLABEL"; echo "uuid=$FSUUID"; } > $ROOT/etc/vibeos/installed-to ||
 		fail "cannot write /etc/vibeos/installed-to"
+	put partnum "$PNUM"; put disk "$PDISK"; put label "$FSLABEL"; put uuid "$FSUUID"
+	case $KIND in
+	image)  WHERE="the image file $IMG in Android's data" ;;
+	nested) WHERE="the root inside partition '$NAME' (number $PNUM on $PDISK)" ;;
+	*)      WHERE="partition '$NAME' (number $PNUM on $PDISK)" ;;
+	esac
+	WHERE="$WHERE, ext4 label $FSLABEL, UUID $FSUUID"
+	put where "$WHERE"
+	# the system zip alone: the partition table from before VibeOS (auto: gpt_save, or the earlier root's copy) into the
+	# root, for the way back (read back from the storage below, after the root is unmounted)
+	GI=$ROOT/var/lib/vibeos/install
+	if [ -n "$ALONE" ] && gpt_check; then
+		mkdir -p $GI && cp $GPTB.bin $GI/gpt-before.bin && cp $GPTB.txt $GI/gpt-before.txt &&
+			chmod 644 $GI/gpt-before.bin $GI/gpt-before.txt || fail "cannot write /var/lib/vibeos/install/gpt-before.*"
+		put gptroot 1
+		pmsg "finish: the partition table from before VibeOS into the root: $(grep -E '^(bytes|sha256) ' $GPTB.txt | tr '\n' ' ')"
+	fi
 	if [ "$MODE" = inplace ]; then
 		# the Tab S5e: the root mounted by the label its initramfs finds it by, which it gets below
 		sed -i 's|^LABEL=vibeos\([[:space:]][[:space:]]*/[[:space:]]\)|LABEL=gts4lv_root\1|' $ROOT/etc/fstab &&
@@ -722,6 +829,17 @@ finish)
 		pmsg "finish: the root in userdata labelled gts4lv_root"
 	fi
 	devsync $RDEV $(get wdev)
+	# the system zip alone: the marker and the table's copy read back from the storage, the root's pages dropped first
+	if [ -n "$ALONE" ]; then
+		vm_drop "the finish" $RDEV $(get wdev)
+		mount -t ext4 -o ro,noatime $RDEV $ROOT || die "cannot mount the root file system to check it"
+		grep -qx "uuid=$FSUUID" $ROOT/etc/vibeos/installed-to && grep -qx "name=$NAME" $ROOT/etc/vibeos/installed-to ||
+			{ umount -D $ROOT; die "/etc/vibeos/installed-to did not reach the storage"; }
+		[ "$(get gptroot)" != 1 ] || { cmp -s $GPTB.bin $ROOT/var/lib/vibeos/install/gpt-before.bin && cmp -s $GPTB.txt $ROOT/var/lib/vibeos/install/gpt-before.txt; } ||
+			{ umount -D $ROOT; die "the partition table's copy did not reach the storage"; }
+		umount -D $ROOT || die "cannot unmount the root file system"
+		pmsg "finish: the marker$( [ "$(get gptroot)" != 1 ] || echo ' and the partition table from before') read back from the root"
+	fi
 	close_root
 	if [ $KIND = image ]; then
 		sync
@@ -750,7 +868,8 @@ finish)
 	vm_restore
 	loops_off
 	put done 1
-	say "  the system is in: $(case $KIND in image) echo "$IMG" ;; nested) echo "the root inside '$NAME'" ;; *) echo "partition '$NAME'$( [ "$MODE" != inplace ] || echo ', labelled gts4lv_root')" ;; esac)"
+	say "  the system is in: $WHERE"
+	[ "$(get gptroot)" != 1 ] || say "  the partition table from before VibeOS: /var/lib/vibeos/install/gpt-before.bin in it"
 	;;
 *) die "usage: install.sh choose|auto|prepare|chunks|write N|flush N|finish|abort" ;;
 esac

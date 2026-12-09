@@ -1,14 +1,18 @@
-ui_print("VibeOS @VERSION@: the system (Debian, GNOME, VibeOS), for every device.");
-ui_print("Then install this device's VibeOS zip, before restarting.");
+ui_print("VibeOS @VERSION@: the system (Debian, GNOME, VibeOS) for every device. Part 1 of 2.");
+ui_print("It ERASES EVERYTHING on the internal storage: Android, its apps and all data.");
+ui_print("Part 2, this device's zip (bootloader + kernel), must follow in this same recovery session.");
 show_progress(1.000000, 0);
 package_extract_file("vibeos-lib.sh", "/tmp/vibeos-lib.sh");
 package_extract_file("install.sh", "/tmp/vibeos-install.sh");
 package_extract_file("vibeos-part", "/tmp/vibeos-part");
 package_extract_file("vibeos-sums.txt", "/tmp/vibeos-sums.txt");
-if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "choose") != 0 then
+if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "auto", "system") != 0 then
     abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
 endif;
 if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "prepare") != 0 then
+    if file_getprop("/tmp/vibeos.prop", "again") == "1" then
+        abort(file_getprop("/tmp/vibeos.prop", "error"));
+    endif;
     abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
 endif;
 set_progress(0.020000);
@@ -23,5 +27,6 @@ if run_program("/system/bin/sh", "/tmp/vibeos-install.sh", "finish") != 0 then
     abort("ERROR: " + file_getprop("/tmp/vibeos.prop", "error"));
 endif;
 set_progress(1.000000);
-ui_print("Done. Now: Apply update, this device's VibeOS zip.");
-ui_print("Do not restart before it: the system cannot boot alone.");
+ui_print("Part 1 of 2 is done. VibeOS's system is in " + file_getprop("/tmp/vibeos.prop", "where") + ".");
+ui_print("NOW install part 2, this device's VibeOS zip (bootloader + kernel): Apply update again, in this same recovery session.");
+ui_print("Do not restart before it: without part 2 this device does not start at all.");
