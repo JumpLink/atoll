@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Atoll
+Description=The Atoll ring on GNOME's dark background, kept up until the shell draws
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/atoll
+ScriptFile=/usr/share/plymouth/themes/atoll/atoll.script

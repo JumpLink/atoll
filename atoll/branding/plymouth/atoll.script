@@ -1,0 +1,9 @@
+# The Atoll ring, centred on GNOME's dark background (#241f31), kept up until the shell draws; no animation.
+# logo.png is atoll-logo.svg rendered at build time (debian/rules).
+Window.SetBackgroundTopColor(0.1412, 0.1216, 0.1922);
+Window.SetBackgroundBottomColor(0.1412, 0.1216, 0.1922);
+
+logo = Image("logo.png");
+sprite = Sprite(logo);
+sprite.SetPosition(Window.GetX() + Math.Int((Window.GetWidth() - logo.GetWidth()) / 2),
+                   Window.GetY() + Math.Int((Window.GetHeight() - logo.GetHeight()) / 2), 0);

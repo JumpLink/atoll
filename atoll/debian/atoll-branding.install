@@ -1,0 +1,5 @@
+branding/atoll-logo.svg usr/share/icons/hicolor/scalable/apps
+branding/atoll-logo-symbolic.svg usr/share/icons/hicolor/symbolic/apps
+branding/plymouth/atoll.plymouth usr/share/plymouth/themes/atoll
+branding/plymouth/atoll.script usr/share/plymouth/themes/atoll
+build/logo.png usr/share/plymouth/themes/atoll

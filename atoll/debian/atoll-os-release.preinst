@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+# base-files owns /usr/lib/os-release (/etc/os-release is a symlink to it): divert its file, so that base-files' own
+# upgrades keep writing it to the side
+case $1 in
+install | upgrade)
+	dpkg-divert --package atoll-os-release --add --rename --divert /usr/lib/os-release.debian /usr/lib/os-release
+	;;
+esac
+
+#DEBHELPER#

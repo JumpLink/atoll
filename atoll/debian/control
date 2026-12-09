@@ -2,7 +2,7 @@ Source: atoll
 Section: admin
 Priority: optional
 Maintainer: Pascal Garber <pascal@artandcode.studio>
-Build-Depends: debhelper-compat (= 13), gettext, apt <!nocheck>, apt-utils <!nocheck>, gpg <!nocheck>, systemd <!nocheck>
+Build-Depends: debhelper-compat (= 13), gettext, librsvg2-bin, apt <!nocheck>, apt-utils <!nocheck>, gpg <!nocheck>, systemd <!nocheck>, libxml2-utils <!nocheck>
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://github.com/JumpLink/atoll
@@ -23,6 +23,33 @@ Description: Atoll archive's signing key and apt source
  .
  The source is a configuration file: a change to it (or its removal) is kept
  through upgrades.
+
+Package: atoll-branding
+Architecture: all
+Multi-Arch: foreign
+Section: misc
+Depends: ${misc:Depends}
+Description: Atoll's ring logo and its Plymouth boot splash
+ The Atoll mark (a ring of small islands around a lagoon, with a pass in
+ the ring) as a full-colour and a symbolic icon (atoll-logo), and the Plymouth
+ theme atoll, which shows the mark on GNOME's dark background.
+ .
+ Installing the package changes nothing that is in use: the theme is only
+ chosen by plymouth-set-default-theme atoll, as Atoll's image does.
+
+Package: atoll-os-release
+Architecture: all
+Multi-Arch: foreign
+Section: misc
+Depends: atoll-branding (= ${binary:Version}), ${misc:Depends}
+Description: os-release that names the system Atoll
+ Replaces /usr/lib/os-release (which /etc/os-release links to) with ID=atoll
+ and ID_LIKE=debian, by a dpkg diversion of base-files' file: Debian's tools
+ still see a Debian-like system, the About page and the System update's
+ name say Atoll. Removing the package puts base-files' file back.
+ .
+ Nothing depends on it: a phone gets it from Atoll's image or by installing
+ it, not by an upgrade.
 
 Package: atoll-flatpak-defaults
 Architecture: all

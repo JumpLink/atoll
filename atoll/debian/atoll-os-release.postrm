@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+case $1 in
+remove | abort-install | disappear)
+	dpkg-divert --package atoll-os-release --remove --rename --divert /usr/lib/os-release.debian /usr/lib/os-release
+	;;
+esac
+
+#DEBHELPER#
