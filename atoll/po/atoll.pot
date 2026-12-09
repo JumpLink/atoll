@@ -1,0 +1,42 @@
+# Translation template of atoll's shell extension.
+# Copyright (C) 2026 Pascal Garber
+# This file is distributed under the same license as the atoll package.
+
+msgid ""
+msgstr ""
+"Project-Id-Version: atoll\n"
+"Report-Msgid-Bugs-To: https://github.com/JumpLink/atoll/issues\n"
+"POT-Creation-Date: 2026-12-09 22:11+0100\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: Pascal Garber <pascal@artandcode.studio>\n"
+"Language-Team: LANGUAGE\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: shell-atoll/bootloader.js:63
+msgid "Restart to Bootloader…"
+msgstr ""
+
+#: shell-atoll/bootloader.js:89
+msgid "Restart to Bootloader"
+msgstr ""
+
+#: shell-atoll/bootloader.js:90
+msgid ""
+"The phone restarts into its bootloader (fastboot mode), where it can be "
+"flashed from a computer. Unsaved work is lost."
+msgstr ""
+
+#: shell-atoll/bootloader.js:93
+msgid "Cancel"
+msgstr ""
+
+#: shell-atoll/bootloader.js:95
+msgid "Restart"
+msgstr ""
+
+#: shell-atoll/bootloader.js:117
+msgid "Could not restart"
+msgstr ""

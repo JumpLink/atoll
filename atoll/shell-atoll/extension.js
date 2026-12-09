@@ -15,6 +15,7 @@ import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js'
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {KeyboardShell} from './keyboardshell.js';
+import {RestartToBootloader} from './bootloader.js';
 
 // VibeOS's modules that need nothing of its look, in the order they start: [name, file in shell@vibeos, make]. make(m)
 // gets the imported module and returns the running part (anything with destroy()). A module that does not load or
@@ -64,6 +65,8 @@ const PARTS = [
         startFeedbackd();
         return new m.KeyHaptics();
     }],
+    // Atoll's own, no file of shell@vibeos: "Restart to Bootloader…" in the power menu where the device tree has the mode
+    ['bootloader', null, (m, extension) => new RestartToBootloader({gettext: s => extension.gettext(s)})],
 ];
 
 function startFeedbackd() {
@@ -135,7 +138,7 @@ export default class AtollExtension extends Extension {
             lockAtStartup(release);
         const VIBEOS = this.dir.get_parent().get_child('shell@vibeos').get_uri();
         // imported together, each started as soon as it and the ones before it are in: componentsync waits for none
-        const imports = PARTS.map(([name, file, , {optional} = {}]) =>
+        const imports = PARTS.map(([name, file, , {optional} = {}]) => file === null ? Promise.resolve(null) :
             import(`${VIBEOS}/${file}`).catch(e => {
                 if (optional) {
                     console.log(`Atoll: no ${file} in shell@vibeos (${e.message})`);
@@ -152,7 +155,7 @@ export default class AtollExtension extends Extension {
             if (module === undefined)
                 continue;
             try {
-                this._parts.push(make(module));
+                this._parts.push(make(module, this));
                 this._running.push(name);
             } catch (e) {
                 console.error(`Atoll: ${name} did not start: ${e}`);
