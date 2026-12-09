@@ -22,10 +22,12 @@
  * `vibeos-software --check-updates` opens no window: it asks the store for updates once and suggests the new ones in
  * a notification (sw-check.h), for the user timer vibeos-software-updates.timer. The notification's action, the app
  * action "show-updates", opens Software on Mine. The app action "show-system-update" (Settings > System > System
- * updates) opens it on the System update's page (sw-system.c). The app actions "show-app" and "search", given an app's
- * id in the store or what to search for, open it on that app's page or on the results (Vibe's settings, for the Vibe
- * developer tools); installing is still the user's tap there. */
+ * updates) opens it on the System update's page (sw-system.c). The app action "show-app" ((ss): an app's id in the
+ * store, and what to search for instead while the store has no app of that id, "" for nothing) opens it on that app's
+ * page, or on that search's results; "search" (s) on a search's results. Vibe's settings use them for the Vibe
+ * developer tools; installing is still the user's tap there. */
 #include "sw-account.h"
+#include "sw-api.h"
 #include "sw-check.h"
 #include "sw-device.h"
 #include "sw-installer.h"
@@ -178,23 +180,70 @@ on_show_system_update (GSimpleAction *action, GVariant *parameter, gpointer data
   sw_window_push (GTK_WIDGET (window), sw_system_page_new ());
 }
 
-/* another app's way in: the window, with an app's page ("show-app", its id in the store) or a search's results
- * ("search") over it */
-static void
-on_show (GSimpleAction *action, GVariant *parameter, gpointer data)
+/* another app's way in: the window, with an app's page ("show-app") or a search's results ("search") over it */
+static GtkWidget *
+shown_window (GApplication *app)
 {
-  GApplication *app = data;
-  const char *what = g_variant_get_string (parameter, NULL);
-  GtkWindow *window;
-
   on_activate (app, NULL);
-  window = gtk_application_get_active_window (GTK_APPLICATION (app));
-  if (!window || !*what || strlen (what) > 200)
+  return GTK_WIDGET (gtk_application_get_active_window (GTK_APPLICATION (app)));
+}
+
+typedef struct {
+  GtkWidget *window;            /* weak */
+  char *id, *instead;
+} Lookup;
+
+static void
+on_looked_up (SwApiResult *result, const SwApiError *error, gpointer data)
+{
+  Lookup *lookup = data;
+
+  /* no app of that id in the store (its listing not live yet): the search instead of a page saying it has gone; any
+   * other error is the page's to show, with its retry */
+  if (lookup->window && error && error->status == 404)
+    sw_window_push (lookup->window, sw_search_results_new (lookup->instead, NULL));
+  else if (lookup->window)
+    sw_window_open_app (lookup->window, lookup->id, NULL);
+  g_clear_weak_pointer (&lookup->window);
+  g_free (lookup->id);
+  g_free (lookup->instead);
+  g_free (lookup);
+}
+
+static void
+on_show_app (GSimpleAction *action, GVariant *parameter, gpointer data)
+{
+  GtkWidget *window = shown_window (data);
+  g_autofree char *escaped = NULL, *path = NULL;
+  const char *id, *instead;
+  Lookup *lookup;
+
+  g_variant_get (parameter, "(&s&s)", &id, &instead);
+  if (!window || !*id || strlen (id) > 200 || strlen (instead) > 200)
     return;
-  if (!strcmp (g_action_get_name (G_ACTION (action)), "show-app"))
-    sw_window_open_app (GTK_WIDGET (window), what, NULL);
-  else
-    sw_window_push (GTK_WIDGET (window), sw_search_results_new (what, NULL));
+  if (!*instead)
+    {
+      sw_window_open_app (window, id, NULL);
+      return;
+    }
+  /* the store asked first (the page then has it from the cache) */
+  lookup = g_new0 (Lookup, 1);
+  g_set_weak_pointer (&lookup->window, window);
+  lookup->id = g_strdup (id);
+  lookup->instead = g_strdup (instead);
+  escaped = sw_api_escape (id);
+  path = g_strdup_printf ("/apps/%s", escaped);
+  sw_api_get (sw_api_get_default (), path, SW_API_CACHED, NULL, on_looked_up, lookup);
+}
+
+static void
+on_search (GSimpleAction *action, GVariant *parameter, gpointer data)
+{
+  GtkWidget *window = shown_window (data);
+  const char *what = g_variant_get_string (parameter, NULL);
+
+  if (window && *what && strlen (what) <= 200)
+    sw_window_push (window, sw_search_results_new (what, NULL));
 }
 
 int
@@ -221,11 +270,11 @@ main (int argc, char **argv)
   show_system = g_simple_action_new ("show-system-update", NULL);
   g_signal_connect (show_system, "activate", G_CALLBACK (on_show_system_update), app);
   g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (show_system));
-  show_app = g_simple_action_new ("show-app", G_VARIANT_TYPE_STRING);
-  g_signal_connect (show_app, "activate", G_CALLBACK (on_show), app);
+  show_app = g_simple_action_new ("show-app", G_VARIANT_TYPE ("(ss)"));
+  g_signal_connect (show_app, "activate", G_CALLBACK (on_show_app), app);
   g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (show_app));
   search = g_simple_action_new ("search", G_VARIANT_TYPE_STRING);
-  g_signal_connect (search, "activate", G_CALLBACK (on_show), app);
+  g_signal_connect (search, "activate", G_CALLBACK (on_search), app);
   g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (search));
   status = g_application_run (G_APPLICATION (app), argc, argv);
   g_clear_object (&settings);

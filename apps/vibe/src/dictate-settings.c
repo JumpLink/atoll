@@ -296,12 +296,13 @@ dev_fetch (Page *p)
                           G_VARIANT_TYPE ("(a{sv})"), G_DBUS_CALL_FLAGS_NONE, 8000, p->cancellable, on_dev_texts, p);
 }
 
-/* the Vibe developer tools in Software: their page there by their id in the store, once the store has one (NULL:
- * not yet), and until then a search for them */
-static const char *const DEV_TOOLS_ID = NULL;
+/* the Vibe developer tools in Software: their page there, by their AppStream id, which is their id in the store
+ * (devtools/vibeos-sdk/data/top.vibeos.Sdk.metainfo.xml), and Software's search for them while the store has no
+ * listing of that id */
+static const char DEV_TOOLS_ID[] = "top.vibeos.Sdk";
 static const char DEV_TOOLS_SEARCH[] = "developer tools";
 
-/* a Software from before its "show-app" and "search" actions: it opens as it is */
+/* a Software from before its "show-app" action: it opens as it is */
 static void
 on_software_shown (GObject *source, GAsyncResult *result, gpointer data)
 {
@@ -325,8 +326,8 @@ on_dev_tools_response (VibeosDialog *dialog, int response, gpointer data)
     return;
   /* Software, on them: installing them is the user's tap there, never Vibe's */
   g_dbus_connection_call (bus, "vibeos.Software", "/vibeos/Software", "org.freedesktop.Application", "ActivateAction",
-                          g_variant_new_parsed ("(%s, [<%s>], @a{sv} {})", DEV_TOOLS_ID ? "show-app" : "search",
-                                                DEV_TOOLS_ID ? DEV_TOOLS_ID : DEV_TOOLS_SEARCH),
+                          g_variant_new_parsed ("(%s, [<(%s, %s)>], @a{sv} {})", "show-app", DEV_TOOLS_ID,
+                                                DEV_TOOLS_SEARCH),
                           NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, on_software_shown, NULL);
 }
 

@@ -329,9 +329,11 @@ Rules:
 1. **The switch is the gate.** `vibeos.Dictate dev-mode`, default false. Off: Vibe offers its model no dev tool, refuses
    one called anyway, starts no session. Turning it off ends every session. Where `vibeos-devd` is not installed
    (its D-Bus service file), the row says it needs the Vibe developer tools, and turning it on leaves it off and
-   offers to open Software on them (Software's app action `search`, or `show-app` once the store's listing has an
-   id; a Software without them just opens), so the switch is never dead; nothing is installed but by the user's
-   tap in Software. (9 December 2026; before, the row was not shown there at all.)
+   offers to open Software on them: Software's app action `show-app` with their AppStream id, `top.vibeos.Sdk`
+   (`devtools/vibeos-sdk/data/top.vibeos.Sdk.metainfo.xml`), and with words to search for instead ("developer
+   tools") while the store has no listing of that id; a Software without the action just opens. So the switch is
+   never dead, and nothing is installed but by the user's tap in Software. (9 December 2026; before, the row was not
+   shown there at all.)
    In Vibe it is a gate of the areas' kind but not one of the areas (`dictate-access.c`, `dictate-tools.c`): a bit of
    its own, on only while the key is on and devd is installed. `request_access` never offers it; only the user turns
    it on, in Vibe's settings under Development, after a dialog with what it means in devd's words (A13e).
