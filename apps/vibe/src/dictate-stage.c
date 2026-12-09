@@ -330,15 +330,29 @@ dictate_stage_set_text (DictateStage *self, const char *headline, const char *su
   follow (self);
 }
 
+/* a colour as Pango markup takes it: foreground="#rrggbb", and fgalpha when it is not opaque (Pango does not read
+ * gdk_rgba_to_string ()'s "rgb(…)", and refuses the whole label then) */
+static char *
+dictate_stage_markup_color (const GdkRGBA *rgba)
+{
+  guint r = (guint) (CLAMP (rgba->red, 0.0, 1.0) * 255.0 + 0.5);
+  guint g = (guint) (CLAMP (rgba->green, 0.0, 1.0) * 255.0 + 0.5);
+  guint b = (guint) (CLAMP (rgba->blue, 0.0, 1.0) * 255.0 + 0.5);
+  guint a = (guint) (CLAMP (rgba->alpha, 0.0, 1.0) * 100.0 + 0.5);
+
+  return a >= 100 ? g_strdup_printf ("foreground=\"#%02x%02x%02x\"", r, g, b)
+                  : g_strdup_printf ("foreground=\"#%02x%02x%02x\" fgalpha=\"%u%%\"", r, g, b, MAX (a, 1u));
+}
+
 void
 dictate_stage_set_heard (DictateStage *self, const char *finished, const char *partial)
 {
   GdkRGBA faint = vibeos_color (VIBEOS_OUTLINE);
-  g_autofree char *color = gdk_rgba_to_string (&faint);
+  g_autofree char *color = dictate_stage_markup_color (&faint);
   g_autofree char *done = g_markup_escape_text (finished ? finished : "", -1);
   g_autofree char *going = g_markup_escape_text (partial ? partial : "", -1);
-  g_autofree char *markup = *going ? g_strdup_printf ("%s%s<span foreground=\"%s\">%s…</span>", done,
-                                                       *done ? " " : "", color, going)
+  g_autofree char *markup = *going ? g_strdup_printf ("%s%s<span %s>%s…</span>", done, *done ? " " : "", color,
+                                                       going)
                                    : g_strdup (done);
 
   gtk_label_set_markup (GTK_LABEL (self->headline), markup);
