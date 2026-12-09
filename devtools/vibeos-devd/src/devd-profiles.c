@@ -27,11 +27,12 @@ devd_profile_free (DevdProfile *p)
   g_free (p->install);
   g_free (p->sign_in);
   g_free (p->program);
-  g_strfreev (p->places);
   g_strfreev (p->program_dirs);
+  g_strfreev (p->installer);
+  g_strfreev (p->sign_in_arguments);
+  g_strfreev (p->signed_in);
   g_strfreev (p->arguments);
   g_strfreev (p->continue_arguments);
-  g_strfreev (p->config_dirs);
   g_strfreev (p->environment);
   g_free (p);
 }
@@ -65,66 +66,16 @@ plain_path (const char *path)
   return TRUE;
 }
 
-/* "~/x" as the home's x; an absolute path as it is (`home_only`: refused); NULL when it is neither or not plain */
+/* "~/x", x in the agent's home: "x" when it is a plain relative path, else NULL */
 static char *
-expand (const char *path, gboolean home_only)
+in_home (const char *path)
 {
-  g_autofree char *out = NULL;
+  g_autofree char *abs = NULL;
 
-  if (g_str_has_prefix (path, "~/"))
-    out = g_build_filename (g_get_home_dir (), path + 2, NULL);
-  else if (!home_only && path[0] == '/')
-    out = g_strdup (path);
-  return out && plain_path (out) ? g_steal_pointer (&out) : NULL;
-}
-
-static gboolean
-overlaps (const char *a, const char *b)
-{
-  gsize la = strlen (a), lb = strlen (b);
-
-  if (la == lb)
-    return !strcmp (a, b);
-  if (la < lb)
-    return !strncmp (a, b, la) && b[la] == '/';
-  return !strncmp (a, b, lb) && a[lb] == '/';
-}
-
-/* what no profile's directory may be, hold or be in: the user's keys and keyrings, and vibeos-devd's own files (its
- * projects, which only a session's own is bound of; its state, with the packages; its build directories) */
-static GPtrArray *
-protected_dirs (void)
-{
-  static const char *const in_home[] = {
-    ".ssh", ".gnupg", ".pki", ".password-store", ".local/share/keyrings", ".config/dconf", ".mozilla",
-    ".local/share/vibeos", ".local/state/vibeos", ".cache/vibeos", ".config/vibeos", NULL,
-  };
-  GPtrArray *dirs = g_ptr_array_new_with_free_func (g_free);
-  g_autofree char *build = devd_build_dir ("x");
-  g_autofree char *builds = g_path_get_dirname (build);
-
-  for (guint i = 0; in_home[i]; i++)
-    g_ptr_array_add (dirs, g_build_filename (g_get_home_dir (), in_home[i], NULL));
-  g_ptr_array_add (dirs, devd_projects_dir ());
-  g_ptr_array_add (dirs, devd_state_dir ());
-  g_ptr_array_add (dirs, g_path_get_dirname (builds));
-  return dirs;
-}
-
-/* a directory a session may have of the user's: not the home, nor what holds or is in a protected one */
-static gboolean
-dir_allowed (const char *dir, GPtrArray *protected, char **why)
-{
-  if (overlaps (dir, g_get_home_dir ()) && strlen (dir) <= strlen (g_get_home_dir ())) {
-    *why = g_strdup_printf ("%s is the home or holds it", dir);
-    return FALSE;
-  }
-  for (guint i = 0; i < protected->len; i++)
-    if (overlaps (dir, protected->pdata[i])) {
-      *why = g_strdup_printf ("%s is, holds or is in %s", dir, (char *) protected->pdata[i]);
-      return FALSE;
-    }
-  return TRUE;
+  if (!g_str_has_prefix (path, "~/"))
+    return NULL;
+  abs = g_strconcat ("/", path + 2, NULL);
+  return plain_path (abs) ? g_strdup (path + 2) : NULL;
 }
 
 static gboolean
@@ -188,18 +139,18 @@ list (GKeyFile *k, const char *key)
   return l ? l : g_new0 (char *, 1);
 }
 
-/* the paths of `key`, expanded; FALSE when one is not a path */
+/* the paths of `key`, each ~/ in the agent's home, relative to it; FALSE when one is not */
 static gboolean
-paths (GKeyFile *k, const char *key, gboolean home_only, char ***out, char **why)
+paths (GKeyFile *k, const char *key, char ***out, char **why)
 {
   g_auto (GStrv) raw = list (k, key);
   GPtrArray *a = g_ptr_array_new_with_free_func (g_free);
 
   for (guint i = 0; raw[i]; i++) {
-    char *p = expand (raw[i], home_only);
+    char *p = in_home (raw[i]);
 
     if (!p) {
-      *why = g_strdup_printf ("%s: %s is not a path %s", key, raw[i], home_only ? "under ~/" : "(~/ or absolute)");
+      *why = g_strdup_printf ("%s: %s is not a path in the agent's home (~/…)", key, raw[i]);
       g_ptr_array_unref (a);
       return FALSE;
     }
@@ -224,8 +175,8 @@ load_one (const char *file, const char *id, char **why)
 {
   g_autoptr (GKeyFile) k = g_key_file_new ();
   g_autoptr (DevdProfile) p = g_new0 (DevdProfile, 1);
-  g_autoptr (GPtrArray) protected = protected_dirs ();
   g_autoptr (GError) error = NULL;
+  g_autofree char *program = NULL;
   struct { char **field; const char *key; gboolean localized; } strings[] = {
     { &p->name, "Name", TRUE }, { &p->agent, "Agent", FALSE }, { &p->provider, "Provider", FALSE },
     { &p->disclosure, "Disclosure", TRUE }, { &p->install, "Install", TRUE }, { &p->sign_in, "SignIn", TRUE },
@@ -245,20 +196,24 @@ load_one (const char *file, const char *id, char **why)
   p->model = g_key_file_get_string (k, GROUP, "Model", NULL);
   if (!p->model)
     p->model = g_strdup ("");
-  for (const char *c = p->program; *c; c++)
-    if (!(g_ascii_isalnum (*c) || strchr ("._+-", *c)) || p->program[0] == '.' || p->program[0] == '-') {
-      *why = g_strdup_printf ("Program: %s is not a program's name", p->program);
-      return NULL;
-    }
-  if (!paths (k, "Places", FALSE, &p->places, why) || !paths (k, "ProgramDirs", FALSE, &p->program_dirs, why) ||
-      !paths (k, "ConfigDirs", TRUE, &p->config_dirs, why))
+  if (!(program = in_home (p->program))) {
+    *why = g_strdup_printf ("Program: %s is not a path in the agent's home (~/…)", p->program);
     return NULL;
-  for (guint i = 0; p->config_dirs[i]; i++)
-    if (!dir_allowed (p->config_dirs[i], protected, why))
-      return NULL;
-  for (guint i = 0; p->program_dirs[i]; i++)
-    if (!dir_allowed (p->program_dirs[i], protected, why))
-      return NULL;
+  }
+  g_free (p->program);
+  p->program = g_steal_pointer (&program);
+  if (!paths (k, "ProgramDirs", &p->program_dirs, why) || !paths (k, "SignedIn", &p->signed_in, why))
+    return NULL;
+  p->installer = g_key_file_get_string_list (k, GROUP, "Installer", NULL, NULL);
+  if (p->installer && (!p->installer[0] || !g_path_is_absolute (p->installer[0]))) {
+    *why = g_strdup ("Installer: the command starts with a program's absolute path");
+    return NULL;
+  }
+  p->sign_in_arguments = g_key_file_get_string_list (k, GROUP, "SignInArguments", NULL, NULL);
+  if (p->sign_in_arguments && !p->signed_in[0]) {
+    *why = g_strdup ("SignInArguments without SignedIn: devd could not tell that it is signed in");
+    return NULL;
+  }
   p->arguments = g_key_file_get_string_list (k, GROUP, "Arguments", NULL, NULL);
   if (!arguments_ok (p->arguments, why))
     return NULL;
@@ -345,63 +300,123 @@ devd_profile_get (const char *id, GError **error)
   return NULL;
 }
 
-/* the real path of `path` when it is a program (a regular, executable file) */
-static char *
-real_program (const char *path)
-{
-  char *real = realpath (path, NULL);
-  struct stat st;
-
-  if (real && stat (real, &st) == 0 && S_ISREG (st.st_mode) && access (real, X_OK) == 0 && plain_path (real)) {
-    char *out = g_strdup (real);
-
-    free (real);
-    return out;
-  }
-  free (real);
-  return NULL;
-}
+#define MAX_LINKS 32
 
 char *
-devd_profile_find (const DevdProfile *p)
+devd_profile_resolve (const char *home, const char *path, gboolean program)
 {
-  g_autofree char *on_path = g_find_program_in_path (p->program);
-  char *found = on_path && g_path_is_absolute (on_path) ? real_program (on_path) : NULL;
+  const char *user_home = g_get_home_dir ();
+  GQueue *rest = g_queue_new ();
+  g_autoptr (GString) cur = g_string_new (home);
+  char *found = NULL;
+  g_auto (GStrv) parts = g_strsplit (path, "/", -1);
+  guint links = 0;
+  struct stat st;
 
-  for (guint i = 0; !found && p->places[i]; i++)
-    found = real_program (p->places[i]);
+  for (int i = 0; parts[i]; i++)
+    g_queue_push_tail (rest, g_strdup (parts[i]));
+  while (!g_queue_is_empty (rest)) {
+    g_autofree char *part = g_queue_pop_head (rest);
+    g_autofree char *next = NULL;
+    char target[4096];
+    ssize_t n;
+
+    if (!*part || !strcmp (part, "."))
+      continue;
+    if (!strcmp (part, "..")) {
+      char *slash = strrchr (cur->str, '/');
+
+      if (cur->len <= strlen (home) || !slash)
+        goto out;              /* above the agent's home */
+      g_string_truncate (cur, slash - cur->str);
+      continue;
+    }
+    next = g_strconcat (cur->str, "/", part, NULL);
+    if (lstat (next, &st) != 0)
+      goto out;
+    if (!S_ISLNK (st.st_mode)) {
+      g_string_assign (cur, next);
+      continue;
+    }
+    if (++links > MAX_LINKS || (n = readlink (next, target, sizeof target - 1)) <= 0)
+      goto out;
+    target[n] = '\0';
+    {
+      g_auto (GStrv) tparts = NULL;
+      const char *rel = target;
+
+      if (target[0] == '/') {
+        /* inside, the agent's home is at the user's home's path: a link there is to the agent's home */
+        gsize hl = strlen (user_home);
+
+        if (strncmp (target, user_home, hl) != 0 || (target[hl] != '/' && target[hl] != '\0'))
+          goto out;
+        rel = target + hl;
+        g_string_assign (cur, home);
+      }
+      tparts = g_strsplit (rel, "/", -1);
+      for (int i = g_strv_length (tparts) - 1; i >= 0; i--)
+        g_queue_push_head (rest, g_strdup (tparts[i]));
+    }
+  }
+  if (stat (cur->str, &st) == 0 && S_ISREG (st.st_mode) &&
+      (program ? access (cur->str, X_OK) == 0 : st.st_size > 0))
+    found = g_strdup (cur->str);
+out:
+  g_queue_free_full (rest, g_free);
   return found;
 }
 
-static gboolean
-system_path (const char *path)
+char *
+devd_profile_installed (const DevdProfile *p, const char *home)
 {
-  return g_str_has_prefix (path, "/usr/") || g_str_has_prefix (path, "/opt/");
+  return devd_profile_resolve (home, p->program, TRUE);
 }
 
-GPtrArray *
-devd_profile_program_binds (const DevdProfile *p, const char *program)
+gboolean
+devd_profile_signed_in (const DevdProfile *p, const char *home)
 {
-  GPtrArray *binds = g_ptr_array_new_with_free_func (g_free);
-  g_autoptr (GPtrArray) protected = protected_dirs ();
-  const char *nm;
+  for (guint i = 0; p->signed_in[i]; i++) {
+    g_autofree char *f = devd_profile_resolve (home, p->signed_in[i], FALSE);
 
-  if (system_path (program))
-    return binds;
-  g_ptr_array_add (binds, g_strdup (program));
-  /* a program of npm's: its package, and the platform packages beside it, are in the same node_modules */
-  if ((nm = strstr (program, "/node_modules/"))) {
-    g_autofree char *dir = g_strndup (program, nm - program + strlen ("/node_modules"));
-    g_autofree char *why = NULL;
-
-    if (dir_allowed (dir, protected, &why))
-      g_ptr_array_add (binds, g_steal_pointer (&dir));
+    if (f)
+      return TRUE;
   }
-  for (guint i = 0; p->program_dirs[i]; i++)
-    if (!system_path (p->program_dirs[i]) && g_file_test (p->program_dirs[i], G_FILE_TEST_IS_DIR) &&
-        !g_file_test (p->program_dirs[i], G_FILE_TEST_IS_SYMLINK))
-      g_ptr_array_add (binds, g_strdup (p->program_dirs[i]));
-  return binds;
+  return FALSE;
+}
+
+char **
+devd_profile_installer (const DevdProfile *p)
+{
+  g_autofree char *agents = devd_agents_dir ();
+  GPtrArray *argv;
+
+  if (!p->installer)
+    return NULL;
+  argv = g_ptr_array_new ();
+  for (guint i = 0; p->installer[i]; i++) {
+    g_autoptr (GString) s = g_string_new (p->installer[i]);
+
+    g_string_replace (s, "{agents}", agents, 0);
+    g_ptr_array_add (argv, g_string_free (g_steal_pointer (&s), FALSE));
+  }
+  g_ptr_array_add (argv, NULL);
+  return (char **) g_ptr_array_free (argv, FALSE);
+}
+
+char **
+devd_profile_sign_in (const DevdProfile *p)
+{
+  GPtrArray *argv;
+
+  if (!p->sign_in_arguments)
+    return NULL;
+  argv = g_ptr_array_new ();
+  g_ptr_array_add (argv, g_build_filename (g_get_home_dir (), p->program, NULL));
+  for (guint i = 0; p->sign_in_arguments[i]; i++)
+    g_ptr_array_add (argv, g_strdup (p->sign_in_arguments[i]));
+  g_ptr_array_add (argv, NULL);
+  return (char **) g_ptr_array_free (argv, FALSE);
 }
 
 static char *
@@ -415,8 +430,7 @@ fill (const char *item, const char *mcp_server, const char *model)
 }
 
 char **
-devd_profile_command (const DevdProfile *p, const char *program, const char *prompt, const char *mcp_server,
-                      gboolean continue_)
+devd_profile_command (const DevdProfile *p, const char *prompt, const char *mcp_server, gboolean continue_)
 {
   char **args = continue_ ? p->continue_arguments : p->arguments;
   GPtrArray *argv;
@@ -424,7 +438,7 @@ devd_profile_command (const DevdProfile *p, const char *program, const char *pro
   if (!args)
     return NULL;
   argv = g_ptr_array_new ();
-  g_ptr_array_add (argv, g_strdup (program));
+  g_ptr_array_add (argv, g_build_filename (g_get_home_dir (), p->program, NULL));
   for (guint i = 0; args[i]; i++)
     g_ptr_array_add (argv, !strcmp (args[i], "{prompt}") ? g_strdup (prompt) : fill (args[i], mcp_server, p->model));
   g_ptr_array_add (argv, NULL);

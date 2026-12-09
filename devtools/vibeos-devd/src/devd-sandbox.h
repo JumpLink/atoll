@@ -36,11 +36,13 @@ char   **devd_sandbox_wrap_fetch (char **argv, const char *project_dir, const ch
  * `chdir` (NULL: the home), the network or not. A package's steps (devd-package.h) run so. */
 char   **devd_sandbox_wrap_dev   (char **argv, const char *const *ro, const char *const *rw, const char *chdir,
                                   gboolean network, GError **error);
-/* the same for a coding agent's session (devd-sessions.h): `ro` read-only, `rw` writable, starting in `chdir`, the
- * network on, `env` set in it (NAME=VALUE), and a session bus that lets through only `bus_calls` (NAME=RULE,
- * xdg-dbus-proxy's). Never without the sandbox: when it is off (VIBEOS_DEVD_SANDBOX=off) or missing, NULL with
+/* the same for a coding agent's session (devd-sessions.h): `home` the home (writable; NULL: an empty one), with
+ * `ro_home` (paths relative to it) read-only in it, `ro` read-only, `rw` writable, starting in `chdir`, the network
+ * on, `env` set in it (NAME=VALUE), and a session bus that lets through only `bus_calls` (NAME=RULE, xdg-dbus-proxy's;
+ * none: no bus at all). Never without the sandbox: when it is off (VIBEOS_DEVD_SANDBOX=off) or missing, NULL with
  * `error` (G_DBUS_ERROR_FAILED). */
-char   **devd_sandbox_wrap_session (char **argv, const char *const *ro, const char *const *rw, const char *chdir,
+char   **devd_sandbox_wrap_session (char **argv, const char *home, const char *const *ro_home,
+                                    const char *const *ro, const char *const *rw, const char *chdir,
                                     const char *const *env, const char *const *bus_calls, GError **error);
 /* the same for a preview of the built program `argv` (as the app `app_id`, with `permissions` declared) */
 char   **devd_sandbox_wrap_run   (const char *app_id, char **argv, const char *project_dir, const char *build_dir,

@@ -29,8 +29,7 @@ static const char SCHEMA[] =
   "  id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, event TEXT NOT NULL, project TEXT, detail TEXT);"
   "CREATE TABLE IF NOT EXISTS sessions ("
   "  job INTEGER PRIMARY KEY, profile TEXT NOT NULL, name TEXT NOT NULL, provider TEXT NOT NULL,"
-  "  stopped_by TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '');"
-  "PRAGMA user_version = 1;";
+  "  stopped_by TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'agent');";
 
 gboolean
 devd_db_open (const char *path, GError **error)
@@ -53,6 +52,24 @@ devd_db_open (const char *path, GError **error)
     sqlite3_free (message);
     devd_db_close ();
     return FALSE;
+  }
+  /* version 2: a session's kind (an agent's, an install, a sign-in); a database of version 1 has it added */
+  {
+    sqlite3_stmt *st = NULL;
+    int version = 0;
+
+    if (sqlite3_prepare_v2 (db, "PRAGMA user_version", -1, &st, NULL) == SQLITE_OK && sqlite3_step (st) == SQLITE_ROW)
+      version = sqlite3_column_int (st, 0);
+    sqlite3_finalize (st);
+    if (version == 1 &&
+        sqlite3_exec (db, "ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent'", NULL, NULL,
+                      &message) != SQLITE_OK) {
+      g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_FAILED, "cannot set up %s: %s", path, message);
+      sqlite3_free (message);
+      devd_db_close ();
+      return FALSE;
+    }
+    sqlite3_exec (db, "PRAGMA user_version = 2", NULL, NULL, NULL);
   }
   g_chmod (path, 0600);
   return TRUE;
@@ -270,13 +287,14 @@ devd_session_row_free (DevdSessionRow *row)
   g_free (row->provider);
   g_free (row->stopped_by);
   g_free (row->message);
+  g_free (row->kind);
   g_free (row);
 }
 
 void
-devd_db_session_add (guint job, const char *profile, const char *name, const char *provider)
+devd_db_session_add (guint job, const char *kind, const char *profile, const char *name, const char *provider)
 {
-  sqlite3_stmt *st = prepare ("INSERT INTO sessions (job, profile, name, provider) VALUES (?, ?, ?, ?)");
+  sqlite3_stmt *st = prepare ("INSERT INTO sessions (job, profile, name, provider, kind) VALUES (?, ?, ?, ?, ?)");
 
   if (!st)
     return;
@@ -284,6 +302,7 @@ devd_db_session_add (guint job, const char *profile, const char *name, const cha
   sqlite3_bind_text (st, 2, profile, -1, SQLITE_STATIC);
   sqlite3_bind_text (st, 3, name, -1, SQLITE_STATIC);
   sqlite3_bind_text (st, 4, provider, -1, SQLITE_STATIC);
+  sqlite3_bind_text (st, 5, kind, -1, SQLITE_STATIC);
   run (st);
 }
 
@@ -303,7 +322,7 @@ devd_db_session_end (guint job, const char *stopped_by, const char *message)
 DevdSessionRow *
 devd_db_session_get (guint job)
 {
-  sqlite3_stmt *st = prepare ("SELECT job, profile, name, provider, stopped_by, message FROM sessions WHERE job = ?");
+  sqlite3_stmt *st = prepare ("SELECT job, profile, name, provider, stopped_by, message, kind FROM sessions WHERE job = ?");
   DevdSessionRow *row = NULL;
 
   if (!st)
@@ -317,6 +336,7 @@ devd_db_session_get (guint job)
     row->provider = g_strdup ((const char *) sqlite3_column_text (st, 3));
     row->stopped_by = g_strdup ((const char *) sqlite3_column_text (st, 4));
     row->message = g_strdup ((const char *) sqlite3_column_text (st, 5));
+    row->kind = g_strdup ((const char *) sqlite3_column_text (st, 6));
   }
   sqlite3_finalize (st);
   return row;

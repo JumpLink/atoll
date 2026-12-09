@@ -16,6 +16,21 @@ devd_projects_dir (void)
 }
 
 char *
+devd_agents_homes_dir (void)
+{
+  return root () ? g_build_filename (root (), "agents", NULL)
+                 : g_build_filename (g_get_user_data_dir (), "vibeos", "agents", NULL);
+}
+
+char *
+devd_agent_home (const char *profile)
+{
+  g_autofree char *dir = devd_agents_homes_dir ();
+
+  return g_build_filename (dir, profile, NULL);
+}
+
+char *
 devd_project_dir (const char *app_id)
 {
   g_autofree char *dir = devd_projects_dir ();

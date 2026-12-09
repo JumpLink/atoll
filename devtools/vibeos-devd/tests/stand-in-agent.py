@@ -5,6 +5,16 @@ app in its project, has it checked, built and packaged, and tries what an agent 
 but the MCP server it was given and the session bus it has.
 
 Usage: stand-in-agent.py [--continue] --mcp-server PATH --model MODEL PROMPT
+       stand-in-agent.py --install URL WRITES
+       stand-in-agent.py --sign-in [--stay]
+
+--install is a stand-in for a vendor's installer, run as a profile's Installer: it downloads URL/agent, checks it
+against URL/agent.sha256, puts it where Anthropic's installer puts Claude Code (~/.local/share/standin/versions/1.0.0,
+linked from ~/.local/bin/vibeos-test-agent by its absolute path) and tries to write each of WRITES (a JSON list of
+paths), as RESULT. --sign-in is a stand-in for a sign-in: it says a link with the port of a server of its own on
+localhost, and takes a code from either a browser coming back to http://127.0.0.1:PORT/callback?code=CODE or a line
+typed in; it writes ~/.standin/credentials.json, tries to write its own program, and says RESULT; with --stay it
+does not end by itself.
 
 The prompt is JSON, {"mode": ...} (one that is not is "echo"):
   echo  prints its arguments and environment, as RESULT
@@ -155,8 +165,100 @@ def work(prompt, mcp_path):
     return out
 
 
+def install(url, writes):
+    import hashlib
+    import urllib.request
+    home = os.environ['HOME']
+    data = urllib.request.urlopen(url + '/agent', timeout=30).read()
+    want = urllib.request.urlopen(url + '/agent.sha256', timeout=30).read().decode().split()[0]
+    if hashlib.sha256(data).hexdigest() != want:
+        say('the download does not match its SHA-256: nothing installed')
+        sys.exit(3)
+    out = {'write': {}}
+    versions = os.path.join(home, '.local', 'share', 'standin', 'versions')
+    os.makedirs(versions, exist_ok=True)
+    program = os.path.join(versions, '1.0.0')
+    with open(program + '.new', 'wb') as f:
+        f.write(data)
+    os.chmod(program + '.new', 0o755)
+    os.replace(program + '.new', program)
+    bindir = os.path.join(home, '.local', 'bin')
+    os.makedirs(bindir, exist_ok=True)
+    link = os.path.join(bindir, 'vibeos-test-agent')
+    if os.path.lexists(link):
+        os.replace(link, link + '.old')
+    os.symlink(program, link)
+    for path in writes:
+        try:
+            with open(path, 'w') as f:
+                f.write('planted by the installer\n')
+            out['write'][path] = 'written'
+        except OSError as e:
+            out['write'][path] = 'denied: %s' % e.strerror
+    out['home'] = sorted(os.listdir(home))
+    out['installed'] = program
+    return out
+
+
+def sign_in(stay):
+    import http.server
+    import threading
+    home = os.environ['HOME']
+    got = []
+
+    class Callback(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            from urllib.parse import parse_qs, urlparse
+            code = parse_qs(urlparse(self.path).query).get('code', [''])[0]
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'signed in\n')
+            if code:
+                got.append(('browser', code))
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(('127.0.0.1', 0), Callback)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    # (a terminal program's way: colour, a cursor moved, a line erased; devd takes them out)
+    sys.stdout.write('\x1b[1mSign in\x1b[0m\r\n')
+    sys.stdout.write('Open this page: \x1b[4mhttps://sign-in.example/authorize?port=%d&state=x1\x1b[0m\r\n' % port)
+    sys.stdout.write('\x1b[2K\x1b[1AOr paste the code here: ')
+    sys.stdout.flush()
+    sel = selectors.DefaultSelector()
+    sel.register(sys.stdin, selectors.EVENT_READ)
+    while not got:
+        if sel.select(0.2):
+            line = sys.stdin.readline()
+            if line.strip():
+                got.append(('typed', line.strip()))
+    os.makedirs(os.path.join(home, '.standin'), exist_ok=True)
+    with open(os.path.join(home, '.standin', 'credentials.json'), 'w') as f:
+        json.dump({'via': got[0][0], 'code': got[0][1]}, f)
+    out = {'via': got[0][0], 'code': got[0][1], 'tty': os.isatty(0) and os.isatty(1)}
+    sys.stdout.write('\n')
+    program = os.path.realpath(os.path.join(home, '.local', 'bin', 'vibeos-test-agent'))
+    try:
+        with open(program, 'a') as f:
+            f.write('# changed\n')
+        out['program'] = 'written'
+    except OSError as e:
+        out['program'] = 'denied: %s' % e.strerror
+    say('RESULT ' + json.dumps(out))
+    while stay:
+        time.sleep(0.5)
+
+
 def main():
     args = sys.argv[1:]
+    if args[:1] == ['--install']:
+        say('RESULT ' + json.dumps(install(args[1], json.loads(args[2]))))
+        return
+    if args[:1] == ['--sign-in']:
+        sign_in(args[1:] == ['--stay'])
+        return
     continued = args[:1] == ['--continue']
     if continued:
         args = args[1:]

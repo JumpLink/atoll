@@ -20,6 +20,8 @@ char *devd_package_out_dir (const char *app_id);     /* ~/.local/state/vibeos/de
 char *devd_templates_dir  (void);
 char *devd_docs_dir       (void);                    /* the SDK's documents (VIBEOS_SDK_DOCS) */
 char *devd_agents_dir     (void);                    /* the coding agents' profiles (VIBEOS_SDK_AGENTS) */
-char *devd_dev_mcp_path   (void);                    /* vibeos-dev-mcp, the agents' MCP server (VIBEOS_DEV_MCP) */
+char *devd_dev_mcp_path   (void);
+char *devd_agents_homes_dir (void);                  /* ~/.local/share/vibeos/agents */
+char *devd_agent_home     (const char *profile);     /* … /<profile id>: the agent's own home, devd's */                    /* vibeos-dev-mcp, the agents' MCP server (VIBEOS_DEV_MCP) */
 
 G_END_DECLS

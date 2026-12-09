@@ -1,3 +1,4 @@
+#define _GNU_SOURCE              /* posix_openpt, ptsname_r */
 #include "devd-jobs.h"
 
 #include "devd-caps.h"
@@ -15,8 +16,10 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <termios.h>
 #include <unistd.h>
 
 #define DEFAULT_TIMEOUT_S  900          /* a build gets 15 minutes */
@@ -85,6 +88,12 @@ struct _Job {
   int          timeout_s;      /* when it is stopped, seconds; 0: a build's (VIBEOS_DEVD_BUILD_TIMEOUT) */
   char        *stopped_by;     /* why it was cancelled: "user", "dev-mode" (a session's) */
   gint64       started;
+  /* a terminal (devd_jobs_session's `terminal`): its pty's devd end, and how far into an escape the output is */
+  gboolean     terminal;
+  int          term_fd;
+  guint        term_watch;
+  int          term_state;
+  gboolean     term_line;      /* the output's line has something on it */
 };
 
 static struct {
@@ -120,9 +129,12 @@ step_free (Step *s)
   g_free (s);
 }
 
+static void term_close (Job *job);
+
 static void
 job_free (Job *job)
 {
+  term_close (job);
   g_clear_pointer (&job->steps, g_ptr_array_unref);
   g_clear_object (&job->proc);
   g_clear_pointer (&job->install, devd_install_free);
@@ -355,6 +367,163 @@ sandboxed (Job *job, Step *step, GError **error)
 }
 
 /* runs the job's current step; a failure to start it ends the job */
+/* ---- a terminal's output: the text, without the terminal's escapes ---- */
+
+enum { T_TEXT, T_ESC, T_CSI, T_OSC, T_OSC_ESC, T_SKIP };
+
+static void
+term_newline (Job *job, GString *out)
+{
+  if (job->term_line)
+    g_string_append_c (out, '\n');
+  job->term_line = FALSE;
+}
+
+/* A terminal program redraws: a cursor moved up or home, a line erased or a carriage return start a new line here, so
+ * that what was written before stays apart from what comes after (a link is never joined to the next word) */
+static void
+term_clean (Job *job, const guchar *in, gsize n, GString *out)
+{
+  for (gsize i = 0; i < n; i++) {
+    guchar c = in[i];
+
+    switch (job->term_state) {
+    case T_TEXT:
+      if (c == 0x1b)
+        job->term_state = T_ESC;
+      else if (c == '\r' || c == '\n')
+        term_newline (job, out);
+      else if (c == '\t' || (c >= 0x20 && c != 0x7f)) {
+        g_string_append_c (out, (char) c);
+        job->term_line = TRUE;
+      }
+      break;
+    case T_ESC:
+      job->term_state = c == '[' ? T_CSI : c == ']' ? T_OSC : strchr ("()*+#%", c) ? T_SKIP : T_TEXT;
+      break;
+    case T_CSI:
+      if (c >= 0x40 && c <= 0x7e) {
+        if (strchr ("ABEFGHJKSTdf", c))
+          term_newline (job, out);
+        else if (c == 'C' && job->term_line)
+          g_string_append_c (out, ' ');
+        job->term_state = T_TEXT;
+      }
+      break;
+    case T_OSC:
+      job->term_state = c == 0x07 ? T_TEXT : c == 0x1b ? T_OSC_ESC : T_OSC;
+      break;
+    case T_OSC_ESC:
+      job->term_state = c == '\\' ? T_TEXT : T_OSC;
+      break;
+    default:
+      job->term_state = T_TEXT;
+    }
+  }
+}
+
+/* what the terminal has: into the log, cleaned; FALSE once it is closed (the program and all it started are gone) */
+static gboolean
+term_read (Job *job)
+{
+  guchar buf[4096];
+  ssize_t n;
+
+  while ((n = read (job->term_fd, buf, sizeof buf)) > 0) {
+    g_autoptr (GString) out = g_string_new (NULL);
+    g_autofree char *text = NULL;
+
+    term_clean (job, buf, (gsize) n, out);
+    if (out->len) {
+      text = g_utf8_make_valid (out->str, out->len);
+      log_line (job->id, text);
+    }
+  }
+  return n < 0 && (errno == EAGAIN || errno == EINTR);
+}
+
+static gboolean
+on_term (int fd, GIOCondition condition, gpointer data)
+{
+  Job *job = data;
+
+  if (term_read (job))
+    return G_SOURCE_CONTINUE;
+  job->term_watch = 0;
+  term_close (job);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+term_close (Job *job)
+{
+  if (job->term_fd >= 0) {
+    term_read (job);
+    if (job->term_line)
+      log_line (job->id, "\n");
+    job->term_line = FALSE;
+    close (job->term_fd);
+  }
+  job->term_fd = -1;
+  if (job->term_watch)
+    g_source_remove (job->term_watch);
+  job->term_watch = 0;
+}
+
+/* a pty: its devd end in job->term_fd, the program's end returned (-1 and `error` when there is none) */
+static int
+term_open (Job *job, GError **error)
+{
+  struct winsize size = { .ws_row = 50, .ws_col = 1000 };
+  char name[128];
+  int master = posix_openpt (O_RDWR | O_NOCTTY | O_CLOEXEC), slave = -1;
+
+  if (master < 0 || grantpt (master) != 0 || unlockpt (master) != 0 || ptsname_r (master, name, sizeof name) != 0 ||
+      (slave = open (name, O_RDWR | O_NOCTTY | O_CLOEXEC)) < 0) {
+    g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno), "cannot make a terminal: %s", g_strerror (errno));
+    if (master >= 0)
+      close (master);
+    return -1;
+  }
+  ioctl (master, TIOCSWINSZ, &size);
+  g_unix_set_fd_nonblocking (master, TRUE, NULL);
+  job->term_fd = master;
+  job->term_state = T_TEXT;
+  job->term_line = FALSE;
+  return slave;
+}
+
+gboolean
+devd_jobs_input (guint id, const char *text, GError **error)
+{
+  Job *job = g_hash_table_lookup (J.jobs, GUINT_TO_POINTER (id));
+  g_autofree char *keys = g_strdup (text);
+  gsize left = strlen (keys);
+  const char *at = keys;
+
+  if (!job || !job->terminal || job->term_fd < 0 || !job->proc) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "job %u is not running on a terminal", id);
+    return FALSE;
+  }
+  for (char *c = keys; *c; c++)
+    if (*c == '\n')
+      *c = '\r';
+  while (left) {
+    ssize_t n = write (job->term_fd, at, left);
+
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0) {
+      g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "cannot type into job %u: %s", id,
+                   n < 0 ? g_strerror (errno) : "it takes no more");
+      return FALSE;
+    }
+    at += n;
+    left -= (gsize) n;
+  }
+  return TRUE;
+}
+
 static void
 start_job (Job *job)
 {
@@ -426,9 +595,26 @@ start_job (Job *job)
   if (write (fd, header, strlen (header)) < 0)
     g_debug ("cannot write %s", path);
 
-  launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDERR_MERGE);
-  g_subprocess_launcher_take_stdout_fd (launcher, fd);
-  g_subprocess_launcher_set_stdin_file_path (launcher, "/dev/null");
+  if (job->terminal) {
+    int slave = term_open (job, &error);
+
+    close (fd);
+    if (slave < 0) {
+      g_autofree char *message = g_strdup (error->message);
+
+      g_clear_error (&error);
+      fail (job, message, 126);
+      return;
+    }
+    launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_NONE);
+    g_subprocess_launcher_take_stdin_fd (launcher, dup (slave));
+    g_subprocess_launcher_take_stdout_fd (launcher, dup (slave));
+    g_subprocess_launcher_take_stderr_fd (launcher, slave);
+  } else {
+    launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDERR_MERGE);
+    g_subprocess_launcher_take_stdout_fd (launcher, fd);
+    g_subprocess_launcher_set_stdin_file_path (launcher, "/dev/null");
+  }
   g_subprocess_launcher_set_cwd (launcher, step->cwd ? step->cwd : job->cwd);
   g_subprocess_launcher_set_child_setup (launcher, new_session, NULL, NULL);
   job->proc = g_subprocess_launcher_spawnv (launcher, (const char *const *) argv, &error);
@@ -449,6 +635,11 @@ start_job (Job *job)
     if (pid)
       devd_db_job_set_pid (job->id, atoi (pid), devd_process_start (atoi (pid)));
   }
+  /* the program's end of the terminal is the program's alone: once it and all it started are gone, devd's end reads
+   * nothing more */
+  g_clear_object (&launcher);
+  if (job->terminal && job->term_fd >= 0)
+    job->term_watch = g_unix_fd_add (job->term_fd, G_IO_IN | G_IO_HUP | G_IO_ERR, on_term, job);
   if (J.events.progress && job->steps->len > 1)
     J.events.progress (job->id, step->phase, J.data);
   g_subprocess_wait_async (job->proc, NULL, on_step_done, job);
@@ -482,6 +673,7 @@ finish (Job *job, const char *state, int exit_status)
   gint64 now = g_get_real_time () / G_USEC_PER_SEC;
   guint id = job->id;
 
+  term_close (job);              /* (what it wrote last goes first) */
   if (job->timed_out) {
     g_autofree char *message = g_strdup_printf ("the %s ran for more than %d s and was stopped",
                                                 job->kind == KIND_SESSION ? "session" : "job",
@@ -492,6 +684,11 @@ finish (Job *job, const char *state, int exit_status)
       J.events.failed (id, message, J.data);
     final_state = job->kind == KIND_SESSION ? "cancelled" : "failed";
     why = g_steal_pointer (&message);
+  } else if (job->cancelled && !g_strcmp0 (job->stopped_by, "signed-in")) {
+    /* a sign-in that signed in, and whose program did not end by itself */
+    final_state = "succeeded";
+    why = g_strdup ("signed in");
+    log_note (id, "[%s]", why);
   } else if (job->cancelled) {
     final_state = "cancelled";
     if (!g_strcmp0 (job->stopped_by, "dev-mode"))
@@ -668,6 +865,7 @@ job_new (const char *project, Kind kind)
 {
   Job *job = g_new0 (Job, 1);
 
+  job->term_fd = -1;
   job->project = g_strdup (project);
   job->kind = kind;
   job->steps = g_ptr_array_new_with_free_func ((GDestroyNotify) step_free);
@@ -794,7 +992,8 @@ devd_jobs_run (const char *project, GError **error)
 }
 
 guint
-devd_jobs_session (const char *project, char **argv, const char *cwd, int timeout_s, GError **error)
+devd_jobs_session (const char *project, char **argv, const char *cwd, int timeout_s, gboolean terminal,
+                   GError **error)
 {
   Step *step;
   Job *job;
@@ -808,6 +1007,7 @@ devd_jobs_session (const char *project, char **argv, const char *cwd, int timeou
   job->src = g_strdup (cwd);
   job->cwd = g_strdup (cwd);
   job->timeout_s = timeout_s;
+  job->terminal = terminal;
   step = g_new0 (Step, 1);
   step->phase = g_strdup ("session");
   step->argv = g_strdupv (argv);

@@ -1,21 +1,23 @@
-# A coding agent for vibeos-devd's sessions: what devd needs to start it on a project, as data (the keys are in
-# vibeos-devd's devd-profiles.h, and in docs/developer/agents.md). Never a key: the agent keeps its own sign-in.
+# A coding agent for vibeos-devd: how devd installs it, signs it in and starts it on a project, as data (the keys are
+# in vibeos-devd's devd-profiles.h, and in docs/developer/agents.md). Never a key: the agent keeps its own sign-in, in
+# its own home (~/ here), ~/.local/share/vibeos/agents/<id>, which is devd's. The agent never runs outside the
+# developer sandbox, not even to install it or sign in.
 [Profile]
 Name=GLM (OpenCode)
 Agent=OpenCode
 Provider=Z.ai
 Model=zai-coding-plan/glm-5.4
 Disclosure=OpenCode sends what you ask, and the files of the project it works on, to Z.ai, under your own GLM Coding Plan. Z.ai's terms and privacy policy apply.
-Install=Install OpenCode in a terminal: curl -fsSL https://opencode.ai/v2/install | bash. Or with npm: npm install -g @opencode/cli
-SignIn=Run opencode auth login zai-coding-plan in a terminal and give it the API key of your GLM Coding Plan (z.ai). OpenCode keeps it in ~/.local/share/opencode, which only OpenCode's sessions can use.
-Program=opencode
-Places=~/.opencode/bin/opencode;~/.local/bin/opencode;/usr/local/bin/opencode;/usr/bin/opencode;
-ProgramDirs=~/.opencode;
-# run: one prompt, permissions granted (no one is there to ask), standalone: never the shared background server,
-# which would run outside the sandbox. The MCP server, this session's, comes in the environment.
+Install=Installs OpenCode with its own installer (opencode.ai/v2/install), in a folder of its own. Nothing else of yours is touched.
+SignIn=Signs in to Z.ai: paste the API key of your GLM Coding Plan (z.ai) into Vibe.
+Installer=/bin/bash;-c;set -o pipefail\; curl -fsSL https://opencode.ai/v2/install | bash;
+Program=~/.opencode/bin/opencode
+ProgramDirs=~/.opencode/bin;
+# "opencode auth login zai-coding-plan": the provider's API key, typed in; the key is kept in ~/.local/share/opencode/auth.json
+SignInArguments=auth;login;zai-coding-plan;
+SignedIn=~/.local/share/opencode/auth.json;
+# run: one prompt, permissions granted (no one is there to ask), standalone: never the shared background server.
+# The MCP server, this session's, comes in the environment.
 Arguments=run;--standalone;--auto;--model;{model};{prompt};
 ContinueArguments=run;--standalone;--auto;--continue;--model;{model};{prompt};
-# its configuration, its data (the sign-in) and its cache; not ~/.local/state/opencode, where a shared server says
-# where it is
-ConfigDirs=~/.config/opencode;~/.local/share/opencode;~/.cache/opencode;
 Environment=OPENCODE_CONFIG_CONTENT={"mcp":{"vibeos":{"type":"local","command":["{mcp-server}"]}}};

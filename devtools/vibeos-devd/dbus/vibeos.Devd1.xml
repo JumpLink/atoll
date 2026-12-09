@@ -224,16 +224,20 @@
     <!-- the agents: id (s, "claude-code"), name (s, what the user sees: "Claude Code", "DeepSeek (OpenCode)"), agent
          (s, the program: "OpenCode"), provider (s, who gets the prompts and the project's files: "DeepSeek"), model
          (s, "" for the agent's own default), disclosure (s, the sentence that says so, shown before a first session
-         with it), installed (b), program (s, where it was found, "" when not), install (s, how to install it, which
-         devd never does), sign-in (s, how to sign in to it, which devd never does either), writable (as, its own
-         directories the session can write besides the project), can-continue (b, whether "continue" works) -->
+         with it), installed (b, by devd, in the agent's own home: never PATH or the user's ~/.local/bin), program (s,
+         where its program is in that home, "" when not installed), signed-in (b, one of its sign-in files is in its
+         home), can-install (b, InstallAgent works), can-sign-in (b, SignIn works), install and sign-in (s, one line
+         each on what installing and signing in do), writable (as, the agent's own home, the one directory of the
+         user's besides the project that it writes), can-continue (b, whether "continue" works) -->
     <method name="ListProfiles">
       <arg type="aa{sv}" name="profiles" direction="out"/>
     </method>
-    <!-- starts the agent of `profile` on `project` with `prompt` (1 to 16384 bytes of text): a "session" job, running
-         at once. Options: continue (b, the agent goes on with its last conversation in this project). DevModeOff
-         while Vibe Dev mode is off; NotInstalled when the agent is not found (its message says how to install it);
-         Busy while another session runs; Failed when the sandbox or the caps are not there (fail closed) -->
+    <!-- starts the agent of `profile` on `project` with `prompt` (1 to 16384 bytes of text): a session of kind "agent",
+         running at once, with the agent's own home as its home. Options: continue (b, the agent goes on with its last
+         conversation in this project). DevModeOff while Vibe Dev mode is off; NotInstalled when devd has not
+         installed it (InstallAgent); NotSignedIn when it has a sign-in and none of its sign-in files is there
+         (SignIn); Busy while another session of any kind runs; Failed when the sandbox or the caps are not there
+         (fail closed) -->
     <method name="StartSession">
       <arg type="s" name="project" direction="in"/>
       <arg type="s" name="profile" direction="in"/>
@@ -241,12 +245,42 @@
       <arg type="a{sv}" name="options" direction="in"/>
       <arg type="u" name="session" direction="out"/>
     </method>
+    <!-- installs the agent of `profile` with its vendor's own installer (the profile's Installer): a session of kind
+         "install", in the developer sandbox with the network on and the agent's own home
+         (~/.local/share/vibeos/agents/<profile>) as its home, the only thing it can write; no project, nothing else
+         of the user's, no session bus. Running it again updates the agent. No options yet. DevModeOff, Busy and
+         Failed as StartSession's; NotSupported when the profile has no installer -->
+    <method name="InstallAgent">
+      <arg type="s" name="profile" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="session" direction="out"/>
+    </method>
+    <!-- signs in to the agent of `profile`: its sign-in command (the profile's SignInArguments, "auth login" or
+         "login") as a session of kind "sign-in", on a terminal of devd's, in the same sandbox: the agent's home
+         writable but for its program, no project. The https links it writes come as SessionLink (the page to sign in
+         at: Vibe shows it for the user to open); a sign-in that asks for a code reads it from SendInput. It ends by
+         itself once signed in; one whose program does not is stopped a few seconds after its sign-in file appears,
+         and ends "succeeded" with stopped-by "signed-in". NotInstalled when devd has not installed it; NotSupported
+         when it has no sign-in of its own; DevModeOff, Busy and Failed as StartSession's -->
+    <method name="SignIn">
+      <arg type="s" name="profile" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="session" direction="out"/>
+    </method>
+    <!-- types `text` (1 to 4096 bytes) into a running sign-in's terminal, each "\n" as the Enter key ("CODE\n" for a
+         pasted code). InvalidArgs for any other session, or one that has ended -->
+    <method name="SendInput">
+      <arg type="u" name="session" direction="in"/>
+      <arg type="s" name="text" direction="in"/>
+    </method>
     <!-- stops it (SIGTERM, SIGKILL after 5 s); it ends as cancelled, stopped-by "user" -->
     <method name="StopSession">
       <arg type="u" name="session" direction="in"/>
     </method>
-    <!-- a session: id (u), project (s), profile (s), name (s), provider (s), state ("running", then "succeeded",
-         "failed" or "cancelled"), stopped-by (s: "" or "user", "dev-mode", "timeout"; "" with "cancelled" when
+    <!-- a session: id (u), kind (s: "agent", "install" or "sign-in"), project (s, "" for an install or a sign-in),
+         links (as, the https links a sign-in wrote, in order; empty for the others), profile (s), name (s), provider
+         (s), state ("running", then "succeeded",
+         "failed" or "cancelled"), stopped-by (s: "" or "user", "dev-mode", "timeout", "signed-in"; "" with "cancelled" when
          vibeos-devd itself stopped), message (s, why it failed or was stopped, for the user), exit-status (i), started
          and finished (x), output-size (t) -->
     <method name="GetSession">
@@ -259,7 +293,7 @@
       <arg type="aa{sv}" name="sessions" direction="out"/>
     </method>
     <!-- up to 64 KiB of what the agent wrote (its standard output and error) from byte `offset`, and the offset to
-         ask for next: GetJobLog's -->
+         ask for next: GetJobLog's. A sign-in's is its terminal's text, with the terminal's escapes taken out -->
     <method name="ReadOutput">
       <arg type="u" name="session" direction="in"/>
       <arg type="t" name="offset" direction="in"/>
@@ -276,6 +310,11 @@
     <signal name="SessionOutput">
       <arg type="u" name="session"/>
       <arg type="t" name="size"/>
+    </signal>
+    <!-- a sign-in wrote an https link (the page to sign in at), once each, at most 16 -->
+    <signal name="SessionLink">
+      <arg type="u" name="session"/>
+      <arg type="s" name="url"/>
     </signal>
   </interface>
 </node>

@@ -43,12 +43,14 @@ typedef struct {
   guint  job;
   char  *profile, *name, *provider;
   char  *stopped_by, *message;
+  char  *kind;                  /* "agent", "install", "sign-in" */
 } DevdSessionRow;
 
 void            devd_session_row_free (DevdSessionRow *row);
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (DevdSessionRow, devd_session_row_free)
 
-void            devd_db_session_add  (guint job, const char *profile, const char *name, const char *provider);
+void            devd_db_session_add  (guint job, const char *kind, const char *profile, const char *name,
+                                      const char *provider);
 void            devd_db_session_end  (guint job, const char *stopped_by, const char *message);
 DevdSessionRow *devd_db_session_get  (guint job);
 /* the sessions of a project (NULL: every project), the newest first, at most `limit`: their job ids (guint) */

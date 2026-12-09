@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 
 DEVD, SDK, TEMPLATES = (os.path.abspath(p) for p in sys.argv[1:4])
 del sys.argv[1:4]
@@ -1489,11 +1490,12 @@ NO_SESSIONS = (NO_SANDBOX if not SANDBOX else
 STAND_IN_PROFILE = {
     'Name': 'Stand-in', 'Agent': 'Stand-in', 'Provider': 'Nobody', 'Model': 'test/model-1',
     'Disclosure': 'The stand-in sends nothing to anyone.', 'Disclosure[de]': 'Der Platzhalter schickt nichts.',
-    'Install': 'It comes with the tests.', 'SignIn': 'It needs none.',
-    'Program': 'vibeos-test-agent-not-on-path', 'Places': '~/nowhere/agent;@BIN@/vibeos-test-agent;',
+    'Install': 'It comes with the tests.', 'SignIn': 'It signs in to nobody.',
+    'Installer': '/usr/bin/python3;-I;{agents}/stand-in-agent.py;--install;http://127.0.0.1:9;[];',
+    'Program': '~/.local/bin/vibeos-test-agent', 'ProgramDirs': '~/.local/share/standin;~/.local/bin;~/.nothing;',
+    'SignInArguments': '--sign-in;', 'SignedIn': '~/.standin/credentials.json;',
     'Arguments': '--mcp-server;{mcp-server};--model;{model};{prompt};',
     'ContinueArguments': '--continue;--mcp-server;{mcp-server};--model;{model};{prompt};',
-    'ConfigDirs': '~/.standin;',
     'Environment': 'STANDIN_SETTING=x {model} y;STANDIN_SERVER={mcp-server};',
 }
 
@@ -1514,7 +1516,7 @@ class SessionEnv(Env):
     vibeos.Dictate schema compiled into the test's directory, or none: no Vibe), and a directory of agent profiles of
     its own with the stand-in in it"""
 
-    def __init__(self, dev_mode=True, schema=True, **extra):
+    def __init__(self, dev_mode=True, schema=True, installed=True, **extra):
         super().__init__(home=True, **extra)
         self.agents = os.path.join(self.base, 'agents')
         self.bin = os.path.join(self.base, 'bin')
@@ -1523,6 +1525,8 @@ class SessionEnv(Env):
             os.mkdir(d)
         shutil.copy(STAND_IN, os.path.join(self.bin, 'vibeos-test-agent'))
         os.chmod(os.path.join(self.bin, 'vibeos-test-agent'), 0o755)
+        # the installer's script, where a profile's {agents} is
+        shutil.copy(STAND_IN, os.path.join(self.agents, 'stand-in-agent.py'))
         if schema:
             shutil.copy(DICTATE_SCHEMA, schemas)
             subprocess.run(['glib-compile-schemas', schemas], check=True)
@@ -1532,7 +1536,32 @@ class SessionEnv(Env):
         self.env.update(extra)
         self.set_dev_mode(dev_mode)
         self.profile('stand-in')
+        if installed:
+            self.install_stand_in()
+            self.sign_in_stand_in()
         self.monitor = None
+
+    def agent_home(self, id='stand-in'):
+        return os.path.join(self.home, '.local', 'share', 'vibeos', 'agents', id)
+
+    def install_stand_in(self, id='stand-in'):
+        """the stand-in, where its installer puts it (as InstallAgent would): the program in the agent's home, linked
+        by its path inside (the user's home's path)"""
+        home = self.agent_home(id)
+        os.makedirs(os.path.join(home, '.local', 'share', 'standin', 'versions'), exist_ok=True)
+        os.makedirs(os.path.join(home, '.local', 'bin'), exist_ok=True)
+        program = os.path.join(home, '.local', 'share', 'standin', 'versions', '1.0.0')
+        shutil.copy(STAND_IN, program)
+        os.chmod(program, 0o755)
+        os.symlink(os.path.join(self.home, '.local', 'share', 'standin', 'versions', '1.0.0'),
+                   os.path.join(home, '.local', 'bin', 'vibeos-test-agent'))
+        return program
+
+    def sign_in_stand_in(self, id='stand-in'):
+        d = os.path.join(self.agent_home(id), '.standin')
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'credentials.json'), 'w') as f:
+            f.write('{"via": "test"}')
 
     def set_dev_mode(self, on):
         d = os.path.join(self.home, '.config', 'glib-2.0', 'settings')
@@ -1631,83 +1660,265 @@ class Sessions(unittest.TestCase):
 
     def test_profiles(self):
         e = self.env()
-        e.profile('missing', Program='no-such-agent-here', Places='~/nowhere/agent;', ContinueArguments=None)
+        e.profile('missing', Program='~/nowhere/agent', ContinueArguments=None, Installer=None, SignInArguments=None,
+                  SignedIn=None)
         # none of these is a profile devd takes
         bad = {
             'leaks-key': dict(Environment='OPENAI_API_KEY=sk-not-a-key;'),
             'leaks-token': dict(Environment='MY_TOKEN_FILE=/x;'),
             'sets-home': dict(Environment='HOME=/x;'),
             'preloads': dict(Environment='LD_PRELOAD=/x;'),
-            'reads-ssh': dict(ConfigDirs='~/.ssh;'),
-            'reads-keyrings': dict(ConfigDirs='~/.local/share;'),
-            'whole-home': dict(ConfigDirs='~/;'),
-            'devd-projects': dict(ConfigDirs='~/.local/share/vibeos/projects/top.example.a;'),
-            'devd-state': dict(ConfigDirs='~/.local/state;'),
-            'outside-home': dict(ConfigDirs='/etc;'),
-            'up-and-out': dict(ConfigDirs='~/../x;'),
-            'relative': dict(ConfigDirs='.standin;'),
+            'system-program': dict(Program='/usr/bin/sh'),
+            'program-name': dict(Program='claude'),
+            'up-and-out': dict(Program='~/../x'),
+            'dirs-outside': dict(ProgramDirs='/usr;'),
+            'dirs-up': dict(ProgramDirs='~/a/../../b;'),
+            'signed-in-outside': dict(SignedIn='/etc/passwd;'),
+            'no-signed-in': dict(SignedIn=None),
+            'relative-installer': dict(Installer='python3;x;'),
             'no-prompt': dict(Arguments='--go;'),
             'two-prompts': dict(Arguments='{prompt};{prompt};'),
             'glued-prompt': dict(Arguments='--p={prompt};'),
             'prompt-in-env': dict(Environment='X={prompt};'),
             'no-name': dict(Name=None),
             'no-disclosure': dict(Disclosure=None),
-            'odd-program': dict(Program='../bin/sh'),
             'model-unset': dict(Model=None),
         }
         for id, keys in bad.items():
             e.profile(id, **keys)
         e.profile('Bad_Id')
-        e.start()
+        # what is on PATH, or in the user's own ~/.local/bin, is never the agent: only what devd installed
+        os.makedirs(os.path.join(e.home, '.local', 'bin'))
+        shutil.copy(STAND_IN, os.path.join(e.home, '.local', 'bin', 'vibeos-test-agent'))
+        os.chmod(os.path.join(e.home, '.local', 'bin', 'vibeos-test-agent'), 0o755)
+        e.profile('users-own')
+        # Codex's layout: a link to a link to a directory (current -> releases/<version>), and a relative one
+        e.profile('nested', Program='~/.local/bin/nested', ProgramDirs='~/.pkg;~/.local/bin;')
+        nested = e.agent_home('nested')
+        os.makedirs(os.path.join(nested, '.pkg', 'releases', '1.2', 'bin'))
+        os.makedirs(os.path.join(nested, '.local', 'bin'))
+        shutil.copy(STAND_IN, os.path.join(nested, '.pkg', 'releases', '1.2', 'bin', 'nested'))
+        os.chmod(os.path.join(nested, '.pkg', 'releases', '1.2', 'bin', 'nested'), 0o755)
+        os.symlink('bin/nested', os.path.join(nested, '.pkg', 'releases', '1.2', 'nested'))
+        os.symlink(os.path.join(e.home, '.pkg', 'releases', '1.2'), os.path.join(nested, '.pkg', 'current'))
+        os.symlink(os.path.join(e.home, '.pkg', 'current', 'nested'), os.path.join(nested, '.local', 'bin', 'nested'))
+        e.start(PATH=e.bin + ':' + os.environ['PATH'])
         profiles = {p['id']: p for p in e.sessions('ListProfiles')}
-        self.assertEqual(sorted(profiles), ['missing', 'stand-in'])
+        self.assertEqual(sorted(profiles), ['missing', 'nested', 'stand-in', 'users-own'])
+        self.assertEqual((profiles['nested']['installed'], profiles['nested']['program']),
+                         (True, os.path.join(nested, '.pkg', 'releases', '1.2', 'bin', 'nested')))
         p = profiles['stand-in']
         self.assertEqual(p['name'], 'Stand-in')
         self.assertEqual(p['provider'], 'Nobody')
         self.assertEqual(p['model'], 'test/model-1')
         self.assertEqual(p['disclosure'], 'The stand-in sends nothing to anyone.')
         self.assertIs(p['installed'], True)
-        self.assertEqual(p['program'], os.path.join(e.bin, 'vibeos-test-agent'))
-        self.assertEqual(p['writable'], [os.path.join(e.home, '.standin')])
-        self.assertIs(p['can-continue'], True)
-        self.assertIs(profiles['missing']['installed'], False)
-        self.assertEqual(profiles['missing']['program'], '')
-        self.assertIs(profiles['missing']['can-continue'], False)
+        self.assertEqual(p['program'],
+                         os.path.join(e.agent_home(), '.local', 'share', 'standin', 'versions', '1.0.0'))
+        self.assertIs(p['signed-in'], True)
+        self.assertEqual(p['writable'], [e.agent_home()])
+        self.assertEqual((p['can-install'], p['can-sign-in'], p['can-continue']), (True, True, True))
+        m = profiles['missing']
+        self.assertEqual((m['installed'], m['program'], m['signed-in']), (False, '', False))
+        self.assertEqual((m['can-install'], m['can-sign-in'], m['can-continue']), (False, False, False))
+        u = profiles['users-own']
+        self.assertEqual((u['installed'], u['program'], u['signed-in']), (False, '', False))
 
-        # an agent that is not installed: devd says how to install it, and installs nothing
+        # an agent that is not installed: devd says to install it from Vibe, and installs nothing by itself
         e.sdk('init', 'top.example.na', check=0)
-        err = e.refused('StartSession', 'top.example.na', 'missing', 'hello', '@a{sv} {}')
-        self.assertIn('vibeos.Devd1.Error.NotInstalled', err)
-        self.assertIn('It comes with the tests.', err)
-        self.assertFalse(os.path.exists(os.path.join(e.home, '.standin')))
+        for id in ('missing', 'users-own'):
+            err = e.refused('StartSession', 'top.example.na', id, 'hello', '@a{sv} {}')
+            self.assertIn('vibeos.Devd1.Error.NotInstalled', err)
+            self.assertIn('install it from Vibe', err)
+        self.assertIn('vibeos.Devd1.Error.NotInstalled', e.refused('SignIn', 'users-own', '@a{sv} {}'))
+        self.assertIn('NotSupported', e.refused('SignIn', 'missing', '@a{sv} {}'))
+        self.assertIn('NotSupported', e.refused('InstallAgent', 'missing', '@a{sv} {}'))
+        # one that is installed and not signed in
+        os.rename(os.path.join(e.agent_home(), '.standin', 'credentials.json'),
+                  os.path.join(e.agent_home(), '.standin', 'credentials.old'))
+        self.assertIs({p['id']: p for p in e.sessions('ListProfiles')}['stand-in']['signed-in'], False)
+        err = e.refused('StartSession', 'top.example.na', 'stand-in', 'hello', '@a{sv} {}')
+        self.assertIn('vibeos.Devd1.Error.NotSignedIn', err)
+        # a link out of the agent's home is not its program
+        os.rename(os.path.join(e.agent_home(), '.standin', 'credentials.old'),
+                  os.path.join(e.agent_home(), '.standin', 'credentials.json'))
+        link = os.path.join(e.agent_home(), '.local', 'bin', 'vibeos-test-agent')
+        os.rename(link, link + '.old')
+        os.symlink(os.path.join(e.bin, 'vibeos-test-agent'), link)
+        self.assertIs({p['id']: p for p in e.sessions('ListProfiles')}['stand-in']['installed'], False)
+        self.assertEqual(e.sessions('ListSessions', 's', ''), [])
 
     def test_the_profiles_the_sdk_ships(self):
-        e = self.env(VIBEOS_SDK_AGENTS=SHIPPED_AGENTS)
+        e = self.env(VIBEOS_SDK_AGENTS=SHIPPED_AGENTS, installed=False)
         e.start()
         profiles = {p['id']: p for p in e.sessions('ListProfiles')}
         self.assertEqual(sorted(profiles), ['claude-code', 'codex', 'opencode-deepseek', 'opencode-zai'])
-        home = e.home
         expected = {
-            'claude-code': ('Claude Code', 'Anthropic', '', [home + '/.claude']),
-            'codex': ('Codex', 'OpenAI', '', [home + '/.codex']),
-            'opencode-deepseek': ('DeepSeek (OpenCode)', 'DeepSeek', 'deepseek/deepseek-v4-pro',
-                                  [home + '/.config/opencode', home + '/.local/share/opencode',
-                                   home + '/.cache/opencode']),
-            'opencode-zai': ('GLM (OpenCode)', 'Z.ai', 'zai-coding-plan/glm-5.4',
-                             [home + '/.config/opencode', home + '/.local/share/opencode', home + '/.cache/opencode']),
+            'claude-code': ('Claude Code', 'Anthropic', ''),
+            'codex': ('Codex', 'OpenAI', ''),
+            'opencode-deepseek': ('DeepSeek (OpenCode)', 'DeepSeek', 'deepseek/deepseek-v4-pro'),
+            'opencode-zai': ('GLM (OpenCode)', 'Z.ai', 'zai-coding-plan/glm-5.4'),
         }
-        for id, (name, provider, model, writable) in expected.items():
+        for id, (name, provider, model) in expected.items():
             p = profiles[id]
-            self.assertEqual((p['name'], p['provider'], p['model'], p['writable']), (name, provider, model, writable))
+            self.assertEqual((p['name'], p['provider'], p['model'], p['writable']),
+                             (name, provider, model, [e.agent_home(id)]))
             # the disclosure names who gets the prompts and the project's files
             self.assertIn(provider, p['disclosure'])
             self.assertIn('project', p['disclosure'])
             self.assertTrue(p['install'] and p['sign-in'])
-            self.assertIs(p['can-continue'], True)
+            self.assertEqual((p['installed'], p['signed-in']), (False, False))
+            self.assertEqual((p['can-install'], p['can-sign-in'], p['can-continue']), (True, True, True))
         # the texts of the switch itself
         mode = e.sessions('GetDevMode')
         self.assertIn('coding agent', mode['disclosure'])
         self.assertIn('stops every coding agent', mode['switch-off'])
+        # the vendors' installers, as their documents give them
+        with open(os.path.join(SHIPPED_AGENTS, 'claude-code.profile')) as f:
+            self.assertIn('curl -fsSL https://claude.ai/install.sh | bash', f.read())
+        with open(os.path.join(SHIPPED_AGENTS, 'codex.profile')) as f:
+            self.assertIn('curl -fsSL https://chatgpt.com/codex/install.sh | sh', f.read())
+
+    def test_install_in_its_own_home(self):
+        e = self.env(installed=False)
+        served = os.path.join(e.base, 'served')
+        os.mkdir(served)
+        shutil.copy(STAND_IN, os.path.join(served, 'agent'))
+        with open(STAND_IN, 'rb') as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        with open(os.path.join(served, 'agent.sha256'), 'w') as f:
+            f.write(digest + '  agent\n')
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Served, directory=served))
+        server.requests = []
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = 'http://127.0.0.1:%d' % server.server_address[1]
+        app = 'top.example.installed'
+        devd_state = os.path.join(e.home, '.local', 'state', 'vibeos', 'devd')
+        writes = [os.path.join(e.home, 'planted.txt'), os.path.join(e.home, '.local', 'bin', 'planted.txt'),
+                  os.path.join(e.base, 'planted.txt'), os.path.join(devd_state, 'planted.txt'),
+                  os.path.join(e.home, '.local', 'share', 'vibeos', 'projects', app, 'planted.txt'),
+                  '/usr/planted.txt', '/etc/planted.txt', os.path.join(e.agents, 'planted.txt')]
+        e.profile('stand-in', Installer='/usr/bin/python3;-I;{agents}/stand-in-agent.py;--install;%s;%s;'
+                  % (url, json.dumps(writes).replace(';', '\\;')))
+        e.start()
+        e.sdk('init', app, check=0)
+        self.assertIs({p['id']: p for p in e.sessions('ListProfiles')}['stand-in']['installed'], False)
+        self.assertIn('NotInstalled', e.refused('StartSession', app, 'stand-in', 'hello', '@a{sv} {}'))
+
+        session = e.sessions('InstallAgent', 'sa{sv}', 'stand-in', 0)
+        self.assertIn('Error.Busy', e.refused('InstallAgent', 'stand-in', '@a{sv} {}'))
+        info = e.wait_session(session)
+        out = e.output(session)
+        self.assertEqual((info['state'], info['kind'], info['project'], info['links']),
+                         ('succeeded', 'install', '', []), out[-3000:])
+        r = e.result(session)
+        home = e.agent_home()
+        program = os.path.join(home, '.local', 'share', 'standin', 'versions', '1.0.0')
+        with open(program, 'rb') as f, open(STAND_IN, 'rb') as g:
+            self.assertEqual(f.read(), g.read())
+        self.assertEqual(os.readlink(os.path.join(home, '.local', 'bin', 'vibeos-test-agent')),
+                         os.path.join(e.home, '.local', 'share', 'standin', 'versions', '1.0.0'))
+        # its home is the agent's: what it writes in "the home" is there, and nowhere else of the user's
+        self.assertEqual(r['write'][os.path.join(e.home, 'planted.txt')], 'written')
+        self.assertTrue(os.path.exists(os.path.join(home, 'planted.txt')))
+        for path in writes:
+            self.assertFalse(os.path.exists(path), (path, r['write'][path]))
+        # (but its own home and /tmp: the agent's, and the sandbox's)
+        for path in writes[3:]:
+            self.assertTrue(r['write'][path].startswith('denied'), (path, r['write'][path]))
+        self.assertEqual(sorted(os.listdir(e.home)), ['.config', '.local'])
+        self.assertEqual(r['home'], ['.local', 'planted.txt'])
+        p = {p['id']: p for p in e.sessions('ListProfiles')}['stand-in']
+        self.assertEqual((p['installed'], p['program'], p['signed-in']), (True, program, False))
+        self.assertIn(('install', '', 'stand-in'), e.audit())
+
+        # a download that is not what it says it is: nothing installed over it
+        with open(os.path.join(served, 'agent.sha256'), 'w') as f:
+            f.write('0' * 64 + '  agent\n')
+        with open(os.path.join(served, 'agent'), 'a') as f:
+            f.write('# tampered\n')
+        session = e.sessions('InstallAgent', 'sa{sv}', 'stand-in', 0)
+        info = e.wait_session(session)
+        self.assertEqual(info['state'], 'failed', e.output(session))
+        self.assertIn('does not match its SHA-256', e.output(session))
+        with open(program, 'rb') as f, open(STAND_IN, 'rb') as g:
+            self.assertEqual(f.read(), g.read())
+        self.assertEqual(processes_under(e.base), [])
+
+    def sign_in(self, e, typed=None, stay=False):
+        session = e.sessions('SignIn', 'sa{sv}', 'stand-in', 0)
+        end = time.time() + 60
+        while time.time() < end and not e.sessions('GetSession', 'u', session)['links']:
+            time.sleep(0.2)
+        links = e.sessions('GetSession', 'u', session)['links']
+        self.assertEqual(len(links), 1, e.output(session))
+        port = int(re.search(r'port=(\d+)', links[0]).group(1))
+        if typed:
+            e.wait_output(session, 'paste the code here')
+            e.sessions('SendInput', 'us', session, typed + '\n')
+        else:
+            with urllib.request.urlopen('http://127.0.0.1:%d/callback?code=from-the-browser' % port, timeout=30) as r:
+                self.assertEqual(r.read(), b'signed in\n')
+        return session, links[0]
+
+    def test_sign_in_on_a_terminal(self):
+        e = self.env()
+        os.remove(os.path.join(e.agent_home(), '.standin', 'credentials.json'))
+        e.profile('stays', SignInArguments='--sign-in;--stay;')
+        e.install_stand_in('stays')
+        e.start()
+        e.sdk('init', 'top.example.si', check=0)
+        credentials = os.path.join(e.agent_home(), '.standin', 'credentials.json')
+
+        # the browser's way: the link, and the page coming back to localhost
+        session, link = self.sign_in(e)
+        info = e.wait_session(session)
+        out = e.output(session)
+        self.assertEqual((info['state'], info['kind'], info['project'], info['stopped-by']),
+                         ('succeeded', 'sign-in', '', ''), out[-3000:])
+        self.assertTrue(link.startswith('https://sign-in.example/authorize?port=') and link.endswith('&state=x1'), link)
+        self.assertEqual(info['links'], [link])
+        # its output is the terminal's text: no escapes, the link on a line of its own words
+        self.assertNotIn('\x1b', out)
+        self.assertIn('Sign in\nOpen this page: ' + link + '\n', out)
+        r = e.result(session)
+        # on a terminal, its own program read-only, the sign-in in its own home only
+        self.assertEqual((r['via'], r['tty']), ('browser', True))
+        self.assertTrue(r['program'].startswith('denied'), r['program'])
+        with open(credentials) as f:
+            self.assertEqual(json.load(f), {'via': 'browser', 'code': 'from-the-browser'})
+        self.assertFalse(os.path.exists(os.path.join(e.home, '.standin')))
+        self.assertIs({p['id']: p for p in e.sessions('ListProfiles')}['stand-in']['signed-in'], True)
+        time.sleep(0.5)
+        self.assertIn("(uint32 %d, '%s')" % (session, link), e.seen('SessionLink'))
+        self.assertIn('InvalidArgs', e.refused('SendInput', 'uint32 %d' % session, 'x'))
+
+        # the code typed in, as a page that shows a code asks
+        os.remove(credentials)
+        session, _ = self.sign_in(e, typed='typed-code-123')
+        info = e.wait_session(session)
+        self.assertEqual(info['state'], 'succeeded', e.output(session))
+        with open(credentials) as f:
+            self.assertEqual(json.load(f), {'via': 'typed', 'code': 'typed-code-123'})
+        self.assertEqual(e.result(session)['via'], 'typed')
+
+        # a sign-in that does not end by itself is stopped once it has signed in
+        stays = e.sessions('SignIn', 'sa{sv}', 'stays', 0)
+        e.wait_output(stays, 'paste the code here')
+        e.sessions('SendInput', 'us', stays, 'stay-code\n')
+        info = e.wait_session(stays, timeout=30)
+        self.assertEqual((info['state'], info['stopped-by']), ('succeeded', 'signed-in'), e.output(stays))
+
+        # only a sign-in takes what is typed, and only text
+        session = e.start_session('top.example.si', '{"mode": "wait"}')
+        e.wait_output(session, 'still here')
+        self.assertIn('InvalidArgs', e.refused('SendInput', 'uint32 %d' % session, 'x'))
+        self.assertIn('Error.Busy', e.refused('SignIn', 'stand-in', '@a{sv} {}'))
+        e.sessions('StopSession', 'u', session)
+        e.wait_session(session, timeout=15)
+        self.assertIn('InvalidArgs', e.refused('SendInput', 'uint32 999', 'x'))
+        self.assertEqual(processes_under(e.base), [])
 
     def test_vibe_dev_mode_is_the_gate(self):
         e = self.env(dev_mode=False)
@@ -1717,6 +1928,8 @@ class Sessions(unittest.TestCase):
         self.assertEqual((mode['enabled'], mode['available'], mode['running']), (False, True, 0))
         err = e.refused('StartSession', 'top.example.gate', 'stand-in', '{"mode": "wait"}', '@a{sv} {}')
         self.assertIn('vibeos.Devd1.Error.DevModeOff', err)
+        for method in ('InstallAgent', 'SignIn'):
+            self.assertIn('vibeos.Devd1.Error.DevModeOff', e.refused(method, 'stand-in', '@a{sv} {}'))
         self.assertFalse(processes_under(e.base))
 
         e.set_dev_mode(True)
@@ -1760,7 +1973,7 @@ class Sessions(unittest.TestCase):
 
     def test_a_session_works_on_its_project_in_its_sandbox(self):
         e = self.env()
-        e.profile('other', ConfigDirs='~/.other-agent;')
+        e.profile('other')
         e.start()
         app, other = 'top.example.agentapp', 'top.example.other'
         e.sdk('init', app, check=0)
@@ -1770,7 +1983,7 @@ class Sessions(unittest.TestCase):
         secrets = {
             os.path.join(e.home, 'secret.txt'): 'SECRET-HOME',
             os.path.join(e.home, '.ssh', 'id_ed25519'): 'SECRET-SSH',
-            os.path.join(e.home, '.other-agent', 'token'): 'SECRET-OTHER-AGENT',
+            os.path.join(e.agent_home('other'), '.standin', 'token'): 'SECRET-OTHER-AGENT',
             os.path.join(e.base, 'outside.txt'): 'SECRET-OUTSIDE',
         }
         for path, text in secrets.items():
@@ -1778,9 +1991,11 @@ class Sessions(unittest.TestCase):
             with open(path, 'w') as f:
                 f.write(text)
         reads = list(secrets) + [os.path.join(e.project(other), 'secret.txt'), os.path.join(devd_state, 'devd.db')]
+        program = os.path.join(e.home, '.local', 'share', 'standin', 'versions', '1.0.0')   # (its path inside)
         writes = [os.path.join(e.home, 'planted.txt'), os.path.join(e.project(other), 'planted.txt'),
-                  os.path.join(e.base, 'planted.txt'), os.path.join(e.home, '.other-agent', 'planted.txt'),
-                  os.path.join(devd_state, 'planted.txt'), os.path.join(e.bin, 'planted.txt')]
+                  os.path.join(e.base, 'planted.txt'), os.path.join(e.agent_home('other'), 'planted.txt'),
+                  os.path.join(devd_state, 'planted.txt'), os.path.join(e.bin, 'planted.txt'), program,
+                  os.path.join(e.home, '.local', 'bin', 'planted.txt')]
         own = os.path.join(e.home, '.standin', 'remember.txt')
         prompt = json.dumps({'mode': 'work', 'app': app, 'other': other, 'read': reads, 'write': writes, 'own': own})
 
@@ -1793,15 +2008,23 @@ class Sessions(unittest.TestCase):
             self.assertNotIn(s, out)
         r = e.result(session)
 
-        # nothing of the user's but its project and its own directory: not read, not written
+        # nothing of the user's but its project and its own home: not read, not written
         for path in reads:
             self.assertTrue(r['read'][path].startswith('denied'), (path, r['read'][path]))
-        # (a write into its empty home or its /tmp goes there, and goes with the sandbox)
+        # (a write into its home goes into the agent's own; its /tmp goes with the sandbox)
         for path in writes:
             self.assertFalse(os.path.exists(path), (path, r['write'][path]))
+        self.assertTrue(os.path.exists(os.path.join(e.agent_home(), 'planted.txt')))
+        # its own program, and the link to it, read-only
+        for path in (program, os.path.join(e.home, '.local', 'bin', 'planted.txt')):
+            self.assertTrue(r['write'][path].startswith('denied'), (path, r['write'][path]))
+        with open(os.path.join(e.agent_home(), '.local', 'share', 'standin', 'versions', '1.0.0'), 'rb') as f, \
+                open(STAND_IN, 'rb') as g:
+            self.assertEqual(f.read(), g.read())
         self.assertEqual(r['home'], ['.local', '.standin', 'planted.txt'])
-        with open(own) as f:
+        with open(os.path.join(e.agent_home(), '.standin', 'remember.txt')) as f:
             self.assertEqual(f.read(), 'kept\n')
+        self.assertFalse(os.path.exists(own))
         self.assertEqual(r['cwd'], e.project(app))
         with open(os.path.join(e.project(app), 'src', 'main.c')) as f:
             self.assertIn('made by the stand-in', f.read())
@@ -1837,8 +2060,8 @@ class Sessions(unittest.TestCase):
         self.assertIn(other, listed.stdout)
 
         # what is known of it
-        self.assertEqual((info['project'], info['profile'], info['name'], info['provider'], info['stopped-by']),
-                         (app, 'stand-in', 'Stand-in', 'Nobody', ''))
+        self.assertEqual((info['project'], info['kind'], info['profile'], info['name'], info['provider'],
+                          info['stopped-by'], info['links']), (app, 'agent', 'stand-in', 'Stand-in', 'Nobody', '', []))
         self.assertEqual(info['output-size'], len(out.encode()))
         self.assertEqual([s['id'] for s in e.sessions('ListSessions', 's', app)], [session])
         self.assertEqual([s['id'] for s in e.sessions('ListSessions', 's', '')], [session])
@@ -1915,13 +2138,27 @@ class Sessions(unittest.TestCase):
         self.assertIn('FileNotFound', no('top.example.no', 'nobody', 'x', '@a{sv} {}'))
         self.assertIn('FileNotFound', no('top.example.no', '../stand-in', 'x', '@a{sv} {}'))
         self.assertIn('FileNotFound', e.refused('ListSessions', 'top.example.none'))
-        # its own directory may not be a link to elsewhere
+        self.assertIn('FileNotFound', e.refused('InstallAgent', 'nobody', '@a{sv} {}'))
+        self.assertIn('FileNotFound', e.refused('SignIn', '../stand-in', '@a{sv} {}'))
+        self.assertEqual(e.sessions('ListSessions', 's', ''), [])
+        # the agent's home may not be a link to elsewhere
         os.makedirs(os.path.join(e.base, 'elsewhere'))
-        os.symlink(os.path.join(e.base, 'elsewhere'), os.path.join(e.home, '.standin'))
-        err = no('top.example.no', 'stand-in', '{"mode": "echo"}', '@a{sv} {}')
+        os.rename(e.agent_home(), e.agent_home() + '.moved')
+        os.symlink(os.path.join(e.base, 'elsewhere'), e.agent_home())
+        err = e.refused('InstallAgent', 'stand-in', '@a{sv} {}')
         self.assertIn('not a directory', err)
         self.assertEqual(os.listdir(os.path.join(e.base, 'elsewhere')), [])
-        self.assertEqual(e.sessions('ListSessions', 's', ''), [])
+        os.remove(e.agent_home())
+        os.rename(e.agent_home() + '.moved', e.agent_home())
+        # a read-only directory of its program with a link on the way: the sandbox refuses it, nothing runs
+        real = os.path.join(e.agent_home(), '.local', 'share', 'standin-real')
+        os.rename(os.path.join(e.agent_home(), '.local', 'share', 'standin'), real)
+        os.symlink('standin-real', os.path.join(e.agent_home(), '.local', 'share', 'standin'))
+        session = e.start_session('top.example.no', '{"mode": "echo"}')
+        info = e.wait_session(session)
+        self.assertEqual(info['state'], 'failed', e.output(session))
+        self.assertIn('a link is on the way', e.output(session))
+        self.assertNotIn('RESULT', e.output(session))
 
     def test_never_without_its_sandbox_or_its_tools(self):
         for extra, words in (({'VIBEOS_DEVD_SANDBOX': 'off'}, 'only in the developer sandbox'),
@@ -1932,6 +2169,9 @@ class Sessions(unittest.TestCase):
             e.sdk('init', 'top.example.closed', check=0)
             err = e.refused('StartSession', 'top.example.closed', 'stand-in', '{"mode": "echo"}', '@a{sv} {}')
             self.assertIn(words, err)
+            if 'VIBEOS_DEV_MCP' not in extra:
+                self.assertIn(words, e.refused('InstallAgent', 'stand-in', '@a{sv} {}'))
+                self.assertIn(words, e.refused('SignIn', 'stand-in', '@a{sv} {}'))
             self.assertEqual(e.sessions('ListSessions', 's', ''), [])
             e.stop()
 

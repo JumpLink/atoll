@@ -24,32 +24,50 @@
 #define LIST_LIMIT         50
 #define KEEP_ENDED         64         /* ended sessions whose callers are still known (and refused) */
 #define MAX_CALLERS        4096
+#define SETUP_TIMEOUT_S    900        /* an install or a sign-in: 15 minutes */
+#define MAX_TYPED          4096
+#define MAX_LINKS          16
+#define MAX_LINK           4096
+#define SIGNED_IN_GRACE_US (3 * G_USEC_PER_SEC)   /* a sign-in still running this long after it signed in is stopped */
+
+/* the kinds of session: an agent working on a project, its install, its sign-in */
+#define KIND_AGENT   "agent"
+#define KIND_INSTALL "install"
+#define KIND_SIGN_IN "sign-in"
 
 /* ---- the texts (A13e): what Vibe and App Studio show, as they are ---- */
 
 /* what turning Vibe Dev mode on means: shown before it is turned on the first time, and under the switch */
 static const char DISCLOSURE[] =
   "Vibe Dev mode lets Vibe make and change apps for you with a coding agent: a program such as Claude Code, Codex or "
-  "OpenCode that you install and sign in to yourself. While it works, the agent sends what you ask, and the files of "
-  "the project it works on, to the company behind it (Anthropic, OpenAI, DeepSeek or Z.ai: each agent names its "
-  "own), under your own account there. VibeOS does not see, keep or pass on your sign-in. The agent works in the "
-  "project's folder and its own settings only, with the internet but without your other files; building and trying "
-  "an app run its code in a sandbox, and an app is installed only when you confirm it.";
+  "OpenCode, which Vibe installs and you sign in to, with your own account. While it works, the agent sends what you "
+  "ask, and the files of the project it works on, to the company behind it (Anthropic, OpenAI, DeepSeek or Z.ai: "
+  "each agent names its own), under your own account there. VibeOS does not see, keep or pass on your sign-in. The "
+  "agent only ever runs in a sandbox, in its own folder and the project's, with the internet but without your other "
+  "files, even to install it and sign in; building and trying an app run its code in a sandbox too, and an app is "
+  "installed only when you confirm it.";
 
 /* what turning it off does */
 static const char SWITCH_OFF[] =
   "Turning Vibe Dev mode off stops every coding agent at once, and Vibe no longer offers to make or change apps. Your "
   "projects, their builds and packages, and the apps you installed stay as they are; so do the agents and their "
-  "sign-ins, which you remove in the agents themselves.";
+  "sign-ins, in their own folders.";
 
 /* ---- state ---- */
 
 typedef struct {
   guint    id;
   char    *project;
+  char    *kind;       /* KIND_* */
+  char    *profile;
   pid_t    group;      /* its process group, which its bus filter is in; 0 until it has one */
   gboolean ended;
   guint64  size;       /* its output's size, as last told */
+  /* a sign-in: the links it wrote, how far its output was looked through, and when it was signed in (0: not yet) */
+  GPtrArray *links;
+  guint64  scanned;
+  GString *carry;
+  gint64   signed_in;
 } Session;
 
 static struct {
@@ -67,6 +85,7 @@ static const GDBusErrorEntry error_entries[] = {
   { DEVD_SESSION_ERROR_DEV_MODE_OFF, "vibeos.Devd1.Error.DevModeOff" },
   { DEVD_SESSION_ERROR_NOT_INSTALLED, "vibeos.Devd1.Error.NotInstalled" },
   { DEVD_SESSION_ERROR_BUSY, "vibeos.Devd1.Error.Busy" },
+  { DEVD_SESSION_ERROR_NOT_SIGNED_IN, "vibeos.Devd1.Error.NotSignedIn" },
 };
 
 GQuark
@@ -82,6 +101,11 @@ static void
 session_free (Session *s)
 {
   g_free (s->project);
+  g_free (s->kind);
+  g_free (s->profile);
+  g_clear_pointer (&s->links, g_ptr_array_unref);
+  if (s->carry)
+    g_string_free (s->carry, TRUE);
   g_free (s);
 }
 
@@ -181,6 +205,76 @@ devd_sessions_shutdown (void)
 /* ---- the output, and the key again, while sessions run ---- */
 
 static gboolean
+link_char (guchar c)
+{
+  return g_ascii_isalnum (c) || (c && strchr ("-._~:/?#[]@!$&'()*+,;=%", c));
+}
+
+/* the https links in a sign-in's new output, each told once */
+static void
+scan_links (Session *s)
+{
+  g_autoptr (GBytes) chunk = NULL;
+  guint64 next = s->scanned;
+  const char *at, *end;
+  gsize n;
+
+  while ((chunk = devd_jobs_log_read (s->id, s->scanned, &next)) && g_bytes_get_size (chunk) > 0) {
+    const char *data = g_bytes_get_data (chunk, &n);
+
+    g_string_append_len (s->carry, data, n);
+    s->scanned = next;
+    g_clear_pointer (&chunk, g_bytes_unref);
+  }
+  at = s->carry->str;
+  end = s->carry->str + s->carry->len;
+  while ((at = g_strstr_len (at, end - at, "https://"))) {
+    const char *e = at;
+    g_autofree char *link = NULL;
+    gsize len;
+
+    while (e < end && link_char ((guchar) *e))
+      e++;
+    if (e == end && !s->ended)
+      break;                  /* it may go on: looked at again with what comes next */
+    len = e - at;
+    while (len > strlen ("https://") && strchr (".,;:)'!?", at[len - 1]))
+      len--;
+    link = g_strndup (at, len);
+    at = e;
+    if (len <= strlen ("https://") + 3 || len > MAX_LINK || s->links->len >= MAX_LINKS ||
+        g_ptr_array_find_with_equal_func (s->links, link, g_str_equal, NULL))
+      continue;
+    g_ptr_array_add (s->links, g_strdup (link));
+    if (S.events && S.events->session_link)
+      S.events->session_link (s->id, link, S.data);
+  }
+  /* what is left to look at again: from the link that may go on, or the last few bytes */
+  if (at && at > s->carry->str)
+    g_string_erase (s->carry, 0, at - s->carry->str);
+  else if (!at && s->carry->len > 8)
+    g_string_erase (s->carry, 0, s->carry->len - 8);
+  if (s->carry->len > 2 * MAX_LINK)
+    g_string_truncate (s->carry, 0);
+}
+
+/* a sign-in that has signed in: stopped, when its program does not end by itself */
+static void
+check_signed_in (Session *s)
+{
+  g_autoptr (DevdProfile) p = devd_profile_get (s->profile, NULL);
+  g_autofree char *home = devd_agent_home (s->profile);
+  gint64 now = g_get_monotonic_time ();
+
+  if (!p || !devd_profile_signed_in (p, home))
+    return;
+  if (!s->signed_in)
+    s->signed_in = now;
+  else if (now - s->signed_in > SIGNED_IN_GRACE_US)
+    devd_jobs_stop (s->id, "signed-in", NULL);
+}
+
+static gboolean
 on_output (gpointer data)
 {
   GHashTableIter it;
@@ -203,6 +297,10 @@ on_output (gpointer data)
       s->size = size;
       if (S.events && S.events->session_output)
         S.events->session_output (s->id, size, S.data);
+    }
+    if (!strcmp (s->kind, KIND_SIGN_IN)) {
+      scan_links (s);
+      check_signed_in (s);
     }
   }
   return G_SOURCE_CONTINUE;
@@ -234,7 +332,9 @@ devd_sessions_dev_mode (void)
 static GVariant *
 profile_info (const DevdProfile *p)
 {
-  g_autofree char *program = devd_profile_find (p);
+  g_autofree char *home = devd_agent_home (p->id);
+  g_autofree char *program = devd_profile_installed (p, home);
+  const char *writable[] = { home, NULL };
   GVariantBuilder b;
 
   g_variant_builder_init (&b, G_VARIANT_TYPE ("a{sv}"));
@@ -246,9 +346,12 @@ profile_info (const DevdProfile *p)
   add (&b, "disclosure", g_variant_new_string (p->disclosure));
   add (&b, "installed", g_variant_new_boolean (program != NULL));
   add (&b, "program", g_variant_new_string (program ? program : ""));
+  add (&b, "signed-in", g_variant_new_boolean (program && devd_profile_signed_in (p, home)));
+  add (&b, "can-install", g_variant_new_boolean (p->installer != NULL));
+  add (&b, "can-sign-in", g_variant_new_boolean (p->sign_in_arguments != NULL));
   add (&b, "install", g_variant_new_string (p->install));
   add (&b, "sign-in", g_variant_new_string (p->sign_in));
-  add (&b, "writable", g_variant_new_strv ((const char *const *) p->config_dirs, -1));
+  add (&b, "writable", g_variant_new_strv (writable, -1));
   add (&b, "can-continue", g_variant_new_boolean (p->continue_arguments != NULL));
   return g_variant_builder_end (&b);
 }
@@ -296,31 +399,154 @@ bad:
   return NULL;
 }
 
-/* the profile's own directories: made (0700) when they are not there; a link or a file is not one */
-static gboolean
-config_dirs (const DevdProfile *p, GError **error)
-{
-  for (guint i = 0; p->config_dirs[i]; i++) {
-    const char *dir = p->config_dirs[i];
-    GStatBuf st;
-
-    if (g_lstat (dir, &st) != 0 && errno == ENOENT && g_mkdir_with_parents (dir, 0700) != 0) {
-      g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "cannot make %s: %s", dir, g_strerror (errno));
-      return FALSE;
-    }
-    if (g_lstat (dir, &st) != 0 || !S_ISDIR (st.st_mode)) {
-      g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED,
-                   "%s, %s's own directory, is not a directory (a link is not bound into a session)", dir, p->name);
-      return FALSE;
-    }
-  }
-  return TRUE;
-}
-
 static gboolean
 system_path (const char *path)
 {
   return g_str_has_prefix (path, "/usr/") || g_str_has_prefix (path, "/opt/");
+}
+
+/* the gates every kind of session has: Vibe Dev mode on, and no other session running */
+static gboolean
+may_start (GError **error)
+{
+  check_dev_mode ();
+  if (!S.enabled) {
+    g_set_error_literal (error, DEVD_SESSION_ERROR, DEVD_SESSION_ERROR_DEV_MODE_OFF,
+                         S.settings ? "Vibe Dev mode is off: turn it on in Vibe's settings to let a coding agent work "
+                                      "on a project"
+                                    : "Vibe Dev mode is not there (Vibe is not installed), so no coding agent starts");
+    return FALSE;
+  }
+  if (running ()) {
+    g_autoptr (GList) all = g_hash_table_get_values (S.sessions);
+
+    for (GList *l = all; l; l = l->next) {
+      Session *s = l->data;
+
+      if (s->ended)
+        continue;
+      if (!strcmp (s->kind, KIND_AGENT))
+        g_set_error (error, DEVD_SESSION_ERROR, DEVD_SESSION_ERROR_BUSY,
+                     "a coding agent is working already (session %u, on %s): stop it, or wait for it to finish",
+                     s->id, s->project);
+      else
+        g_set_error (error, DEVD_SESSION_ERROR, DEVD_SESSION_ERROR_BUSY,
+                     "%s is being %s (session %u): stop it, or wait for it to finish", s->profile,
+                     !strcmp (s->kind, KIND_INSTALL) ? "installed" : "signed in to", s->id);
+      return FALSE;
+    }
+  }
+  return devd_caps_check (error);
+}
+
+/* the agent's own home, made (0700) when it is not there; a link or a file is not one */
+static char *
+agent_home (const DevdProfile *p, GError **error)
+{
+  g_autofree char *home = devd_agent_home (p->id);
+  GStatBuf st;
+
+  if (g_lstat (home, &st) != 0 && errno == ENOENT && g_mkdir_with_parents (home, 0700) != 0) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "cannot make %s: %s", home, g_strerror (errno));
+    return NULL;
+  }
+  if (g_lstat (home, &st) != 0 || !S_ISDIR (st.st_mode)) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_FAILED, "%s, %s's own home, is not a directory", home, p->name);
+    return NULL;
+  }
+  return g_steal_pointer (&home);
+}
+
+/* its ProgramDirs that are there: read-only over its home (the sandbox refuses one with a link on the way) */
+static GPtrArray *
+program_dirs (const DevdProfile *p, const char *home)
+{
+  GPtrArray *a = g_ptr_array_new_with_free_func (g_free);
+
+  for (guint i = 0; p->program_dirs[i]; i++) {
+    g_autofree char *path = g_build_filename (home, p->program_dirs[i], NULL);
+    GStatBuf st;
+
+    if (g_lstat (path, &st) == 0)
+      g_ptr_array_add (a, g_strdup (p->program_dirs[i]));
+  }
+  g_ptr_array_add (a, NULL);
+  return a;
+}
+
+static GPtrArray *
+strv (void)
+{
+  return g_ptr_array_new_with_free_func (g_free);
+}
+
+/* the session of `kind` made and started: `command` in its sandbox, with `home` as the home */
+static guint
+begin (const char *kind, const char *project, const DevdProfile *p, char **command, const char *home,
+       GPtrArray *ro_home, GPtrArray *ro, GPtrArray *rw, const char *chdir, char **env, const char *const *calls,
+       int timeout_s, gboolean terminal, GError **error)
+{
+  g_auto (GStrv) wrapped = NULL;
+  Session *s;
+  guint id;
+
+  g_ptr_array_add (ro, NULL);
+  g_ptr_array_add (rw, NULL);
+  wrapped = devd_sandbox_wrap_session (command, home, (const char *const *) ro_home->pdata,
+                                       (const char *const *) ro->pdata, (const char *const *) rw->pdata, chdir,
+                                       (const char *const *) env, calls, error);
+  if (!wrapped)
+    return 0;
+  if (!(id = devd_jobs_session (project, wrapped, chdir ? chdir : home, timeout_s, terminal, error)))
+    return 0;
+  devd_db_session_add (id, kind, p->id, p->name, p->provider);
+  devd_db_audit (!strcmp (kind, KIND_AGENT) ? "session" : kind, project, p->id);
+
+  s = g_new0 (Session, 1);
+  s->id = id;
+  s->project = g_strdup (project);
+  s->kind = g_strdup (kind);
+  s->profile = g_strdup (p->id);
+  s->links = g_ptr_array_new_with_free_func (g_free);
+  s->carry = g_string_new (NULL);
+  g_hash_table_insert (S.sessions, GUINT_TO_POINTER (id), s);
+  if (S.events && S.events->session_changed)
+    S.events->session_changed (id, "running", "", S.data);
+  if (!S.output_id)
+    S.output_id = g_timeout_add (OUTPUT_MS, on_output, NULL);
+  devd_jobs_session_begin (id);
+  /* (it may have ended already: it could not start) */
+  s = g_hash_table_lookup (S.sessions, GUINT_TO_POINTER (id));
+  if (s && !s->ended)
+    s->group = devd_jobs_process_group (id);
+  return id;
+}
+
+static char **
+environment (const DevdProfile *p, const char *mcp)
+{
+  g_auto (GStrv) own = p ? devd_profile_environment (p, mcp ? mcp : "") : NULL;
+  GStrvBuilder *b = g_strv_builder_new ();
+  char **env;
+
+  g_strv_builder_add (b, "NO_COLOR=1");
+  if (own)
+    g_strv_builder_addv (b, (const char **) own);
+  env = g_strv_builder_end (b);
+  g_strv_builder_unref (b);
+  return env;
+}
+
+static gboolean
+installed (const DevdProfile *p, const char *home, GError **error)
+{
+  g_autofree char *program = devd_profile_installed (p, home);
+
+  if (!program)
+    g_set_error (error, DEVD_SESSION_ERROR, DEVD_SESSION_ERROR_NOT_INSTALLED,
+                 "%s is not installed: install it from Vibe (Vibe Dev mode), which installs it in a folder of its own",
+                 p->name);
+  return program != NULL;
 }
 
 guint
@@ -333,27 +559,20 @@ devd_sessions_start (const char *project, const char *profile, const char *promp
     "vibeos.Devd=vibeos.Devd1.Sdk.*@/vibeos/Devd", NULL,
   };
   g_autoptr (DevdProfile) p = NULL;
-  g_autoptr (GPtrArray) ro = NULL;
-  g_autoptr (GPtrArray) rw = NULL;
+  g_autoptr (GPtrArray) ro_home = NULL;
+  g_autoptr (GPtrArray) ro = strv ();
+  g_autoptr (GPtrArray) rw = strv ();
   g_autofree char *dir = NULL;
-  g_autofree char *program = NULL;
+  g_autofree char *home = NULL;
   g_autofree char *mcp = NULL;
   g_autofree char *text = NULL;
   g_auto (GStrv) command = NULL;
   g_auto (GStrv) env = NULL;
-  g_auto (GStrv) wrapped = NULL;
   gboolean continue_ = FALSE;
-  Session *s;
-  guint id;
 
   check_dev_mode ();
-  if (!S.enabled) {
-    g_set_error_literal (error, DEVD_SESSION_ERROR, DEVD_SESSION_ERROR_DEV_MODE_OFF,
-                         S.settings ? "Vibe Dev mode is off: turn it on in Vibe's settings to let a coding agent work "
-                                      "on a project"
-                                    : "Vibe Dev mode is not there (Vibe is not installed), so no coding agent starts");
-    return 0;
-  }
+  if (!S.enabled)
+    return may_start (error);
   if (options)
     g_variant_lookup (options, "continue", "b", &continue_);
   if (!*prompt || strlen (prompt) > MAX_PROMPT) {
@@ -362,75 +581,106 @@ devd_sessions_start (const char *project, const char *profile, const char *promp
   }
   if (!(dir = devd_project_path (project, error)) || !(p = devd_profile_get (profile, error)))
     return 0;
-  if (running ()) {
-    g_autoptr (GList) all = g_hash_table_get_values (S.sessions);
-
-    for (GList *l = all; l; l = l->next)
-      if (!((Session *) l->data)->ended) {
-        g_set_error (error, DEVD_SESSION_ERROR, DEVD_SESSION_ERROR_BUSY,
-                     "a coding agent is working already (session %u, on %s): stop it, or wait for it to finish",
-                     ((Session *) l->data)->id, ((Session *) l->data)->project);
-        return 0;
-      }
-  }
+  if (!may_start (error))
+    return 0;
   if (continue_ && !p->continue_arguments) {
     g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "%s cannot go on with a conversation", p->name);
     return 0;
   }
-  if (!devd_caps_check (error))
+  if (!(home = agent_home (p, error)) || !installed (p, home, error))
     return 0;
-  if (!(program = devd_profile_find (p))) {
-    g_set_error (error, DEVD_SESSION_ERROR, DEVD_SESSION_ERROR_NOT_INSTALLED, "%s is not installed. %s", p->name,
-                 p->install);
+  if (p->signed_in[0] && !devd_profile_signed_in (p, home)) {
+    g_set_error (error, DEVD_SESSION_ERROR, DEVD_SESSION_ERROR_NOT_SIGNED_IN,
+                 "%s is not signed in: sign in to it from Vibe (Vibe Dev mode) first", p->name);
     return 0;
   }
-  if (!(mcp = mcp_server (error)) || !config_dirs (p, error))
+  if (!(mcp = mcp_server (error)))
     return 0;
 
-  ro = devd_profile_program_binds (p, program);
+  ro_home = program_dirs (p, home);
   if (!system_path (mcp))
     g_ptr_array_add (ro, g_strdup (mcp));
-  g_ptr_array_add (ro, NULL);
-  rw = g_ptr_array_new_with_free_func (g_free);
   g_ptr_array_add (rw, g_strdup (dir));
-  for (guint i = 0; p->config_dirs[i]; i++)
-    g_ptr_array_add (rw, g_strdup (p->config_dirs[i]));
-  g_ptr_array_add (rw, NULL);
-  {
-    g_auto (GStrv) own = devd_profile_environment (p, mcp);
-    GStrvBuilder *b = g_strv_builder_new ();
-
-    g_strv_builder_add (b, "NO_COLOR=1");
-    g_strv_builder_addv (b, (const char **) own);
-    env = g_strv_builder_end (b);
-    g_strv_builder_unref (b);
-  }
+  env = environment (p, mcp);
   /* a prompt is an argument of its own; one that starts with "-" would be taken for an option */
   text = prompt[0] == '-' ? g_strconcat (" ", prompt, NULL) : g_strdup (prompt);
-  command = devd_profile_command (p, program, text, mcp, continue_);
-  wrapped = devd_sandbox_wrap_session (command, (const char *const *) ro->pdata, (const char *const *) rw->pdata, dir,
-                                       (const char *const *) env, calls, error);
-  if (!wrapped)
-    return 0;
-  if (!(id = devd_jobs_session (project, wrapped, dir, session_timeout (), error)))
-    return 0;
-  devd_db_session_add (id, p->id, p->name, p->provider);
-  devd_db_audit ("session", project, p->id);
+  command = devd_profile_command (p, text, mcp, continue_);
+  return begin (KIND_AGENT, project, p, command, home, ro_home, ro, rw, dir, env, calls, session_timeout (), FALSE,
+                error);
+}
 
-  s = g_new0 (Session, 1);
-  s->id = id;
-  s->project = g_strdup (project);
-  g_hash_table_insert (S.sessions, GUINT_TO_POINTER (id), s);
-  if (S.events && S.events->session_changed)
-    S.events->session_changed (id, "running", "", S.data);
-  if (!S.output_id)
-    S.output_id = g_timeout_add (OUTPUT_MS, on_output, NULL);
-  devd_jobs_session_begin (id);
-  /* (it may have ended already: it could not start) */
-  s = g_hash_table_lookup (S.sessions, GUINT_TO_POINTER (id));
-  if (s && !s->ended)
-    s->group = devd_jobs_process_group (id);
-  return id;
+guint
+devd_sessions_install (const char *profile, GVariant *options, GError **error)
+{
+  static const char *const no_calls[] = { NULL };
+  g_autoptr (DevdProfile) p = NULL;
+  g_autoptr (GPtrArray) none = strv ();
+  g_autoptr (GPtrArray) ro = strv ();
+  g_autoptr (GPtrArray) rw = strv ();
+  g_autofree char *home = NULL;
+  g_autofree char *agents = devd_agents_dir ();
+  g_auto (GStrv) command = NULL;
+  g_auto (GStrv) env = NULL;
+
+  if (!(p = devd_profile_get (profile, error)) || !may_start (error))
+    return 0;
+  if (!(command = devd_profile_installer (p))) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_NOT_SUPPORTED, "%s has no installer", p->name);
+    return 0;
+  }
+  if (!(home = agent_home (p, error)))
+    return 0;
+  /* the installer's own files (a script of the SDK's) */
+  if (!system_path (agents))
+    g_ptr_array_add (ro, g_strdup (agents));
+  g_ptr_array_add (none, NULL);
+  env = environment (NULL, NULL);
+  return begin (KIND_INSTALL, "", p, command, home, none, ro, rw, NULL, env, no_calls, SETUP_TIMEOUT_S, FALSE,
+                error);
+}
+
+guint
+devd_sessions_sign_in (const char *profile, GVariant *options, GError **error)
+{
+  static const char *const no_calls[] = { NULL };
+  g_autoptr (DevdProfile) p = NULL;
+  g_autoptr (GPtrArray) ro_home = NULL;
+  g_autoptr (GPtrArray) ro = strv ();
+  g_autoptr (GPtrArray) rw = strv ();
+  g_autofree char *home = NULL;
+  g_auto (GStrv) command = NULL;
+  g_auto (GStrv) env = NULL;
+
+  if (!(p = devd_profile_get (profile, error)) || !may_start (error))
+    return 0;
+  if (!(command = devd_profile_sign_in (p))) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_NOT_SUPPORTED, "%s has no sign-in of its own", p->name);
+    return 0;
+  }
+  if (!(home = agent_home (p, error)) || !installed (p, home, error))
+    return 0;
+  ro_home = program_dirs (p, home);
+  env = environment (p, NULL);
+  return begin (KIND_SIGN_IN, "", p, command, home, ro_home, ro, rw, NULL, env, no_calls, SETUP_TIMEOUT_S, TRUE,
+                error);
+}
+
+gboolean
+devd_sessions_input (guint session, const char *text, GError **error)
+{
+  Session *s = S.sessions ? g_hash_table_lookup (S.sessions, GUINT_TO_POINTER (session)) : NULL;
+
+  if (!s || s->ended || strcmp (s->kind, KIND_SIGN_IN) != 0) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS,
+                 "session %u is not a sign-in that is running: only a sign-in takes what is typed", session);
+    return FALSE;
+  }
+  if (!*text || strlen (text) > MAX_TYPED || !g_utf8_validate (text, -1, NULL)) {
+    g_set_error (error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "what is typed is 1 to %d bytes of text",
+                 MAX_TYPED);
+    return FALSE;
+  }
+  return devd_jobs_input (session, text, error);
 }
 
 gboolean
@@ -477,6 +727,8 @@ devd_sessions_job_completed (guint job, const char *state)
   if (!s || s->ended)
     return;
   s->ended = TRUE;
+  if (!strcmp (s->kind, KIND_SIGN_IN))
+    scan_links (s);
   g_queue_push_tail (&S.ended, GUINT_TO_POINTER (job));
   size = devd_jobs_log_size (job);
   if (size != s->size && S.events && S.events->session_output)
@@ -501,6 +753,7 @@ info (guint id)
     return NULL;
   g_variant_builder_init (&b, G_VARIANT_TYPE ("a{sv}"));
   add (&b, "id", g_variant_new_uint32 (id));
+  add (&b, "kind", g_variant_new_string (row->kind));
   add (&b, "project", g_variant_new_string (job->project));
   add (&b, "profile", g_variant_new_string (row->profile));
   add (&b, "name", g_variant_new_string (row->name));
@@ -513,6 +766,15 @@ info (guint id)
   add (&b, "started", g_variant_new_int64 (job->started));
   add (&b, "finished", g_variant_new_int64 (job->finished));
   add (&b, "output-size", g_variant_new_uint64 (devd_jobs_log_size (id)));
+  {
+    Session *s = S.sessions ? g_hash_table_lookup (S.sessions, GUINT_TO_POINTER (id)) : NULL;
+    GVariantBuilder links;
+
+    g_variant_builder_init (&links, G_VARIANT_TYPE ("as"));
+    for (guint i = 0; s && s->links && i < s->links->len; i++)
+      g_variant_builder_add (&links, "s", (const char *) s->links->pdata[i]);
+    add (&b, "links", g_variant_builder_end (&links));
+  }
   return g_variant_builder_end (&b);
 }
 

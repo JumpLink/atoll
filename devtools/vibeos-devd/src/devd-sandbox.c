@@ -106,8 +106,9 @@ devd_sandbox_wrap_dev (char **argv, const char *const *ro, const char *const *rw
 }
 
 char **
-devd_sandbox_wrap_session (char **argv, const char *const *ro, const char *const *rw, const char *chdir,
-                           const char *const *env, const char *const *bus_calls, GError **error)
+devd_sandbox_wrap_session (char **argv, const char *home, const char *const *ro_home, const char *const *ro,
+                           const char *const *rw, const char *chdir, const char *const *env,
+                           const char *const *bus_calls, GError **error)
 {
   g_autofree char *vs = devd_sandbox_enabled () ? program () : NULL;
   GPtrArray *out;
@@ -127,6 +128,10 @@ devd_sandbox_wrap_session (char **argv, const char *const *ro, const char *const
   out = g_ptr_array_new ();
   g_ptr_array_add (out, g_steal_pointer (&vs));
   g_ptr_array_add (out, g_strdup ("dev"));
+  if (home)
+    add2 (out, "--home", home);
+  for (int i = 0; home && ro_home && ro_home[i]; i++)
+    add2 (out, "--ro-home", ro_home[i]);
   for (int i = 0; ro && ro[i]; i++)
     add2 (out, "--ro-bind", ro[i]);
   for (int i = 0; rw && rw[i]; i++)

@@ -302,6 +302,23 @@ call_sessions (const char *method, GVariant *params, GError **error)
     session = devd_sessions_start (project, profile, prompt, options, error);
     return session ? g_variant_new ("(u)", session) : NULL;
   }
+  if (!strcmp (method, "InstallAgent") || !strcmp (method, "SignIn")) {
+    const char *profile;
+    g_autoptr (GVariant) options = NULL;
+    guint session;
+
+    g_variant_get (params, "(&s@a{sv})", &profile, &options);
+    session = !strcmp (method, "InstallAgent") ? devd_sessions_install (profile, options, error)
+                                               : devd_sessions_sign_in (profile, options, error);
+    return session ? g_variant_new ("(u)", session) : NULL;
+  }
+  if (!strcmp (method, "SendInput")) {
+    const char *text;
+    guint session;
+
+    g_variant_get (params, "(u&s)", &session, &text);
+    return devd_sessions_input (session, text, error) ? g_variant_new ("()") : NULL;
+  }
   if (!strcmp (method, "StopSession")) {
     guint session;
 
@@ -516,10 +533,17 @@ on_session_output (guint session, guint64 size, gpointer data)
   emit_on (IFACE_SESSIONS, "SessionOutput", g_variant_new ("(ut)", session, size));
 }
 
+static void
+on_session_link (guint session, const char *url, gpointer data)
+{
+  emit_on (IFACE_SESSIONS, "SessionLink", g_variant_new ("(us)", session, url));
+}
+
 const DevdSessionEvents *
 devd_dbus_session_events (void)
 {
-  static const DevdSessionEvents events = { on_dev_mode_changed, on_session_changed, on_session_output };
+  static const DevdSessionEvents events = { on_dev_mode_changed, on_session_changed, on_session_output,
+                                            on_session_link };
 
   return &events;
 }

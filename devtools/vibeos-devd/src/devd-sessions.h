@@ -4,9 +4,11 @@
  * The gate is Vibe Dev mode, the vibeos.Dictate key dev-mode: while it is off no session starts, and turning it off
  * stops every session at once (stopped-by "dev-mode"). Without the key (no Vibe installed) it is off.
  *
- * A session runs in the developer sandbox (vibeos-sandbox dev) and never without it: the project read and write, the
- * profile's own configuration directories read and write, its program read-only when it is not the system's, the
- * network on, an empty home otherwise. Its session bus is a filter that lets through only devd's tool calls
+ * A session runs in the developer sandbox (vibeos-sandbox dev) and never without it, with the agent's own home
+ * (~/.local/share/vibeos/agents/<profile>, devd's) as its home: the project read and write, the agent's home read and
+ * write but for its program (ProgramDirs, read-only), the network on, nothing else of the user's. devd installs the
+ * agent (InstallAgent: the vendor's installer, in the same sandbox with only the agent's home writable and no project)
+ * and signs it in (SignIn: its sign-in command on a terminal, no project); the agent never runs anywhere else. Its session bus is a filter that lets through only devd's tool calls
  * (Projects, Builds, Runtime, Packages, Sdk), which vibeos-dev-mcp, registered with the agent for the session, makes;
  * and devd answers a call from a session for that session's own project only (devd_sessions_caller). One session runs
  * at a time, for an hour at most (VIBEOS_DEVD_SESSION_TIMEOUT, seconds). */
@@ -21,6 +23,7 @@ typedef enum {
   DEVD_SESSION_ERROR_DEV_MODE_OFF,  /* vibeos.Devd1.Error.DevModeOff */
   DEVD_SESSION_ERROR_NOT_INSTALLED, /* vibeos.Devd1.Error.NotInstalled */
   DEVD_SESSION_ERROR_BUSY,          /* vibeos.Devd1.Error.Busy */
+  DEVD_SESSION_ERROR_NOT_SIGNED_IN, /* vibeos.Devd1.Error.NotSignedIn */
 } DevdSessionError;
 
 #define DEVD_SESSION_ERROR (devd_session_error_quark ())
@@ -32,6 +35,8 @@ typedef struct {
   void (*session_changed)  (guint session, const char *state, const char *stopped_by, gpointer data);
   /* its output is `size` bytes now: at most four times a second */
   void (*session_output)   (guint session, guint64 size, gpointer data);
+  /* a sign-in wrote an https link (the page to sign in at): once each */
+  void (*session_link)     (guint session, const char *url, gpointer data);
 } DevdSessionEvents;
 
 /* reads Vibe Dev mode and watches it */
@@ -45,6 +50,12 @@ GVariant *devd_sessions_profiles (void);
 /* StartSession: the session's id (its job's), 0 with `error` */
 guint     devd_sessions_start    (const char *project, const char *profile, const char *prompt, GVariant *options,
                                   GError **error);
+/* InstallAgent: the profile's installer, in the sandbox with the agent's home as its home and nothing else writable */
+guint     devd_sessions_install  (const char *profile, GVariant *options, GError **error);
+/* SignIn: the profile's sign-in command on a terminal, in the sandbox with the agent's home (its program read-only) */
+guint     devd_sessions_sign_in  (const char *profile, GVariant *options, GError **error);
+/* SendInput: typed into a running sign-in's terminal */
+gboolean  devd_sessions_input    (guint session, const char *text, GError **error);
 gboolean  devd_sessions_stop     (guint session, GError **error);
 /* GetSession's a{sv}, NULL with `error` (FileNotFound) when there is no such session */
 GVariant *devd_sessions_info     (guint session, GError **error);
