@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  OUT: ${{ github.workspace }}/../image-out
+  OUT: /home/runner/image-out
   ATOLL_DEFAULT_SESSION: ${{ inputs.session || 'vibeos' }}
   GH_TOKEN: ${{ github.token }}
 
@@ -92,9 +92,9 @@ jobs:
           name: image-logs
           retention-days: 3
           path: |
-            ${{ github.workspace }}/../image-out/logs
-            ${{ github.workspace }}/../image-out/inputs/inputs.txt
-            ${{ github.workspace }}/../image-out/boot/result.txt
-            ${{ github.workspace }}/../image-out/boot/journal.txt
-            ${{ github.workspace }}/../image-out/boot/console.txt
-            ${{ github.workspace }}/../image-out/boot/apt.txt
+            /home/runner/image-out/logs
+            /home/runner/image-out/inputs/inputs.txt
+            /home/runner/image-out/boot/result.txt
+            /home/runner/image-out/boot/journal.txt
+            /home/runner/image-out/boot/console.txt
+            /home/runner/image-out/boot/apt.txt
