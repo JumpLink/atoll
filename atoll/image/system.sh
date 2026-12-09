@@ -31,6 +31,11 @@ sh "$here/make-kit.sh" "$O/kit"
 # apt's work), which the base has; build-system.sh allows no other removal in its plan, so it goes first
 M=$(mktemp -d)
 trap 'umount "$M" 2>/dev/null || true; rmdir "$M"' EXIT
+# build-base.sh shrinks the file system to its content; build-system.sh grows it to 12 GiB only afterwards, so grow it
+# here the same way (it does it again, harmlessly)
+e2fsck -fy "$O/system/rootfs.img" > /dev/null 2>&1 || [ $? -le 1 ]
+truncate -s 12G "$O/system/rootfs.img"
+resize2fs "$O/system/rootfs.img" > /dev/null 2>&1
 mount -o loop "$O/system/rootfs.img" "$M"
 chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive \
 	apt-get -y -q remove gnome-software-plugin-deb
