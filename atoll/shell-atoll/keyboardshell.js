@@ -7,7 +7,7 @@
 // The slides themselves, keyboard/motion.js, are VibeOS's (pulpoff/vibeos#58) and imported from the installed
 // shell@vibeos, not copied. Without that file (a VibeOS before #58) the interface has KeyboardOverlap only, and Priel
 // takes each change as a jump, as it does for VibeOS before #58. The interface XML below is service.js's for these two
-// members; atoll/tests/keyboard-motion.sh compares the two when it has VibeOS's.
+// members; atoll/tests/keyboard-shell.sh checks both on the bus.
 import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
