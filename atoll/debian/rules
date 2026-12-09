@@ -3,6 +3,18 @@
 %:
 	dh $@
 
+# the extension's words (metadata.json's gettext-domain atoll), one catalogue per po/<lang>.po
+override_dh_auto_build:
+	for po in po/*.po; do \
+		l=$$(basename $$po .po); \
+		mkdir -p debian/locale/$$l/LC_MESSAGES; \
+		msgfmt --check -o debian/locale/$$l/LC_MESSAGES/atoll.mo $$po; \
+	done
+
+override_dh_clean:
+	dh_clean
+	rm -rf debian/locale
+
 override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 	sh tests/flatpak-remotes.sh --check-files flatpak

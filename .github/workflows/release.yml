@@ -19,7 +19,7 @@ jobs:
       - name: Build dependencies
         run: |
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends build-essential debhelper lintian gpg systemd flatpak dpkg-dev \
+          apt-get install -y -qq --no-install-recommends build-essential debhelper lintian gettext gpg systemd flatpak dpkg-dev \
             ca-certificates curl gh
       - name: The tag is the changelog's version
         run: |
