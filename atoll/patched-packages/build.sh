@@ -1,6 +1,6 @@
 #!/bin/sh
 # build.sh SOURCE [OUTDIR]: builds the patched package sets.list names for SOURCE, in a Debian sid container or chroot
-# with build-essential, devscripts and equivs installed (the workflow's job does). OUTDIR (./out by default) gets the
+# with build-essential, devscripts, equivs, curl and jq installed (the workflow's job does). OUTDIR (./out by default) gets the
 # binary packages, and the patched source package (.dsc, .orig, .debian.tar.*), which the GPL and LGPL ask for.
 set -eu
 
@@ -26,11 +26,22 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 
-curl -fsSLO "$base/$dsc"
+# get NAME: from Debian's mirror, or, once sid has moved past DEBIAN-VERSION and the mirror no longer has it, from
+# snapshot.debian.org by the file's SHA-1 there. Either way the SHA-256 checks below decide.
+snap=${DEBIAN_SNAPSHOT:-https://snapshot.debian.org}
+get() {
+	curl -fsSLO "$base/$1" 2> /dev/null && return
+	[ -s snap.json ] || curl -fsSL "$snap/mr/package/$src/$dver/srcfiles?fileinfo=1" > snap.json
+	h=$(jq -r --arg n "$1" '.fileinfo | to_entries[] | select(any(.value[]; .name == $n)) | .key' snap.json | head -n 1)
+	[ -n "$h" ] || { echo "build.sh: $1 is neither on $base nor on $snap" >&2; return 1; }
+	echo "build.sh: $1 from $snap" >&2
+	curl -fsSL -o "$1" "$snap/file/$h"
+}
+get "$dsc"
 echo "$dsc_sha  $dsc" | sha256sum -c -
 awk '/^Checksums-Sha256:/ { f = 1; next } /^[^ ]/ { f = 0 } f { print $1 "  " $3 }' "$dsc" > sums
 [ -s sums ] || { echo "build.sh: no Checksums-Sha256 in $dsc" >&2; exit 1; }
-while read -r _ name; do curl -fsSLO "$base/$name"; done < sums
+while read -r _ name; do get "$name"; done < sums
 sha256sum -c sums
 
 dpkg-source --no-check -x --skip-patches "$dsc" tree > /dev/null
