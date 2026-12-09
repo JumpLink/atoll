@@ -2,7 +2,15 @@
 #define _GNU_SOURCE
 #include "vs-dev.h"
 
+#include <gio/gio.h>
+#include <glib-unix.h>
+#include <glib/gstdio.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdlib.h>
+
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -101,13 +109,55 @@ vs_dev_env (const VsDevSandbox *sb)
   env_set (env, "SHELL", "/bin/sh");
   env_set (env, "PATH", "/usr/local/bin:/usr/bin:/bin");
   env_set (env, "TMPDIR", "/tmp");
+  /* the caller's settings (--setenv) over what was passed on: one of each name */
+  for (guint i = 0; sb->setenv && sb->setenv[i]; i++) {
+    const char *eq = strchr (sb->setenv[i], '=');
+    g_autofree char *prefix = eq ? g_strndup (sb->setenv[i], eq - sb->setenv[i] + 1) : NULL;
+
+    if (!prefix)
+      continue;
+    for (guint j = env->len; j > 0; j--)
+      if (g_str_has_prefix (env->pdata[j - 1], prefix))
+        g_ptr_array_remove_index (env, j - 1);
+    add (env, sb->setenv[i]);
+  }
+  if (sb->bus_socket)
+    env_set (env, "DBUS_SESSION_BUS_ADDRESS", "unix:path=" VS_DEV_BUS);
   return env;
+}
+
+gboolean
+vs_dev_setenv_ok (const char *name)
+{
+  static const char *const own[] = { "HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", NULL };
+
+  if (!name || !*name || g_ascii_isdigit (*name) || strlen (name) > 128)
+    return FALSE;
+  for (const char *c = name; *c; c++)
+    if (!(g_ascii_isupper (*c) || g_ascii_isdigit (*c) || *c == '_'))
+      return FALSE;
+  return !g_strv_contains (own, name) && !g_str_has_prefix (name, "DBUS_") && !g_str_has_prefix (name, "LD_");
+}
+
+gboolean
+vs_dev_bus_call_ok (const char *call)
+{
+  const char *eq = call ? strchr (call, '=') : NULL;
+  g_autofree char *name = eq ? g_strndup (call, eq - call) : NULL;
+
+  if (!name || !g_dbus_is_name (name) || g_dbus_is_unique_name (name) || !eq[1] || strlen (call) > 512)
+    return FALSE;
+  for (const char *c = eq + 1; *c; c++)
+    if (!(g_ascii_isalnum (*c) || strchr ("_.*@/", *c)))
+      return FALSE;
+  return TRUE;
 }
 
 /* ---- bubblewrap ---- */
 
 typedef struct {
   const char *path;
+  int         fd;
   gboolean    writable;
 } Bind;
 
@@ -184,12 +234,22 @@ vs_dev_bwrap_args (const VsDevSandbox *sb)
   add (a, "/var/tmp");
   if (sb->network && sb->resolv_conf)
     add3 (a, "--ro-bind", sb->resolv_conf, sb->resolv_conf);
+  /* the filtered bus, the only thing of /run; it is the sandbox's own process (vibeos-sandbox's child) that listens,
+   * in a directory of its own */
+  if (sb->bus_socket)
+    add3 (a, "--bind", sb->bus_socket, VS_DEV_BUS);
+  if (sb->sync_fd > 2) {
+    add (a, "--sync-fd");
+    g_ptr_array_add (a, g_strdup_printf ("%d", sb->sync_fd));
+  }
 
   /* the home: empty, or the directory it was given; the directories asked for go in after it, so that those under
    * the home (a project in ~/.local/share) are there, and the rest of it is not */
-  if (sb->home_dir)
-    add3 (a, "--bind", sb->home_dir, sb->home);
-  else {
+  if (sb->home_fd >= 0) {
+    add (a, "--bind-fd");
+    g_ptr_array_add (a, g_strdup_printf ("%d", sb->home_fd));
+    add (a, sb->home);
+  } else {
     add (a, "--tmpfs");
     add (a, sb->home);
   }
@@ -199,12 +259,12 @@ vs_dev_bwrap_args (const VsDevSandbox *sb)
     g_autoptr (GArray) binds = g_array_new (FALSE, FALSE, sizeof (Bind));
 
     for (guint i = 0; sb->rw && sb->rw[i]; i++) {
-      Bind bind = { sb->rw[i], TRUE };
+      Bind bind = { sb->rw[i], sb->rw_fds[i], TRUE };
 
       g_array_append_val (binds, bind);
     }
     for (guint i = 0; sb->ro && sb->ro[i]; i++) {
-      Bind bind = { sb->ro[i], FALSE };
+      Bind bind = { sb->ro[i], sb->ro_fds[i], FALSE };
 
       g_array_append_val (binds, bind);
     }
@@ -212,7 +272,9 @@ vs_dev_bwrap_args (const VsDevSandbox *sb)
     for (guint i = 0; i < binds->len; i++) {
       Bind *bind = &g_array_index (binds, Bind, i);
 
-      add3 (a, bind->writable ? "--bind" : "--ro-bind", bind->path, bind->path);
+      add (a, bind->writable ? "--bind-fd" : "--ro-bind-fd");
+      g_ptr_array_add (a, g_strdup_printf ("%d", bind->fd));
+      add (a, bind->path);
     }
   }
 
@@ -249,25 +311,151 @@ bwrap_has (const char *option)
   return strstr (help, option) != NULL;
 }
 
-static gboolean
-is_dir (const char *path)
+/* a descriptor of `path` for bubblewrap to bind (inherited across the exec), opened without following a link at its
+ * end: a directory, or (`file_ok`) a regular file; -1 and a message otherwise */
+static int
+open_bind (const char *path, gboolean file_ok)
 {
   struct stat st;
+  int fd = open (path, O_PATH | O_NOFOLLOW);
 
-  return stat (path, &st) == 0 && S_ISDIR (st.st_mode);
+  if (fd < 0) {
+    g_printerr ("vibeos-sandbox: dev: %s: %s\n", path, g_strerror (errno));
+    return -1;
+  }
+  if (fstat (fd, &st) == 0 && (S_ISDIR (st.st_mode) || (file_ok && S_ISREG (st.st_mode))))
+    return fd;
+  if (S_ISLNK (st.st_mode))
+    g_printerr ("vibeos-sandbox: dev: %s is a link, not a directory\n", path);
+  else
+    g_printerr ("vibeos-sandbox: dev: %s is not a directory\n", path);
+  close (fd);
+  return -1;
+}
+
+static int *
+open_binds (const char *const *paths, gboolean file_ok)
+{
+  guint n = paths ? g_strv_length ((char **) paths) : 0;
+  int *fds = g_new (int, n + 1);
+
+  for (guint i = 0; i < n; i++)
+    if ((fds[i] = open_bind (paths[i], file_ok)) < 0) {
+      for (guint j = 0; j < i; j++)
+        close (fds[j]);
+      g_free (fds);
+      return NULL;
+    }
+  fds[n] = -1;
+  return fds;
+}
+
+/* ---- the bus filter ---- */
+
+/* the directory the filters' sockets are in: $XDG_RUNTIME_DIR/vibeos-sandbox/dev-bus, one directory per sandbox,
+ * named for its process (bubblewrap's, once vibeos-sandbox has become it) */
+static char *
+bus_dirs (void)
+{
+  return g_build_filename (g_get_user_runtime_dir (), "vibeos-sandbox", "dev-bus", NULL);
+}
+
+/* the sockets of sandboxes that are gone: a socket left at a path makes the next filter there fail. One named for
+ * this process is gone too: an earlier sandbox that had its pid. */
+static void
+sweep_buses (const char *dirs)
+{
+  g_autoptr (GDir) d = g_dir_open (dirs, 0, NULL);
+  const char *name;
+
+  while (d && (name = g_dir_read_name (d))) {
+    g_autofree char *proc = g_strdup_printf ("/proc/%s", name);
+    g_autofree char *dir = g_build_filename (dirs, name, NULL);
+    g_autofree char *socket = g_build_filename (dir, "bus", NULL);
+    const char *c = name;
+
+    for (; *c && g_ascii_isdigit (*c); c++)
+      ;
+    if (*c || !*name || (atoi (name) != getpid () && g_file_test (proc, G_FILE_TEST_EXISTS)))
+      continue;
+    g_unlink (socket);
+    g_rmdir (dir);
+  }
+}
+
+static gboolean
+wait_ready (int fd, int timeout_ms)
+{
+  struct pollfd p = { .fd = fd, .events = POLLIN };
+  char c;
+
+  return poll (&p, 1, timeout_ms) == 1 && read (fd, &c, 1) == 1;
+}
+
+/* xdg-dbus-proxy on the caller's session bus, letting through only `calls`, listening on `socket`; *sync is the end
+ * of its pipe that keeps it there (it leaves when that closes). FALSE with a message on stderr. */
+static gboolean
+start_bus_filter (const char *const *calls, const char *socket, int *sync)
+{
+  const char *address = g_getenv ("DBUS_SESSION_BUS_ADDRESS");
+  g_autoptr (GPtrArray) argv = g_ptr_array_new_with_free_func (g_free);
+  g_autoptr (GSubprocessLauncher) l = NULL;
+  g_autoptr (GSubprocess) proxy = NULL;
+  g_autoptr (GError) error = NULL;
+  int p[2];
+
+  if (!address || !*address) {
+    g_printerr ("vibeos-sandbox: dev: --bus-call: there is no session bus\n");
+    return FALSE;
+  }
+  if (!g_unix_open_pipe (p, FD_CLOEXEC, &error)) {
+    g_printerr ("vibeos-sandbox: dev: %s\n", error->message);
+    return FALSE;
+  }
+  add (argv, "xdg-dbus-proxy");
+  add (argv, "--fd=3");
+  add (argv, address);
+  add (argv, socket);
+  add (argv, "--filter");
+  for (guint i = 0; calls[i]; i++)
+    g_ptr_array_add (argv, g_strconcat ("--call=", calls[i], NULL));
+  g_ptr_array_add (argv, NULL);
+  l = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_NONE);
+  g_subprocess_launcher_take_fd (l, p[1], 3);
+  proxy = g_subprocess_launcher_spawnv (l, (const char *const *) argv->pdata, &error);
+  if (!proxy) {
+    g_printerr ("vibeos-sandbox: dev: xdg-dbus-proxy: %s\n", error->message);
+    close (p[0]);
+    return FALSE;
+  }
+  if (!wait_ready (p[0], 10000)) {
+    g_printerr ("vibeos-sandbox: dev: xdg-dbus-proxy did not start\n");
+    g_subprocess_force_exit (proxy);
+    close (p[0]);
+    return FALSE;
+  }
+  /* bubblewrap keeps it open while the sandbox runs (--sync-fd): across the exec */
+  fcntl (p[0], F_SETFD, 0);
+  *sync = p[0];
+  return TRUE;
 }
 
 int
-vs_dev_run (const char *const *rw, const char *const *ro, const char *home_dir, const char *chdir_to, gboolean network,
-            gint64 max_file_size, char **command)
+vs_dev_run (const VsDevOptions *o, char **command)
 {
+  const char *const *rw = o->rw, *const *ro = o->ro;
+  const char *home_dir = o->home_dir, *chdir_to = o->chdir;
+  g_autofree char *bus_socket = NULL;
+  int sync = -1;
   g_autofree char *resolv_real = realpath ("/etc/resolv.conf", NULL);
   g_autoptr (GPtrArray) root = vs_dev_host_root ();
   g_autoptr (GPtrArray) args = NULL;
   VsDevSandbox sb = { 0 };
   struct rlimit lim;
   const char *const *lists[] = { rw, ro, NULL };
-  int machine_id;
+  g_autofree int *rw_fds = NULL;
+  g_autofree int *ro_fds = NULL;
+  int machine_id, home_fd = -1;
 
   if (!command || !command[0]) {
     g_printerr ("vibeos-sandbox: dev: no command\n");
@@ -279,18 +467,51 @@ vs_dev_run (const char *const *rw, const char *const *ro, const char *home_dir, 
         g_printerr ("vibeos-sandbox: dev: %s cannot be bound in\n", lists[l][i]);
         return 125;
       }
-      if (!is_dir (lists[l][i])) {
-        g_printerr ("vibeos-sandbox: dev: %s is not a directory\n", lists[l][i]);
-        return 125;
-      }
     }
-  if (home_dir && (!vs_dev_path_ok (home_dir) || !is_dir (home_dir))) {
+  if (home_dir && !vs_dev_path_ok (home_dir)) {
     g_printerr ("vibeos-sandbox: dev: %s cannot be the home\n", home_dir);
     return 125;
   }
   if (chdir_to && !vs_dev_path_ok (chdir_to)) {
     g_printerr ("vibeos-sandbox: dev: %s cannot be the working directory\n", chdir_to);
     return 125;
+  }
+  /* what is bound is what is opened here, whatever the paths are by the time bubblewrap mounts them */
+  if (!(rw_fds = open_binds (rw, FALSE)) || !(ro_fds = open_binds (ro, TRUE)))
+    return 125;
+  if (home_dir && (home_fd = open_bind (home_dir, FALSE)) < 0)
+    return 125;
+  for (guint i = 0; o->setenv && o->setenv[i]; i++) {
+    const char *eq = strchr (o->setenv[i], '=');
+    g_autofree char *name = eq ? g_strndup (o->setenv[i], eq - o->setenv[i]) : NULL;
+
+    if (!vs_dev_setenv_ok (name)) {
+      g_printerr ("vibeos-sandbox: dev: --setenv cannot set %s\n", name ? name : o->setenv[i]);
+      return 125;
+    }
+  }
+  for (guint i = 0; o->bus_calls && o->bus_calls[i]; i++)
+    if (!vs_dev_bus_call_ok (o->bus_calls[i])) {
+      g_printerr ("vibeos-sandbox: dev: %s is not a bus call to let through (NAME=RULE)\n", o->bus_calls[i]);
+      return 125;
+    }
+  if (o->bus_calls && o->bus_calls[0]) {
+    g_autofree char *dirs = bus_dirs ();
+    g_autofree char *pid = g_strdup_printf ("%d", getpid ());
+    g_autofree char *dir = g_build_filename (dirs, pid, NULL);
+
+    if (g_mkdir_with_parents (dirs, 0700) != 0) {
+      g_printerr ("vibeos-sandbox: dev: %s: %s\n", dirs, g_strerror (errno));
+      return 125;
+    }
+    sweep_buses (dirs);
+    if (g_mkdir (dir, 0700) != 0) {
+      g_printerr ("vibeos-sandbox: dev: %s: %s\n", dir, g_strerror (errno));
+      return 125;
+    }
+    bus_socket = g_build_filename (dir, "bus", NULL);
+    if (!start_bus_filter (o->bus_calls, bus_socket, &sync))
+      return 125;
   }
 
   /* bubblewrap reads it from this descriptor, which it inherits across the exec */
@@ -301,11 +522,16 @@ vs_dev_run (const char *const *rw, const char *const *ro, const char *home_dir, 
   }
   sb.machine_id_fd = machine_id;
   sb.home = g_get_home_dir ();
-  sb.home_dir = home_dir;
+  sb.home_fd = home_fd;
   sb.rw = rw;
+  sb.rw_fds = rw_fds;
   sb.ro = ro;
+  sb.ro_fds = ro_fds;
   sb.chdir = chdir_to;
-  sb.network = network;
+  sb.network = o->network;
+  sb.setenv = o->setenv;
+  sb.bus_socket = bus_socket;
+  sb.sync_fd = sync;
   sb.resolv_conf = resolv_real && !g_str_has_prefix (resolv_real, "/etc/") && !g_str_has_prefix (resolv_real, "/usr/")
                      ? resolv_real : NULL;
   sb.has_opt = g_file_test ("/opt", G_FILE_TEST_IS_DIR);
@@ -327,7 +553,7 @@ vs_dev_run (const char *const *rw, const char *const *ro, const char *home_dir, 
    * files of a size no build needs more of */
   lim.rlim_cur = lim.rlim_max = 0;
   setrlimit (RLIMIT_CORE, &lim);
-  lim.rlim_cur = lim.rlim_max = (rlim_t) (max_file_size > 0 ? max_file_size : DEFAULT_MAX_FILE);
+  lim.rlim_cur = lim.rlim_max = (rlim_t) (o->max_file_size > 0 ? o->max_file_size : DEFAULT_MAX_FILE);
   setrlimit (RLIMIT_FSIZE, &lim);
 
   execvp ("bwrap", (char *const *) args->pdata);

@@ -9,15 +9,21 @@
 
 /* ---------------- the areas ---------------- */
 
+/* Vibe Dev mode's bit in DictateToolContext.areas: a gate like an area, but not one of dictate_access_list ()'s (it has
+ * its own switch, and request_access never offers it) */
+#define DEV_BIT 31
+
 static int
 area_index (const char *area)
 {
   guint n;
   const DictateAccess *list = dictate_access_list (&n);
 
-  for (guint i = 0; i < n && i < 32; i++)
+  for (guint i = 0; i < n && i < DEV_BIT; i++)
     if (!g_strcmp0 (list[i].key, area))
       return i;
+  if (!g_strcmp0 (area, DICTATE_DEV_MODE))
+    return DEV_BIT;
   return -1;
 }
 
@@ -39,9 +45,11 @@ dictate_tools_areas (GSettings *settings)
   const DictateAccess *list = dictate_access_list (&n);
   guint32 areas = 0;
 
-  for (guint i = 0; i < n && i < 32; i++)
+  for (guint i = 0; i < n && i < DEV_BIT; i++)
     if (g_settings_get_boolean (settings, list[i].key))
       areas |= 1u << i;
+  if (dictate_dev_mode_on (settings))
+    areas |= 1u << DEV_BIT;
   return areas;
 }
 
@@ -96,7 +104,7 @@ access_parameters (guint32 areas)
   json_builder_add_string_value (b, "string");
   json_builder_set_member_name (b, "enum");
   json_builder_begin_array (b);
-  for (guint i = 0; i < n && i < 32; i++)
+  for (guint i = 0; i < n && i < DEV_BIT; i++)
     if (!(areas & (1u << i)) && dictate_tools_area_has_tools (list[i].key))
       {
         json_builder_add_string_value (b, list[i].key);
@@ -225,6 +233,19 @@ static const struct {
   { "web_search", DICTATE_RISK_EVERYDAY },
   { "get_place_hours", DICTATE_RISK_EVERYDAY },
   { "undo_last_action", DICTATE_RISK_ACTIONS },
+
+  /* Vibe Dev mode: the user's own work is read; what builds, runs, installs or changes code is an action */
+  { "dev_list_projects", DICTATE_RISK_PERSONAL },
+  { "dev_project_info", DICTATE_RISK_PERSONAL },
+  { "dev_job_status", DICTATE_RISK_PERSONAL },
+  { "dev_job_log", DICTATE_RISK_PERSONAL },
+  { "dev_propose_create", DICTATE_RISK_ACTIONS },
+  { "dev_propose_build", DICTATE_RISK_ACTIONS },
+  { "dev_propose_run", DICTATE_RISK_ACTIONS },
+  { "dev_propose_package", DICTATE_RISK_ACTIONS },
+  { "dev_propose_install", DICTATE_RISK_ACTIONS },
+  { "dev_propose_session", DICTATE_RISK_ACTIONS },
+  { "dev_session_status", DICTATE_RISK_PERSONAL },
 };
 
 DictateRisk
@@ -558,6 +579,13 @@ dictate_tools_run (const char *name, const char *arguments, const DictateToolCon
 
   if (!tool)
     return error_json ("There is no such tool.");
+  if (!area_on (ctx->areas, tool->area) && !g_strcmp0 (tool->area, DICTATE_DEV_MODE))
+    /* Vibe Dev mode is not among "What Vibe can use", and where the developer tools are not installed there is no
+     * such thing to turn on */
+    return error_json (dictate_dev_tools_installed ()
+                       ? "No access: Vibe Dev mode is off. Say that it can be turned on in Vibe's settings, under "
+                         "Development; you cannot turn it on yourself."
+                       : "There is no such tool.");
   if (!area_on (ctx->areas, tool->area))
     {
       guint n;
@@ -771,6 +799,7 @@ struct _DictateAction {
   DictateActionBy by;           /* how it was run */
   GArray *fields;               /* DictateActionField, its strings owned; NULL for none */
   gboolean destructive;
+  gboolean tap_only;            /* only its button runs it: no countdown, no "send" said */
 };
 
 DictateAction *
@@ -862,6 +891,14 @@ dictate_action_get_fields (DictateAction *self)
 }
 
 gboolean dictate_action_get_destructive (DictateAction *self) { return self->destructive; }
+gboolean dictate_action_get_tap_only (DictateAction *self) { return self->tap_only; }
+
+void
+dictate_action_set_tap_only (DictateAction *self)
+{
+  self->tap_only = TRUE;
+  self->countdown = 0;
+}
 
 static void
 field_clear (DictateActionField *field)
@@ -909,7 +946,8 @@ void
 dictate_action_set_countdown (DictateAction *self, guint seconds)
 {
   /* only what goes to someone certain counts down; the rest waits for the user */
-  self->countdown = self->outward && self->certain && !dictate_action_get_destructive (self) ? seconds : 0;
+  self->countdown = self->outward && self->certain && !dictate_action_get_destructive (self) && !self->tap_only
+                    ? seconds : 0;
 }
 
 static void
@@ -946,6 +984,14 @@ dictate_action_run_by (DictateAction *self, DictateActionBy by, GCancellable *ca
   if (self->state != ACTION_WAITING)
     {
       g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_EXISTS, "%s", _("That was already done"));
+      return;
+    }
+  if (self->tap_only && by != DICTATE_ACTION_BY_TAP)
+    {
+      /* building, running or installing an app, or asking a coding agent: the user's tap and nothing else; the
+       * card still waits */
+      g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "%s",
+                               _("Tap its button to go ahead"));
       return;
     }
   self->state = ACTION_RUNNING;

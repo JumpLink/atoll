@@ -1171,11 +1171,16 @@ test_dev_args (void)
                         "WAYLAND_DISPLAY=wayland-0", "XDG_RUNTIME_DIR=/run/user/1000", "GNUPGHOME=/home/u/.gnupg",
                         "AWS_SECRET_ACCESS_KEY=hunter2", "HOME=/home/u", NULL };
   const char *command[] = { "meson", "compile", "-C", "/home/u/.cache/vibeos/devd/build/top.example.a", NULL };
+  const int rw_fds[] = { 11, -1 };
+  const int ro_fds[] = { 12, -1 };
   VsDevSandbox sb = { 0 };
 
   sb.home = "/home/u";
+  sb.home_fd = -1;
   sb.rw = rw;
+  sb.rw_fds = rw_fds;
   sb.ro = ro;
+  sb.ro_fds = ro_fds;
   sb.root = root;
   sb.env = env;
   sb.command = command;
@@ -1194,12 +1199,15 @@ test_dev_args (void)
   g_assert_true (has3 (a, "--ro-bind", "/opt", "/opt"));
   g_assert_true (has3 (a, "--symlink", "usr/bin", "/bin"));
   g_assert_true (has3 (a, "--ro-bind-data", "9", "/etc/machine-id"));
-  g_assert_true (has3 (a, "--bind", rw[0], rw[0]));
-  g_assert_true (has3 (a, "--ro-bind", ro[0], ro[0]));
+  /* the directories by the descriptors opened for them, never by their paths */
+  g_assert_true (has3 (a, "--bind-fd", "11", rw[0]));
+  g_assert_true (has3 (a, "--ro-bind-fd", "12", ro[0]));
+  g_assert_false (has3 (a, "--bind", rw[0], rw[0]));
+  g_assert_false (has3 (a, "--ro-bind", ro[0], ro[0]));
   /* the empty home is a tmpfs, made before the directories that are under it are bound in */
   g_assert_cmpint (index_of2 (a, "--tmpfs", "/home/u"), >=, 0);
-  g_assert_cmpint (index_of2 (a, "--tmpfs", "/home/u"), <, index_of3 (a, "--ro-bind", ro[0], ro[0]));
-  g_assert_cmpint (index_of2 (a, "--tmpfs", "/home/u"), <, index_of3 (a, "--bind", rw[0], rw[0]));
+  g_assert_cmpint (index_of2 (a, "--tmpfs", "/home/u"), <, index_of3 (a, "--ro-bind-fd", "12", ro[0]));
+  g_assert_cmpint (index_of2 (a, "--tmpfs", "/home/u"), <, index_of3 (a, "--bind-fd", "11", rw[0]));
   /* none of the host's run directory, sockets, GPU, cameras, sound, display, nor the user's own directories */
   g_assert_false (has_prefix (a, "/run"));
   g_assert_false (has_prefix (a, "/dev/dri"));
@@ -1209,10 +1217,12 @@ test_dev_args (void)
   g_assert_false (has_prefix (a, "/sys"));
   g_assert_false (has (a, "--share-net"));
   /* only the named directories are bound from under the user's home */
-  for (guint i = 0; i + 1 < a->len; i++)
-    if ((!g_strcmp0 (a->pdata[i], "--bind") || !g_strcmp0 (a->pdata[i], "--ro-bind")) &&
-        g_str_has_prefix (a->pdata[i + 1], "/home/u"))
-      g_assert_true (!g_strcmp0 (a->pdata[i + 1], rw[0]) || !g_strcmp0 (a->pdata[i + 1], ro[0]));
+  for (guint i = 0; i + 2 < a->len; i++) {
+    if ((!g_strcmp0 (a->pdata[i], "--bind") || !g_strcmp0 (a->pdata[i], "--ro-bind")))
+      g_assert_false (g_str_has_prefix (a->pdata[i + 1], "/home/u"));
+    if ((!g_strcmp0 (a->pdata[i], "--bind-fd") || !g_strcmp0 (a->pdata[i], "--ro-bind-fd")))
+      g_assert_true (!g_strcmp0 (a->pdata[i + 2], rw[0]) || !g_strcmp0 (a->pdata[i + 2], ro[0]));
+  }
   /* it starts in the project, and the command comes last, after "--" */
   g_assert_true (has3 (a, "--chdir", ro[0], "--"));
   g_assert_cmpstr (a->pdata[a->len - 1], ==, command[3]);
@@ -1248,11 +1258,12 @@ test_dev_args (void)
   g_assert_false (has (m, sb.resolv_conf));
 
   /* a home of its own directory, and no session when the caller has one */
-  sb.home_dir = "/var/tmp/home-of-the-agent";
+  sb.home_fd = 13;
   sb.new_session = FALSE;
   sb.disable_userns = TRUE;
   g_autoptr (GPtrArray) h = vs_dev_bwrap_args (&sb);
-  g_assert_true (has3 (h, "--bind", "/var/tmp/home-of-the-agent", "/home/u"));
+  g_assert_true (has3 (h, "--bind-fd", "13", "/home/u"));
+  g_assert_cmpint (index_of2 (h, "--tmpfs", "/home/u"), <, 0);
   g_assert_false (has (h, "--new-session"));
   g_assert_true (has (h, "--disable-userns"));
 }
@@ -1263,21 +1274,25 @@ test_dev_bind_order (void)
   /* the inner directory after the outer, whichever way each is bound */
   const char *rw1[] = { "/a/b/c", NULL };
   const char *ro1[] = { "/a/b", NULL };
+  const int fd1[] = { 21, -1 }, fd2[] = { 22, -1 };
   VsDevSandbox sb = { 0 };
   sb.home = "/home/u";
+  sb.home_fd = -1;
   sb.machine_id_fd = -1;
   sb.rw = rw1;
+  sb.rw_fds = fd1;
   sb.ro = ro1;
+  sb.ro_fds = fd2;
   g_autoptr (GPtrArray) a = vs_dev_bwrap_args (&sb);
-  g_assert_cmpint (index_of3 (a, "--ro-bind", "/a/b", "/a/b"), >=, 0);
-  g_assert_cmpint (index_of3 (a, "--ro-bind", "/a/b", "/a/b"), <, index_of3 (a, "--bind", "/a/b/c", "/a/b/c"));
+  g_assert_cmpint (index_of3 (a, "--ro-bind-fd", "22", "/a/b"), >=, 0);
+  g_assert_cmpint (index_of3 (a, "--ro-bind-fd", "22", "/a/b"), <, index_of3 (a, "--bind-fd", "21", "/a/b/c"));
 
   const char *rw2[] = { "/a/b", NULL };
   const char *ro2[] = { "/a/b/c", NULL };
   sb.rw = rw2;
   sb.ro = ro2;
   g_autoptr (GPtrArray) b = vs_dev_bwrap_args (&sb);
-  g_assert_cmpint (index_of3 (b, "--bind", "/a/b", "/a/b"), <, index_of3 (b, "--ro-bind", "/a/b/c", "/a/b/c"));
+  g_assert_cmpint (index_of3 (b, "--bind-fd", "21", "/a/b"), <, index_of3 (b, "--ro-bind-fd", "22", "/a/b/c"));
 
   /* the same directory both ways is read-only */
   const char *rw3[] = { "/a/b", NULL };
@@ -1285,8 +1300,84 @@ test_dev_bind_order (void)
   sb.rw = rw3;
   sb.ro = ro3;
   g_autoptr (GPtrArray) c = vs_dev_bwrap_args (&sb);
-  g_assert_cmpint (index_of3 (c, "--bind", "/a/b", "/a/b"), <, index_of3 (c, "--ro-bind", "/a/b", "/a/b"));
-  g_assert_cmpint (index_of2 (c, "--tmpfs", "/home/u"), <, index_of3 (c, "--bind", "/a/b", "/a/b"));
+  g_assert_cmpint (index_of3 (c, "--bind-fd", "21", "/a/b"), <, index_of3 (c, "--ro-bind-fd", "22", "/a/b"));
+  g_assert_cmpint (index_of2 (c, "--tmpfs", "/home/u"), <, index_of3 (c, "--bind-fd", "21", "/a/b"));
+}
+
+static void
+test_dev_session (void)
+{
+  /* a coding agent's session: settings of its own, and the filtered bus, the only thing of /run */
+  const char *rw[] = { "/home/u/.local/share/vibeos/projects/top.example.a", "/home/u/.agent", NULL };
+  const int rw_fds[] = { 11, 12, -1 };
+  const char *env[] = { "LANG=C.UTF-8", "TERM=xterm", "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus",
+                        "HOME=/home/u", NULL };
+  const char *setenv[] = { "NO_COLOR=1", "TERM=dumb", "AGENT_CONFIG={\"mcp\":[\"/usr/libexec/vibeos-dev-mcp\"]}",
+                           NULL };
+  const char *command[] = { "agent", "-p", "make an app", NULL };
+  VsDevSandbox sb = { 0 };
+
+  sb.home = "/home/u";
+  sb.home_fd = -1;
+  sb.machine_id_fd = -1;
+  sb.rw = rw;
+  sb.rw_fds = rw_fds;
+  sb.env = env;
+  sb.setenv = setenv;
+  sb.command = command;
+  sb.network = TRUE;
+  sb.bus_socket = "/run/user/1000/vibeos-sandbox/dev-bus/77/bus";
+  sb.sync_fd = 14;
+
+  g_autoptr (GPtrArray) a = vs_dev_bwrap_args (&sb);
+  g_assert_true (has3 (a, "--bind", sb.bus_socket, VS_DEV_BUS));
+  g_assert_cmpint (index_of2 (a, "--sync-fd", "14"), >=, 0);
+  g_assert_false (has (a, "--unshare-net"));
+  /* of /run, the bus filter's socket only */
+  {
+    guint run = 0;
+
+    for (guint i = 0; i < a->len; i++)
+      run += g_str_has_prefix (a->pdata[i], "/run");
+    g_assert_cmpuint (run, ==, 2);
+  }
+  g_autoptr (GPtrArray) e = vs_dev_env (&sb);
+  g_assert_true (has (e, "NO_COLOR=1"));
+  g_assert_true (has (e, setenv[2]));
+  g_assert_true (has (e, "TERM=dumb"));
+  g_assert_false (has (e, "TERM=xterm"));
+  g_assert_true (has (e, "DBUS_SESSION_BUS_ADDRESS=unix:path=" VS_DEV_BUS));
+  g_assert_false (has (e, env[2]));
+  g_assert_true (has (e, "HOME=/home/u"));
+
+  /* without a bus, none, and nothing kept open */
+  sb.bus_socket = NULL;
+  sb.sync_fd = -1;
+  g_autoptr (GPtrArray) n = vs_dev_bwrap_args (&sb);
+  g_assert_false (has (n, "--sync-fd"));
+  g_assert_false (has_prefix (n, "/run"));
+  g_autoptr (GPtrArray) ne = vs_dev_env (&sb);
+  g_assert_false (has_prefix (ne, "DBUS_"));
+
+  /* what --setenv may set: not the sandbox's own, the bus's or the dynamic linker's */
+  for (const char *ok[] = { "NO_COLOR", "OPENCODE_CONFIG_CONTENT", "A1_B", "_X", NULL }, **n = ok; *n; n++)
+    g_assert_true (vs_dev_setenv_ok (*n));
+  for (const char *bad[] = { "", "1A", "home", "HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR",
+                             "DBUS_SESSION_BUS_ADDRESS", "DBUS_X", "LD_PRELOAD", "LD_LIBRARY_PATH", "A-B", "A=B",
+                             "A B", "Ä", NULL }, **n = bad; *n; n++)
+    g_assert_false (vs_dev_setenv_ok (*n));
+  g_assert_false (vs_dev_setenv_ok (NULL));
+
+  /* what --bus-call lets through: NAME=RULE, a well-known name, a rule of xdg-dbus-proxy's */
+  for (const char *ok[] = { "vibeos.Devd=vibeos.Devd1.Projects.*@/vibeos/Devd", "org.example.X=*",
+                            "org.example.X=org.example.X1.Get", "org.example.X=@/org/example/*", NULL },
+                  **c = ok; *c; c++)
+    g_assert_true (vs_dev_bus_call_ok (*c));
+  for (const char *bad[] = { ":1.5=*", "vibeos.Devd=", "=x", "vibeos.Devd", "vibeos=*", "vibeos.Devd=a b",
+                             "vibeos.Devd=x;y", "vibeos.Devd=x\ny", "vibeos.Devd=--talk=org.x", NULL },
+                  **c = bad; *c; c++)
+    g_assert_false (vs_dev_bus_call_ok (*c));
+  g_assert_false (vs_dev_bus_call_ok (NULL));
 }
 
 static void
@@ -1336,6 +1427,7 @@ main (int argc, char **argv)
   g_test_add_func ("/bwrap/env", test_environment);
   g_test_add_func ("/dev/args", test_dev_args);
   g_test_add_func ("/dev/bind-order", test_dev_bind_order);
+  g_test_add_func ("/dev/session", test_dev_session);
   g_test_add_func ("/dev/paths", test_dev_paths);
   g_test_add_func ("/dev/host-root", test_dev_host_root);
   g_test_add_func ("/proxy/rules", test_proxy_rules);

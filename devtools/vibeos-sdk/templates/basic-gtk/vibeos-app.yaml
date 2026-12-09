@@ -19,8 +19,10 @@ build:
   system: meson
   sdk: ">=0.1"
 
-# What the app asks the sandbox for. Network is allowed by default; the others are asked for when the app first
-# wants them. Choose from: network, location, camera, microphone, contacts, calendar, phone, sms, files, background.
+# What the app asks the sandbox for, and all it gets: what is not here is denied, the network too. Of these, network
+# is allowed; location, camera and the microphone are asked for when the app first wants them; the others are off
+# until the user turns them on. Choose from: network, location, camera, microphone, contacts, calendar, phone, sms,
+# files, background.
 # permissions:
 #   - files
 

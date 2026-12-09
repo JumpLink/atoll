@@ -119,7 +119,10 @@ copy_tree (const char *from, const char *to, const Subst *pairs, guint n, GError
   }
   while ((name = g_dir_read_name (dir))) {
     g_autofree char *src = g_build_filename (from, name, NULL);
-    g_autofree char *new_name = substitute (name, strlen (name), pairs, n);
+    /* a template's .gitignore is kept as gitignore: Debian's source packages leave out every .gitignore (dpkg-source's
+     * default), and the template would arrive without it */
+    g_autofree char *new_name = !strcmp (name, "gitignore") ? g_strdup (".gitignore")
+                                                             : substitute (name, strlen (name), pairs, n);
     g_autofree char *dst = g_build_filename (to, new_name, NULL);
     GStatBuf st;
 
@@ -177,7 +180,8 @@ devd_project_create (const char *template, const char *app_id, const char *name,
   }
   if (!vd_app_name_is_valid (name)) {
     g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS,
-                         "the name must be 1 to 64 characters, without quotes, backslashes, < > & or control characters");
+                         "the name must be 1 to 64 characters, without quotes, backslashes, < > & or control or "
+                         "invisible formatting characters");
     return NULL;
   }
 

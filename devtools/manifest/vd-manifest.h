@@ -64,12 +64,19 @@ const char *const *vd_permission_names (void);
  * at most 120 characters (so it is also a valid D-Bus name, GApplication id and object path once the dots are
  * slashes) */
 gboolean    vd_app_id_is_valid  (const char *id);
-/* an app's name: 1 to 64 characters, no control characters, quotes, backslashes or < > & (it goes into a desktop file,
- * an AppStream file, a C string and a manifest as it is) */
+/* an app's name: 1 to 64 characters, no control or invisible formatting characters (vd_char_is_invisible), quotes,
+ * backslashes or < > & (it goes into a desktop file, an AppStream file, a C string and a manifest as it is) */
 gboolean    vd_app_name_is_valid (const char *name);
+/* a character no text of a manifest may have (but newlines in the description, and the zero-width non-joiner and
+ * joiner between two characters that show: a Persian word, an emoji sequence): Unicode's control characters (Cc),
+ * format characters (Cf: the bidi marks, embeddings, overrides and isolates, the zero-width ones, the soft hyphen,
+ * the byte order mark, the tags) and line and paragraph separators (Zl, Zp). A U+202E in a name shows the rest of
+ * it backwards, a zero-width one makes a name that looks like another. A path may have none of them. */
+gboolean    vd_char_is_invisible (gunichar c);
 /* the object path of an app id: "top.vibeos.notes" is "/top/vibeos/notes" (NULL for an id that is not valid) */
 char       *vd_app_id_to_path   (const char *id);
-/* a path that stays inside the project: relative, no "..", no empty parts, no backslashes or control characters */
+/* a path that stays inside the project: relative, UTF-8, no "..", no empty parts, no backslashes, no control or
+ * invisible formatting characters */
 gboolean    vd_path_is_safe     (const char *path);
 
 G_END_DECLS

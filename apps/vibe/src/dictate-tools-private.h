@@ -68,6 +68,8 @@ void           dictate_action_set_log (DictateAction *action, const char *tool, 
 void      dictate_action_add_field       (DictateAction *self, const char *label, const char *value);
 /* the card deletes, or what it does cannot be undone */
 void      dictate_action_set_destructive (DictateAction *self);
+/* only its button runs it (dictate_action_get_tap_only ()) */
+void      dictate_action_set_tap_only    (DictateAction *self);
 
 /* the phone's own tools (dictate-tools-device.c): the flashlight, the quick settings' switches, the volumes, the
  * brightness, what plays, where the phone is, the user's files */
@@ -89,6 +91,20 @@ JsonArray *tool_place_search      (JsonParser *parser, const char *query, const 
 /* the undo of one of them ("device" in `undo`): FALSE when it is not theirs; else `done` says what is so again, or
  * `error` why not */
 gboolean  tool_device_undo        (JsonObject *undo, ToolRun *run, char **done, GError **error);
+
+/* Vibe Dev mode's tools (dictate-tools-dev.c), through vibeos-devd on the session bus: the user's app projects, their
+ * jobs and logs read at once; a new project, a build, a run, a package and an install proposed on cards */
+JsonNode *tool_dev_list_projects  (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_project_info   (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_job_status     (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_job_log        (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_propose_create (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_propose_build  (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_propose_run    (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_propose_package (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_propose_install (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_propose_session (JsonObject *args, ToolRun *run, GError **error);
+JsonNode *tool_dev_session_status (JsonObject *args, ToolRun *run, GError **error);
 
 /* `name` has its own risk class (dictate_tools_risk ()), for the tests */
 gboolean       dictate_tools_risk_known (const char *name);

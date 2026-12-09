@@ -4,6 +4,7 @@
 #include <gio/gio.h>
 
 #include "devd-jobs.h"
+#include "devd-sessions.h"
 
 G_BEGIN_DECLS
 
@@ -14,5 +15,7 @@ gboolean devd_dbus_register   (GDBusConnection *bus, void (*activity) (void), GE
 void     devd_dbus_unregister (void);
 /* the job events, as the signals they are */
 const DevdJobEvents *devd_dbus_job_events (void);
+/* the sessions' events, as the signals they are */
+const DevdSessionEvents *devd_dbus_session_events (void);
 
 G_END_DECLS

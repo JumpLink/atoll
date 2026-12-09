@@ -42,7 +42,7 @@ market:
 |---|---|
 | `schema` | `1`. Required. |
 | `app.id` | At least two dot-separated parts of ASCII letters, digits and underscores; none starts with a digit; at most 120 characters. No hyphens: the id is also a D-Bus name and, with the dots as slashes, an object path (`/top/example/notes`). The project's directory has this name. Required. |
-| `app.name` | 1 to 64 characters, no control characters, `"`, `\`, `<`, `>` or `&`: it goes as it is into the desktop file, the AppStream file and a C string. Required. |
+| `app.name` | 1 to 64 characters, no `"`, `\`, `<`, `>` or `&`: it goes as it is into the desktop file, the AppStream file and a C string. Required. |
 | `app.version` | Starts with a digit; letters, digits and `. + ~ -`; at most 64 characters. Required. |
 | `app.summary` | 1 to 120 characters, one line. Required. |
 | `app.description` | At most 4000 characters, newlines allowed. |
@@ -54,6 +54,13 @@ market:
 | `permissions` | A list of the sandbox's names, each once: `network location camera microphone contacts calendar phone sms files background` (`sandbox/src/vs-perms.h`). |
 | `market.icon`, `market.screenshots` | Relative paths inside the project, to plain files (not links), at most 8 screenshots. |
 
+No text in a manifest has a control or invisible formatting character (Unicode's Cc and Cf, and the line and
+paragraph separators): no bidi override, embedding or isolate (a U+202E shows the rest of a name backwards), no
+zero-width space, no soft hyphen, no byte order mark. A newline is allowed in `app.description` only. The zero-width
+non-joiner and joiner (U+200C, U+200D) are allowed between two characters that show (letters, marks, symbols: not a
+control, format or space character), as Persian words and emoji sequences need them, so never first or last, nor two
+together; a path has none. The problem names such a character by its code point (`U+202E`).
+
 Anything else is a problem: an unknown key, a key twice, a list where text goes. The file is at most 256 KiB, nested
 at most 8 deep, with at most 2000 values, and has no YAML anchors, aliases or second document. A manifest is never
 executed; these limits are there because an agent or an upload can make a hostile one.
@@ -63,8 +70,9 @@ the icon and screenshots exist.
 
 ## Permissions
 
-The sandbox enforces these ten (`vibeos-sandbox`, the portals' permission store). Network is allowed to an app that
-declares nothing; location, camera and the microphone are asked for the first time the app wants them; contacts,
-calendar, phone, SMS and files are off until the user turns them on in Settings. Declaring a permission tells the
-user before they install; it does not turn it on. Declare what the app uses and nothing else: the market compares the
-two.
+The sandbox enforces these ten (`vibeos-sandbox`, the portals' permission store). An app gets nothing it does not
+declare: a preview (`vibe-sdk run`) runs without it, and a package carries the list in its desktop file
+(`X-VibeOS-Permissions`), so the installed app is registered with the rest denied. Of what it declares, network is
+allowed; location, camera and the microphone are asked for the first time the app wants them; contacts, calendar,
+phone, SMS and files are off until the user turns them on in Settings. Declaring a permission tells the user before
+they install; it does not turn it on. Declare what the app uses and nothing else: the market compares the two.

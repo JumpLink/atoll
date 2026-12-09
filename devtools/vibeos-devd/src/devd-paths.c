@@ -55,9 +55,48 @@ devd_build_dir (const char *app_id)
 }
 
 char *
+devd_package_build_dir (const char *app_id)
+{
+  return root () ? g_build_filename (root (), "cache", "package", app_id, NULL)
+                 : g_build_filename (g_get_user_cache_dir (), "vibeos", "devd", "package", app_id, NULL);
+}
+
+char *
+devd_package_out_dir (const char *app_id)
+{
+  g_autofree char *dir = devd_state_dir ();
+
+  return g_build_filename (dir, "packages", app_id, NULL);
+}
+
+char *
+devd_docs_dir (void)
+{
+  const char *d = g_getenv ("VIBEOS_SDK_DOCS");
+
+  return g_strdup (d && *d ? d : DOCS_DIR);
+}
+
+char *
 devd_templates_dir (void)
 {
   const char *t = g_getenv ("VIBEOS_SDK_TEMPLATES");
 
   return g_strdup (t && *t ? t : TEMPLATES_DIR);
+}
+
+char *
+devd_agents_dir (void)
+{
+  const char *d = g_getenv ("VIBEOS_SDK_AGENTS");
+
+  return g_strdup (d && *d ? d : AGENTS_DIR);
+}
+
+char *
+devd_dev_mcp_path (void)
+{
+  const char *p = g_getenv ("VIBEOS_DEV_MCP");
+
+  return g_strdup (p && *p ? p : DEV_MCP);
 }

@@ -27,6 +27,9 @@ static const char SCHEMA[] =
   "CREATE INDEX IF NOT EXISTS jobs_project ON jobs (project, id);"
   "CREATE TABLE IF NOT EXISTS audit ("
   "  id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, event TEXT NOT NULL, project TEXT, detail TEXT);"
+  "CREATE TABLE IF NOT EXISTS sessions ("
+  "  job INTEGER PRIMARY KEY, profile TEXT NOT NULL, name TEXT NOT NULL, provider TEXT NOT NULL,"
+  "  stopped_by TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '');"
   "PRAGMA user_version = 1;";
 
 gboolean
@@ -151,6 +154,9 @@ devd_db_recover (void)
   }
   g_array_unref (orphans);
 
+  st = prepare ("UPDATE sessions SET message = 'vibeos-devd stopped, and the session with it' WHERE job IN "
+                "(SELECT id FROM jobs WHERE state IN ('queued', 'running'))");
+  run (st);
   st = prepare ("UPDATE jobs SET state = 'failed', finished = ? WHERE state IN ('queued', 'running')");
   if (!st)
     return 0;
@@ -250,4 +256,93 @@ devd_db_audit (const char *event, const char *project, const char *detail)
   sqlite3_bind_text (st, 3, project, -1, SQLITE_STATIC);
   sqlite3_bind_text (st, 4, detail, -1, SQLITE_STATIC);
   run (st);
+}
+
+/* ---- sessions ---- */
+
+void
+devd_session_row_free (DevdSessionRow *row)
+{
+  if (!row)
+    return;
+  g_free (row->profile);
+  g_free (row->name);
+  g_free (row->provider);
+  g_free (row->stopped_by);
+  g_free (row->message);
+  g_free (row);
+}
+
+void
+devd_db_session_add (guint job, const char *profile, const char *name, const char *provider)
+{
+  sqlite3_stmt *st = prepare ("INSERT INTO sessions (job, profile, name, provider) VALUES (?, ?, ?, ?)");
+
+  if (!st)
+    return;
+  sqlite3_bind_int64 (st, 1, job);
+  sqlite3_bind_text (st, 2, profile, -1, SQLITE_STATIC);
+  sqlite3_bind_text (st, 3, name, -1, SQLITE_STATIC);
+  sqlite3_bind_text (st, 4, provider, -1, SQLITE_STATIC);
+  run (st);
+}
+
+void
+devd_db_session_end (guint job, const char *stopped_by, const char *message)
+{
+  sqlite3_stmt *st = prepare ("UPDATE sessions SET stopped_by = ?, message = ? WHERE job = ?");
+
+  if (!st)
+    return;
+  sqlite3_bind_text (st, 1, stopped_by ? stopped_by : "", -1, SQLITE_STATIC);
+  sqlite3_bind_text (st, 2, message ? message : "", -1, SQLITE_STATIC);
+  sqlite3_bind_int64 (st, 3, job);
+  run (st);
+}
+
+DevdSessionRow *
+devd_db_session_get (guint job)
+{
+  sqlite3_stmt *st = prepare ("SELECT job, profile, name, provider, stopped_by, message FROM sessions WHERE job = ?");
+  DevdSessionRow *row = NULL;
+
+  if (!st)
+    return NULL;
+  sqlite3_bind_int64 (st, 1, job);
+  if (sqlite3_step (st) == SQLITE_ROW) {
+    row = g_new0 (DevdSessionRow, 1);
+    row->job = (guint) sqlite3_column_int64 (st, 0);
+    row->profile = g_strdup ((const char *) sqlite3_column_text (st, 1));
+    row->name = g_strdup ((const char *) sqlite3_column_text (st, 2));
+    row->provider = g_strdup ((const char *) sqlite3_column_text (st, 3));
+    row->stopped_by = g_strdup ((const char *) sqlite3_column_text (st, 4));
+    row->message = g_strdup ((const char *) sqlite3_column_text (st, 5));
+  }
+  sqlite3_finalize (st);
+  return row;
+}
+
+GArray *
+devd_db_sessions_of (const char *project, guint limit)
+{
+  GArray *ids = g_array_new (FALSE, FALSE, sizeof (guint));
+  sqlite3_stmt *st = prepare (project ? "SELECT s.job FROM sessions s JOIN jobs j ON j.id = s.job WHERE j.project = ? "
+                                        "ORDER BY s.job DESC LIMIT ?"
+                                      : "SELECT job FROM sessions ORDER BY job DESC LIMIT ?");
+
+  if (!st)
+    return ids;
+  if (project) {
+    sqlite3_bind_text (st, 1, project, -1, SQLITE_STATIC);
+    sqlite3_bind_int (st, 2, (int) limit);
+  } else {
+    sqlite3_bind_int (st, 1, (int) limit);
+  }
+  while (sqlite3_step (st) == SQLITE_ROW) {
+    guint id = (guint) sqlite3_column_int64 (st, 0);
+
+    g_array_append_val (ids, id);
+  }
+  sqlite3_finalize (st);
+  return ids;
 }

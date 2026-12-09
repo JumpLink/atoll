@@ -3,8 +3,9 @@
  *   vibeos-sandbox run [--file-forwarding] APP-ID -- COMMAND…   run COMMAND as the app, in its sandbox
  *   vibeos-sandbox run [--ro-bind DIR]… [--declared LIST] [--chdir DIR] APP-ID -- COMMAND…
  *                                                               a developer's preview of an app not installed
- *   vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR]… [--home DIR] [--chdir DIR] [--network]
- *                      [--max-file-size BYTES] -- COMMAND…     run COMMAND in the developer's sandbox (vs-dev.h)
+ *   vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR|FILE]… [--home DIR] [--chdir DIR] [--network]
+ *                      [--max-file-size BYTES] [--setenv NAME VALUE]… [--bus-call NAME=RULE]… -- COMMAND…
+ *                                                               run COMMAND in the developer's sandbox (vs-dev.h)
  *   vibeos-sandbox add [--origin=store|file] PACKAGE…           sandbox the apps of installed packages
  *   vibeos-sandbox remove PACKAGE…                              stop sandboxing them (their files stay)
  *   vibeos-sandbox sync [--wait] [--history-client=TEXT]         follow what was installed, updated, uninstalled
@@ -38,8 +39,9 @@ usage (void)
   g_printerr ("Usage:\n"
               "  vibeos-sandbox run [--file-forwarding] APP-ID -- COMMAND…\n"
               "  vibeos-sandbox run [--ro-bind DIR]… [--declared LIST] [--chdir DIR] APP-ID -- COMMAND…\n"
-              "  vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR]… [--home DIR] [--chdir DIR] [--network]\n"
-              "                     [--max-file-size BYTES] -- COMMAND…\n"
+              "  vibeos-sandbox dev [--bind DIR]… [--ro-bind DIR|FILE]… [--home DIR] [--chdir DIR] [--network]\n"
+              "                     [--max-file-size BYTES] [--setenv NAME VALUE]… [--bus-call NAME=RULE]…\n"
+              "                     -- COMMAND…\n"
               "  vibeos-sandbox add [--origin=store|file] PACKAGE…\n"
               "  vibeos-sandbox remove PACKAGE…\n"
               "  vibeos-sandbox sync [--wait] [--history-client=TEXT]\n"
@@ -704,11 +706,22 @@ main (int argc, char **argv)
   if (!strcmp (cmd, "dev")) {
     g_autoptr (GPtrArray) rw = g_ptr_array_new_with_free_func (g_free);
     g_autoptr (GPtrArray) ro = g_ptr_array_new_with_free_func (g_free);
+    g_autoptr (GPtrArray) env = g_ptr_array_new_with_free_func (g_free);
+    g_autoptr (GPtrArray) calls = g_ptr_array_new_with_free_func (g_free);
     const char *home_dir = NULL, *chdir_to = NULL;
     gboolean network = FALSE;
     gint64 max_file = 0;
     int i = 0;
     for (; i < argc && strcmp (argv[i], "--"); i++) {
+      if (!strcmp (argv[i], "--setenv") && i + 2 < argc) {
+        g_ptr_array_add (env, g_strconcat (argv[i + 1], "=", argv[i + 2], NULL));
+        i += 2;
+        continue;
+      }
+      if (!strcmp (argv[i], "--bus-call") && i + 1 < argc) {
+        g_ptr_array_add (calls, g_strdup (argv[++i]));
+        continue;
+      }
       if (!strcmp (argv[i], "--bind") && i + 1 < argc)
         g_ptr_array_add (rw, g_strdup (argv[++i]));
       else if (!strcmp (argv[i], "--ro-bind") && i + 1 < argc)
@@ -732,8 +745,14 @@ main (int argc, char **argv)
       return usage ();
     g_ptr_array_add (rw, NULL);
     g_ptr_array_add (ro, NULL);
-    return vs_dev_run ((const char *const *) rw->pdata, (const char *const *) ro->pdata, home_dir, chdir_to, network,
-                       max_file, argv + i + 1);
+    g_ptr_array_add (env, NULL);
+    g_ptr_array_add (calls, NULL);
+    VsDevOptions o = {
+      .rw = (const char *const *) rw->pdata, .ro = (const char *const *) ro->pdata, .home_dir = home_dir,
+      .chdir = chdir_to, .network = network, .max_file_size = max_file,
+      .setenv = (const char *const *) env->pdata, .bus_calls = (const char *const *) calls->pdata,
+    };
+    return vs_dev_run (&o, argv + i + 1);
   }
   if (!strcmp (cmd, "add"))
     return cmd_add (argc, argv);

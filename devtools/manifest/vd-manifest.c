@@ -61,14 +61,29 @@ vd_app_id_to_path (const char *id)
 }
 
 gboolean
+vd_char_is_invisible (gunichar c)
+{
+  switch (g_unichar_type (c)) {
+  case G_UNICODE_CONTROL:               /* Cc: C0, DEL and C1 */
+  case G_UNICODE_FORMAT:                /* Cf: bidi marks, embeddings, overrides and isolates, the zero-width ones,
+                                           the soft hyphen, the byte order mark, the tags */
+  case G_UNICODE_LINE_SEPARATOR:        /* Zl, Zp: line breaks that are not newlines */
+  case G_UNICODE_PARAGRAPH_SEPARATOR:
+    return TRUE;
+  default:
+    return FALSE;
+  }
+}
+
+gboolean
 vd_path_is_safe (const char *path)
 {
   g_auto (GStrv) parts = NULL;
 
-  if (!path || !*path || strlen (path) > 200 || path[0] == '/')
+  if (!path || !*path || strlen (path) > 200 || path[0] == '/' || !g_utf8_validate (path, -1, NULL))
     return FALSE;
-  for (const char *c = path; *c; c++)
-    if ((guchar) *c < 0x20 || *c == 0x7f || *c == '\\')
+  for (const char *c = path; *c; c = g_utf8_next_char (c))
+    if (*c == '\\' || vd_char_is_invisible (g_utf8_get_char (c)))
       return FALSE;
   parts = g_strsplit (path, "/", -1);
   for (int i = 0; parts[i]; i++)
@@ -328,18 +343,58 @@ typedef enum {
   T_NO_MARKUP = 1 << 2,      /* no quotes, backslashes, < > & */
 } TextFlags;
 
+#define ZWNJ 0x200c
+#define ZWJ  0x200d
+
+/* a character that shows: not a control, format or separator character (Cc, Cf, Zs, Zl, Zp). A letter, a mark (a
+ * variation selector is one) or a symbol (an emoji) is. */
 static gboolean
-text_is_clean (const char *text, TextFlags flags)
+shows (gunichar c)
 {
+  switch (g_unichar_type (c)) {
+  case G_UNICODE_CONTROL:
+  case G_UNICODE_FORMAT:
+  case G_UNICODE_SPACE_SEPARATOR:
+  case G_UNICODE_LINE_SEPARATOR:
+  case G_UNICODE_PARAGRAPH_SEPARATOR:
+    return FALSE;
+  default:
+    return TRUE;
+  }
+}
+
+/* the first character of `text` that may not be there, 0 when there is none: no control or format character (a bidi
+ * override in a name shows it backwards; a zero-width one makes two names that look the same), no newline but in
+ * multiline text, no markup's characters where it says so. The zero-width non-joiner and joiner are the exception,
+ * as IDNA's CONTEXTJ has them, simpler: each between two characters that show (Persian writes words with the
+ * non-joiner, emoji sequences are made with the joiner), so never first or last, nor next to another. */
+static gunichar
+unclean_char (const char *text, TextFlags flags)
+{
+  gunichar before = 0;
+
   for (const char *p = text; *p; p = g_utf8_next_char (p)) {
     gunichar c = g_utf8_get_char (p);
 
-    if (c == '\n' && (flags & T_MULTILINE))
-      continue;
-    if (c < 0x20 || c == 0x7f || (flags & T_NO_MARKUP && strchr ("\"\\<>&", (int) c) && c < 0x80))
-      return FALSE;
+    if (c == ZWNJ || c == ZWJ) {
+      const char *next = g_utf8_next_char (p);
+
+      if (!before || !shows (before) || !*next || !shows (g_utf8_get_char (next)))
+        return c;
+    } else if (c == '\n' && (flags & T_MULTILINE)) {
+      /* allowed */
+    } else if (vd_char_is_invisible (c) || (flags & T_NO_MARKUP && c < 0x80 && strchr ("\"\\<>&", (int) c))) {
+      return c;
+    }
+    before = c;
   }
-  return TRUE;
+  return 0;
+}
+
+static gboolean
+text_is_clean (const char *text, TextFlags flags)
+{
+  return unclean_char (text, flags) == 0;
 }
 
 gboolean
@@ -380,7 +435,17 @@ read_text (VdManifest *m, YNode *map, const char *where, const char *key, TextFl
     return NULL;
   }
   if (!text_is_clean (n->text, flags)) {
-    problem (m, "%s: has a character that is not allowed there (line %d)", name, n->line);
+    gunichar c = unclean_char (n->text, flags);
+
+    /* (said by its code point: the character itself would do in the message what it does in the field) */
+    if (c == ZWNJ || c == ZWJ)
+      problem (m, "%s: has U+%04X, a zero-width joiner or non-joiner, which is allowed only between two characters "
+               "that show (line %d)", name, c, n->line);
+    else if (vd_char_is_invisible (c))
+      problem (m, "%s: has U+%04X, a control or invisible formatting character, which is not allowed (line %d)", name,
+               c, n->line);
+    else
+      problem (m, "%s: has a character that is not allowed there, '%c' (line %d)", name, (int) c, n->line);
     return NULL;
   }
   return g_strdup (n->text);

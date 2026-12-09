@@ -1,0 +1,64 @@
+/* Coding-agent sessions (docs/developer/architecture.md, A13c and A13e; D-Bus vibeos.Devd1.Sessions): the user's own
+ * coding agent (a profile, devd-profiles.h) working on one project from one prompt, as a job of kind "session".
+ *
+ * The gate is Vibe Dev mode, the vibeos.Dictate key dev-mode: while it is off no session starts, and turning it off
+ * stops every session at once (stopped-by "dev-mode"). Without the key (no Vibe installed) it is off.
+ *
+ * A session runs in the developer sandbox (vibeos-sandbox dev) and never without it: the project read and write, the
+ * profile's own configuration directories read and write, its program read-only when it is not the system's, the
+ * network on, an empty home otherwise. Its session bus is a filter that lets through only devd's tool calls
+ * (Projects, Builds, Runtime, Packages, Sdk), which vibeos-dev-mcp, registered with the agent for the session, makes;
+ * and devd answers a call from a session for that session's own project only (devd_sessions_caller). One session runs
+ * at a time, for an hour at most (VIBEOS_DEVD_SESSION_TIMEOUT, seconds). */
+#pragma once
+
+#include <gio/gio.h>
+
+G_BEGIN_DECLS
+
+/* the Sessions errors of their own (vibeos.Devd1.Error.*); the rest are G_DBUS_ERROR's */
+typedef enum {
+  DEVD_SESSION_ERROR_DEV_MODE_OFF,  /* vibeos.Devd1.Error.DevModeOff */
+  DEVD_SESSION_ERROR_NOT_INSTALLED, /* vibeos.Devd1.Error.NotInstalled */
+  DEVD_SESSION_ERROR_BUSY,          /* vibeos.Devd1.Error.Busy */
+} DevdSessionError;
+
+#define DEVD_SESSION_ERROR (devd_session_error_quark ())
+GQuark devd_session_error_quark (void);
+
+typedef struct {
+  void (*dev_mode_changed) (gboolean enabled, gpointer data);
+  /* "running", then the state it ended in, and who stopped it ("" when nobody did) */
+  void (*session_changed)  (guint session, const char *state, const char *stopped_by, gpointer data);
+  /* its output is `size` bytes now: at most four times a second */
+  void (*session_output)   (guint session, guint64 size, gpointer data);
+} DevdSessionEvents;
+
+/* reads Vibe Dev mode and watches it */
+void      devd_sessions_init     (const DevdSessionEvents *events, gpointer data);
+void      devd_sessions_shutdown (void);
+
+/* GetDevMode's a{sv} */
+GVariant *devd_sessions_dev_mode (void);
+/* ListProfiles' aa{sv} */
+GVariant *devd_sessions_profiles (void);
+/* StartSession: the session's id (its job's), 0 with `error` */
+guint     devd_sessions_start    (const char *project, const char *profile, const char *prompt, GVariant *options,
+                                  GError **error);
+gboolean  devd_sessions_stop     (guint session, GError **error);
+/* GetSession's a{sv}, NULL with `error` (FileNotFound) when there is no such session */
+GVariant *devd_sessions_info     (guint session, GError **error);
+/* ListSessions' aa{sv}: a project's (NULL or "": every project's), the newest first */
+GVariant *devd_sessions_list     (const char *project);
+/* whether `job` is a session's */
+gboolean  devd_sessions_is_session (guint job);
+
+/* a job ended (the job events): a session's end is told */
+void      devd_sessions_job_completed (guint job, const char *state);
+
+/* Whether a D-Bus caller is in a coding agent's session: 0 when it is not, else the session, with its project in
+ * *project and whether it has ended in *ended. A caller devd cannot tell (it left before devd asked the bus who it
+ * is) is G_MAXUINT, to be refused. */
+guint     devd_sessions_caller   (GDBusConnection *bus, const char *sender, char **project, gboolean *ended);
+
+G_END_DECLS

@@ -3,9 +3,10 @@
 <!--
   vibeos.Devd1: vibeos-devd's interfaces, on the session bus. Bus name vibeos.Devd, object /vibeos/Devd.
 
-  vibeos-devd is the local development daemon: App Studio, vibe-sdk, the agents' MCP adapter and any other tool use
-  it to make, check, build and run an app, so there is one way to do each. It is D-Bus activated and leaves after a
-  few idle minutes. It runs as the user and never installs anything.
+  vibeos-devd is the local development daemon: App Studio, vibe-sdk, the agents' MCP adapter (vibeos-dev-mcp) and any
+  other tool use it to make, check, build, run and package an app, so there is one way to do each. It is D-Bus
+  activated and leaves after a few idle minutes. It runs as the user and installs nothing itself: InstallPackage hands
+  the package to App Installer, which asks the user.
 
   A project is a directory, ~/.local/share/vibeos/projects/<app id>/, with a vibeos-app.yaml
   (docs/developer/manifest.md). The daemon keeps no copy of it: change the files, ask again.
@@ -15,14 +16,23 @@
   a process group of their own, and are stopped after 15 minutes (VIBEOS_DEVD_BUILD_TIMEOUT, seconds). Asking for a
   build of a project that already has one queued or running returns that job; so does Launch for a running app.
   Every job ends with exactly one JobCompleted. JobFailed comes before it when the reason is not the program's exit
-  status (it could not start, it timed out, the daemon was stopped).
+  status (it could not start, it timed out, the daemon was stopped, a package's checks found problems, App Installer
+  refused). A job's kind is "build", "run", "package", "validate", "install" or "session"; packages and validations
+  wait in the builds' queue.
 
   Errors are D-Bus errors: InvalidArgs (a name, id or argument that is not right), FileNotFound (no such project or
-  job), FileExists (a project with that id exists), Failed (the rest), each with a sentence for the user.
+  job), FileExists (a project with that id exists), Failed (the rest), each with a sentence for the user. Sessions
+  have three of their own: vibeos.Devd1.Error.DevModeOff, vibeos.Devd1.Error.NotInstalled, vibeos.Devd1.Error.Busy.
+  A call from inside a coding agent's session that is not about its own project is AccessDenied.
 
-  This version builds and runs the project's code as the user, with the user's rights: for a developer's own tools.
-  The developer sandbox (builds and previews through vibeos-sandbox) comes before anything that is not the
-  developer's own is allowed to call it (docs/developer/architecture.md, A8).
+  The project's code runs in the developer sandbox (docs/developer/architecture.md, A8): a build through
+  vibeos-sandbox dev (the project read-only, its build directory writable, no network, nothing else of the user's), a
+  preview through vibeos-sandbox run with only the permissions its manifest declares. A project with Meson wraps is
+  fetched first, in a step of its own with the network and only its subprojects directory writable; the build after it
+  is offline. Each step runs in a transient scope of the user's systemd with a memory limit, a task limit and a low CPU
+  weight. Both fail closed: when the sandbox or the user manager is not there, StartBuild, Launch, CreatePackage and
+  ValidatePackage say why and nothing runs. Only the daemon's own environment turns either off (VIBEOS_DEVD_SANDBOX=off, VIBEOS_DEVD_CAPS=off),
+  and that is in the audit trail and at the top of each job's log.
 -->
 <node>
   <interface name="vibeos.Devd1.Projects">
@@ -43,7 +53,8 @@
       <arg type="a(ssss)" name="projects" direction="out"/>
     </method>
     <!-- one project: id, name, version, summary, path, executable (where the build puts the program), built (b),
-         valid (b), permissions (as), problems (as) -->
+         valid (b), permissions (as), problems (as), and how its code runs here: sandbox and caps (s, each "on",
+         "off" or "missing") -->
     <method name="GetProject">
       <arg type="s" name="id" direction="in"/>
       <arg type="a{sv}" name="info" direction="out"/>
@@ -56,7 +67,8 @@
   </interface>
 
   <interface name="vibeos.Devd1.Builds">
-    <!-- configures (the first time) and compiles the project with Meson and Ninja -->
+    <!-- fetches the project's Meson wraps (when it has any), configures (the first time) and compiles it with Meson
+         and Ninja -->
     <method name="StartBuild">
       <arg type="s" name="project" direction="in"/>
       <arg type="u" name="job" direction="out"/>
@@ -65,8 +77,9 @@
     <method name="CancelJob">
       <arg type="u" name="job" direction="in"/>
     </method>
-    <!-- a job: id (u), project (s), kind ("build" or "run"), state, exit-status (i; a signal is its negative, -1
-         while not finished), started and finished (x, Unix seconds, 0 while not) -->
+    <!-- a job: id (u), project (s), kind ("build", "run", "package", "validate", "install" or "session"), state,
+         exit-status (i; a signal is its negative, -1 while not finished), started and finished (x, Unix seconds, 0
+         while not), log-size (t, the bytes of output so far) -->
     <method name="GetJob">
       <arg type="u" name="job" direction="in"/>
       <arg type="a{sv}" name="info" direction="out"/>
@@ -88,7 +101,9 @@
       <arg type="s" name="project"/>
       <arg type="s" name="kind"/>
     </signal>
-    <!-- a build's phases: "configure", "compile" -->
+    <!-- a build's phases: "fetch" (a project with Meson wraps), "configure", "compile"; a package's: those, then
+         "install", "depends", "deb", "lintian" (each when it runs); an install's are App Installer's statuses
+         ("asking", "waiting-for-auth", "installing"…) -->
     <signal name="JobProgress">
       <arg type="u" name="job"/>
       <arg type="s" name="phase"/>
@@ -110,5 +125,157 @@
       <arg type="s" name="project" direction="in"/>
       <arg type="u" name="job" direction="out"/>
     </method>
+  </interface>
+
+  <!--
+    Packages: the project as an installable .deb (devd-package.h has the rules). A "package" job configures the
+    project a second time for /usr in a build directory of the package's own, compiles it and installs it with Meson
+    into a tree there, all in the developer sandbox; devd checks the tree (only the app's own files, in the places an
+    app's files go; nothing the system runs with more rights), writes X-VibeOS-Permissions into the desktop file from
+    the manifest's permissions (what vibeos-sandbox registers the installed app with, so it runs with exactly those)
+    and writes DEBIAN/control itself (no maintainer scripts); dpkg-shlibdeps (when installed) names the libraries it
+    needs, dpkg-deb makes the .deb in a directory the project's code never writes, and lintian (when installed) gives
+    its advice. The package's name is provisional: "localapp-" and the app id in lower case, "_" as "-", a capital
+    letter as "+" and the letter (localapp-top.example.notes).
+  -->
+  <interface name="vibeos.Devd1.Packages">
+    <!-- makes the package: a "package" job (the one already queued or running for the project, if there is one).
+         FAILED when the project has problems (ValidateProject) or its id is VibeOS's own (vibeos.*) -->
+    <method name="CreatePackage">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="u" name="job" direction="out"/>
+    </method>
+    <!-- checks the package made last again, as it is now (its files, that it is the one made, that the manifest has
+         not changed since, lintian): a "validate" job. Its problems are in GetPackage -->
+    <method name="ValidatePackage">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="u" name="job" direction="out"/>
+    </method>
+    <!-- the package: package (its name), version, architecture, file (the .deb's path, "" when there is none), size
+         (t), sha256, built (x), permissions (as, what its desktop file declares), depends, lintian ("ran", "not-run"),
+         lintian-tags (as, its findings: advice), valid (b), problems (as: none made, changed or stale, or what its
+         checks found; empty when it can be installed) -->
+    <method name="GetPackage">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="a{sv}" name="info" direction="out"/>
+    </method>
+    <!-- hands the package to App Installer (vibeos.Installer1.InstallFile): an "install" job that follows App
+         Installer's, until the user has confirmed (App Installer's sheet, then polkit's password dialog) and it is
+         installed, or not. The phases are App Installer's statuses; it succeeds on "done", is cancelled on
+         "cancelled" (CancelJob asks App Installer to stop) and fails on "refused" or "failed" with App Installer's
+         sentence. FAILED at once when the package is not valid or is being made. Nothing here answers for the user -->
+    <method name="InstallPackage">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="u" name="job" direction="out"/>
+    </method>
+  </interface>
+
+  <!--
+    Sdk: the SDK's documents and templates, read-only, for whoever has no source tree (an agent, App Studio). A
+    document is "docs/<file>" (/usr/share/vibeos-sdk/docs) or "templates/<template>/<file>"; text files only, at
+    most 256 KiB each.
+  -->
+  <interface name="vibeos.Devd1.Sdk">
+    <method name="ListDocs">
+      <arg type="as" name="paths" direction="out"/>
+    </method>
+    <!-- the lines that have every word of the query (1 to 200 bytes; case does not matter), at most `max` (1 to 100;
+         0: 100): the document, the line's number and the line -->
+    <method name="SearchDocs">
+      <arg type="s" name="query" direction="in"/>
+      <arg type="u" name="max" direction="in"/>
+      <arg type="a(sus)" name="hits" direction="out"/>
+    </method>
+    <method name="ReadDoc">
+      <arg type="s" name="path" direction="in"/>
+      <arg type="s" name="text" direction="out"/>
+    </method>
+  </interface>
+  <!--
+    Sessions: a coding agent (Claude Code, Codex, OpenCode…) working on one project, from one prompt, as the user's
+    own agent with its own sign-in (docs/developer/architecture.md, A13c). An agent is a profile: data in
+    /usr/share/vibeos-sdk/agents/<id>.profile, never code and never a key. A session is a job of kind "session": its
+    id is a job id, and Builds' GetJob, GetJobLog, CancelJob, JobStarted and JobCompleted work for it as well.
+
+    Vibe Dev mode is the gate (vibeos.Dictate dev-mode): while it is off, StartSession is DevModeOff and nothing starts,
+    and turning it off stops every session at once (stopped-by "dev-mode"). devd does not ask the user itself: Vibe
+    proposes "ask the agent" on a card the user confirms, and calls StartSession then. The texts Vibe shows (what the
+    switch means before it is first turned on, what turning it off does, which provider each agent sends the project
+    to) come from here, so the UI only shows them.
+
+    The agent runs in the developer sandbox (vibeos-sandbox dev): the project read and write, its own configuration
+    and sign-in directories read and write ("writable" in ListProfiles), its program read-only, the network on,
+    nothing else of the user's home, not root; its session bus reaches only this daemon's tool calls (Projects,
+    Builds, Runtime, Packages, Sdk; never Sessions), and devd answers them for its own project only. vibeos-dev-mcp
+    is registered with the agent for the session. One session runs at a time, for at most an hour
+    (VIBEOS_DEVD_SESSION_TIMEOUT, seconds). devd installs no agent and downloads nothing: one that is not found is
+    NotInstalled, with how to install it.
+  -->
+  <interface name="vibeos.Devd1.Sessions">
+    <!-- Vibe Dev mode as devd sees it: enabled (b), available (b: false when the key is not there, no Vibe), running
+         (u, sessions running now), disclosure (s: what turning it on means, shown before it is turned on the first
+         time and under the switch), switch-off (s: what turning it off does) -->
+    <method name="GetDevMode">
+      <arg type="a{sv}" name="info" direction="out"/>
+    </method>
+    <signal name="DevModeChanged">
+      <arg type="b" name="enabled"/>
+    </signal>
+    <!-- the agents: id (s, "claude-code"), name (s, what the user sees: "Claude Code", "DeepSeek (OpenCode)"), agent
+         (s, the program: "OpenCode"), provider (s, who gets the prompts and the project's files: "DeepSeek"), model
+         (s, "" for the agent's own default), disclosure (s, the sentence that says so, shown before a first session
+         with it), installed (b), program (s, where it was found, "" when not), install (s, how to install it, which
+         devd never does), sign-in (s, how to sign in to it, which devd never does either), writable (as, its own
+         directories the session can write besides the project), can-continue (b, whether "continue" works) -->
+    <method name="ListProfiles">
+      <arg type="aa{sv}" name="profiles" direction="out"/>
+    </method>
+    <!-- starts the agent of `profile` on `project` with `prompt` (1 to 16384 bytes of text): a "session" job, running
+         at once. Options: continue (b, the agent goes on with its last conversation in this project). DevModeOff
+         while Vibe Dev mode is off; NotInstalled when the agent is not found (its message says how to install it);
+         Busy while another session runs; Failed when the sandbox or the caps are not there (fail closed) -->
+    <method name="StartSession">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="s" name="profile" direction="in"/>
+      <arg type="s" name="prompt" direction="in"/>
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="session" direction="out"/>
+    </method>
+    <!-- stops it (SIGTERM, SIGKILL after 5 s); it ends as cancelled, stopped-by "user" -->
+    <method name="StopSession">
+      <arg type="u" name="session" direction="in"/>
+    </method>
+    <!-- a session: id (u), project (s), profile (s), name (s), provider (s), state ("running", then "succeeded",
+         "failed" or "cancelled"), stopped-by (s: "" or "user", "dev-mode", "timeout"; "" with "cancelled" when
+         vibeos-devd itself stopped), message (s, why it failed or was stopped, for the user), exit-status (i), started
+         and finished (x), output-size (t) -->
+    <method name="GetSession">
+      <arg type="u" name="session" direction="in"/>
+      <arg type="a{sv}" name="info" direction="out"/>
+    </method>
+    <!-- the sessions of a project ("" for every project), the newest first, at most 50, as GetSession -->
+    <method name="ListSessions">
+      <arg type="s" name="project" direction="in"/>
+      <arg type="aa{sv}" name="sessions" direction="out"/>
+    </method>
+    <!-- up to 64 KiB of what the agent wrote (its standard output and error) from byte `offset`, and the offset to
+         ask for next: GetJobLog's -->
+    <method name="ReadOutput">
+      <arg type="u" name="session" direction="in"/>
+      <arg type="t" name="offset" direction="in"/>
+      <arg type="ay" name="data" direction="out"/>
+      <arg type="t" name="next_offset" direction="out"/>
+    </method>
+    <!-- "running" when it starts, then its end state -->
+    <signal name="SessionChanged">
+      <arg type="u" name="session"/>
+      <arg type="s" name="state"/>
+      <arg type="s" name="stopped_by"/>
+    </signal>
+    <!-- it wrote more: its output is `size` bytes now (at most four a second) -->
+    <signal name="SessionOutput">
+      <arg type="u" name="session"/>
+      <arg type="t" name="size"/>
+    </signal>
   </interface>
 </node>
