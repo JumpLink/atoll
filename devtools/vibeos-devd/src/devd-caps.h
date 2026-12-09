@@ -23,7 +23,8 @@ const char *devd_caps_state (void);
 gboolean devd_caps_check (GError **error);
 
 /* `argv` to run in a scope of its own with the caps: a new vector, or a copy of `argv` when they are off. NULL with
- * `error` when they are asked for and cannot be applied, or a limit in the environment is not one. */
+ * `error` when they are asked for and cannot be applied, or a limit in the environment is not one. A compile step
+ * (meson compile) also gets as many jobs (-j) as the memory cap holds. */
 char   **devd_caps_wrap  (char **argv, const char *description, GError **error);
 
 G_END_DECLS

@@ -121,8 +121,11 @@ docs/developer/               this file, the manifest reference, the agents' gui
   swap while the step runs). A project without wraps builds exactly as before.
 - **Resource caps**: every step runs through `systemd-run --user --scope` with `MemoryMax`, `MemorySwapMax`,
   `TasksMax` and `CPUWeight=20` (the user's other programs have 100), sized for a phone (plan §5.7) and measured on
-  one (A8 status below). systemd-run makes the scope before it becomes the command, so nothing of the project runs
-  outside it; a step over its memory is stopped (the scope's `OOMPolicy`) and the job fails with a `JobFailed` saying
+  one (A8 status below): `MemoryMax=1G`, `MemorySwapMax=256M` and `TasksMax=256`, for a phone of 4 GB. A compile step
+  runs as many compilers as the memory cap holds, one per 160 MiB (six), at most the processors and two, where ninja
+  alone would run one per processor and two more. systemd-run makes the scope before it becomes the command, so
+  nothing of the project runs outside it; a step over its memory is killed whole, all its processes at once
+  (`OOMPolicy=kill`), and the job fails with a `JobFailed` saying
   so. Fail closed, like the sandbox: without `systemd-run`, a user manager, or its `memory`, `pids` and `cpu`
   controllers (Debian's `user@.service` delegates them), the job is refused with the reason. VibeOS sessions always
   have the user manager, so refusing costs nothing there, and running a build that can take the memory the shell
@@ -214,7 +217,17 @@ repository) and C (documentation and website). Each sub-task lists what it needs
 Status, 8 December 2026: A1-A6 and A8 are done and tested on x86-64 (the manifest's tests; the daemon and the
 command line end to end on a private bus, including a real build of the template against libvibeos, the developer
 sandbox with a hostile project, the fetch step with a wrap served locally, the caps under the user's systemd; under
-AddressSanitizer and UBSan). Not yet run on an arm64 device. A7 is next.
+AddressSanitizer and UBSan). A7 is done: the packages build on arm64, with no lintian errors in them.
+
+On an arm64 phone (a POCO X3 on VibeOS 0.1.8, 9 December 2026), installed from the packages: devd's suite (67 tests;
+the 4 that failed were the caps', and led to the changes below), the MCP server's scripted client, the developer
+sandbox's own checks, and a run by hand. There the template built, ran headless as a preview (in its own namespaces,
+the user's home not seen) and was cancelled with nothing left; a hostile project's probes were all refused; a Meson
+wrap was fetched once and built offline after; a build was cancelled and another stopped at its timeout; and the
+template was packaged as a `.deb`. What set the caps: the template's build took 170 MiB and 22 tasks at most; a
+project of 17 GTK files took 1.1 GiB and 48 tasks with ninja's ten jobs, and 526 MiB with six, just as fast. A step
+over its memory was killed only in part there (the rest of the step went on), and right after a large scope ended
+the user manager took more than 2 s to answer devd's check: the scope is now killed whole, and devd waits up to 10 s.
 
 A9 and A10's package are done and tested on x86-64 the same way (8 December 2026): the MCP server against devd on a
 private bus, as a client talks to it (both handshakes, a project from creation through build, preview, cancel, logs,

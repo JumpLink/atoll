@@ -228,6 +228,14 @@ class Env:
             shutil.rmtree(self.base, ignore_errors=True)
 
 
+def compile_command(build):
+    """the compile step's command: with the caps on, as many jobs as the default memory cap (1G) holds, one per
+    160 MiB and at most the processors and two (devd-caps.h)"""
+    if not CAPS:
+        return 'meson compile -C %s' % build
+    return 'meson compile -C %s -j %d' % (build, min(1024 // 160, len(os.sched_getaffinity(0)) + 2))
+
+
 def commands(log):
     """the commands a job's log shows, each as it was asked for (what follows the sandbox's and the scope's "--")"""
     return [line[2:].split(' -- ')[-1] for line in log.splitlines() if line.startswith('$ ')]
@@ -343,7 +351,7 @@ class DevdTest(unittest.TestCase):
         p = self.e.sdk('build', 'top.example.hello')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         build, src = self.e.build_dir('top.example.hello'), self.e.project('top.example.hello')
-        self.assertEqual(commands(p.stdout), ['meson setup %s %s' % (build, src), 'meson compile -C %s' % build])
+        self.assertEqual(commands(p.stdout), ['meson setup %s %s' % (build, src), compile_command(build)])
         self.assertIn('[succeeded, exit status 0]', p.stdout)
         p = self.e.sdk('run', '--follow', 'top.example.hello')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -352,7 +360,7 @@ class DevdTest(unittest.TestCase):
         # a second build only compiles
         p = self.e.sdk('build', 'top.example.hello')
         self.assertEqual(p.returncode, 0)
-        self.assertEqual(commands(p.stdout), ['meson compile -C %s' % build])
+        self.assertEqual(commands(p.stdout), [compile_command(build)])
 
     def test_each_step_runs_through_the_sandbox_and_the_scope(self):
         self.e.init_plain('top.example.hello')
@@ -760,7 +768,7 @@ class Wraps(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(commands(p.stdout), ['meson subprojects download --sourcedir %s' % src,
                                               'meson setup --wrap-mode=nodownload %s %s' % (build, src),
-                                              'meson compile -C %s' % build])
+                                              compile_command(build)])
         fetch = [line for line in p.stdout.splitlines() if line.startswith('$ ')][0]
         if SANDBOX:
             self.assertIn(' --ro-bind %s --bind %s --network ' % (src, os.path.join(src, 'subprojects')), fetch)
@@ -776,7 +784,7 @@ class Wraps(unittest.TestCase):
         p = e.sdk('build', 'top.example.wrap', timeout=180)
         self.assertEqual(p.returncode, 0, p.stdout)
         self.assertEqual(commands(p.stdout), ['meson subprojects download --sourcedir %s' % src,
-                                              'meson compile -C %s' % build])
+                                              compile_command(build)])
         self.assertEqual(self.server.requests, ['/greet-1.0.tar.gz'])
 
     def test_a_fetch_that_fails_stops_the_build(self):
@@ -795,7 +803,7 @@ class Wraps(unittest.TestCase):
         src, build = e.project('top.example.plain'), e.build_dir('top.example.plain')
         p = e.sdk('build', 'top.example.plain', timeout=120)
         self.assertEqual(p.returncode, 0, p.stdout)
-        self.assertEqual(commands(p.stdout), ['meson setup %s %s' % (build, src), 'meson compile -C %s' % build])
+        self.assertEqual(commands(p.stdout), ['meson setup %s %s' % (build, src), compile_command(build)])
         self.assertNotIn('--network', p.stdout)
         self.assertEqual(os.listdir(os.path.join(src, 'subprojects')), [])
         self.assertEqual(self.server.requests, [])
@@ -893,6 +901,8 @@ class Caps(unittest.TestCase):
         self.assertEqual(read(cgroup + '/memory.max'), str(900 << 20))
         self.assertEqual(read(cgroup + '/memory.swap.max'), str(100 << 20))
         self.assertEqual(read(cgroup + '/pids.max'), '77')
+        # over its memory, all of it is killed at once
+        self.assertEqual(read(cgroup + '/memory.oom.group'), '1')
         unit = os.path.basename(cgroup)
         self.assertEqual(subprocess.run(['systemctl', '--user', 'show', '--property=CPUWeight', '--value', unit],
                                         capture_output=True, text=True).stdout.strip(), '15')
@@ -920,6 +930,26 @@ class Caps(unittest.TestCase):
         self.assertEqual(e.jobs('top.example.hog')[0][2], 'failed')
         self.assertIn('the job was stopped by signal', p.stdout)
         self.assertFalse(os.path.exists(os.path.join(e.build_dir('top.example.hog'), 'hog.txt')))
+
+    def compile_line(self, **caps):
+        e = Env(**caps)
+        try:
+            e.start()
+            e.init_plain('top.example.jobs')
+            p = e.sdk('build', 'top.example.jobs')
+        finally:
+            e.cleanup()
+        lines = [line for line in p.stdout.splitlines() if line.startswith('$ ') and '(compile)' in line]
+        self.assertEqual(len(lines), 1, p.stdout)
+        return lines[0]
+
+    def test_the_compile_runs_as_many_jobs_as_the_memory_holds(self):
+        # one per 160 MiB of the cap (and never more than ninja's own number, the processors and two): 480M is three
+        self.assertTrue(self.compile_line(VIBEOS_DEVD_MEMORY_MAX='480M').endswith(' -j 3'))
+        jobs = min((4 << 10) // 160, len(os.sched_getaffinity(0)) + 2)
+        self.assertTrue(self.compile_line(VIBEOS_DEVD_MEMORY_MAX='4G').endswith(' -j %d' % jobs))
+        # no memory cap: ninja decides
+        self.assertNotIn(' -j ', self.compile_line(VIBEOS_DEVD_MEMORY_MAX='infinity'))
 
     def test_a_build_over_its_tasks_cannot_start_more(self):
         e = Env(VIBEOS_DEVD_TASKS_MAX='24')
