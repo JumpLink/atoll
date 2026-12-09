@@ -19,8 +19,8 @@
   <releases>
     <release version="0.1.8+4" date="2026-12-09">
       <description>
-        <p>You can type to Vibe now, as well as talk to it.</p>
-        <p>Vibe Dev mode, in Vibe's settings and off until you turn it on: Vibe makes apps for VibeOS on the phone. It starts a project from a template, changes it, builds, runs and packages it; each change is a card that runs only when you tap it, and after each one Vibe says what came of it and proposes the next. It can also install a coding agent (Claude Code, Codex or OpenCode) and sign you in to it, in a sandbox of its own. Dev mode needs the Vibe developer tools: without them, the switch offers to open Software on them.</p>
+        <p>You can type to Vibe now, as well as talk to it, and what you type gets a written reply. What Vibe hears shows on the screen again while you speak.</p>
+        <p>Vibe Dev mode, in Vibe's settings and off until you turn it on: Vibe makes apps for VibeOS on the phone. It starts a project from a template, a coding agent (Claude Code, Codex or OpenCode) writes the app's code when Vibe asks it to, and Vibe builds, runs, packages and installs it; each step is a card that runs only when you tap it, and after each one Vibe says what came of it and proposes the next. With no coding agent set up, Vibe offers to install one and sign you in to it; the agent works in a sandbox of its own. Dev mode needs the Vibe developer tools: without them, the switch offers to open Software on them.</p>
       </description>
     </release>
   </releases>

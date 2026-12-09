@@ -8,7 +8,7 @@
   <name>Vibe developer tools</name>
   <summary>Make VibeOS apps on the phone, with Vibe or a coding agent</summary>
   <description>
-    <p>The tools for making VibeOS apps on the phone itself, which Vibe Dev mode needs. With them installed and Dev mode turned on in Vibe's settings (it is off until you turn it on), Vibe starts a new app project from a template, changes its files, builds it, runs it and packages it, and each change is a card that runs only when you tap it. Vibe can also install a coding agent (Claude Code, Codex or OpenCode) and sign you in to it; the agent works in a sandbox, in a home of its own, never in your files.</p>
+    <p>The tools for making VibeOS apps on the phone itself, which Vibe Dev mode needs. With them installed and Dev mode turned on in Vibe's settings (it is off until you turn it on), Vibe starts a new app project from a template, a coding agent (Claude Code, Codex or OpenCode) writes the app's code when Vibe asks it to, and Vibe builds, runs, packages and installs it; each step is a card that runs only when you tap it. With no coding agent set up, Vibe offers to install one and sign you in to it; the agent works in a sandbox, in a home of its own, never in your files.</p>
     <p>A build has no network and sees only its own project, and each step has a memory limit, so a build cannot take the phone down with it. A finished app is a package that App Installer installs when you say so, and it then runs sandboxed with the permissions its manifest declares.</p>
     <p>The same tools are there for a terminal, as vibe-sdk, and for any coding agent that speaks MCP, as vibeos-dev-mcp. What the apps are built with comes along: the C compiler, Meson, and the GTK 4 and libvibeos development files.</p>
   </description>

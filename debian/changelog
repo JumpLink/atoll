@@ -1,17 +1,23 @@
 vibeos (1:0.1.8+4) unstable; urgency=medium
 
-  * Vibe: you can type to it as well as talk to it, and what it hears shows
-    on the screen again while you speak.
+  * Vibe: you can type to it as well as talk to it, and what you type gets
+    a written reply. What it hears shows on the screen again while you
+    speak.
   * Vibe Dev mode, in Vibe's settings and off until you turn it on: Vibe
     makes apps for VibeOS on the phone. It starts a project from a
-    template, checking the app's name and id as the manifest does, changes
-    its files, builds, runs and packages it. Each change is a card that
-    runs only when you tap it, and after each card Vibe says what came of
-    it and proposes the next. It can also install a coding agent (Claude
-    Code, Codex or OpenCode) and sign you in to it; the agent works in the
-    developer sandbox, in a home of its own. Dev mode needs the Vibe
-    developer tools: without them the switch offers to open Software on
-    them, and Vibe never installs them itself.
+    template, checking the app's name and id as the manifest does; a
+    coding agent (Claude Code, Codex or OpenCode) writes the app's code
+    when Vibe asks it to, and Vibe builds, runs, packages and installs it.
+    Each step is a card that runs only when you tap it, and after each
+    card Vibe says what came of it and proposes the next. With no coding
+    agent set up, Vibe offers to install one and sign you in to it; the
+    agent works in the developer sandbox, in a home of its own. Dev mode
+    needs the Vibe developer tools: without them the switch offers to open
+    Software on them, and Vibe never installs them itself.
+  * Software: other apps can open it on an app's page, or on a search's
+    results while the store does not list that app yet. Vibe's settings
+    use that to show the Vibe developer tools; installing stays your tap
+    on the app's page.
   * New: the Vibe developer tools, vibeos-sdk with vibeos-devd and
     vibeos-sdk-templates, from Software; the system update installs them
     nowhere. vibeos-devd keeps the app projects and builds, runs and
@@ -37,13 +43,14 @@ vibeos (1:0.1.8+4) unstable; urgency=medium
     vibeos and vibeos-session have no change of their own: they need
     vibeos-speech-common or the shell extension at the same version.
   * Only vibeos-vibe, vibeos-terminal, vibeos-speech-common,
-    vibeos-dictate, vibeos-sandbox, vibeos-devd, vibeos-sdk,
-    vibeos-sdk-templates, gnome-shell-extension-vibeos, vibeos and
-    vibeos-session are published from this version, into the system
+    vibeos-dictate, vibeos-software, vibeos-sandbox, vibeos-devd,
+    vibeos-sdk, vibeos-sdk-templates, gnome-shell-extension-vibeos, vibeos
+    and vibeos-session are published from this version, into the system
     component; vibeos-settings stays 1:0.1.8+3's, vibeos-launcher
-    1:0.1.8+2's, and everything else, the libraries included, 0.1.8's.
+    1:0.1.8+2's, and everything else, App Installer and the libraries
+    included, 0.1.8's.
 
- -- pulpoff <pashkovsky@gmail.com>  Wed, 09 Dec 2026 16:00:27 +0100
+ -- pulpoff <pashkovsky@gmail.com>  Wed, 09 Dec 2026 16:10:04 +0100
 
 vibeos (1:0.1.8+3) unstable; urgency=medium
 
