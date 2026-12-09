@@ -1,0 +1,3 @@
+# The package exists to add Atoll's archive as an apt source: it is the distribution's own archive, not a third
+# party's, and the file is a conffile, so a local change or removal survives upgrades.
+atoll-archive-keyring: package-installs-apt-sources [etc/apt/sources.list.d/atoll.sources]
