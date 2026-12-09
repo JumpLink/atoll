@@ -188,6 +188,12 @@
   padding: 0 20dp 12dp;
 }
 
+/* typing, room under the field for the drop under its cursor (libvibeos's text handle, 26.6dp): the keyboard slides
+   the window up no further than its own bottom, and the drop has to fit above the keys */
+.dictate-composer:focus-within {
+  padding-bottom: 30dp;
+}
+
 .dictate-composer-field {
   background-color: @vibeos_surface_container_high;
   border: none;
