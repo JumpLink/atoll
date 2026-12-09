@@ -1,0 +1,22 @@
+{
+  "range": 115,
+  "tilt": 0.42,
+  "layers": [
+    {
+      "file": "layer0.jpg",
+      "depth": 0.0
+    },
+    {
+      "file": "layer1.png",
+      "depth": 0.42
+    },
+    {
+      "file": "layer2.png",
+      "depth": 0.95
+    },
+    {
+      "file": "layer3.png",
+      "depth": -1.3
+    }
+  ]
+}
