@@ -1,0 +1,142 @@
+#!/bin/sh
+# The Atoll session's app lists: for every role of /usr/share/atoll/apps that is switched to a GNOME app, while GNOME's
+# app is installed, VibeOS's app is hidden and GNOME's shown. All of it lives in /usr/share/atoll, which
+# /etc/profile.d/atoll-data-dirs.sh puts first in XDG_DATA_DIRS (and its xdg/ in XDG_CONFIG_DIRS) in the Atoll session
+# only; the VibeOS session never sees it.
+#
+#   applications/vibeos.X.desktop  a copy of VibeOS's entry with NoDisplay=true (the launcher skips it)
+#   applications/org.gnome.X.desktop  a plain copy of GNOME's entry: VibeOS hides it with a NoDisplay copy of its own
+#                                  in /usr/share/vibeos/applications, and ours is found first
+#   applications/mimeinfo.cache    the plain copies' file types, as update-desktop-database writes it (GLib takes an
+#                                  app's types from the cache of the directory it finds the entry in)
+#   xdg/gnome-mimeapps.list        the defaults of the switched roles. In XDG_CONFIG_DIRS, not in the data directory:
+#                                  GLib reads /etc/xdg/gnome-mimeapps.list (VibeOS's: Files for folders) before any
+#                                  data directory's, so a list there could not win
+#
+# Made again whenever a package changes /usr/share/applications (atoll-session's dpkg trigger). Only files this script
+# wrote (their first line) are replaced or removed. A role whose GNOME app is not installed is left alone.
+#
+# atoll-hide-replaced-apps          the files made again
+# atoll-hide-replaced-apps --clear  the files removed (atoll-session removed)
+# ATOLL_APPS_TABLE, ATOLL_APPS_DIR, ATOLL_DATA_DIR: the table, /usr/share/applications and /usr/share/atoll, for a test
+set -eu
+TABLE=${ATOLL_APPS_TABLE:-/usr/share/atoll/apps}
+APPS=${ATOLL_APPS_DIR:-/usr/share/applications}
+BASE=${ATOLL_DATA_DIR:-/usr/share/atoll}
+OUT=$BASE/applications
+XDG=$BASE/xdg
+LIST=$XDG/gnome-mimeapps.list
+CACHE=$OUT/mimeinfo.cache
+PREFIX="# Written by atoll-session (atoll-hide-replaced-apps)"
+
+ours() { [ -f "$1" ] && case $(head -n 1 "$1") in "$PREFIX"*) true ;; *) false ;; esac; }
+
+# stdin as the file DEST, replacing it only when it differs
+put() {
+	cat > "$1.new"
+	chmod 644 "$1.new"
+	if [ -f "$1" ] && cmp -s "$1.new" "$1"; then rm -f "$1.new"; else mv -f "$1.new" "$1"; fi
+}
+
+# FILE with NoDisplay=true in its [Desktop Entry] group (any NoDisplay it had there dropped); the other groups (its
+# actions) as they are
+hide() {
+	printf '%s\n' "$PREFIX, hidden copy of $1"
+	awk '
+		/^\[/ { entry = ($0 == "[Desktop Entry]"); print; if (entry) print "NoDisplay=true"; next }
+		entry && /^[ \t]*NoDisplay[ \t]*=/ { next }
+		{ print }
+	' "$1"
+}
+
+clear=false
+[ "${1:-}" = --clear ] && clear=true
+
+ROWS=
+if ! $clear && [ -f "$TABLE" ]; then
+	ROWS=$(sed 's/#.*//' "$TABLE" | awk '$2 == "switch" && NF >= 6')
+fi
+# PLAN: "plain NAME" and "hide NAME" lines; MIMES: the default-app lines
+PLAN=
+MIMES=
+while read -r role state pkg gnome vibeos mimes; do
+	[ -n "$role" ] || continue
+	[ -f "$APPS/$gnome" ] || continue
+	PLAN="$PLAN
+plain $gnome"
+	if [ -f "$APPS/$vibeos" ]; then
+		PLAN="$PLAN
+hide $vibeos"
+	fi
+	if [ "$mimes" != - ]; then
+		for m in $(echo "$mimes" | tr , ' '); do
+			MIMES="$MIMES
+$m=$gnome;"
+		done
+	fi
+done <<EOF
+$ROWS
+EOF
+
+printf '%s\n' "$PLAN" | while read -r kind name; do
+	[ -n "$kind" ] || continue
+	dest=$OUT/$name
+	if [ -e "$dest" ] && ! ours "$dest"; then
+		echo "atoll-hide-replaced-apps: $dest is not ours: left as it is" >&2
+		continue
+	fi
+	mkdir -p "$OUT"
+	case $kind in
+	plain) { printf '%s\n' "$PREFIX, copy of $APPS/$name"; cat "$APPS/$name"; } | put "$dest" ;;
+	hide) hide "$APPS/$name" | put "$dest" ;;
+	esac
+done
+
+planned() { printf '%s\n' "$PLAN" | awk -v n="$1" '$2 == n { f = 1 } END { exit !f }'; }
+for f in "$OUT"/*.desktop; do
+	[ -e "$f" ] && ours "$f" || continue
+	planned "$(basename "$f")" || rm -f "$f"
+done
+
+# the plain copies' file types: type=id;id; under [MIME Cache], sorted
+types() {
+	printf '%s\n' "$PLAN" | while read -r kind name; do
+		[ "$kind" = plain ] && ours "$OUT/$name" || continue
+		awk -v id="$name" '
+			/^\[/ { entry = ($0 == "[Desktop Entry]"); next }
+			entry && /^MimeType[ \t]*=/ {
+				sub(/^MimeType[ \t]*=[ \t]*/, ""); n = split($0, t, ";")
+				for (i = 1; i <= n; i++) if (t[i] != "") print t[i] "\t" id
+			}
+		' "$APPS/$name"
+	done | sort -u | awk -F '\t' '
+		$1 != type { if (type != "") print type "=" ids; type = $1; ids = "" }
+		{ ids = ids $2 ";" }
+		END { if (type != "") print type "=" ids }
+	'
+}
+if [ -d "$OUT" ]; then
+	if [ -e "$CACHE" ] && ! ours "$CACHE"; then
+		echo "atoll-hide-replaced-apps: $CACHE is not ours: left as it is" >&2
+	else
+		list=$(types)
+		if [ -n "$list" ]; then
+			{ printf '%s\n' "$PREFIX: the file types of its copies here"; printf '[MIME Cache]\n%s\n' "$list"; } | put "$CACHE"
+		elif ours "$CACHE"; then
+			rm -f "$CACHE"
+		fi
+	fi
+fi
+
+if [ -e "$LIST" ] && ! ours "$LIST"; then
+	echo "atoll-hide-replaced-apps: $LIST is not ours: left as it is" >&2
+elif [ -n "$MIMES" ]; then
+	mkdir -p "$XDG"
+	{
+		printf '%s\n' "$PREFIX: the default apps of the roles switched to GNOME's apps"
+		printf '[Default Applications]%s\n' "$MIMES"
+	} | put "$LIST"
+elif ours "$LIST"; then
+	rm -f "$LIST"
+fi
+rmdir "$OUT" "$XDG" 2> /dev/null || true

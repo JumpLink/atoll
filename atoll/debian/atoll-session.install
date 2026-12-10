@@ -4,3 +4,6 @@ session/atoll.session.conf usr/lib/systemd/user/gnome-session@atoll.target.d
 session/atoll.desktop usr/share/wayland-sessions
 session/50-mobile.conf usr/lib/systemd/user/org.gnome.Shell@atoll.service.d
 system/zz-atoll-keep-earlier-boots.conf usr/lib/systemd/journald.conf.d
+session/apps usr/share/atoll
+session/atoll-hide-replaced-apps usr/libexec
+session/atoll-data-dirs.sh etc/profile.d

@@ -1,0 +1,30 @@
+# Atoll's app roles: which GNOME app takes the place of a VibeOS app in the Atoll session (the VibeOS session keeps
+# its own). Columns, separated by blanks:
+#   role  state  GNOME package  GNOME desktop ID  VibeOS desktop ID  default for (MIME types, comma-separated; - for none)
+#
+# The package column: the app's package (atoll-apps depends on it), then, comma-separated, companions the image keeps too.
+# state "switch": atoll-apps depends on the first package, the image keeps it (image/make-kit.sh), and the Atoll session
+#   hides the VibeOS app and shows GNOME's (atoll-hide-replaced-apps). A role switches when GNOME's app reads the data
+#   VibeOS's reads, or VibeOS's keeps none worth a split, and the phone does not need the VibeOS app to work.
+# state "later": stays VibeOS's for now; nothing reads these rows but people and tests/apps.sh.
+#
+# The Browser keeps history and bookmarks in its own files, which GNOME Web does not read: they stay in the VibeOS
+# session. Contacts is on evolution-data-server on both sides, so the address books are shared.
+browser    switch  epiphany-browser  org.gnome.Epiphany.desktop    vibeos.Browser.desktop     text/html,x-scheme-handler/http,x-scheme-handler/https
+software   switch  gnome-software,gnome-software-common,gnome-software-plugin-flatpak  org.gnome.Software.desktop    vibeos.Software.desktop    -
+calculator switch  gnome-calculator  org.gnome.Calculator.desktop  vibeos.Calculator.desktop  -
+weather    switch  gnome-weather     org.gnome.Weather.desktop     vibeos.Weather.desktop     -
+console    switch  gnome-console     org.gnome.Console.desktop     vibeos.Terminal.desktop    -
+files      switch  nautilus          org.gnome.Nautilus.desktop    vibeos.Files.desktop       inode/directory
+contacts   switch  gnome-contacts    org.gnome.Contacts.desktop    vibeos.Contacts.desktop    text/vcard,text/x-vcard
+
+# later: calls, SMS and the camera are the phone's own (callaudiod, ModemManager, libcamera on the 6T); the clock's
+# alarms and the calendar's reminders wake the phone with the app closed, which GNOME's apps do not; Navi has offline
+# maps, saved routes and keeps the screen on while navigating; Settings owns org.gnome.Settings and the network mode
+dialer     later   gnome-calls       org.gnome.Calls.desktop       vibeos.Dialer.desktop      -
+messaging  later   -                 -                             vibeos.Messaging.desktop   -
+camera     later   gnome-snapshot    org.gnome.Snapshot.desktop    vibeos.Camera.desktop      -
+clock      later   gnome-clocks      org.gnome.clocks.desktop      vibeos.Clock.desktop       -
+calendar   later   gnome-calendar    org.gnome.Calendar.desktop    vibeos.Calendar.desktop    -
+maps       later   gnome-maps        org.gnome.Maps.desktop        vibeos.Navi.desktop        -
+settings   later   gnome-control-center  org.gnome.Settings.desktop  vibeos.Settings.desktop  -

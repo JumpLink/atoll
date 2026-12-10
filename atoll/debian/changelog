@@ -1,3 +1,19 @@
+atoll (0.1.5) unstable; urgency=medium
+
+  * atoll-apps (new): GNOME Web (Epiphany) and Firefox ESR with
+    postmarketOS's mobile configuration as the browsers, and GNOME's
+    Calculator, Console, Contacts, Files, Software and Weather; nothing
+    depends on it, the image installs it.
+  * atoll-session: in the Atoll session only, VibeOS's app of each role in
+    /usr/share/atoll/apps that is switched is hidden and GNOME's shown
+    (atoll-hide-replaced-apps, made again by a dpkg trigger), and GNOME Web
+    is the default for web links. The VibeOS session is unchanged. Calls,
+    messages, camera, clock, calendar, maps and Settings stay VibeOS's.
+  * The image keeps the switched roles' GNOME packages instead of removing
+    them, and installs atoll-apps.
+
+ -- Pascal Garber <pascal@artandcode.studio>  Thu, 10 Dec 2026 09:17:25 +0100
+
 atoll (0.1.4) unstable; urgency=medium
 
   * atoll-branding (new): Atoll's logo, a ring of small islands around a

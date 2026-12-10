@@ -36,8 +36,10 @@ done
 for p in gnome-software-plugin-deb gnome-software-plugin-fwupd gnome-software-plugin-snap gnome-core baobab; do
 	grep -qx "$p" "$l" && ok "$p is still removed" || fail "$p is no longer removed"
 done
+# the packages of the role table's switched rows (session/apps; tests/apps.sh checks the table itself)
+want=$(sed 's/#.*//' "$here/../session/apps" | awk '$2 == "switch" { n = split($3, p, ","); for (i = 1; i <= n; i++) print p[i] }' | grep -cxFf - "$root/image/kit/ourapps-remove" || true)
 n=$(diff "$root/image/kit/ourapps-remove" "$l" | grep -c '^<' || true)
-[ "$n" -eq 3 ] && ok "three lines fewer than VibeOS's list" || fail "$n lines differ"
+[ "$n" -eq "$want" ] && ok "$n lines fewer than VibeOS's list: the table's packages" || fail "$n lines differ, the table names $want"
 for f in home-layout.json 90-rom-home.gschema.override 50-mobile.conf; do cmp -s "$root/image/kit/$f" "$t/kit/$f" && ok "$f as VibeOS's" || fail "$f differs"; done
 
 if [ "${1:-}" = --apt ]; then

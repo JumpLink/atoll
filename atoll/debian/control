@@ -97,3 +97,27 @@ Description: Atoll's shell extension
  without its look: it imports VibeOS's modules from where
  gnome-shell-extension-vibeos installs them. The atoll session mode turns it
  on; it is never enabled together with VibeOS's extension.
+
+Package: atoll-apps
+Architecture: all
+Multi-Arch: foreign
+Depends: epiphany-browser,
+         firefox-esr,
+         firefox-esr-mobile-config,
+         gnome-calculator,
+         gnome-console,
+         gnome-contacts,
+         gnome-software,
+         gnome-weather,
+         nautilus,
+         ${misc:Depends},
+Description: GNOME's apps and two browsers, in place of VibeOS's apps
+ GNOME Web (Epiphany) and Firefox ESR with postmarketOS's mobile
+ configuration as the browsers, and GNOME's Calculator, Console, Contacts,
+ Files (Nautilus), Software and Weather. The Atoll session shows these
+ instead of VibeOS's apps of the same roles (/usr/share/atoll/apps lists
+ the roles); VibeOS's own session keeps its apps.
+ .
+ Nothing depends on it: a phone gets it from Atoll's image or by installing
+ it, not by an upgrade. The image keeps these apps instead of removing them
+ as VibeOS's does.
