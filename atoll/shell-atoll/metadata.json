@@ -6,7 +6,7 @@
   "shell-version": [
     "51"
   ],
-  "url": "https://github.com/JumpLink/atoll",
+  "url": "https://github.com/atoll-os/atoll",
   "session-modes": [
     "user",
     "unlock-dialog"

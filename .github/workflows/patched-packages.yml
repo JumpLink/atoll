@@ -6,7 +6,7 @@ name: Patched packages
 #   pull request  builds every set as an artifact
 #   tag pkg/<source>/<version>   (<version> is the set's build version in sets.list) publishes that set as the tag's
 #                                GitHub release: the binary packages, SHA256SUMS, and the patched source package
-#                                (.dsc, .orig, .debian.tar.*) which the GPL and LGPL ask for. JumpLink/atoll-archive
+#                                (.dsc, .orig, .debian.tar.*) which the GPL and LGPL ask for. atoll-os/atoll-archive
 #                                pins those files by hash and puts them into Atoll's apt archive.
 on:
   pull_request:
@@ -87,5 +87,5 @@ jobs:
         working-directory: out
         run: |
           gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#pkg/}" \
-            --notes "Debian's source with VibeOS's patches (patches/ at $GITHUB_SHA), built by the Patched packages workflow. The .dsc, .orig and .debian tarballs are the source of these packages. They reach phones through Atoll's apt archive (JumpLink/atoll-archive)." \
+            --notes "Debian's source with VibeOS's patches (patches/ at $GITHUB_SHA), built by the Patched packages workflow. The .dsc, .orig and .debian tarballs are the source of these packages. They reach phones through Atoll's apt archive (atoll-os/atoll-archive)." \
             *

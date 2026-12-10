@@ -43,7 +43,7 @@ const PARTS = [
     // prompts after the automatic login). componentsync.js turns the components the mode does not list off, has the
     // shell's prompter (off: every prompt cancelled) own the name, and ends a standalone prompter.
     ['componentsync', 'componentsync.js', m => new m.ComponentSync(Main.componentManager, Main.sessionMode)],
-    // vibeos.Shell's keyboard members, for apps that make room for the keys themselves (JumpLink/atoll#1). The slides
+    // vibeos.Shell's keyboard members, for apps that make room for the keys themselves (atoll-os/atoll#1). The slides
     // are VibeOS's keyboard/motion.js (pulpoff/vibeos#58) where the installed shell@vibeos has it, else null
     ['keyboardshell', 'keyboard/motion.js', m => new KeyboardShell(m), {optional: true}],
     // the shell's "Keep these display settings?" on the built-in panel, where a finger can answer it
@@ -145,7 +145,7 @@ function layOutBeforeOverviewGesture() {
 // without forgetting the favourites it loaded before the size class became XSMALL, and those apps were in neither:
 // Epiphany, Nautilus, Software and Calculator, the apps Atoll switches to, were missing from the grid (VibeOS's
 // gnome-shell 51.1.mobile.22 in atoll/sim, 2026-12-10; Fedora's 51.2.mobile.8 came up XSMALL and had none).
-// Upstream report: JumpLink/linux-fajita#18, to file by hand with gnome-shell-mobile; remove once it is fixed there
+// Upstream report: atoll-os/linux-fajita#18, to file by hand with gnome-shell-mobile; remove once it is fixed there
 function forgetFavoritesOnPhone() {
     const favorites = AppFavorites.getAppFavorites();
     if (typeof favorites.reload !== 'function' || Layout.SizeClass?.XSMALL === undefined)

@@ -4,7 +4,7 @@
 # INSIDE a debian:sid container, for the container's architecture (arm64 or amd64); see README.md. OUTDIR (./out by
 # default) gets the .deb and the two source tarballs (the GPL asks for the corresponding source).
 #
-# The sources are fetched by commit and checked: the shell is Atoll's branch atoll-51 of JumpLink/gnome-shell-mobile
+# The sources are fetched by commit and checked: the shell is Atoll's branch atoll-51 of atoll-os/gnome-shell-mobile
 # (upstream's tag plus the commits its PATCHES.md lists); patches/mutter/series lists the mutter patches.
 # Settings: JOBS (the container's cores).
 set -eu
@@ -14,7 +14,7 @@ TAG=51.2.mobile.8
 MUTTER_URL=https://gitlab.gnome.org/World/MobileShell/mutter-mobile.git
 MUTTER_REF=refs/tags/$TAG
 MUTTER_COMMIT=075f63e26a4d4ce3bde904b78033982b772abbb7
-SHELL_URL=https://github.com/JumpLink/gnome-shell-mobile
+SHELL_URL=https://github.com/atoll-os/gnome-shell-mobile
 SHELL_REF=92c799a5d86362c29db1d83f59df31ae5d5f35de
 SHELL_COMMIT=92c799a5d86362c29db1d83f59df31ae5d5f35de
 PKG=atoll-mobile-shell
@@ -210,7 +210,7 @@ cat > "$DOC/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: mutter-mobile, gnome-shell-mobile (World/MobileShell, $TAG)
 Source: https://gitlab.gnome.org/World/MobileShell
-Comment: Built by https://github.com/JumpLink/atoll (atoll/mobile-shell) from these commits, which the source
+Comment: Built by https://github.com/atoll-os/atoll (atoll/mobile-shell) from these commits, which the source
  tarballs published with the package contain:
  mutter-mobile ($TAG), gnome-shell-mobile, and their subprojects at their wraps' revisions:
 $(sed 's/^/ /' "$sourcelog")
@@ -246,7 +246,7 @@ Replaces: vibeos-mobile-shell
 Section: gnome
 Priority: optional
 Protected: yes
-Homepage: https://github.com/JumpLink/atoll
+Homepage: https://github.com/atoll-os/atoll
 Description: GNOME Shell Mobile for Atoll phones
  The mobile shell project's mutter-mobile and gnome-shell-mobile ($TAG),
  built by Atoll against Debian, in /opt/gnome-mobile, where the Atoll

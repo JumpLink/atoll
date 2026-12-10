@@ -1,7 +1,7 @@
 name: Release
 
 # A tag atoll/<version> (the version atoll/debian/changelog names) builds Atoll's packages and publishes them as the
-# tag's GitHub release, with their SHA256SUMS. JumpLink/atoll-archive pins those files by hash and puts them into
+# tag's GitHub release, with their SHA256SUMS. atoll-os/atoll-archive pins those files by hash and puts them into
 # Atoll's apt archive. The prefix keeps Atoll's tags apart from VibeOS's, which come in with every merge.
 on:
   push:
@@ -39,5 +39,5 @@ jobs:
         run: |
           sha256sum *.deb > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "Atoll $VERSION" \
-            --notes "Atoll's packages $VERSION, built from $GITHUB_SHA. They reach phones through Atoll's apt archive (JumpLink/atoll-archive)." \
+            --notes "Atoll's packages $VERSION, built from $GITHUB_SHA. They reach phones through Atoll's apt archive (atoll-os/atoll-archive)." \
             *.deb SHA256SUMS

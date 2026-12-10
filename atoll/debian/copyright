@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: atoll
 Upstream-Contact: Pascal Garber <pascal@artandcode.studio>
-Source: https://github.com/JumpLink/atoll
+Source: https://github.com/atoll-os/atoll
 
 Files: *
 Copyright: 2026 Pascal Garber <pascal@artandcode.studio>

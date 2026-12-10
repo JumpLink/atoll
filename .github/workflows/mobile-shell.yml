@@ -108,5 +108,5 @@ jobs:
         run: |
           sha256sum * > SHA256SUMS && cat SHA256SUMS
           gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#pkg/}" \
-            --notes "GNOME Shell Mobile (mutter-mobile and gnome-shell-mobile) built from the pinned commits of atoll/mobile-shell/build.sh at $GITHUB_SHA, by the Mobile shell workflow. The tarballs are the source of these packages (the GPL asks for it); JumpLink/atoll-archive pins the debs by hash." \
+            --notes "GNOME Shell Mobile (mutter-mobile and gnome-shell-mobile) built from the pinned commits of atoll/mobile-shell/build.sh at $GITHUB_SHA, by the Mobile shell workflow. The tarballs are the source of these packages (the GPL asks for it); atoll-os/atoll-archive pins the debs by hash." \
             *
