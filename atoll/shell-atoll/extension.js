@@ -97,6 +97,17 @@ function lockAtStartup(release) {
         release();
         return;
     }
+    // A shell without holdStartup() (no VibeOS patch 0004: Fedora's GNOME Mobile, Debian's own) loads extensions while
+    // its startup animation may already run, and a lock in the middle of it hid the overview whose first allocation the
+    // animation awaits: the startup never completed (atoll/sim on Fedora, 2026-12-10, not on every start). There is no
+    // hidden stage to keep on such a shell anyway, so it locks once the startup is complete
+    if (!Main.layoutManager.holdStartup && Main.layoutManager._startingUp) {
+        const id = Main.layoutManager.connect('startup-complete', () => {
+            Main.layoutManager.disconnect(id);
+            lockAtStartup(release);
+        });
+        return;
+    }
     const id = Main.screenShield.connect('lock-screen-shown', () => {
         Main.screenShield.disconnect(id);
         release();
@@ -130,9 +141,10 @@ export default class AtollExtension extends Extension {
         this._running = [];
         this._started = false;
         this._restoreOverviewGesture = layOutBeforeOverviewGesture();
-        // locked first, before anything awaits: on a shell without holdStartup() a lock that came after the startup
-        // animation had begun left that animation unfinished, and the startup never completed (Debian's gnome-shell
-        // 51 in CI, 2026-12-06). Fails closed: locked even when nothing of VibeOS's can be imported
+        // locked first, before anything awaits: a lock that came while the startup animation ran left that animation
+        // unfinished, and the startup never completed (Debian's gnome-shell 51 in CI, 2026-12-06); a shell without
+        // holdStartup() locks once its startup is complete (lockAtStartup). Fails closed: locked even when nothing of
+        // VibeOS's can be imported
         const release = holdAtStartup();
         if (release)
             lockAtStartup(release);
