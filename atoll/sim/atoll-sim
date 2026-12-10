@@ -1,0 +1,131 @@
+#!/bin/sh
+# atoll-sim: Atoll's session without a phone. GNOME Shell Mobile in the atoll mode in a container (shell.sh), with
+# shell@atoll and VibeOS's modules from this tree, and a remote control on its session bus (control.js), which the
+# commands below and the MCP server (atoll-sim mcp) drive. Two images:
+#   fedora  Fedora with GNOME Shell Mobile from the @mobility/gnome-mobile COPR, native: fast, and a window if wanted
+#   debian  Debian sid arm64 with VibeOS's archive, as on the 6T, under qemu-user: slow, the phone's own packages
+# Neither has the 6T's hardware: no modem, camera, sensors, audio or battery.
+#
+#   atoll-sim build [fedora|debian]      the image
+#   atoll-sim start [OPTIONS]            the simulator, waiting until the shell is up. OPTIONS:
+#       --image fedora|debian            (fedora)
+#       --window                         a window on this desktop (mutter's devkit); headless otherwise
+#       --locked                         stay on the lock screen
+#       --monitor WxH                    the virtual monitor in logical pixels (360x780, the 6T at scale 3)
+#       --lang LANG                      the session's locale (C.UTF-8)
+#   atoll-sim stop | status | logs [N]
+#   atoll-sim state                      JSON: mode, lock, overview, size class, monitor, extensions, windows
+#   atoll-sim shot [FILE]                a screenshot (PNG), its path on stdout
+#   atoll-sim tap X Y | longpress X Y [MS] | swipe X0 Y0 X1 Y1 [MS]      a finger (logical pixels)
+#   atoll-sim click X Y [BUTTON] | scroll X Y DX DY                      the pointer
+#   atoll-sim type TEXT | key COMBO      keys: COMBO like Return, Escape, ctrl+l, super
+#   atoll-sim launch APP                 an app by desktop ID or name, waiting for its first window
+#   atoll-sim find TEXT                  the shell's visible actors whose text holds TEXT, with their boxes
+#   atoll-sim unlock | lock
+#   atoll-sim eval CODE                  JavaScript in the shell (Main, global, Clutter, Meta, Shell, St, sleep, until)
+#   atoll-sim exec CMD [ARG…]            a command in the container, on the session's bus
+#   atoll-sim mcp                        an MCP server (stdio) with these as tools
+#   atoll-sim selftest [fedora|debian]   a simulator of its own (atoll-sim-selftest-IMAGE): every command once
+#
+# ATOLL_SIM_NAME names the container and the state (atoll-sim), ATOLL_SIM_STATE its directory
+# (~/.local/state/atoll-sim/NAME: home, logs, shots).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+tree=$(cd "$here/../.." && pwd)
+name=${ATOLL_SIM_NAME:-atoll-sim}
+state=${ATOLL_SIM_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/atoll-sim/$name}
+
+die() { echo "atoll-sim: $*" >&2; exit 1; }
+running() { [ "$(podman inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" = true ]; }
+call() {
+	running || die "not running (atoll-sim start)"
+	[ -s "$state/bus" ] || die "the shell has no session bus yet (atoll-sim logs)"
+	podman exec -e DBUS_SESSION_BUS_ADDRESS="$(cat "$state/bus")" "$name" gjs -m /src/atoll/sim/call.js "$@"
+}
+
+cmd=${1:-}
+[ $# -eq 0 ] || shift
+case $cmd in
+build)
+	case ${1:-fedora} in
+	fedora) podman build -t localhost/atoll-sim-fedora -f "$here/Containerfile.fedora" "$here" ;;
+	debian) podman build --arch arm64 -t localhost/atoll-sim-debian -f "$here/Containerfile.debian" "$tree" ;;
+	*) die "no image $1 (fedora, debian)" ;;
+	esac
+	;;
+start)
+	image=fedora window= locked= monitor=360x780 lang=C.UTF-8
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--image) image=${2:?}; shift ;;
+		--window) window=1 ;;
+		--locked) locked=1 ;;
+		--monitor) monitor=${2:?}; shift ;;
+		--lang) lang=${2:?}; shift ;;
+		*) die "start: no option $1" ;;
+		esac
+		shift
+	done
+	! running || die "$name runs already (atoll-sim stop)"
+	podman rm -f "$name" > /dev/null 2>&1 || true
+	set --
+	case $image in
+	fedora) ;;
+	debian) set -- --arch arm64; [ "$(uname -m)" = aarch64 ] || set -- "$@" -e SIM_GSK=cairo ;;
+	*) die "no image $image (fedora, debian)" ;;
+	esac
+	podman image exists "localhost/atoll-sim-$image" || die "no image localhost/atoll-sim-$image (atoll-sim build $image)"
+	if [ -n "$window" ]; then
+		sock=${XDG_RUNTIME_DIR:?}/${WAYLAND_DISPLAY:-wayland-0}
+		[ -S "$sock" ] || die "--window: no Wayland display at $sock"
+		# the host's socket as it is: no SELinux relabelling of it (:z would), so no labels for this container
+		set -- "$@" --security-opt label=disable -v "$sock:/run/host-wayland" -e HOST_WAYLAND=/run/host-wayland \
+			-e SIM_WINDOW=1
+		# the devkit's window is a GTK app on this desktop: it wants the GPU to show the shell's stream
+		[ ! -d /dev/dri ] || set -- "$@" --device /dev/dri --group-add keep-groups
+	fi
+	mkdir -p "$state"
+	rm -f "$state/bus"
+	podman run -d --name "$name" "$@" -v "$tree:/src:ro,z" -v "$state:/sim:Z" -e SIM_MONITOR="$monitor" \
+		-e SIM_LANG="$lang" -e SIM_LOCKED="${locked:-0}" "localhost/atoll-sim-$image" sh /src/atoll/sim/shell.sh \
+		> /dev/null
+	i=0
+	until [ -s "$state/bus" ] && call State 2> /dev/null | grep -q '"ready":true'; do
+		i=$((i + 1))
+		running || die "the shell ended: $(tail -n 20 "$state/shell.log" 2>/dev/null)"
+		[ $i -lt 300 ] || die "no shell after 300 s: $(tail -n 20 "$state/shell.log" 2>/dev/null)"
+		sleep 1
+	done
+	echo "atoll-sim: $name up ($image, ${window:+window, }$monitor), state in $state"
+	;;
+stop) podman rm -f -t 5 "$name" > /dev/null 2>&1 || true ;;
+status) running && call State || { echo "not running"; exit 1; } ;;
+logs) tail -n "${1:-50}" "$state/shell.log" ;;
+state) call State ;;
+shot)
+	f=shot-$(date +%Y%m%d-%H%M%S)-$$.png
+	call Screenshot "/sim/shots/$f" > /dev/null
+	if [ -n "${1:-}" ]; then mv "$state/shots/$f" "$1"; echo "$1"; else echo "$state/shots/$f"; fi
+	;;
+tap) call Tap "${1:?X}" "${2:?Y}" ;;
+longpress) call LongPress "${1:?X}" "${2:?Y}" "${3:-800}" ;;
+swipe) call Swipe "${1:?X0}" "${2:?Y0}" "${3:?X1}" "${4:?Y1}" "${5:-300}" ;;
+click) call Click "${1:?X}" "${2:?Y}" "${3:-1}" ;;
+scroll) call Scroll "${1:?X}" "${2:?Y}" "${3:?DX}" "${4:?DY}" ;;
+type) call Type "${1?TEXT}" ;;
+key) call Key "${1:?COMBO}" ;;
+launch) call Launch "${1:?APP}" ;;
+find) call Find "${1:?TEXT}" ;;
+unlock) call Unlock ;;
+lock) call Lock ;;
+eval) call Eval "${1:?CODE}" ;;
+exec)
+	running || die "not running (atoll-sim start)"
+	podman exec -e DBUS_SESSION_BUS_ADDRESS="$(cat "$state/bus")" -e XDG_RUNTIME_DIR=/run/sim/run \
+		-e WAYLAND_DISPLAY=wayland-0 -e HOME=/sim/home "$name" "$@"
+	;;
+mcp) exec python3 -I "$here/mcp.py" "$here/atoll-sim" ;;
+selftest) exec sh "$here/selftest.sh" "$here/atoll-sim" "$@" ;;
+'' | -h | --help) sed -n '2,/^set -eu/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+*) die "no command $cmd (atoll-sim --help)" ;;
+esac

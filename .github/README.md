@@ -33,6 +33,9 @@ OnePlus 6T, with the kernel from [linux-fajita](https://github.com/JumpLink/linu
 
 Build the packages on Debian sid: `cd atoll && dpkg-buildpackage -us -uc -b`.
 
+Try the session without a phone: [`atoll/sim`](../atoll/sim/README.md) runs it in a container,
+with a remote control and an MCP server for agents.
+
 ## Branches and merging
 
 - `main`: Atoll. VibeOS's `main` is merged into it regularly.
