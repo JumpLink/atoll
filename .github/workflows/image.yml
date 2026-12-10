@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - "atoll/image/**"
+      - "atoll/debian/**"
+      - "atoll/session/**"
       - ".github/workflows/image.yml"
   workflow_dispatch:
     inputs:
@@ -63,7 +65,19 @@ jobs:
           [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ] ||
             echo ':qemu-aarch64:E::atoll-native::/bin/true:' | sudo tee /proc/sys/fs/binfmt_misc/register > /dev/null
           test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
-      - name: Inputs (VibeOS's release and archive, Atoll's archive)
+      - name: Atoll's packages, built from this tree
+        run: |
+          # the image carries the tree's packages, not the archive's: a pull request that adds or changes one is tested
+          # with it, before any release has it (the build's own tests run in CI's job, so nocheck here)
+          docker run --rm -v "$PWD:/src" -w /src debian:sid sh -c '
+            apt-get update -qq &&
+            apt-get install -y -qq --no-install-recommends build-essential dpkg-dev > /dev/null &&
+            apt-get build-dep -y -qq --no-install-recommends ./atoll > /dev/null &&
+            cd atoll && DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -us -uc -b &&
+            mkdir -p /src/atoll-debs && mv /src/*.deb /src/atoll-debs/ && chown -R '"$(id -u):$(id -g)"' /src/atoll-debs'
+          ls atoll-debs
+          echo "ATOLL_DEBS=$PWD/atoll-debs" >> "$GITHUB_ENV"
+      - name: Inputs (VibeOS's release and archive, Atoll's packages)
         run: sh atoll/image/fetch.sh "$OUT/inputs"
       - name: Base image (VibeOS's build-base.sh)
         run: |
