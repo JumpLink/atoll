@@ -1,0 +1,29 @@
+From: pulpoff <pashkovsky@gmail.com>
+Subject: [PATCH] wayland/xdg-toplevel-tag: Ignore a tag for a toplevel without a window
+
+xdg_toplevel_tag_manager_v1.set_toplevel_tag passes the toplevel's
+window to meta_window_set_tag() without checking it, and
+meta_window_set_tag() dereferences it. An xdg_toplevel can be without a
+MetaWindow while its resource lives: a modal dialog attached to its
+parent is unmanaged with the parent and comes back only when its client
+maps it again. A tag set on it meanwhile crashes the compositor, and
+with it the whole session; any client can do that.
+
+Every xdg_toplevel request in meta-wayland-xdg-shell.c (set_title,
+set_app_id, set_parent and the rest) returns when there is no window.
+Do the same here.
+
+For mutter 51.0 (Debian's 51.0-3) and mutter-mobile 51.1.mobile.22: the
+file is the same in both, and in mutter's main branch as of 2026-11-30.
+---
+--- a/src/wayland/meta-wayland-xdg-toplevel-tag.c
++++ b/src/wayland/meta-wayland-xdg-toplevel-tag.c
+@@ -55,6 +55,8 @@
+   surface_role = META_WAYLAND_SURFACE_ROLE (xdg_toplevel);
+   surface = meta_wayland_surface_role_get_surface (surface_role);
+   window = meta_wayland_surface_get_window (surface);
++  if (!window)
++    return;
+ 
+   meta_window_set_tag (window, tag);
+ }
