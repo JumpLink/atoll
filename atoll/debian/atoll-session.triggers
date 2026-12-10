@@ -1,0 +1,2 @@
+# The Atoll session's app lists are made again whenever an app is installed, upgraded or removed
+interest-noawait /usr/share/applications

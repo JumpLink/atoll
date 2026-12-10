@@ -41,6 +41,8 @@ jobs:
         run: sh atoll/tests/branding.sh --deb "$(ls atoll-branding_*_all.deb)" "$(ls atoll-os-release_*_all.deb)"
       - name: software-center.sh (GNOME Software for Flatpaks only, apt's plan)
         run: sh atoll/tests/software-center.sh --apt
+      - name: "apps.sh (GNOME's apps in the Atoll session: role table, kit, hide script, profile.d, apt's resolver)"
+        run: sh atoll/tests/apps.sh --apt
       - name: session-mode.sh (GNOME Shell in the atoll mode, with the tree's VibeOS extension)
         run: |
           # GNOME Shell has a lock screen, which Atoll's session starts on, only on a systemd system

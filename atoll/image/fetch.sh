@@ -48,7 +48,7 @@ dl webkit "libwebkitgtk-6.0-4=$WEBKIT_VERSION" "libjavascriptcoregtk-6.0-1=$WEBK
 dl mobile "vibeos-mobile-shell=$MOBILE_VERSION"
 dl speech vibeos-dictate-de vibeos-dictate-en vibeos-dictate-es vibeos-dictate-fr vibeos-dictate-it vibeos-dictate-moonshine \
 	vibeos-dictate-ru vibeos-dictate-voice-en vibeos-dictate-vosk
-for p in atoll-archive-keyring atoll-flatpak-defaults atoll-session gnome-shell-extension-atoll; do
+for p in atoll-apps atoll-archive-keyring atoll-flatpak-defaults atoll-session gnome-shell-extension-atoll; do
 	dl extra "$p${ATOLL_VERSION:+=$ATOLL_VERSION}"
 done
 

@@ -1,0 +1,14 @@
+#!/bin/sh
+# On every configure, and whenever a package changes /usr/share/applications (the trigger), the Atoll session's app
+# lists are made again (atoll-hide-replaced-apps).
+set -e
+
+case "$1" in
+configure|triggered)
+    /usr/libexec/atoll-hide-replaced-apps || echo "could not make the Atoll session's app lists" >&2
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

@@ -1,0 +1,3 @@
+# A metapackage on purpose: it only names the apps the Atoll image installs (and nothing depends on it, so an upgrade
+# does not pull it); the role table that says what they replace is atoll-session's.
+atoll-apps: empty-binary-package

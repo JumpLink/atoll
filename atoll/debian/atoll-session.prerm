@@ -1,0 +1,14 @@
+#!/bin/sh
+# atoll-session removed: the files of its app lists go (atoll-hide-replaced-apps --clear). An upgrade keeps them: the
+# new postinst makes them again.
+set -e
+
+case "$1" in
+remove|deconfigure)
+    /usr/libexec/atoll-hide-replaced-apps --clear || true
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

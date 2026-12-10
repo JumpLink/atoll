@@ -9,9 +9,10 @@ and our fixes to it go back to VibeOS as pull requests. What Atoll changes is on
   [Priel](https://github.com/JumpLink/priel), instead of a Material look;
 - the phone functions of VibeOS's shell extension (always-on display, haptics, the Bluetooth agent,
   charging, …) without its home screen, dock and shade;
-- GNOME's apps, changed through patch queues, plus [Curlew](https://github.com/JumpLink/curlew) for
+- GNOME's apps (GNOME Web, Files, Console, Calculator, Weather, Contacts, Software) in place of VibeOS's in the Atoll
+  session, changed through patch queues, plus [Curlew](https://github.com/JumpLink/curlew) for
   messages and [Lotsman](https://github.com/JumpLink/lotsman) as the voice assistant;
-- Firefox ESR with postmarketOS's mobile configuration;
+- Firefox ESR with postmarketOS's mobile configuration as the second browser (GNOME Web is the default);
 - Flatpak with Flathub and FlatPark configured by default.
 
 ## Status

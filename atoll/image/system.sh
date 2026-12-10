@@ -5,7 +5,7 @@
 #
 # OUT holds base.img (build-base.sh's) and inputs/ (fetch.sh's); the image is OUT/system/rootfs.img (the base is moved,
 # not copied: it is a copy already), the build's logs OUT/logs/system-*. Atoll's differences from VibeOS's own build:
-#   - KIT is make-kit.sh's (GNOME Software and its Flatpak plugin stay)
+#   - KIT is make-kit.sh's (the GNOME apps of session/apps' switched roles stay: atoll-apps)
 #   - EXTRA_DEBS carries Atoll's packages (fetch.sh), so atoll-session, the extension, the Flatpak defaults and the
 #     archive's key and source are in the image
 #   - the user's session is ATOLL_DEFAULT_SESSION (vibeos until Atoll's daily-use gate passes), not always vibeos
