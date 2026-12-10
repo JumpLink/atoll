@@ -1,0 +1,48 @@
+.TH ATOLL-TRY-SESSION 8 "2026-12-10" "atoll" "System Administration"
+.SH NAME
+atoll-try-session \- switch the phone's automatic login to another session
+.SH SYNOPSIS
+.B atoll-try-session
+.I SESSION
+.RI [ MINUTES ]
+.br
+.B atoll-try-session status
+.SH DESCRIPTION
+Sets the session of GDM's automatic login user in AccountsService to
+.I SESSION
+and restarts GDM, which logs in there at once and ends the running session.
+.I SESSION
+is one of
+.BR atoll ,
+.B vibeos
+and
+.BR gnome ,
+and must have a file in
+.IR /usr/share/wayland-sessions .
+Nothing else is accepted.
+.PP
+The session is set first and GDM restarted without waiting for it, so the restart is not lost with the session that asked.
+.PP
+With
+.IR MINUTES ,
+the session the automatic login had is restored after that long, unless
+.B atoll-try-session
+runs again before; each run cancels the pending switch back.
+.PP
+.B status
+prints the automatic login's session, the running shell's mode and a pending switch back. It needs no privileges.
+.PP
+Switching needs root. The shell's "Switch Session..." runs it through
+.BR pkexec (1),
+which asks the owner for the PIN (polkit action
+.IR org.atoll.session.switch ).
+.SH ENVIRONMENT
+.TP
+.B ATOLL_SESSIONS_DIR
+Replaces /usr/share/wayland-sessions, for tests.
+.TP
+.B ATOLL_GDM_CONF
+Replaces /etc/gdm3/daemon.conf, for tests.
+.SH SEE ALSO
+.BR pkexec (1),
+.BR gdm (8)

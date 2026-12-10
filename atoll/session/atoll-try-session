@@ -1,0 +1,67 @@
+#!/bin/sh
+# atoll-try-session SESSION [MINUTES]: switch the phone's automatic login to SESSION (atoll, vibeos, gnome) and restart
+# GDM, so it logs in there at once; with MINUTES, switch back to the session it had after that long, unless
+# atoll-try-session runs again before (each run cancels the pending switch back).
+# atoll-try-session status: the automatic login's session, the running shell's mode, a pending switch back.
+#
+# Runs as root: by hand over SSH, or as pkexec's target from the shell's "Switch Session…" (polkit action
+# org.atoll.session.switch asks the owner for the PIN). Only a session that is on the allow list below AND has a
+# /usr/share/wayland-sessions/SESSION.desktop is accepted, so the argument of a pkexec call never names a file.
+# For trying Atoll's session on a phone whose daily session is VibeOS's: the first switch always with MINUTES, so a
+# session that does not come up (or takes the network with it) is undone without SSH.
+# What it changes: AccountsService's Session of GDM's AutomaticLogin user, and GDM's restart ends the running session.
+# The session is set first and GDM restarted without waiting for it (--no-block): the restart kills the session this
+# runs in when pkexec started it there, and a restart that waited would be lost with it.
+# ATOLL_SESSIONS_DIR, ATOLL_GDM_CONF: /usr/share/wayland-sessions and /etc/gdm3/daemon.conf, for a test
+set -eu
+UNIT=atoll-try-session-back
+ALLOWED="atoll vibeos gnome"
+sessions=${ATOLL_SESSIONS_DIR:-/usr/share/wayland-sessions}
+conf=${ATOLL_GDM_CONF:-/etc/gdm3/daemon.conf}
+user=$(sed -n 's/^ *AutomaticLogin *= *//p' "$conf" 2>/dev/null | head -n 1)
+[ -n "$user" ] || { echo "atoll-try-session: no AutomaticLogin in $conf" >&2; exit 1; }
+obj=/org/freedesktop/Accounts/User$(id -u "$user")
+current() {
+	busctl get-property org.freedesktop.Accounts "$obj" org.freedesktop.Accounts.User Session | sed 's/^s "\(.*\)"$/\1/'
+}
+allowed() {
+	for a in $ALLOWED; do [ "$a" = "$1" ] && return 0; done
+	return 1
+}
+
+case ${1:?SESSION (atoll, vibeos, gnome) or status} in
+status)
+	echo "automatic login: $user, session $(current)"
+	echo "shell: $(ps -o args= -C gnome-shell | grep -o -- '--mode=[a-z-]*' | head -n 1)"
+	systemctl list-timers --no-legend "$UNIT.timer" | grep -q . &&
+		echo "switch back: $(systemctl show -P Description "$UNIT.service")," \
+			"$(systemctl list-timers --no-legend "$UNIT.timer" | awk '{print $1, $2, $3}')" ||
+		echo "switch back: none pending"
+	exit 0
+	;;
+esac
+to=$1
+minutes=${2:-}
+[ "$(id -u)" -eq 0 ] || { echo "atoll-try-session: run as root" >&2; exit 1; }
+allowed "$to" || { echo "atoll-try-session: $to is not one of: $ALLOWED" >&2; exit 1; }
+[ -f "$sessions/$to.desktop" ] || { echo "atoll-try-session: no session $to" >&2; exit 1; }
+case $minutes in '' | *[!0-9]*) [ -z "$minutes" ] || { echo "atoll-try-session: MINUTES is a number" >&2; exit 1; } ;; esac
+
+from=$(current)
+if [ -n "$minutes" ]; then
+	allowed "$from" && [ -f "$sessions/$from.desktop" ] ||
+		{ echo "atoll-try-session: cannot switch back to $from, it is not a session this switches to" >&2; exit 1; }
+fi
+systemctl stop "$UNIT.timer" 2>/dev/null || true
+systemctl reset-failed "$UNIT.timer" "$UNIT.service" 2>/dev/null || true
+if [ -n "$minutes" ]; then
+	self=$(readlink -f "$0")
+	systemd-run --quiet --unit="$UNIT" --description="to $from" --on-active="${minutes}min" --timer-property=AccuracySec=10s \
+		/bin/sh "$self" "$from"
+	echo "switch back to $from in $minutes min"
+fi
+busctl call org.freedesktop.Accounts "$obj" org.freedesktop.Accounts.User SetSession s "$to"
+[ "$(current)" = "$to" ] || { echo "atoll-try-session: AccountsService still says $(current)" >&2; exit 1; }
+echo "automatic login: $user into $to (was $from); restarting GDM"
+logger -t atoll-try-session "automatic login into $to (was $from), GDM restarts"
+systemctl --no-block restart gdm3 2>/dev/null || systemctl --no-block restart gdm

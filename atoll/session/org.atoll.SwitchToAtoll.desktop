@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Atoll
+Comment=Try Atoll's session
+Exec=pkexec /usr/sbin/atoll-try-session atoll
+Icon=atoll-logo
+Categories=System;
+Terminal=false
