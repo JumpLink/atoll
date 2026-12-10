@@ -1,0 +1,13 @@
+# The simulator's fast image: Fedora with GNOME Shell Mobile from the @mobility/gnome-mobile COPR, natively on the
+# host's architecture, and the GNOME apps Atoll's session carries (session/apps). Not Atoll's own base (that is Debian,
+# Containerfile.debian): it is for trying the shell and the apps quickly, as a window (mutter's devkit) or headless.
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install dnf-plugins-core && dnf -y copr enable @mobility/gnome-mobile && \
+    dnf -y install --setopt=install_weak_deps=False \
+        gnome-shell mutter-devkit pipewire wireplumber gjs dbus-daemon dbus-tools glib2 python3 procps-ng util-linux which \
+        mesa-dri-drivers mesa-vulkan-drivers adwaita-sans-fonts adwaita-mono-fonts adwaita-icon-theme \
+        gnome-backgrounds gsettings-desktop-schemas xdg-desktop-portal-gnome xdg-utils \
+        epiphany gnome-software gnome-calculator gnome-weather gnome-console nautilus gnome-contacts \
+        gnome-calls snapshot gnome-clocks gnome-calendar gnome-maps && \
+    dnf clean all && \
+    gnome-shell --version
