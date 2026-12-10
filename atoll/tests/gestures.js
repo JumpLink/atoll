@@ -5,6 +5,8 @@
 //   B  in the overview, the window's card swiped up closes the window (logged, not counted: see below)
 //   C  a slow swipe up from the bottom edge that ends lower than it began (the finger back down) leaves the app
 //      shown, the overview hidden
+//   D  two apps sit on two workspaces (dynamic workspaces on, as the phone's session has them), and a horizontal swipe
+//      along the bottom edge changes the focused window
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -59,9 +61,10 @@ async function swipe(from, to, ms, via = null) {
     touchscreen().notify_touch_up(now(), 0);
 }
 
-const window = () => global.display.list_all_windows().find(w => w.title === 'atoll-gestures');
+const windowTitled = title => global.display.list_all_windows().find(w => w.title === title);
+const window = () => windowTitled('atoll-gestures');
 
-function spawnClient() {
+function spawnClient(title = 'atoll-gestures') {
     const launcher = new Gio.SubprocessLauncher({
         flags: Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_SILENCE,
     });
@@ -69,9 +72,9 @@ function spawnClient() {
     launcher.setenv('GDK_DEBUG', 'no-portals', true);
     launcher.setenv('GSK_RENDERER', 'cairo', true);
     launcher.setenv('GTK_A11Y', 'none', true);
-    const proc = launcher.spawnv(['gjs', '-m', `${DIR}/gestures-client.js`]);
+    const proc = launcher.spawnv(['gjs', '-m', `${DIR}/gestures-client.js`, title]);
     // the app has quit already when B closed its window
-    return {proc, quit: () => window() && proc.get_stdin_pipe().write_all(new TextEncoder().encode('quit\n'), null)};
+    return {proc, quit: () => windowTitled(title) && proc.get_stdin_pipe().write_all(new TextEncoder().encode('quit\n'), null)};
 }
 
 let started = false;
@@ -154,6 +157,34 @@ export async function run() {
     say('LOG', `B: the card swiped up closes the app's window: ${window() ? 'no, still open' : 'yes'}`);
 
     client.quit();
+    await until(() => !window(), 10000);
+
+    // D: two apps, one workspace each, and the bottom edge's horizontal swipe between them
+    const first = spawnClient('atoll-ws-1');
+    await until(() => windowTitled('atoll-ws-1')?.get_compositor_private()?.mapped, 120000);
+    const second = spawnClient('atoll-ws-2');
+    await until(() => windowTitled('atoll-ws-2')?.get_compositor_private()?.mapped, 120000);
+    await until(() => !Main.overview.visible && !Main.overview.animationInProgress, 10000);
+    windowTitled('atoll-ws-2').activate(global.get_current_time());
+    await until(() => global.display.focus_window === windowTitled('atoll-ws-2'), 5000);
+    await sleep(1000);
+    const [w1, w2] = [windowTitled('atoll-ws-1'), windowTitled('atoll-ws-2')];
+    check('D: dynamic workspaces are on', Meta.prefs_get_dynamic_workspaces());
+    check('D: two apps sit on two workspaces', !!w1 && !!w2 && w1.get_workspace() !== w2.get_workspace(),
+        `workspaces ${global.workspace_manager.n_workspaces}, windows on ${w1?.get_workspace()?.index()} and ` +
+        `${w2?.get_workspace()?.index()}`);
+    const y = my + H - 2;
+    await swipe([mx + W * 0.2, y], [mx + W * 0.8, y], 300);
+    await until(() => global.display.focus_window === w1, 5000);
+    check('D: a swipe right along the bottom edge focuses the other app', global.display.focus_window === w1,
+        `focus ${global.display.focus_window?.title}`);
+    await sleep(500);
+    await swipe([mx + W * 0.8, y], [mx + W * 0.2, y], 300);
+    await until(() => global.display.focus_window === w2, 5000);
+    check('D: and a swipe left brings the first back', global.display.focus_window === w2,
+        `focus ${global.display.focus_window?.title}`);
+    first.quit();
+    second.quit();
     say(failures ? `${failures} FAILED` : 'ALL PASSED');
     Meta.exit(failures ? Meta.ExitCode.ERROR : Meta.ExitCode.SUCCESS);
 }

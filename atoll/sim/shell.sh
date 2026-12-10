@@ -58,7 +58,7 @@ set -- --headless --virtual-monitor "${SIM_MONITOR:-360x780}"
 # the software renderer is too slow for GL). Glycin (the shell's PNG encoder for screenshots, the apps' image loader)
 # runs its loaders in bwrap, which cannot make its namespaces inside a rootless container: without the sandbox
 exec env -i PATH=/usr/bin:/bin HOME="$sim/home" XDG_RUNTIME_DIR="$r/run" XDG_DATA_HOME="$sim/data" \
-	XDG_CONFIG_HOME="$sim/config" XDG_CACHE_HOME="$sim/cache" \
+	XDG_CONFIG_HOME="$sim/config" XDG_CACHE_HOME="$sim/cache" XDG_CURRENT_DESKTOP=GNOME \
 	XDG_DATA_DIRS="$r/atoll:/usr/share/vibeos:$r/share:/usr/local/share:/usr/share" \
 	XDG_CONFIG_DIRS="$r/atoll/xdg:/etc/xdg" \
 	GSETTINGS_BACKEND=keyfile GSETTINGS_SCHEMA_DIR="$r/schemas${schemas:+:$schemas}" \

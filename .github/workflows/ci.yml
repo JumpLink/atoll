@@ -35,6 +35,8 @@ jobs:
         run: sh atoll/tests/archive-keyring.sh "$(ls atoll-archive-keyring_*_all.deb)"
       - name: builds-pin.sh (Atoll's builds over VibeOS's pin, apt's resolver)
         run: sh atoll/tests/builds-pin.sh
+      - name: workspaces.sh (shell@atoll resets VibeOS's leftover workspace settings)
+        run: sh atoll/tests/workspaces.sh
       - name: journald.sh on the package
         run: sh atoll/tests/journald.sh "$(ls atoll-session_*_all.deb)"
       - name: branding.sh on the packages

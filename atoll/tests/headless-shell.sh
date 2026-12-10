@@ -51,7 +51,7 @@ shell_run() {
 	cp "$1" "$t/"
 	printf '%s\nexec "$@"\n' "${2:-}" > "$t/start.sh"
 	env -i PATH=/usr/bin:/bin HOME="$t/home" XDG_RUNTIME_DIR="$t/run" XDG_DATA_HOME="$t/data" \
-		XDG_CONFIG_HOME="$t/config" XDG_CACHE_HOME="$t/cache" XDG_DATA_DIRS="$t/share:/usr/local/share:/usr/share" \
+		XDG_CONFIG_HOME="$t/config" XDG_CACHE_HOME="$t/cache" XDG_CURRENT_DESKTOP=GNOME XDG_DATA_DIRS="$t/share:/usr/local/share:/usr/share" \
 		GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$t/schemas${GSETTINGS_SCHEMA_DIR:+:$GSETTINGS_SCHEMA_DIR}" \
 		LANG=C.UTF-8 NO_AT_BRIDGE=1 GTK_A11Y=none GIO_USE_VFS=local \
 		DBUS_SYSTEM_BUS_ADDRESS="unix:path=$t/run/system_bus" \
