@@ -1,0 +1,102 @@
+name: Software next
+
+# GNOME Software "next" (the gnome-software-next fork) built from a pinned commit in a Debian sid container, for arm64
+# and amd64 (atoll/software-next/build.sh does the build).
+#   pull request  builds both and installs the debs a phone takes in a fresh container
+#   tag pkg/atoll-software-next/<version>   (<version> is VERSION in build.sh) publishes the debs, SHA256SUMS and the
+#                                           source tarball (the GPL asks for it) as the tag's GitHub release
+on:
+  pull_request:
+    paths:
+      - "atoll/software-next/**"
+      - ".github/workflows/software-next.yml"
+  push:
+    tags: ["pkg/atoll-software-next/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: debian:sid
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag
+        if: github.ref_type == 'tag'
+        run: |
+          v=$(sed -n 's/^VERSION=//p' atoll/software-next/build.sh)
+          [ "${GITHUB_REF_NAME#pkg/atoll-software-next/}" = "$v" ] || { echo "tag $GITHUB_REF_NAME, build.sh $v"; exit 1; }
+      - name: Build
+        run: |
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates
+          sh atoll/software-next/build.sh "$PWD/out"
+      - name: The source tarball once
+        # both architectures build the same commit: the release has one copy
+        if: matrix.arch != 'amd64'
+        run: rm -f out/*.tar.xz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: software-next-${{ matrix.arch }}
+          path: out/*
+          compression-level: 0
+
+  test:
+    # the three debs as a phone installs them, in a fresh container
+    name: Install (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    container: debian:sid
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: software-next-${{ matrix.arch }}
+          path: out
+      - name: Install gnome-software, -common and -plugin-flatpak
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates ./out/gnome-software_*.deb \
+            ./out/gnome-software-common_*.deb ./out/gnome-software-plugin-flatpak_*.deb
+          dpkg -l 'gnome-software*' | grep '^ii'
+          ! dpkg -s gnome-software-plugin-deb 2> /dev/null | grep -q '^Status: install ok installed'
+      - name: gnome-software --version
+        run: gnome-software --version
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [build, test]
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: out
+        run: |
+          sha256sum * > SHA256SUMS && cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#pkg/}" \
+            --notes "GNOME Software next (the gnome-software-next fork) built from the pinned commit of atoll/software-next/build.sh at $GITHUB_SHA, by the Software next workflow. The tarball is the source of these packages (the GPL asks for it)." \
+            *
