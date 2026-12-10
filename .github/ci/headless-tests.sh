@@ -49,7 +49,9 @@ extension)
 	done
 	;;
 image)
-	make -C image/src s10e-part-host >/dev/null || failed="$failed s10e-part-host"
+	for b in s10e-part-host s10e-part-test; do
+		make -C image/src $b >/dev/null || failed="$failed $b"
+	done
 	for n in $IMAGE; do
 		run "$n" sh "image/test/$n.sh"
 	done
