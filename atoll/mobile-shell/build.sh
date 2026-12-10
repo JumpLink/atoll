@@ -232,7 +232,7 @@ Architecture: $arch
 Maintainer: Pascal Garber <pascal@artandcode.studio>
 Installed-Size: $SIZE
 Depends: $SHLIBS, $(printf '%s' "$GIR" | tr '\n' ' ' | sed 's/  */ /g')
-Provides: vibeos-mobile-shell
+Provides: vibeos-mobile-shell (= $VERSION)
 Conflicts: vibeos-mobile-shell
 Replaces: vibeos-mobile-shell
 Section: gnome
