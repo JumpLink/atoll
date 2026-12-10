@@ -30,7 +30,10 @@ only.
   [JumpLink/gnome-shell-mobile](https://github.com/JumpLink/gnome-shell-mobile); `SHELL_URL` and
   `SHELL_COMMIT` at the top of `build.sh` name the commit that is built.
 - Changes to mutter are a series in `patches/mutter/series` (one patch file name per line, files
-  beside it); no such series exists yet.
+  beside it). The eight there are VibeOS's `patches/mutter` 0001-0008, each with its author, all of
+  which apply to mutter-mobile 51.2.mobile.8 unchanged.
+- The shell carries VibeOS's `patches/gnome-shell` 0002-0009 as commits on `atoll-51`; 0001 is
+  dropped, as upstream solved it its own way (the fork's `PATCHES.md` says how).
 - A new version: change `TAG`, the commits and `VERSION` in `build.sh`, and push the tag
   `pkg/atoll-mobile-shell/<VERSION>`; the workflow `.github/workflows/mobile-shell.yml` publishes
   the debs and tarballs as that tag's GitHub release.

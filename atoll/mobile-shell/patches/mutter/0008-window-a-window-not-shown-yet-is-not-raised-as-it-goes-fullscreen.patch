@@ -1,0 +1,37 @@
+From: pulpoff <pashkovsky@gmail.com>
+Subject: [PATCH] window: Don't raise a window not shown yet as it goes fullscreen
+
+set_fullscreen_state() raises the window. A Wayland client that asks for
+fullscreen before its first commit (xdg_toplevel.set_fullscreen, as a
+fullscreen app or a home screen does) has a MetaWindow that is in no
+stack yet: Wayland windows join the stack as they are first shown. With
+another window on its workspace, meta_stack_raise() then gives it that
+window's stack position, and meta_window_set_stack_position_no_sync()
+fails its assertion 'window->stack_position >= 0'. Nothing is raised;
+the window is stacked by the rules for new windows as it is shown.
+
+Raise it only when it is in the stack.
+
+Seen every time VibeOS's TV home screen starts beside the phone's own
+(both fullscreen from their first commit).
+
+For mutter 51.0 (Debian's 51.0-3, 159 lines further up) and
+mutter-mobile 51.1.mobile.22, after 0007.
+---
+diff --git a/src/core/window.c b/src/core/window.c
+index 9b734ee..0281e82 100644
+--- a/src/core/window.c
++++ b/src/core/window.c
+@@ -3919,7 +3919,11 @@ set_fullscreen_state (MetaWindow  *window)
+ 
+       meta_stack_freeze (window->display->stack);
+ 
+-      meta_window_raise (window);
++      /* A window not shown yet (a Wayland client that asks for fullscreen
++       * before its first commit) is in no stack: it is stacked as it is
++       * shown, and cannot be raised before. */
++      if (meta_window_is_in_stack (window))
++        meta_window_raise (window);
+       meta_stack_thaw (window->display->stack);
+ 
+       meta_window_recalc_features (window);

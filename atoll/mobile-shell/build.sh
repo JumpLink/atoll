@@ -4,19 +4,19 @@
 # INSIDE a debian:sid container, for the container's architecture (arm64 or amd64); see README.md. OUTDIR (./out by
 # default) gets the .deb and the two source tarballs (the GPL asks for the corresponding source).
 #
-# The sources are fetched by commit and checked. SHELL_URL and SHELL_COMMIT move to Atoll's own branch of the shell
-# (atoll-51 in JumpLink/gnome-shell-mobile) once it has a commit of its own; patches/mutter/series lists mutter patches.
+# The sources are fetched by commit and checked: the shell is Atoll's branch atoll-51 of JumpLink/gnome-shell-mobile
+# (upstream's tag plus the commits its PATCHES.md lists); patches/mutter/series lists the mutter patches.
 # Settings: JOBS (the container's cores).
 set -eu
 
-VERSION=51.2.mobile.8-0+atoll1
+VERSION=51.2.mobile.8-0+atoll2
 TAG=51.2.mobile.8
 MUTTER_URL=https://gitlab.gnome.org/World/MobileShell/mutter-mobile.git
 MUTTER_REF=refs/tags/$TAG
 MUTTER_COMMIT=075f63e26a4d4ce3bde904b78033982b772abbb7
 SHELL_URL=https://github.com/JumpLink/gnome-shell-mobile
-SHELL_REF=b7599c3bef852171106bc20ba089b078788d61c3
-SHELL_COMMIT=b7599c3bef852171106bc20ba089b078788d61c3
+SHELL_REF=92c799a5d86362c29db1d83f59df31ae5d5f35de
+SHELL_COMMIT=92c799a5d86362c29db1d83f59df31ae5d5f35de
 PKG=atoll-mobile-shell
 PREFIX=/opt/gnome-mobile
 RP=$PREFIX/lib/mutter-51:$PREFIX/lib/gnome-shell:$PREFIX/lib
@@ -115,6 +115,7 @@ if [ -s "$here/patches/mutter/series" ]; then
 		case $p in '' | '#'*) continue ;; esac
 		patch -d "$src/mutter-mobile" -p1 -N --no-backup-if-mismatch < "$here/patches/mutter/$p" ||
 			{ echo "mutter patch $p does not apply" >&2; exit 1; }
+		echo "$p" >> "$W/mutter-patches"
 	done < "$here/patches/mutter/series"
 fi
 
@@ -137,6 +138,13 @@ s=$(date +%s)
 { ninja -C "$W/b-shell" -j"$jobs" && DESTDIR=$root meson install -C "$W/b-shell" --no-rebuild; } > "$W/shell.txt" 2>&1 ||
 	{ tail -40 "$W/shell.txt" >&2; exit 1; }
 log "gnome-shell-mobile built in $(( ($(date +%s) - s) / 60 )) min"
+
+# the mutter patches applied, where VibeOS's extension looks for them beside the libmutter it runs on (its rotation.js
+# sets Android apps' orientation tags only with 0007), in name order as image/mutter-patches-marker.sh writes them
+if [ -s "$W/mutter-patches" ]; then
+	mkdir -p "$root$PREFIX/share/vibeos"
+	LC_ALL=C sort "$W/mutter-patches" > "$root$PREFIX/share/vibeos/mutter-patches"
+fi
 
 # mutter installs its udev rule to the system's /usr/lib/udev, not to the prefix; Debian's mutter has the same rule
 rm -f "$root/usr/lib/udev/rules.d/61-mutter.rules"
