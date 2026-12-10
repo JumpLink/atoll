@@ -97,6 +97,7 @@ start)
 		sleep 1
 	done
 	echo "atoll-sim: $name up ($image, ${window:+window, }$monitor), state in $state"
+	[ -z "$window" ] || echo "atoll-sim: closing the window ends the simulator; atoll-sim start --window brings it back"
 	;;
 stop) podman rm -f -t 5 "$name" > /dev/null 2>&1 || true ;;
 status) running && call State || { echo "not running"; exit 1; } ;;
