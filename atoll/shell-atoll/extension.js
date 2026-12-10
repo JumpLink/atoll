@@ -10,7 +10,9 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as Layout from 'resource:///org/gnome/shell/ui/layout.js';
 import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -134,6 +136,32 @@ function layOutBeforeOverviewGesture() {
     return () => delete controls.overviewGestureBegin;
 }
 
+// The phone's app grid has no dash, so GNOME Shell Mobile keeps no favourites there (AppFavorites.reload() returns early
+// in the XSMALL size class), and the grid leaves out every favourite, for the dash shows them. But reload() returns
+// without forgetting the favourites it loaded before the size class became XSMALL, and those apps were in neither:
+// Epiphany, Nautilus, Software and Calculator, the apps Atoll switches to, were missing from the grid (VibeOS's
+// gnome-shell 51.1.mobile.22 in atoll/sim, 2026-12-10; Fedora's 51.2.mobile.8 came up XSMALL and had none).
+// Upstream report: JumpLink/linux-fajita#18, to file by hand with gnome-shell-mobile; remove once it is fixed there
+function forgetFavoritesOnPhone() {
+    const favorites = AppFavorites.getAppFavorites();
+    if (typeof favorites.reload !== 'function' || Layout.SizeClass?.XSMALL === undefined)
+        return null;
+    favorites.reload = function () {
+        if (Main.layoutManager.size_class === Layout.SizeClass.XSMALL)
+            this._favorites = {};
+        return Object.getPrototypeOf(this).reload.call(this);
+    };
+    const update = () => {
+        favorites.reload();
+        favorites.emit('changed');
+    };
+    update();
+    return () => {
+        delete favorites.reload;
+        update();
+    };
+}
+
 export default class AtollExtension extends Extension {
     async enable() {
         const run = this._run = {};
@@ -141,6 +169,7 @@ export default class AtollExtension extends Extension {
         this._running = [];
         this._started = false;
         this._restoreOverviewGesture = layOutBeforeOverviewGesture();
+        this._restoreFavorites = forgetFavoritesOnPhone();
         // locked first, before anything awaits: a lock that came while the startup animation ran left that animation
         // unfinished, and the startup never completed (Debian's gnome-shell 51 in CI, 2026-12-06); a shell without
         // holdStartup() locks once its startup is complete (lockAtStartup). Fails closed: locked even when nothing of
@@ -182,6 +211,8 @@ export default class AtollExtension extends Extension {
         this._run = null;
         this._restoreOverviewGesture?.();
         this._restoreOverviewGesture = null;
+        this._restoreFavorites?.();
+        this._restoreFavorites = null;
         for (const part of this._parts?.reverse() ?? [])
             part.destroy();
         this._parts = [];
