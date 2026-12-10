@@ -27,7 +27,7 @@ only.
 ## Changing the shell
 
 - The shell's changes live as topic branches in
-  [JumpLink/gnome-shell-mobile](https://github.com/JumpLink/gnome-shell-mobile); `SHELL_URL` and
+  [atoll-os/gnome-shell-mobile](https://github.com/atoll-os/gnome-shell-mobile); `SHELL_URL` and
   `SHELL_COMMIT` at the top of `build.sh` name the commit that is built.
 - Changes to mutter are a series in `patches/mutter/series` (one patch file name per line, files
   beside it). The eight there are VibeOS's `patches/mutter` 0001-0008, each with its author, all of

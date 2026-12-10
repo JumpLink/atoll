@@ -5,9 +5,9 @@ Maintainer: Pascal Garber <pascal@artandcode.studio>
 Build-Depends: debhelper-compat (= 13), gettext, librsvg2-bin, apt <!nocheck>, apt-utils <!nocheck>, gpg <!nocheck>, systemd <!nocheck>, libxml2-utils <!nocheck>, desktop-file-utils <!nocheck>
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
-Homepage: https://github.com/JumpLink/atoll
-Vcs-Git: https://github.com/JumpLink/atoll.git
-Vcs-Browser: https://github.com/JumpLink/atoll
+Homepage: https://github.com/atoll-os/atoll
+Vcs-Git: https://github.com/atoll-os/atoll.git
+Vcs-Browser: https://github.com/atoll-os/atoll
 
 Package: atoll-archive-keyring
 Architecture: all
@@ -16,7 +16,7 @@ Section: misc
 Depends: ${misc:Depends}
 Description: Atoll archive's signing key and apt source
  The OpenPGP key that signs Atoll's apt archive at
- https://jumplink.github.io/atoll-archive/deb (ed25519,
+ https://atoll-os.github.io/atoll-archive/deb (ed25519,
  C4AB 74CB 3D5F 2A7D BA7D  1140 70F7 7380 A110 F811), and the archive as an
  apt source (suite atoll, component main), so that apt and the System update
  get new versions of Atoll's packages.

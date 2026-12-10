@@ -1,6 +1,6 @@
 #!/bin/sh
 # keyboard-shell.sh [SHELL [VIBEOS_EXTENSION]]: shell@atoll announces the keyboard on vibeos.Shell as VibeOS's own extension
-# does (JumpLink/atoll#1), for Priel's PrielKeyboardInset. keyboard-shell.js says what is checked. The slides need
+# does (atoll-os/atoll#1), for Priel's PrielKeyboardInset. keyboard-shell.js says what is checked. The slides need
 # keyboard/motion.js of VibeOS's extension (pulpoff/vibeos#58); a VIBEOS_EXTENSION without it checks KeyboardOverlap alone.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

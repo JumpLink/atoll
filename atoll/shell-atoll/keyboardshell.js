@@ -1,8 +1,8 @@
-// What Priel's PrielKeyboardInset reads (JumpLink/priel#8, docs/design/keyboard-inset.md): `vibeos.Shell` on the session
+// What Priel's PrielKeyboardInset reads (atoll-os/priel#8, docs/design/keyboard-inset.md): `vibeos.Shell` on the session
 // bus, at /vibeos/Shell, with the property KeyboardOverlap and the signal KeyboardMotion, for a window whose desktop file
 // says X-Vibeos-Keyboard=overlay. In VibeOS that is extension/service.js, which Atoll does not run (shell@vibeos stays
 // off, and it brings the whole phone look); this is the keyboard's part of it and nothing else, so an app that works
-// with VibeOS's shell works in Atoll unchanged (JumpLink/atoll#1).
+// with VibeOS's shell works in Atoll unchanged (atoll-os/atoll#1).
 //
 // The slides themselves, keyboard/motion.js, are VibeOS's (pulpoff/vibeos#58) and imported from the installed
 // shell@vibeos, not copied. Without that file (a VibeOS before #58) the interface has KeyboardOverlap only, and Priel

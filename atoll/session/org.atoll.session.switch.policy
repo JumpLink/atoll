@@ -3,7 +3,7 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>Atoll</vendor>
-  <vendor_url>https://github.com/JumpLink/atoll</vendor_url>
+  <vendor_url>https://github.com/atoll-os/atoll</vendor_url>
 
   <action id="org.atoll.session.switch">
     <description>Switch the phone's session</description>

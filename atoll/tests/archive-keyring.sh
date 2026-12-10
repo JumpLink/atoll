@@ -70,7 +70,7 @@ if [ $online = 1 ]; then
 		! grep -qE '^(W|E):' "$t/apt.log"; then
 		ok "apt fetches and verifies the published archive"
 		apt-cache -o Dir="$a" -o Dir::State::status="$a/var/lib/dpkg-status" -o Dir::Etc::sourcelist=/dev/null \
-			-o Dir::Etc::sourceparts="$a/etc/apt/sources.list.d" policy atoll-archive-keyring | grep -q 'jumplink.github.io' &&
+			-o Dir::Etc::sourceparts="$a/etc/apt/sources.list.d" policy atoll-archive-keyring | grep -q 'atoll-os.github.io' &&
 			ok "the archive has atoll-archive-keyring" || fail "the archive has no atoll-archive-keyring"
 	else
 		fail "apt update on the archive:"

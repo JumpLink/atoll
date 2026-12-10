@@ -6,7 +6,7 @@
 and our fixes to it go back to VibeOS as pull requests. What Atoll changes is on top:
 
 - GNOME Mobile's own UI with Adwaita, made touch-ready with
-  [Priel](https://github.com/JumpLink/priel), instead of a Material look;
+  [Priel](https://github.com/atoll-os/priel), instead of a Material look;
 - the phone functions of VibeOS's shell extension (always-on display, haptics, the Bluetooth agent,
   charging, …) without its home screen, dock and shade;
 - GNOME's apps (GNOME Web, Files, Console, Calculator, Weather, Contacts, Software) in place of VibeOS's in the Atoll
@@ -19,14 +19,14 @@ and our fixes to it go back to VibeOS as pull requests. What Atoll changes is on
 
 Just started (December 2026). This repository is VibeOS's `main` plus Atoll's own parts below.
 VibeOS's [README](../README.md) describes the system as it is today. The first device is the
-OnePlus 6T, with the kernel from [linux-fajita](https://github.com/JumpLink/linux-fajita).
+OnePlus 6T, with the kernel from [linux-fajita](https://github.com/atoll-os/linux-fajita).
 
 ## Atoll's own parts
 
 | | |
 | --- | --- |
 | `atoll/` | the Debian source package `atoll`, kept apart from VibeOS's `debian/` |
-| `atoll-archive-keyring` | Atoll's apt archive ([JumpLink/atoll-archive](https://github.com/JumpLink/atoll-archive), on GitHub Pages) as an apt source, with the key that signs it; `atoll/tests/archive-keyring.sh` pins the key's fingerprint. A tag `atoll/<version>` publishes the packages as a release (`.github/workflows/release.yml`), and the archive takes them from there |
+| `atoll-archive-keyring` | Atoll's apt archive ([atoll-os/atoll-archive](https://github.com/atoll-os/atoll-archive), on GitHub Pages) as an apt source, with the key that signs it; `atoll/tests/archive-keyring.sh` pins the key's fingerprint. A tag `atoll/<version>` publishes the packages as a release (`.github/workflows/release.yml`), and the archive takes them from there |
 | `atoll-flatpak-defaults` | Flathub and FlatPark as Flatpak remotes of the system installation, added once (a remote you delete stays deleted), and GNOME Software with its Flatpak plugin as the software center for Flatpaks only (it conflicts with `gnome-software-plugin-deb`, so no PackageKit and no apt updates); `atoll/image/make-kit.sh` makes the image kit that keeps them; `atoll/tests/flatpak-remotes.sh` and `software-center.sh` check it |
 | `atoll-session` | Atoll as a session GDM offers next to VibeOS's: GNOME Shell Mobile in the `atoll` mode, which turns on `shell@atoll` and nothing else; `atoll/tests/session-mode.sh` starts a headless GNOME Shell in that mode |
 | `gnome-shell-extension-atoll` | `atoll/shell-atoll/`: the phone functions of VibeOS's extension, imported from its installed modules, without its look (two modules so far) |

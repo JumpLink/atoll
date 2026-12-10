@@ -5,7 +5,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: atoll\n"
-"Report-Msgid-Bugs-To: https://github.com/JumpLink/atoll/issues\n"
+"Report-Msgid-Bugs-To: https://github.com/atoll-os/atoll/issues\n"
 "POT-Creation-Date: 2026-12-10 21:00+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: Pascal Garber <pascal@artandcode.studio>\n"
