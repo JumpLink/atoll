@@ -42,7 +42,12 @@ screenshot's pixels at the default scale 1. The shell runs the tree as it is: af
 `atoll/shell-atoll/` or `extension/`, `stop` and `start` again.
 
 `start --window` shows the simulator on your desktop too, in a window of mutter's devkit (Fedora
-image, a Wayland session). The remote control works the same in a window.
+image, a Wayland session). The remote control works the same in a window. In the window the
+mouse is a pointer; the devkit's main menu (top right) turns it into a finger with *Emulate
+touch*, and sends Super and the other shortcuts to the simulator instead of your desktop with
+*Inhibit system shortcuts*. Closing the window ends the simulator. The window is a screen-sharing
+session of the simulated shell, so the top bar's stop-sharing button would end it too: the
+simulator hides that button. The devkit makes the window at least 480 pixels wide.
 
 `ATOLL_SIM_NAME` runs more than one simulator side by side (`ATOLL_SIM_NAME=deb atoll-sim start
 --image debian`). Logs, screenshots and the session's home are in

@@ -268,6 +268,17 @@ export function init() {
     });
 }
 
+// The devkit's window is a remote-desktop session of this shell, and the top bar's screen-sharing button stops every
+// such session: one click on it closed the window, and the shell ended with it. In a window that button is hidden.
+function keepTheWindow() {
+    const indicator = Main.panel.statusArea.screenSharing;
+    if (!indicator)
+        return;
+    indicator._stopSharing = () => {};
+    indicator._sync = () => indicator.hide();
+    indicator._sync();
+}
+
 // GNOME Shell's scripting.js calls run() once the startup is complete, and ends the shell when it returns (51.1 does):
 // it never returns, the simulator serves until it is stopped
 export function run() {
@@ -278,6 +289,8 @@ export function run() {
         touch();
         keyboard();
         pointer();
+        if (GLib.getenv('SIM_WINDOW') === '1')
+            keepTheWindow();
         console.log('atoll-sim: the shell has started');
         if (GLib.getenv('ATOLL_SIM_UNLOCK') === '1')
             methods.Unlock().catch(logError);
