@@ -14,7 +14,8 @@
 #
 # Settings: SYSTEM_VERSION (0.1.8: the VibeOS release the image carries), MUTTER_VERSION, WEBKIT_VERSION,
 # MOBILE_VERSION (the archive's builds the 0.1.8 image takes), ATOLL_VERSION (Atoll's packages; the archive's newest
-# when unset).
+# when unset), ATOLL_DEBS (a directory with Atoll's packages built from this tree, taken instead of the archive's: a
+# pull request's image carries its own packages, also ones no release has yet).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -49,7 +50,13 @@ dl mobile "vibeos-mobile-shell=$MOBILE_VERSION"
 dl speech vibeos-dictate-de vibeos-dictate-en vibeos-dictate-es vibeos-dictate-fr vibeos-dictate-it vibeos-dictate-moonshine \
 	vibeos-dictate-ru vibeos-dictate-voice-en vibeos-dictate-vosk
 for p in atoll-apps atoll-archive-keyring atoll-flatpak-defaults atoll-session gnome-shell-extension-atoll; do
-	dl extra "$p${ATOLL_VERSION:+=$ATOLL_VERSION}"
+	if [ -n "${ATOLL_DEBS:-}" ]; then
+		set -- "$ATOLL_DEBS/${p}_"*_all.deb
+		[ $# = 1 ] && [ -f "$1" ] || { echo "$ATOLL_DEBS: not exactly one $p" >&2; exit 1; }
+		cp "$1" "$OUT/extra/"
+	else
+		dl extra "$p${ATOLL_VERSION:+=$ATOLL_VERSION}"
+	fi
 done
 
 # the release: its packages, and the two Debian dropped
