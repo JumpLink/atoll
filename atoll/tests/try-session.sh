@@ -114,8 +114,12 @@ if command -v gjs >/dev/null; then
 	mkdir -p "$t/share/applications" "$t/atoll/applications"
 	cp "$d" "$t/share/applications/"
 	cp "$pkg/session/atoll-applications/org.atoll.SwitchToAtoll.desktop" "$t/atoll/applications/"
+	# GLib finds an entry only if its Exec program exists (a build container has no polkit): a stand-in pkexec
+	mkdir "$t/fakebin"
+	printf '#!/bin/sh\n' > "$t/fakebin/pkexec"
+	chmod +x "$t/fakebin/pkexec"
 	nodisplay() { # XDG_DATA_DIRS: whether GLib finds the entry hidden
-		XDG_DATA_HOME="$t/none" XDG_DATA_DIRS=$1 gjs -c "
+		PATH="$t/fakebin:$PATH" XDG_DATA_HOME="$t/none" XDG_DATA_DIRS=$1 gjs -c "
 let D;
 try { D = imports.gi.GioUnix.DesktopAppInfo; } catch (e) { D = imports.gi.Gio.DesktopAppInfo; }
 const a = D.new('org.atoll.SwitchToAtoll.desktop');
