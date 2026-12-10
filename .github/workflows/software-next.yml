@@ -78,7 +78,10 @@ jobs:
           dpkg -l 'gnome-software*' | grep '^ii'
           ! dpkg -s gnome-software-plugin-deb 2> /dev/null | grep -q '^Status: install ok installed'
       - name: gnome-software --version
-        run: gnome-software --version
+        # Software refuses to run as root
+        run: |
+          useradd -m tester
+          su tester -c 'gnome-software --version'
 
   release:
     if: github.ref_type == 'tag'
