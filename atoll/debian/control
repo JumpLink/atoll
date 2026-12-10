@@ -2,7 +2,7 @@ Source: atoll
 Section: admin
 Priority: optional
 Maintainer: Pascal Garber <pascal@artandcode.studio>
-Build-Depends: debhelper-compat (= 13), gettext, librsvg2-bin, apt <!nocheck>, apt-utils <!nocheck>, gpg <!nocheck>, systemd <!nocheck>, libxml2-utils <!nocheck>
+Build-Depends: debhelper-compat (= 13), gettext, librsvg2-bin, apt <!nocheck>, apt-utils <!nocheck>, gpg <!nocheck>, systemd <!nocheck>, libxml2-utils <!nocheck>, desktop-file-utils <!nocheck>
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://github.com/JumpLink/atoll
@@ -72,17 +72,24 @@ Package: atoll-session
 Architecture: all
 Multi-Arch: foreign
 Depends: gnome-session (>= 51~),
+         pkexec,
+         accountsservice,
          atoll-archive-keyring,
          gnome-shell-extension-atoll (= ${binary:Version}),
          atoll-flatpak-defaults (= ${binary:Version}),
          vibeos-mobile-shell,
          ${misc:Depends},
+Recommends: atoll-branding
 Description: Atoll as a session the display manager offers
  GNOME's own session with GNOME Shell Mobile in the atoll mode, which turns
  on Atoll's shell extension and nothing else: GNOME Mobile's UI with
  Adwaita, and the phone's functions from VibeOS's modules.
  .
- It is installed next to VibeOS's session; GDM offers both.
+ It is installed next to VibeOS's session; GDM offers both. A phone that logs
+ in by itself switches between them (and GNOME's) with atoll-try-session,
+ which the shell's "Switch Session..." in the power menu runs through pkexec
+ (polkit action org.atoll.session.switch, answered with the owner's PIN); from
+ VibeOS's session an "Atoll" entry in its launcher does the same.
 
 Package: gnome-shell-extension-atoll
 Architecture: all

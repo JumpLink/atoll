@@ -1,4 +1,4 @@
-# Translation template of atoll's shell extension.
+# Translation template of atoll's shell extension, session switch and their policy.
 # Copyright (C) 2026 Pascal Garber
 # This file is distributed under the same license as the atoll package.
 
@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: atoll\n"
 "Report-Msgid-Bugs-To: https://github.com/JumpLink/atoll/issues\n"
-"POT-Creation-Date: 2026-12-09 22:11+0100\n"
+"POT-Creation-Date: 2026-12-10 21:00+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: Pascal Garber <pascal@artandcode.studio>\n"
 "Language-Team: LANGUAGE\n"
@@ -15,28 +15,66 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: shell-atoll/bootloader.js:63
+#: shell-atoll/bootloader.js:83
 msgid "Restart to Bootloader…"
 msgstr ""
 
-#: shell-atoll/bootloader.js:89
+#: shell-atoll/bootloader.js:109
 msgid "Restart to Bootloader"
 msgstr ""
 
-#: shell-atoll/bootloader.js:90
+#: shell-atoll/bootloader.js:110
 msgid ""
 "The phone restarts into its bootloader (fastboot mode), where it can be "
 "flashed from a computer. Unsaved work is lost."
 msgstr ""
 
-#: shell-atoll/bootloader.js:93
+#: shell-atoll/bootloader.js:113 shell-atoll/sessionswitch.js:181
 msgid "Cancel"
 msgstr ""
 
-#: shell-atoll/bootloader.js:95
+#: shell-atoll/bootloader.js:115
 msgid "Restart"
 msgstr ""
 
-#: shell-atoll/bootloader.js:117
+#: shell-atoll/bootloader.js:137
 msgid "Could not restart"
+msgstr ""
+
+#: shell-atoll/sessionswitch.js:106
+msgid "Switch Session…"
+msgstr ""
+
+#: shell-atoll/sessionswitch.js:140
+msgid "Switch Session"
+msgstr ""
+
+#: shell-atoll/sessionswitch.js:141
+msgid ""
+"The phone signs you out and logs in to the session you choose, now and at "
+"every start. Unsaved work is lost."
+msgstr ""
+
+#: shell-atoll/sessionswitch.js:153 shell-atoll/sessionswitch.js:162
+msgid "Current session"
+msgstr ""
+
+#: shell-atoll/sessionswitch.js:183
+msgid "Switch"
+msgstr ""
+
+#: session/org.atoll.session.switch.policy:9
+msgid "Switch the phone's session"
+msgstr ""
+
+#: session/org.atoll.session.switch.policy:10
+msgid "Authentication is required to switch the phone to another session"
+msgstr ""
+
+#: session/org.atoll.SwitchToAtoll.desktop:3
+msgid "Atoll"
+msgstr ""
+
+#: session/org.atoll.SwitchToAtoll.desktop:4
+msgid "Try Atoll's session"
 msgstr ""

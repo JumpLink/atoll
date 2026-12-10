@@ -1,0 +1,2 @@
+# pkexec is in the package of that name, which atoll-session depends on; lintian does not find the command there.
+atoll-session: desktop-command-not-in-package pkexec [usr/share/applications/org.atoll.SwitchToAtoll.desktop]

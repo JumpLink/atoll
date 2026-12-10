@@ -7,3 +7,7 @@ system/zz-atoll-keep-earlier-boots.conf usr/lib/systemd/journald.conf.d
 session/apps usr/share/atoll
 session/atoll-hide-replaced-apps usr/libexec
 session/atoll-data-dirs.sh etc/profile.d
+session/atoll-try-session usr/sbin
+build/org.atoll.session.switch.policy usr/share/polkit-1/actions
+build/org.atoll.SwitchToAtoll.desktop usr/share/applications
+session/atoll-applications/org.atoll.SwitchToAtoll.desktop usr/share/atoll/applications

@@ -18,6 +18,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {KeyboardShell} from './keyboardshell.js';
 import {RestartToBootloader} from './bootloader.js';
+import {SessionSwitch} from './sessionswitch.js';
 
 // VibeOS's modules that need nothing of its look, in the order they start: [name, file in shell@vibeos, make]. make(m)
 // gets the imported module and returns the running part (anything with destroy()). A module that does not load or
@@ -69,6 +70,8 @@ const PARTS = [
     }],
     // Atoll's own, no file of shell@vibeos: "Restart to Bootloader…" in the power menu where the device tree has the mode
     ['bootloader', null, (m, extension) => new RestartToBootloader({gettext: s => extension.gettext(s)})],
+    // Atoll's own: "Switch Session…" in the power menu, between the sessions the phone has (atoll-try-session, by pkexec)
+    ['sessionswitch', null, (m, extension) => new SessionSwitch({gettext: s => extension.gettext(s)})],
 ];
 
 function startFeedbackd() {
