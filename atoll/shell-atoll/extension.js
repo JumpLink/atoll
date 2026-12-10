@@ -19,6 +19,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {KeyboardShell} from './keyboardshell.js';
 import {RestartToBootloader} from './bootloader.js';
 import {SessionSwitch} from './sessionswitch.js';
+import {resetStackLeftovers} from './workspaces.js';
 
 // VibeOS's modules that need nothing of its look, in the order they start: [name, file in shell@vibeos, make]. make(m)
 // gets the imported module and returns the running part (anything with destroy()). A module that does not load or
@@ -171,6 +172,15 @@ export default class AtollExtension extends Extension {
         this._parts = [];
         this._running = [];
         this._started = false;
+        try {
+            // after mutter's prefs have the reset: the tracker lays out again and gives each window its workspace
+            resetStackLeftovers(undefined, () => GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                Main.wm.workspaceTracker?._redoLayout?.();
+                return GLib.SOURCE_REMOVE;
+            }));
+        } catch (e) {
+            console.error(`Atoll: workspace settings not reset: ${e}`);
+        }
         this._restoreOverviewGesture = layOutBeforeOverviewGesture();
         this._restoreFavorites = forgetFavoritesOnPhone();
         // locked first, before anything awaits: a lock that came while the startup animation ran left that animation
