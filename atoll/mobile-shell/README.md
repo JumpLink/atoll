@@ -2,7 +2,8 @@
 
 Atoll's own build of GNOME Shell Mobile (the mobile shell project's `mutter-mobile` and
 `gnome-shell-mobile`, installed in `/opt/gnome-mobile`). It replaces VibeOS's `vibeos-mobile-shell`
-(`Provides`, `Conflicts` and `Replaces` it), so the shell's source, its patches and its build are
+(`Provides` it at its own version, so VibeOS's `Recommends: vibeos-mobile-shell (>= …)` holds;
+`Conflicts` and `Replaces` it), so the shell's source, its patches and its build are
 Atoll's own and no longer a binary taken over.
 
 `build.sh` pins both sources by commit (and checks them), builds mutter, then the shell against it,
@@ -33,3 +34,9 @@ only.
 - A new version: change `TAG`, the commits and `VERSION` in `build.sh`, and push the tag
   `pkg/atoll-mobile-shell/<VERSION>`; the workflow `.github/workflows/mobile-shell.yml` publishes
   the debs and tarballs as that tag's GitHub release.
+
+## Replacing vibeos-mobile-shell on a phone
+
+Both packages are `Protected: yes`, so apt removes VibeOS's only when told to
+(`--allow-remove-essential`). That switch is a phone step of its own (roadmap G.6), with a way back
+over SSH; the image and the simulator keep `vibeos-mobile-shell` until then.
