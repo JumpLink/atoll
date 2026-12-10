@@ -37,6 +37,8 @@ jobs:
         run: sh atoll/tests/builds-pin.sh
       - name: workspaces.sh (shell@atoll resets VibeOS's leftover workspace settings)
         run: sh atoll/tests/workspaces.sh
+      - name: wordsuggestions.sh (shell@atoll's glue between VibeOS's suggest.js and GNOME's keyboard strip)
+        run: sh atoll/tests/wordsuggestions.sh
       - name: journald.sh on the package
         run: sh atoll/tests/journald.sh "$(ls atoll-session_*_all.deb)"
       - name: branding.sh on the packages

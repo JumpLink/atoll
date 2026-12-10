@@ -7,9 +7,11 @@
 // modules by file URL. Each import is a module instance of its own, so with VibeOS's extension running too, a module
 // that registers a GObject class fails ("Type name Gjs_shell_vibeos_cutout_Cutout is already registered"). The two
 // extensions are never enabled together.
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import * as InputSources from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Layout from 'resource:///org/gnome/shell/ui/layout.js';
@@ -19,6 +21,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {KeyboardShell} from './keyboardshell.js';
 import {RestartToBootloader} from './bootloader.js';
 import {SessionSwitch} from './sessionswitch.js';
+import {WordSuggestions} from './wordsuggestions.js';
 import {resetStackLeftovers} from './workspaces.js';
 
 // VibeOS's modules that need nothing of its look, in the order they start: [name, file in shell@vibeos, make]. make(m)
@@ -69,6 +72,18 @@ const PARTS = [
         startFeedbackd();
         return new m.KeyHaptics();
     }],
+    // words in GNOME's keyboard strip, from VibeOS's keyboard/suggest.js and its word lists (read from shell@vibeos, not
+    // copied; no auto-correction yet, see wordsuggestions.js)
+    ['wordsuggestions', 'keyboard/suggest.js', (m, extension) => new WordSuggestions({
+        suggest: m,
+        wordsDir: GLib.build_filenamev([extension.dir.get_parent().get_child('shell@vibeos').get_path(), 'keyboard', 'words']),
+        learntDir: GLib.build_filenamev([GLib.get_user_data_dir(), 'atoll', 'keyboard']),
+        inputMethod: Main.inputMethod,
+        keyboard: Main.keyboard,
+        inputSources: InputSources.getInputSourceManager(),
+        purposes: Clutter.InputContentPurpose,
+        hints: Clutter.InputContentHintFlags,
+    })],
     // Atoll's own, no file of shell@vibeos: "Restart to Bootloader…" in the power menu where the device tree has the mode
     ['bootloader', null, (m, extension) => new RestartToBootloader({gettext: s => extension.gettext(s)})],
     // Atoll's own: "Switch Session…" in the power menu, between the sessions the phone has (atoll-try-session, by pkexec)

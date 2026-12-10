@@ -1,3 +1,16 @@
+atoll (0.1.9) unstable; urgency=medium
+
+  * shell-atoll: word suggestions in GNOME's on-screen keyboard strip
+    (wordsuggestions.js): the word being typed completed or corrected, or
+    the next word between words, from VibeOS's keyboard/suggest.js and its
+    word lists (imported from shell@vibeos, not copied); a tap replaces the
+    word and learns it. No auto-correction on space and no backspace revert
+    yet, and no setting to turn it off (the extension has no GSettings
+    schema yet).
+  * tests: wordsuggestions.sh checks the glue on gjs alone.
+
+ -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 12:00:00 +0100
+
 atoll (0.1.8) unstable; urgency=medium
 
   * Atoll's repositories moved to the GitHub organisation atoll-os. The apt
