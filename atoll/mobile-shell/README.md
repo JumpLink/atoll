@@ -1,0 +1,35 @@
+# atoll-mobile-shell
+
+Atoll's own build of GNOME Shell Mobile (the mobile shell project's `mutter-mobile` and
+`gnome-shell-mobile`, installed in `/opt/gnome-mobile`). It replaces VibeOS's `vibeos-mobile-shell`
+(`Provides`, `Conflicts` and `Replaces` it), so the shell's source, its patches and its build are
+Atoll's own and no longer a binary taken over.
+
+`build.sh` pins both sources by commit (and checks them), builds mutter, then the shell against it,
+sets the RUNPATHs that keep the tree's `libmutter-51.so.0` apart from Debian's of the same soname,
+and packs the `.deb`. It also writes the two source tarballs (`git archive` of each commit and of
+its subprojects, plus the patch series) that the GPL asks to be published with the binaries.
+
+## Build locally
+
+`build.sh` runs as root in a `debian:sid` container, for that container's architecture (arm64 on an
+arm64 host, amd64 otherwise):
+
+```sh
+podman run --rm -v "$PWD":/src:Z debian:sid sh /src/atoll/mobile-shell/build.sh /src/out
+```
+
+`out/` gets `atoll-mobile-shell_<version>_<arch>.deb` and the `mutter-mobile_*` and
+`gnome-shell-mobile_*` source tarballs. The mutter devkit (the simulator's window) is built on amd64
+only.
+
+## Changing the shell
+
+- The shell's changes live as topic branches in
+  [JumpLink/gnome-shell-mobile](https://github.com/JumpLink/gnome-shell-mobile); `SHELL_URL` and
+  `SHELL_COMMIT` at the top of `build.sh` name the commit that is built.
+- Changes to mutter are a series in `patches/mutter/series` (one patch file name per line, files
+  beside it); no such series exists yet.
+- A new version: change `TAG`, the commits and `VERSION` in `build.sh`, and push the tag
+  `pkg/atoll-mobile-shell/<VERSION>`; the workflow `.github/workflows/mobile-shell.yml` publishes
+  the debs and tarballs as that tag's GitHub release.

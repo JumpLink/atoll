@@ -1,0 +1,112 @@
+name: Mobile shell
+
+# atoll-mobile-shell: GNOME Shell Mobile (mutter-mobile and gnome-shell-mobile) built from pinned commits in a Debian sid
+# container, for arm64 and amd64 (atoll/mobile-shell/build.sh does the build).
+#   pull request  builds both, installs each deb in a fresh container and runs the session tests against it
+#   tag pkg/atoll-mobile-shell/<version>   (<version> is VERSION in build.sh) publishes the debs, SHA256SUMS and the two
+#                                          source tarballs (the GPL asks for them) as the tag's GitHub release
+on:
+  pull_request:
+    paths:
+      - "atoll/mobile-shell/**"
+      - ".github/workflows/mobile-shell.yml"
+  push:
+    tags: ["pkg/atoll-mobile-shell/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: debian:sid
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag
+        if: github.ref_type == 'tag'
+        run: |
+          v=$(sed -n 's/^VERSION=//p' atoll/mobile-shell/build.sh)
+          [ "${GITHUB_REF_NAME#pkg/atoll-mobile-shell/}" = "$v" ] || { echo "tag $GITHUB_REF_NAME, build.sh $v"; exit 1; }
+      - name: Build
+        run: sh atoll/mobile-shell/build.sh "$PWD/out"
+      - name: The source tarballs once
+        # both architectures build the same commits: the release has one copy
+        if: matrix.arch != 'amd64'
+        run: rm -f out/*.tar.xz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atoll-mobile-shell-${{ matrix.arch }}
+          path: out/*
+          compression-level: 0
+
+  test:
+    # the deb as a phone installs it, in a fresh container, and the session tests against its shell
+    name: Session tests (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    container: debian:sid
+    env:
+      GSETTINGS_SCHEMA_DIR: /opt/gnome-mobile/share/glib-2.0/schemas
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: atoll-mobile-shell-${{ matrix.arch }}
+          path: out
+      - name: Install the deb
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates ./out/atoll-mobile-shell_*.deb \
+            gnome-settings-daemon-common gjs gir1.2-gtk-4.0 gir1.2-modemmanager-1.0 libglib2.0-bin \
+            gsettings-desktop-schemas dbus dbus-daemon procps
+          /opt/gnome-mobile/bin/gnome-shell --version
+          mkdir -p /run/systemd/seats
+      - name: session-mode.sh
+        run: sh atoll/tests/session-mode.sh /opt/gnome-mobile/bin/gnome-shell
+      - name: gestures.sh
+        run: sh atoll/tests/gestures.sh /opt/gnome-mobile/bin/gnome-shell
+      - name: app-grid.sh
+        run: sh atoll/tests/app-grid.sh /opt/gnome-mobile/bin/gnome-shell
+      - name: bootloader.sh
+        run: sh atoll/tests/bootloader.sh /opt/gnome-mobile/bin/gnome-shell
+      - name: keyboard-shell.sh
+        run: sh atoll/tests/keyboard-shell.sh /opt/gnome-mobile/bin/gnome-shell
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [build, test]
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: out
+        run: |
+          sha256sum * > SHA256SUMS && cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#pkg/}" \
+            --notes "GNOME Shell Mobile (mutter-mobile and gnome-shell-mobile) built from the pinned commits of atoll/mobile-shell/build.sh at $GITHUB_SHA, by the Mobile shell workflow. The tarballs are the source of these packages (the GPL asks for it); JumpLink/atoll-archive pins the debs by hash." \
+            *
