@@ -82,3 +82,7 @@ msgstr ""
 #: shell-atoll/rotationbutton.js:19
 msgid "Rotate screen"
 msgstr ""
+
+#: shell-atoll/flashlighttoggle.js:9
+msgid "Flashlight"
+msgstr ""

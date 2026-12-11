@@ -43,6 +43,8 @@ jobs:
         run: sh atoll/tests/wordsuggestions.sh
       - name: rotationsuggestion.sh (shell@atoll's rotation suggestion, in GNOME's look)
         run: sh atoll/tests/rotationsuggestion.sh
+      - name: flashlight.sh (shell@atoll's flashlight tile, on a fake sysfs)
+        run: sh atoll/tests/flashlight.sh
       - name: schema.sh (shell@atoll's GSettings schema)
         run: sh atoll/tests/schema.sh
       - name: journald.sh on the package
