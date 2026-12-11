@@ -7,6 +7,16 @@ atoll (0.1.10) unstable; urgency=medium
     with a temporary monitor config and leaves Auto Rotate off. Not covered:
     the app orientation tags, keeping home upright, tablets and the picture
     held over a turn (VibeOS's rotation.js has them).
+  * shell-atoll: a Flashlight toggle in GNOME's quick settings
+    (flashlight.js, flashlighttoggle.js), only where the phone has a torch LED
+    (kernel name ending in :torch or :flash, the white one of two). It lights
+    the LED at a quarter of its range through logind's Session.SetBrightness
+    for the active session, as VibeOS's tile does, so no udev rule or group is
+    needed; the toggle is read back from sysfs when the quick settings open
+    and the LED is turned off when the extension is disabled, if the toggle
+    lit it. Not covered: VibeOS's gmobile minimum level, a brightness choice,
+    and anything on a real phone (tested on a fake sysfs only).
+  * tests: flashlight.sh checks the part on gjs alone.
   * shell-atoll: a GSettings schema, org.gnome.shell.extensions.atoll, with
     suggest-rotation and word-suggestions (both default true); the word
     suggestions follow their key live. Installed system-wide into

@@ -83,3 +83,7 @@ msgstr "Atolls Sitzung ausprobieren"
 #: shell-atoll/rotationbutton.js:19
 msgid "Rotate screen"
 msgstr "Bildschirm drehen"
+
+#: shell-atoll/flashlighttoggle.js:9
+msgid "Flashlight"
+msgstr "Taschenlampe"

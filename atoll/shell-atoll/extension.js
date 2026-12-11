@@ -19,6 +19,8 @@ import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js'
 import Meta from 'gi://Meta';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {Flashlight} from './flashlight.js';
+import {FlashlightToggle} from './flashlighttoggle.js';
 import {KeyboardShell} from './keyboardshell.js';
 import {RotationButton} from './rotationbutton.js';
 import {RotationSuggestion} from './rotationsuggestion.js';
@@ -100,6 +102,16 @@ const PARTS = [
     ['bootloader', null, (m, extension) => new RestartToBootloader({gettext: s => extension.gettext(s)})],
     // Atoll's own: "Switch Session…" in the power menu, between the sessions the phone has (atoll-try-session, by pkexec)
     ['sessionswitch', null, (m, extension) => new SessionSwitch({gettext: s => extension.gettext(s)})],
+    // Atoll's own: a "Flashlight" tile in GNOME's quick settings where the phone has a torch LED (flashlight.js; VibeOS's
+    // tile and state.js findTorch are tied to its look and its State, so the logic is rewritten lean)
+    ['flashlight', null, (m, extension) => new Flashlight({
+        makeToggle: onTap => new FlashlightToggle(onTap, s => extension.gettext(s)),
+        onOpen: callback => {
+            const menu = Main.panel.statusArea.quickSettings.menu;
+            const id = menu.connect('open-state-changed', (_menu, open) => open && callback());
+            return () => menu.disconnect(id);
+        },
+    })],
 ];
 
 // What the rotation suggestion needs of the shell (RotationSuggestion's `conditions`): the screen on and unlocked, touch
