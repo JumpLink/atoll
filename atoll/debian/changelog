@@ -55,9 +55,10 @@ atoll (0.1.10) unstable; urgency=medium
     user's own password through pkexec (polkit action
     org.atoll.set-own-password, granted without a prompt to the active local
     session only, PAM service atoll-set-own-password) with no length rule
-    but 4 to 127 bytes, and keeps the form of the new secret, "pin" (digits
-    only) or "password", in /var/lib/atoll/screen-lock/USER for the lock
-    screen. /usr/libexec/atoll-keyring-rekey gives the login keyring the new
+    but 4 to 127 bytes, and keeps the form of the new secret, "pin N" (4 to
+    12 digits, N of them) or "password" (anything else, a longer row of
+    digits too), in /var/lib/atoll/screen-lock/USER for the lock screen.
+    /usr/libexec/atoll-keyring-rekey gives the login keyring the new
     password. Not covered: no caller yet (GNOME Settings' password dialog
     runs passwd, which pam_pwquality and pam_unix reject for a PIN), the
     lock screen does not read the form file yet, nothing depends on the
