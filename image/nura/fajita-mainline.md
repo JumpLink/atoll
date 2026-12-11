@@ -33,6 +33,12 @@ and what is still open.
   and read back; release 2 was checked with `fastboot boot` of the CI's own image. Never switch slots with `qbootctl
   -s` on the 6T: it gave `boot_b` the GUID of `abl_b`, and the bootloader then refused both slots until the GPT
   attributes were repaired over EDL.
+- `systemctl reboot --reboot-argument=bootloader` does not always give the PC a fastboot device. On 2026-12-04
+  release 3 reached fastboot (`18d1:d00d`) 3.4 s after the USB disconnect. On 2026-12-11 the same kernel and command,
+  with the USB network up and the charger online, left the bootloader's fastboot screen on the phone, but the PC's
+  kernel logged no USB device and no failed enumeration for 4 min, until START on the phone booted `boot_a`. The
+  screen stayed that whole time, so a test boot started this way can leave the phone without calls until someone
+  presses a button: start one only when someone is at the phone.
 
 ## How to watch a test kernel
 
