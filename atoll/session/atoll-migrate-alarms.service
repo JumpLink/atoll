@@ -1,0 +1,7 @@
+[Unit]
+Description=Migrate VibeOS Clock alarms into GNOME Clocks, once
+After=dbus.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/atoll-migrate-alarms

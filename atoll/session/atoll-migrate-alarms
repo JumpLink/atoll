@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+# Move VibeOS Clock's alarms into GNOME Clocks, once per user.
+#
+# VibeOS's clock keeps its alarms in an INI file that GNOME Clocks cannot
+# read; atoll puts GNOME Clocks (its fork) in the clock's place, so the
+# alarms must come along or they would be lost silently. This appends every
+# alarms.ini alarm that is not in the org.gnome.clocks "alarms" key yet
+# (same name, hour, minute and weekdays means it is already there), leaves
+# alarms.ini untouched -- VibeOS's own session still reads it -- and stamps
+# ~/.local/state/atoll/alarms-migrated once the append has succeeded, which
+# is the only thing that keeps the unit from doing all of this again.
+#
+# Exits 0 without the stamp when there is nothing to take over yet (no
+# alarms.ini, or GNOME Clocks' schema is not installed): the check stays
+# cheap, and data that appears later is still picked up.  Exits 1 without
+# the stamp when stopping a running vibeos-clock-alarms fails, to retry
+# next session; the migration itself either succeeds and stamps, or raises
+# and the unit fails for journald to show.
+
+import os
+import re
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("GLib", "2.0")
+gi.require_version("Gio", "2.0")
+from gi.repository import GLib, Gio  # noqa: E402
+
+ALARMS_INI = os.path.join(GLib.get_user_data_dir(), "vibeos.Clock", "alarms.ini")
+STAMP = os.path.join(GLib.get_user_state_dir(), "atoll", "alarms-migrated")
+
+# VibeOS stores the weekdays as a bitmask with Monday in the lowest bit
+# (ALARM_MONDAY = 1 << 0); GNOME Clocks stores them as a list of 1..7 in
+# the same order (utils.vala's Day enum: MON = 0). Bit i becomes i + 1.
+DAY_BITS = 7  # Monday .. Sunday
+
+
+def ini_value(getter, group, key, default):
+    # The INI leaves every field out when it is unset; VibeOS's reader
+    # takes that as 0, false or "", so the migration does too.
+    try:
+        return getter(group, key)
+    except GLib.Error:
+        return default
+
+
+def next_ring_time(hour, minute, days):
+    # Mirrors the fork's next_ring_time(): today at hour:minute, then one
+    # day at a time while the moment has passed, and for a repeater also
+    # while the day's bit is unset. The ISO string carries the local
+    # offset because from_iso8601 without one would disable the alarm.
+    now = GLib.DateTime.new_now_local()
+    dt = GLib.DateTime.new_local(
+        now.get_year(), now.get_month(), now.get_day_of_month(), hour, minute, 0.0
+    )
+    if days == 0:
+        if dt.compare(now) <= 0:
+            dt = dt.add_days(1)
+    else:
+        while dt.compare(now) <= 0 or not days & (1 << (dt.get_day_of_week() - 1)):
+            dt = dt.add_days(1)
+    return dt.format_iso8601()
+
+
+def main():
+    # A user manager is per-user, not per-session: an instance that the
+    # VibeOS session left running, or that raced in before the drop-in
+    # applied, would ring alongside GNOME Clocks. Stop it first, every
+    # session. Exit 5 means no such unit, nothing to stop; anything else
+    # is worth a retry, so it fails without the stamp.
+    try:
+        stopped = subprocess.run(
+            ["systemctl", "--user", "stop", "vibeos-clock-alarms.service"]
+        ).returncode
+    except FileNotFoundError:
+        sys.exit("atoll-migrate-alarms: systemctl not found")
+    if stopped not in (0, 5):
+        sys.exit("atoll-migrate-alarms: systemctl stop exited %d" % stopped)
+
+    if os.path.exists(STAMP):
+        return
+    if not os.path.isfile(ALARMS_INI):
+        return
+
+    ini = GLib.KeyFile()
+    try:
+        ini.load_from_file(ALARMS_INI, GLib.KeyFileFlags.NONE)
+    except GLib.Error as error:
+        print(
+            "atoll-migrate-alarms: unreadable %s: %s" % (ALARMS_INI, error.message),
+            file=sys.stderr,
+        )
+        return  # VibeOS's clock cannot read it either; nothing to take over
+
+    try:
+        clocks = Gio.Settings.new("org.gnome.clocks")
+    except GLib.Error as error:
+        print(
+            "atoll-migrate-alarms: no GNOME Clocks schema: %s" % error.message,
+            file=sys.stderr,
+        )
+        return  # without the schema the alarms key is not there to fill
+
+    # (name, hour, minute, weekdays) marks an alarm as already there, in
+    # the key as well as twice in the INI. A repeater's weekdays are a
+    # sorted tuple, a one-shot's are empty.
+    def days_of(alarm):
+        return tuple(sorted(alarm.get("days", [])))
+
+    known = {
+        (alarm.get("name", ""), alarm.get("hour", 0), alarm.get("minute", 0), days_of(alarm))
+        for alarm in clocks.get_value("alarms").unpack()
+    }
+
+    fresh = []
+    for group in ini.get_groups()[0]:
+        # The store also keeps [instance N] groups (a ringing alarm's
+        # state); the alarms themselves are the [alarm N] groups.
+        if not re.match(r"^alarm \d+$", group):
+            continue
+        hour = ini_value(ini.get_integer, group, "hour", 0)
+        minute = ini_value(ini.get_integer, group, "minute", 0)
+        days = ini_value(ini.get_integer, group, "days", 0) & ((1 << DAY_BITS) - 1)
+        name = ini_value(ini.get_string, group, "label", "")
+        if not 0 <= hour <= 23 or not 0 <= minute <= 59:
+            print(
+                "atoll-migrate-alarms: %s: %02d:%02d is no time, skipped"
+                % (group, hour, minute),
+                file=sys.stderr,
+            )
+            continue
+        weekdays = tuple(d + 1 for d in range(DAY_BITS) if days & (1 << d))
+        if (name, hour, minute, weekdays) in known:
+            continue
+        known.add((name, hour, minute, weekdays))
+
+        # The fork fills snooze_minutes, ring_minutes and sound_uri from
+        # its own defaults when a key is missing, so these stay out.
+        fields = [
+            ("name", GLib.Variant("s", name)),
+            ("id", GLib.Variant("s", GLib.uuid_string_random())),
+            ("hour", GLib.Variant("i", hour)),
+            ("minute", GLib.Variant("i", minute)),
+        ]
+        if weekdays:
+            fields.append(("days", GLib.Variant("ai", list(weekdays))))
+        if ini_value(ini.get_boolean, group, "enabled", False):
+            fields.append(
+                ("ring_time", GLib.Variant("s", next_ring_time(hour, minute, days)))
+            )
+        fresh.append(GLib.Variant("a{sv}", fields))
+
+    if fresh:
+        # The existing entries are carried over as they are; rebuilding
+        # them from Python dicts would drop keys the fork adds later.
+        current = clocks.get_value("alarms")
+        merged = GLib.VariantBuilder.new(GLib.VariantType("aa{sv}"))
+        for i in range(current.n_children()):
+            merged.add_value(current.get_child_value(i))
+        for alarm in fresh:
+            merged.add_value(alarm)
+        clocks.set_value("alarms", merged.end())
+        clocks.sync()
+
+    os.makedirs(os.path.dirname(STAMP), exist_ok=True)
+    open(STAMP, "w").close()
+    print("atoll-migrate-alarms: %d alarm(s) now in GNOME Clocks" % len(fresh))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  org.gnome.clocks, only the "alarms" key, the one atoll-migrate-alarms
+  writes. Keep in sync with the fork's data/org.gnome.clocks.gschema.xml.in
+  (atoll-51): <default>[]</default> is what glib-compile-schemas --strict
+  asks for, and GSETTINGS_SCHEMA_DIR lets the tests read and write the key
+  without GNOME Clocks being installed.
+-->
+<schemalist>
+  <schema id="org.gnome.clocks" path="/org/gnome/clocks/">
+    <key name="alarms" type="aa{sv}">
+      <default>[]</default>
+      <summary>Configured alarms</summary>
+      <description>
+        List of alarms set.
+      </description>
+    </key>
+  </schema>
+</schemalist>
