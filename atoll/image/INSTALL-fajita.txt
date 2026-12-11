@@ -1,0 +1,80 @@
+Atoll for the OnePlus 6T (fajita)
+=================================
+
+STATUS: not yet tried on a 6T. The zips ran in a chroot of LineageOS recovery's ramdisk and the boot image in qemu,
+never on this phone. Expect to need a way back (below) and do not install on a phone you cannot afford to wipe.
+
+What you need
+-------------
+- A OnePlus 6T with an unlocked bootloader (see LineageOS's install page for the "fajita"; unlocking erases the phone)
+  and LineageOS Recovery installed (LineageOS 22.2 or newer; its recovery sits in the boot partition of an A/B phone).
+- A PC with adb and fastboot: the zips are sideloaded from the PC, never from the phone's
+  internal storage (the system zip erases it).
+- Charge above 50%.
+
+Get the files
+-------------
+atoll-VERSION-system.zip              the system
+atoll-VERSION-device-fajita.zip       the phone's device layer
+atoll-VERSION-device-fajita-boot.img  the boot image for "fastboot boot"
+SHA256SUMS                            check them: sha256sum -c --ignore-missing SHA256SUMS
+
+If the release has the system zip in parts (atoll-VERSION-system.zip.000, .001, ...: GitHub takes no file of 2 GiB
+or more), join them first, then check the whole zip against SHA256SUMS:
+  Linux/macOS:  cat atoll-VERSION-system.zip.* > atoll-VERSION-system.zip
+  Windows:      copy /b atoll-VERSION-system.zip.000+atoll-VERSION-system.zip.001 atoll-VERSION-system.zip
+                (list every part, in order)
+
+What is erased, what is kept
+----------------------------
+The system zip ERASES the phone's userdata: all of Android's data and the internal storage (photos, apps, accounts).
+In its place it makes one partition named "linux" (ext4, label vibeos). Back up what you want to keep first.
+The system zip writes no other partition: efs, modem, persist, the bootloader, dtbo, vbmeta and the boot partitions
+stay as they are.
+The device zip writes the device layer into that root and, where you choose, the boot image to this slot's boot
+partition. Before it does, it saves the partition it overwrites (see "The way back"). It never writes the other slot.
+If you choose "nowhere" at its question, it writes no boot partition at all.
+
+Install
+-------
+1. Boot LineageOS Recovery. Choose "Apply update", then "Apply from ADB".
+2. On the PC:   adb sideload atoll-VERSION-system.zip
+   It takes 10 to 20 minutes. If it stops, it says why on the phone's screen; it stops before any change, except
+   for one message, "partition table written": that is not an error. Then choose "Reboot to recovery", and install
+   the system zip again.
+3. DO NOT RESTART. In the same recovery session, choose "Apply update", "Apply from ADB" again, and
+   adb sideload atoll-VERSION-device-fajita.zip
+4. The device zip asks (volume keys to move, power to choose) where the boot image goes: to this slot's boot
+   partition, or "nowhere".
+
+Safe first try: nowhere + fastboot boot
+---------------------------------------
+Choose "nowhere" at the question in step 4. Nothing is written to a boot partition; the phone still starts
+LineageOS Recovery or Android's boot on a normal start. Then boot the image once from the PC, with the phone in
+bootloader mode (fastboot):
+  fastboot boot atoll-VERSION-device-fajita-boot.img
+If Atoll comes up, restart into recovery, install the device zip again (step 3, same system) and choose the boot
+partition. If it does not come up, power the phone off (hold power for 10 seconds) and start it again: nothing
+changed in the boot partitions.
+The system zip's erasing of userdata cannot be tried out this way. Only the boot partition can.
+Do not switch the A/B slot with "qbootctl -s" on the 6T (image/nura/fajita-mainline.md in the sources says why).
+
+First login
+-----------
+The first user is "user" with VibeOS's published default password, 147147. It is public, so change it at once,
+in Settings or with "passwd". (A replacement for this default is planned.)
+
+The way back
+------------
+- The partition table from before the install is kept in the system: /var/lib/vibeos/install/gpt-before.bin and
+  gpt-before.txt (the .txt says the dd lines that put it back, with a sha256 to check first). Copy both to your PC
+  while Atoll still runs.
+- The boot partition the device zip replaced is saved first, once, to /var/lib/vibeos/device/backup/ (boot_a.img or
+  boot_b.img, with its sha256). Copy that to the PC too.
+- To return to LineageOS: boot LineageOS Recovery (hold volume down at start for fastboot, then "fastboot boot"
+  LineageOS's recovery image, or "fastboot flash boot" the saved copy), choose "Factory reset", "Format data", then
+  install LineageOS again as its install page for the 6T says.
+- If Atoll does not boot at all and the saved copy is not at hand: LineageOS's boot.img for the fajita flashed with
+  "fastboot flash boot" brings recovery back.
+
+Not covered here: anything about the modem, the camera, audio or the battery. Nothing of it is measured on a 6T yet.

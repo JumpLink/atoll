@@ -1,0 +1,111 @@
+name: Image device zip
+
+# The OnePlus 6T's device zip, made with VibeOS's image/nura/nura-to-vibeos from the Nura build, the linux-fajita kernel
+# and the +fajita packages (atoll/image/fajita-pins.env has the pins; atoll/image/device-*.sh the scripts), then run
+# through VibeOS's own tests: the converter's unit tests, the zip in a chroot of LineageOS recovery's ramdisk
+# (image/nura/test/zip-test.sh) and the boot image in qemu (qemu-boot.sh). Nothing is published here; image-release.yml
+# calls this workflow and attaches what it uploads (artifact device-zip) to the release.
+on:
+  pull_request:
+    paths:
+      - "atoll/image/device-*.sh"
+      - "atoll/image/lineage-fetch.sh"
+      - "atoll/image/fajita-pins.env"
+      - "image/nura/**"
+      - ".github/workflows/image-device.yml"
+  workflow_dispatch:
+    inputs:
+      kernel_release:
+        description: linux-fajita release to take (empty is the pin in fajita-pins.env)
+        default: ""
+      nura_build_url:
+        description: Nura build folder (empty is the pin in fajita-pins.env)
+        default: ""
+  workflow_call:
+    inputs:
+      kernel_release:
+        type: string
+        default: ""
+      nura_build_url:
+        type: string
+        default: ""
+      version:
+        description: The release version (the tag without image/fajita/), for the zip's names
+        type: string
+        default: ci
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-device-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OUT: ${{ github.workspace }}/device-out
+  NURA_WORK: ${{ github.workspace }}/nura-test
+  GH_TOKEN: ${{ github.token }}
+  FAJITA_KERNEL_RELEASE: ${{ inputs.kernel_release }}
+  NURA_BUILD_URL: ${{ inputs.nura_build_url }}
+
+jobs:
+  device:
+    name: Device zip for the 6T
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends python3 python3-yaml xz-utils zstd e2fsprogs mtools dpkg-dev zip \
+            unzip gpgv openssl build-essential gdisk qemu-system-arm ipxe-qemu busybox-static curl ca-certificates
+          # Ubuntu's debian-archive-keyring is older than sid's signing keys: take Debian's own where the converter looks
+          p=https://deb.debian.org/debian/pool/main/d/debian-archive-keyring
+          f=$(curl -fsSL "$p/" | grep -o 'debian-archive-keyring_[0-9.]*_all\.deb' | sort -uV | tail -n 1)
+          curl -fsSLo "$RUNNER_TEMP/k.deb" "$p/$f"
+          sudo dpkg-deb -x "$RUNNER_TEMP/k.deb" /
+          test -s /usr/share/keyrings/debian-archive-keyring.gpg
+      - name: Inputs (kernel release, device packages, LineageOS updater)
+        run: sh atoll/image/device-fetch.sh "$OUT/in"
+      - name: Device zip (nura-to-vibeos)
+        run: sh atoll/image/device-zip.sh "$OUT/in" "$OUT/zip" "${{ inputs.version || 'ci' }}"
+      - name: Converter tests that need no device
+        run: |
+          for t in image/nura/test/*-test.py; do echo "== $t"; python3 -I "$t"; done
+          for t in image/nura/test/*-test.sh; do echo "== $t"; sh "$t"; done
+          python3 -I image/nura/test/compare-boot.py "$OUT"/zip/atoll-*-device-fajita-boot.img
+      - name: Zip run by LineageOS recovery's updater (zip-test.sh)
+        run: |
+          # the 6T's recovery is the boot image of the newest fajita nightly; the ramdisk is aarch64 and this runner too
+          sh atoll/image/lineage-fetch.sh "$OUT/in" recovery
+          mkdir -p "$NURA_WORK/work/test"
+          python3 -I image/nura/test/recovery-chroot.py "$OUT/in/fajita-boot.img" "$NURA_WORK/work/test/r"
+          for kind in part image; do
+            image/nura/test/zip-test.sh "$OUT"/zip/atoll-*-device-fajita.zip ab "$kind"
+          done
+          image/nura/test/zip-test.sh "$OUT"/zip/atoll-*-device-fajita.zip ab part _b 2
+      - name: Boot image in qemu (qemu-boot.sh)
+        run: |
+          mkdir -p "$NURA_WORK/work/debian/debs"
+          (cd "$NURA_WORK/work/debian/debs" && apt-get download busybox-static)
+          for kind in part none; do
+            image/nura/test/qemu-boot.sh "$OUT"/zip/atoll-*-device-fajita-boot.img "$kind"
+          done
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Device zip"
+            ls -l "$OUT"/zip 2>/dev/null | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: device-zip
+          retention-days: 7
+          compression-level: 0
+          path: |
+            device-out/zip/atoll-*-device-fajita.zip
+            device-out/zip/atoll-*-device-fajita-boot.img
+            device-out/zip/device-report.txt
+            device-out/zip/device-inputs.txt

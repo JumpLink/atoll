@@ -1,0 +1,140 @@
+name: Image release
+
+# A tag image/fajita/<version> (0.2.0-preview1, 0.2.0-rc1-preview2 ...) builds the OnePlus 6T's release and publishes it
+# as a GitHub pre-release (a draft when the tag contains -rc, so nobody sees it before it is read):
+#   the device zip and its boot image    image-device.yml (called)
+#   the system zip                       the system image as image.yml builds it, with image/build-zips.sh system
+#   SHA256SUMS, INSTALL-fajita.txt, the notes   atoll/image/release-assets.sh
+# The assets are checked for GitHub's limit of 2 GiB each; release-assets.sh splits a system zip over it.
+# Nothing here has been run on a tag yet. The pins are atoll/image/fajita-pins.env.
+on:
+  push:
+    tags: ["image/fajita/**"]
+
+permissions:
+  contents: read
+
+env:
+  OUT: /mnt/image-out
+  ATOLL_DEFAULT_SESSION: atoll
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  meta:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - name: The tag's version
+        id: v
+        run: |
+          v=${GITHUB_REF_NAME#image/fajita/}
+          case $v in ''|*/*) echo "the tag must be image/fajita/VERSION, not $GITHUB_REF_NAME" >&2; exit 1 ;; esac
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  device:
+    name: Device zip
+    needs: meta
+    uses: ./.github/workflows/image-device.yml
+    with:
+      version: ${{ needs.meta.outputs.version }}
+
+  release:
+    name: System zip and release
+    needs: [meta, device]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Disk
+        run: |
+          # the image build needs about 30 GB: the preinstalled toolchains go, the work goes to the big /mnt
+          df -h / /mnt | tail -n 2
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/local/julia* /usr/local/share/powershell /usr/share/swift 2>/dev/null || true
+          sudo mkdir -p "$OUT"; sudo chown "$(id -u):$(id -g)" "$OUT"
+          df -h / /mnt | tail -n 2
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mmdebstrap e2fsprogs gdisk gpg python3 dpkg-dev systemd curl \
+            ca-certificates arch-test zip unzip build-essential
+          d=$RUNNER_TEMP/debian-keyring; mkdir -p "$d"
+          p=https://deb.debian.org/debian/pool/main/d/debian-archive-keyring
+          f=$(curl -fsSL "$p/" | grep -o 'debian-archive-keyring_[0-9.]*_all\.deb' | sort -uV | tail -n 1)
+          curl -fsSLo "$d/k.deb" "$p/$f"
+          dpkg-deb -x "$d/k.deb" "$d/x"
+          echo "DEBIAN_KEYRING=$d/x/usr/share/keyrings/debian-archive-keyring.gpg" >> "$GITHUB_ENV"
+          # as image.yml: this runner is arm64, build-base.sh only asks for a binfmt entry of that name
+          sudo modprobe binfmt_misc 2>/dev/null || true
+          mountpoint -q /proc/sys/fs/binfmt_misc || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ] ||
+            echo ':qemu-aarch64:E::atoll-native::/bin/true:' | sudo tee /proc/sys/fs/binfmt_misc/register > /dev/null
+          test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
+      - name: Atoll's packages, built from this tree
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:sid sh -c '
+            apt-get update -qq &&
+            apt-get install -y -qq --no-install-recommends build-essential dpkg-dev > /dev/null &&
+            apt-get build-dep -y -qq --no-install-recommends ./atoll > /dev/null &&
+            cd atoll && DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -us -uc -b &&
+            mkdir -p /src/atoll-debs && mv /src/*.deb /src/atoll-debs/ && chown -R '"$(id -u):$(id -g)"' /src/atoll-debs'
+          echo "ATOLL_DEBS=$PWD/atoll-debs" >> "$GITHUB_ENV"
+      - name: Inputs (VibeOS's release and archive, Atoll's packages)
+        run: sh atoll/image/fetch.sh "$OUT/inputs"
+      - name: Base image (VibeOS's build-base.sh)
+        run: sudo env VIBEOS_OUT="$OUT" DEBIAN_KEYRING="$DEBIAN_KEYRING" image/build-base.sh "$OUT/base.img"
+      - name: System image (VibeOS's build-system.sh, Atoll's inputs)
+        run: |
+          sudo atoll/image/system.sh "$OUT"
+          sh atoll/image/check-image.sh "$OUT/system/rootfs.img"
+          df -h / /mnt | tail -n 2
+      - name: System zip (build-zips.sh)
+        run: |
+          # vibeos-part is a static aarch64 program: gcc is the native one on this runner, and the Makefile's strip has
+          # the cross name (a link to the native one)
+          mkdir -p "$RUNNER_TEMP/bin"; ln -s "$(command -v strip)" "$RUNNER_TEMP/bin/aarch64-linux-gnu-strip"
+          PATH="$RUNNER_TEMP/bin:$PATH" make -C image/src s10e-part CROSS_CC=gcc
+          sh atoll/image/lineage-fetch.sh "$RUNNER_TEMP/lineage" update-binary
+          cp "$RUNNER_TEMP/lineage/update-binary" image/zip/update-binary
+          VIBEOS_OUT="$OUT" image/build-zips.sh system
+          ls -l "$OUT"/system/*.zip
+      - name: Device zip from the device job
+        uses: actions/download-artifact@v4
+        with:
+          name: device-zip
+          path: ${{ runner.temp }}/device
+      - name: Release assets
+        id: assets
+        run: |
+          v=${{ needs.meta.outputs.version }}
+          d=$RUNNER_TEMP/device; mkdir -p "$d"
+          # the artifact keeps the path of its files' common root: find them
+          find "$d" -type f -exec mv -t "$d" {} +
+          set -- "$OUT"/system/vibeos-system-*-arm64.zip
+          [ $# = 1 ] && [ -f "$1" ] || { echo "not exactly one system zip" >&2; exit 1; }
+          state=$(sh atoll/image/release-assets.sh "$1" "$d" "$OUT/inputs/inputs.txt" "$RUNNER_TEMP/assets" "$GITHUB_REF_NAME" | tail -n 1)
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/assets/system-size.txt"
+          cat "$RUNNER_TEMP/assets/SHA256SUMS"
+          ls -l "$RUNNER_TEMP/assets"
+          for f in "$RUNNER_TEMP"/assets/*; do
+            [ "$(stat -c %s "$f")" -lt 2147483648 ] || { echo "$f is 2 GiB or more: GitHub refuses it" >&2; exit 1; }
+          done
+      - name: Create the release
+        run: |
+          a=$RUNNER_TEMP/assets
+          flags=--prerelease; [ "${{ steps.assets.outputs.state }}" = draft ] && flags="--prerelease --draft"
+          set -- "$a"/atoll-* "$a"/INSTALL-fajita.txt "$a"/SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" $flags \
+            --title "Atoll ${{ needs.meta.outputs.version }} for the OnePlus 6T" --notes-file "$a/release-notes.md" "$@"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Release ${{ needs.meta.outputs.version }}"
+            [ ! -f "$RUNNER_TEMP/assets/system-size.txt" ] || cat "$RUNNER_TEMP/assets/system-size.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
