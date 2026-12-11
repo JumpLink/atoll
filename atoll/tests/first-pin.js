@@ -16,6 +16,7 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import {ExtensionState} from 'resource:///org/gnome/shell/misc/extensionUtils.js';
 
 const say = (...a) => console.log(['TEST', ...a].join(' '));
@@ -124,7 +125,8 @@ export async function run() {
     check('B: the mark: a first PIN to ask for', part.needed === true);
     part.ask();
     await until(() => part.dialog, 5000);
-    check('B: the dialog is open', part.dialog !== null && part.dialog.state !== 0, `state ${part.dialog?.state}`);
+    check('B: the dialog is open', part.dialog !== null &&
+        [ModalDialog.State.OPENED, ModalDialog.State.OPENING].includes(part.dialog.state), `state ${part.dialog?.state}`);
     check('B: it asks for a PIN', part.words.startsWith('Choose a PIN|'), part.words);
     const first = part.dialog;
     part.ask();
