@@ -9,12 +9,14 @@ on:
       - "atoll/image/**"
       - "atoll/debian/**"
       - "atoll/session/**"
+      - "atoll/branding/**"
+      - "atoll/mobile-shell/build.sh"
       - ".github/workflows/image.yml"
   workflow_dispatch:
     inputs:
       session:
-        description: The user's default session (vibeos until Atoll's daily-use gate passes)
-        default: vibeos
+        description: The user's default session (atoll for the 6T preview, vibeos for an image that starts VibeOS's session)
+        default: atoll
       boot_wait:
         description: Seconds qemu runs before the power-down request
         default: "900"
@@ -28,7 +30,7 @@ concurrency:
 
 env:
   OUT: /mnt/image-out
-  ATOLL_DEFAULT_SESSION: ${{ inputs.session || 'vibeos' }}
+  ATOLL_DEFAULT_SESSION: ${{ inputs.session || 'atoll' }}
   GH_TOKEN: ${{ github.token }}
 
 jobs:
@@ -87,7 +89,7 @@ jobs:
         run: |
           sudo atoll/image/system.sh "$OUT"
           df -h / | tail -n 1
-      - name: Atoll's packages, sessions and Flatpak remotes in the image
+      - name: What the image carries (check-image.sh)
         run: sh atoll/image/check-image.sh "$OUT/system/rootfs.img"
       - name: Boot in qemu (VibeOS's qemu-boot.sh)
         run: |

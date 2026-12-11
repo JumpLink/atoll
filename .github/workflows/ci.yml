@@ -83,7 +83,7 @@ jobs:
           path: "*.deb"
 
   mobile-shell:
-    # GNOME Shell Mobile as the phones run it (VibeOS's vibeos-mobile-shell, /opt/gnome-mobile): the atoll mode's lock
+    # GNOME Shell Mobile as the phones run it (atoll-mobile-shell, /opt/gnome-mobile): the atoll mode's lock
     # at startup and GNOME Mobile's own swipes, which Debian's gnome-shell does not have
     name: GNOME Shell Mobile
     runs-on: ubuntu-24.04-arm
@@ -92,14 +92,16 @@ jobs:
       GSETTINGS_SCHEMA_DIR: /opt/gnome-mobile/share/glib-2.0/schemas
     steps:
       - uses: actions/checkout@v4
-      - name: GNOME Shell Mobile from VibeOS's archive
+      - name: GNOME Shell Mobile from the release of its tag
+        # Atoll's apt archive does not list atoll-mobile-shell yet; the tag's release (mobile-shell.yml) has it
         run: |
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends ca-certificates
-          cp archive/vibeos-archive-keyring.gpg /usr/share/keyrings/
-          cp archive/vibeos.sources /etc/apt/sources.list.d/
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends vibeos-mobile-shell gnome-settings-daemon-common gjs gir1.2-gtk-4.0 gir1.2-modemmanager-1.0 libglib2.0-bin \
+          apt-get install -y -qq --no-install-recommends ca-certificates curl
+          v=$(sed -n 's/^VERSION=//p' atoll/mobile-shell/build.sh)
+          f=atoll-mobile-shell_${v}_arm64.deb
+          curl -fsSL -o "/tmp/$f" "https://github.com/atoll-os/atoll/releases/download/pkg/atoll-mobile-shell/$v/$f"
+          curl -fsSL "https://github.com/atoll-os/atoll/releases/download/pkg/atoll-mobile-shell/$v/SHA256SUMS" | awk -v n="$f" '$2 == n' | (cd /tmp && sha256sum -c -)
+          apt-get install -y -qq --no-install-recommends "/tmp/$f" gnome-settings-daemon-common gjs gir1.2-gtk-4.0 gir1.2-modemmanager-1.0 libglib2.0-bin \
             gsettings-desktop-schemas dbus dbus-daemon procps
           /opt/gnome-mobile/bin/gnome-shell --version
           mkdir -p /run/systemd/seats

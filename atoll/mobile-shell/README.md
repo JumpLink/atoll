@@ -40,6 +40,7 @@ only.
 
 ## Replacing vibeos-mobile-shell on a phone
 
-Both packages are `Protected: yes`, so apt removes VibeOS's only when told to
-(`--allow-remove-essential`). That switch is a phone step of its own (roadmap G.6), with a way back
-over SSH; the image and the simulator keep `vibeos-mobile-shell` until then.
+Both packages are `Protected: yes`, so apt removes VibeOS's only when told to: named with a minus
+(`apt-get install --allow-remove-essential ./atoll-mobile-shell_….deb vibeos-mobile-shell-`). Without
+the name, apt 3's solver keeps the installed one and refuses the install (CI, 2026-12-11). That switch is a phone step of its own (roadmap G.6), with a way back
+over SSH; the image (system.sh) and the simulator carry `atoll-mobile-shell` from the start; a phone keeps VibeOS's until that step.

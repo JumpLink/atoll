@@ -105,7 +105,7 @@ Depends: gnome-session (>= 51~),
          atoll-archive-keyring,
          gnome-shell-extension-atoll (= ${binary:Version}),
          atoll-flatpak-defaults (= ${binary:Version}),
-         vibeos-mobile-shell,
+         atoll-mobile-shell | vibeos-mobile-shell,
          gnome-backgrounds,
          ${misc:Depends},
 Recommends: atoll-branding

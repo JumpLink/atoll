@@ -1,3 +1,23 @@
+atoll (0.1.11) unstable; urgency=medium
+
+  * image: the system image carries atoll-mobile-shell in place of VibeOS's
+    vibeos-mobile-shell (fetch.sh takes it from Atoll's apt archive when that
+    lists it, else from the release of its tag; system.sh installs it after
+    VibeOS's build-system.sh, which accepts only the VibeOS package). The
+    default session is atoll (the workflow's input stays, so an image with
+    VibeOS's session can still be built), Plymouth's theme is atoll and
+    os-release says ID=atoll. atoll-session depends on atoll-mobile-shell
+    (vibeos-mobile-shell as the alternative).
+  * image: check-image.sh checks atoll-mobile-shell at the version build.sh
+    pins, as owner of /opt/gnome-mobile and clean under dpkg --verify, the
+    absence of vibeos-mobile-shell and gnome-software-plugin-deb, the
+    packages of atoll-apps, atoll-branding, atoll-os-release, Plymouth and
+    os-release; check-boot.sh the session that started and that the other
+    did not. Not covered: atoll-password (follow-up once PR #30 is merged),
+    and nothing here ran on an image yet (CI's image.yml builds it).
+
+ -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 16:00:00 +0100
+
 atoll (0.1.10) unstable; urgency=medium
 
   * shell-atoll: Android's rotation suggestion in GNOME's look
