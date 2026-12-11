@@ -9,7 +9,7 @@ a logind sleep inhibitor is held while one rings. Without `vibeos.Wakeup` on the
 (checked against a sha256), adds a changelog entry, builds with `-Dautostart=true` and checks the deb has the XDG
 autostart entry. That entry starts `gnome-clocks --gapplication-service` at login: it builds its window hidden only
 while `vibeos.Wakeup` is on the bus, so Clocks is running when the phone wakes, and exits after its inactivity timeout
-otherwise. The package has Debian's name at Debian's version plus `+atoll1`, so it replaces Debian's own.
+otherwise. The package has Debian's name at Debian's version plus `+atollN`, so it replaces Debian's own.
 
 The fork's own test (`meson test alarm-wakeup`, a fake `vibeos.Wakeup` and logind on a private bus) is not run by
 `build.sh` (`nocheck`).
