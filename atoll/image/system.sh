@@ -14,6 +14,8 @@
 #     script takes no other name, so it gets VibeOS's package, and the swap is Atoll's own step (the new package
 #     Conflicts/Replaces/Provides the old; both are Protected, so apt's solver removes the old one only when named,
 #     vibeos-mobile-shell-, and with --allow-remove-essential)
+#   - the packages of system-packages.atoll at Debian's version, at least the one named there (the 6T's device zip
+#     relies on them)
 #   - Plymouth's theme is atoll (atoll-branding's, /etc/plymouth/plymouthd.conf), os-release says ID=atoll
 #     (atoll-os-release's diversion, from the package itself)
 #   - the user's session is ATOLL_DEFAULT_SESSION (atoll when unset); VibeOS's session stays installed and offered
@@ -73,19 +75,26 @@ truncate -s 12G "$O/system/rootfs.img"
 resize2fs "$O/system/rootfs.img" > /dev/null 2>&1
 mount -o loop "$O/system/rootfs.img" "$M"
 
-# atoll-mobile-shell in place of vibeos-mobile-shell (the image's apt has no lists: update first, with the host's resolv.conf)
+# atoll-mobile-shell in place of vibeos-mobile-shell (the image's apt has no lists: update first, with the host's resolv.conf),
+# and in the same step the packages of system-packages.atoll at Debian's version (the 6T's libcamera needs them newer)
+ADD=$(awk '$1 == "pkg" { printf "%s ", $2 }' "$here/system-packages.atoll")
 mkdir -p "$M/tmp/ams"; cp "$AMS" "$M/tmp/ams/"
 [ ! -e "$M/etc/resolv.conf" ] && [ ! -L "$M/etc/resolv.conf" ] || mv "$M/etc/resolv.conf" "$M/etc/resolv.conf.atoll"
 cp -L /etc/resolv.conf "$M/etc/resolv.conf"
 printf '#!/bin/sh\nexit 101\n' > "$M/usr/sbin/policy-rc.d"; chmod 755 "$M/usr/sbin/policy-rc.d"
 chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive \
-	sh -c 'apt-get -q update && apt-get -y -q --no-install-recommends --allow-remove-essential -o Dpkg::Options::=--force-confdef install /tmp/ams/*.deb vibeos-mobile-shell-'
+	ADD="$ADD" sh -c 'apt-get -q update && apt-get -y -q --no-install-recommends --allow-remove-essential -o Dpkg::Options::=--force-confdef install /tmp/ams/*.deb vibeos-mobile-shell- $ADD'
 rm -rf "$M/tmp/ams" "$M/usr/sbin/policy-rc.d" "$M"/var/lib/apt/lists/*_*
 chroot "$M" apt-get -q clean
 rm -f "$M/etc/resolv.conf"; [ ! -e "$M/etc/resolv.conf.atoll" ] && [ ! -L "$M/etc/resolv.conf.atoll" ] || mv "$M/etc/resolv.conf.atoll" "$M/etc/resolv.conf"
 [ "$(chroot "$M" dpkg-query -W -f '${db:Status-Abbrev}' vibeos-mobile-shell 2>/dev/null || true)" != "ii " ] ||
 	{ echo "vibeos-mobile-shell is still installed" >&2; exit 1; }
 echo "system: atoll-mobile-shell $(chroot "$M" dpkg-query -W -f '${Version}' atoll-mobile-shell) in place of vibeos-mobile-shell"
+awk '$1 == "pkg" { print $2, $3 }' "$here/system-packages.atoll" | while read -r p min; do
+	v=$(chroot "$M" dpkg-query -W -f '${Version}' "$p")
+	dpkg --compare-versions "$v" ge "$min" || { echo "$p $v: system-packages.atoll wants $min or newer" >&2; exit 1; }
+	echo "system: $p $v"
+done
 
 # Plymouth: the theme atoll-branding ships (the device package's plymouthd.conf, when one is installed later, chooses its own)
 [ -f "$M/usr/share/plymouth/themes/atoll/atoll.plymouth" ] || { echo "no Plymouth theme atoll in the image" >&2; exit 1; }
