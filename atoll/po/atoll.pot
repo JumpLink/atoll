@@ -128,3 +128,11 @@ msgstr ""
 #: shell-atoll/firstpin.js:251
 msgid "Setting the PIN…"
 msgstr ""
+
+#: shell-atoll/stayawaketoggle.js:20
+msgid "Stay Awake"
+msgstr ""
+
+#: shell-atoll/stayawake.js:114
+msgid "Stay Awake is on"
+msgstr ""

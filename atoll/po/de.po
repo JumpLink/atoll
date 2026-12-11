@@ -132,3 +132,11 @@ msgstr "Die PIN konnte nicht gesetzt werden. Wählen Sie erneut eine."
 #: shell-atoll/firstpin.js:251
 msgid "Setting the PIN…"
 msgstr "PIN wird gesetzt …"
+
+#: shell-atoll/stayawaketoggle.js:20
+msgid "Stay Awake"
+msgstr "Wach bleiben"
+
+#: shell-atoll/stayawake.js:114
+msgid "Stay Awake is on"
+msgstr "„Wach bleiben“ ist eingeschaltet"

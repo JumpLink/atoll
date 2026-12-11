@@ -32,6 +32,7 @@ GNOME Mobile keeps its own UI: Adwaita, its lock screen, its quick settings and 
 
 - the quick settings pull down from the top edge with a finger;
 - a flashlight tile in the quick settings;
+- a Stay Awake tile that keeps the phone out of suspend, and shows when an app already does;
 - word suggestions in the strip of GNOME's on-screen keyboard;
 - a button to rotate the screen while auto-rotate is off;
 - Restart to Bootloader and Switch Session in the power menu.

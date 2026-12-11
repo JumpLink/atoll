@@ -17,6 +17,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Layout from 'resource:///org/gnome/shell/ui/layout.js';
 import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js';
 import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {FirstPin} from './firstpin.js';
@@ -27,6 +28,8 @@ import {RotationButton} from './rotationbutton.js';
 import {RotationSuggestion} from './rotationsuggestion.js';
 import {RestartToBootloader} from './bootloader.js';
 import {SessionSwitch} from './sessionswitch.js';
+import {StayAwake} from './stayawake.js';
+import {StayAwakeToggle, hookPowerKey, isLocked, lock} from './stayawaketoggle.js';
 import {WordSuggestions} from './wordsuggestions.js';
 import {resetStackLeftovers} from './workspaces.js';
 
@@ -115,6 +118,21 @@ const PARTS = [
             const id = menu.connect('open-state-changed', (_menu, open) => open && callback());
             return () => menu.disconnect(id);
         },
+    })],
+    // Atoll's own: a "Stay Awake" tile in GNOME's quick settings that keeps the phone out of suspend, its subtitle and
+    // a top bar icon saying when an app or a service already does (stayawake.js)
+    ['stayawake', null, (m, extension) => new StayAwake({
+        makeToggle: onTap => new StayAwakeToggle(onTap, s => extension.gettext(s), extension.dir),
+        onOpen: callback => {
+            const menu = Main.panel.statusArea.quickSettings.menu;
+            const id = menu.connect('open-state-changed', (_menu, open) => open && callback());
+            return () => menu.disconnect(id);
+        },
+        hookPowerKey,
+        isLocked,
+        lock,
+        gettext: s => extension.gettext(s),
+        appName: id => Shell.AppSystem.get_default().lookup_app(`${id}.desktop`)?.get_name() ?? id,
     })],
 ];
 
