@@ -65,6 +65,10 @@ jobs:
         run: |
           mkdir -p /run/systemd/seats
           sh atoll/tests/session-switch.sh
+      - name: first-pin.sh (the PIN a freshly installed phone asks for, with a stand-in for pkexec)
+        run: |
+          mkdir -p /run/systemd/seats
+          sh atoll/tests/first-pin.sh
       - name: software-center.sh (GNOME Software for Flatpaks only, apt's plan)
         run: sh atoll/tests/software-center.sh --apt
       - name: "apps.sh (GNOME's apps in the Atoll session: role table, kit, hide script, profile.d, apt's resolver)"
@@ -115,6 +119,8 @@ jobs:
         run: sh atoll/tests/bootloader.sh /opt/gnome-mobile/bin/gnome-shell
       - name: session-switch.sh
         run: sh atoll/tests/session-switch.sh /opt/gnome-mobile/bin/gnome-shell
+      - name: first-pin.sh
+        run: sh atoll/tests/first-pin.sh /opt/gnome-mobile/bin/gnome-shell
       - name: keyboard-shell.sh
         run: sh atoll/tests/keyboard-shell.sh /opt/gnome-mobile/bin/gnome-shell
 

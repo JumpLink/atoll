@@ -19,6 +19,7 @@ import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js'
 import Meta from 'gi://Meta';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {FirstPin} from './firstpin.js';
 import {Flashlight} from './flashlight.js';
 import {FlashlightToggle} from './flashlighttoggle.js';
 import {KeyboardShell} from './keyboardshell.js';
@@ -102,6 +103,9 @@ const PARTS = [
     ['bootloader', null, (m, extension) => new RestartToBootloader({gettext: s => extension.gettext(s)})],
     // Atoll's own: "Switch Session…" in the power menu, between the sessions the phone has (atoll-try-session, by pkexec)
     ['sessionswitch', null, (m, extension) => new SessionSwitch({gettext: s => extension.gettext(s)})],
+    // Atoll's own: a freshly installed phone asks for a PIN of its own before its lock screen takes the password the
+    // image carries (firstpin.js; nothing of it runs on a phone that was upgraded)
+    ['firstpin', null, (m, extension) => new FirstPin({gettext: s => extension.gettext(s)})],
     // Atoll's own: a "Flashlight" tile in GNOME's quick settings where the phone has a torch LED (flashlight.js; VibeOS's
     // tile and state.js findTorch are tied to its look and its State, so the logic is rewritten lean)
     ['flashlight', null, (m, extension) => new Flashlight({
