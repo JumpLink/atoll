@@ -17,7 +17,9 @@ on:
       - "atoll/patched-packages/**"
       - ".github/workflows/patched-packages.yml"
   push:
-    tags: ["pkg/**"]
+    # the pkg/ tags of the packages with a workflow of their own (clocks.yml, mobile-shell.yml,
+    # software-next.yml) are theirs
+    tags: ["pkg/**", "!pkg/atoll-clocks/**", "!pkg/atoll-mobile-shell/**", "!pkg/atoll-software-next/**"]
   workflow_dispatch:
 
 permissions:
