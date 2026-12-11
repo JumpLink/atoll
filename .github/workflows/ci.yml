@@ -23,7 +23,8 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends build-essential debhelper lintian gpg systemd apt apt-utils flatpak binutils zstd xz-utils curl ca-certificates \
-            librsvg2-bin libxml2-utils gnome-shell gjs libglib2.0-bin gsettings-desktop-schemas dbus dbus-daemon python3 gettext pipewire-bin
+            librsvg2-bin libxml2-utils gnome-shell gjs libglib2.0-bin gsettings-desktop-schemas dbus dbus-daemon python3 gettext pipewire-bin \
+            libpam0g-dev libpam-modules libpam-runtime passwd openssl python3-gi gir1.2-glib-2.0 gnome-keyring libsecret-tools
       - name: Build
         working-directory: atoll
         run: dpkg-buildpackage -us -uc -b
@@ -49,6 +50,8 @@ jobs:
         run: sh atoll/tests/flashlight.sh
       - name: schema.sh (shell@atoll's GSettings schema)
         run: sh atoll/tests/schema.sh
+      - name: password.sh on the package (the helpers against PAM and gnome-keyring, in this throw-away container)
+        run: ATOLL_TEST_THROWAWAY=1 sh atoll/tests/password.sh --deb "$(ls atoll-password_*.deb)"
       - name: journald.sh on the package
         run: sh atoll/tests/journald.sh "$(ls atoll-session_*_all.deb)"
       - name: branding.sh on the packages

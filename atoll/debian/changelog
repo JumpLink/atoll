@@ -49,6 +49,21 @@ atoll (0.1.10) unstable; urgency=medium
     depth, out of PipeWire, so camera apps list one back camera (the IMX519)
     instead of two named "Built-in Back Camera". Matched by sensor and
     devicetree path; libcamera itself still has it.
+  * atoll-password (new, Architecture any): VibeOS Settings' two PIN helpers
+    under Atoll's names, for a system with GNOME Settings, which conflicts
+    with vibeos-settings. /usr/libexec/atoll-set-own-password changes the
+    user's own password through pkexec (polkit action
+    org.atoll.set-own-password, granted without a prompt to the active local
+    session only, PAM service atoll-set-own-password) with no length rule
+    but 4 to 127 bytes, and keeps the form of the new secret, "pin" (digits
+    only) or "password", in /var/lib/atoll/screen-lock/USER for the lock
+    screen. /usr/libexec/atoll-keyring-rekey gives the login keyring the new
+    password. Not covered: no caller yet (GNOME Settings' password dialog
+    runs passwd, which pam_pwquality and pam_unix reject for a PIN), the
+    lock screen does not read the form file yet, nothing depends on the
+    package, and it was tried in a debian:sid container only, not on a phone.
+  * tests: password.sh runs the helper against pam_unix and the rekey
+    against gnome-keyring-daemon.
 
  -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 15:00:00 +0100
 

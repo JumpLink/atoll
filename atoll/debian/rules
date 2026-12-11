@@ -1,5 +1,8 @@
 #!/usr/bin/make -f
 
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/buildflags.mk
+
 %:
 	dh $@
 
@@ -14,6 +17,9 @@ override_dh_auto_build:
 	mkdir -p build
 	GETTEXTDATADIRS=$(CURDIR)/po msgfmt --xml -d po --template session/org.atoll.session.switch.policy -o build/org.atoll.session.switch.policy
 	msgfmt --desktop -d po --template session/org.atoll.SwitchToAtoll.desktop -o build/org.atoll.SwitchToAtoll.desktop
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall $(LDFLAGS) -o build/atoll-set-own-password password/atoll-set-own-password.c -lpam
+	mkdir -p build/pam
+	cp password/atoll-set-own-password.pam build/pam/atoll-set-own-password
 	rsvg-convert -w 256 -h 256 branding/atoll-logo.svg -o build/logo.png
 
 override_dh_clean:
@@ -28,4 +34,5 @@ ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 	sh tests/journald.sh system
 	sh tests/branding.sh branding
 	sh tests/try-session.sh
+	sh tests/password.sh --refusals build/atoll-set-own-password password
 endif

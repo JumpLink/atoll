@@ -2,7 +2,7 @@ Source: atoll
 Section: admin
 Priority: optional
 Maintainer: Pascal Garber <pascal@artandcode.studio>
-Build-Depends: debhelper-compat (= 13), gettext, librsvg2-bin, apt <!nocheck>, apt-utils <!nocheck>, gpg <!nocheck>, systemd <!nocheck>, libxml2-utils <!nocheck>, desktop-file-utils <!nocheck>
+Build-Depends: debhelper-compat (= 13), gettext, librsvg2-bin, libpam0g-dev, apt <!nocheck>, apt-utils <!nocheck>, gpg <!nocheck>, systemd <!nocheck>, libxml2-utils <!nocheck>, desktop-file-utils <!nocheck>
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://github.com/atoll-os/atoll
@@ -67,6 +67,34 @@ Description: Flathub and FlatPark as Flatpak remotes, GNOME Software for them
  .
  Flatpak adds each remote to the system installation once. A remote the
  user deletes stays deleted, also after an upgrade of this package.
+
+Package: atoll-password
+Architecture: any
+Depends: libpam-modules,
+         pkexec,
+         python3,
+         python3-gi,
+         gir1.2-glib-2.0,
+         ${shlibs:Depends},
+         ${misc:Depends},
+Recommends: gnome-keyring
+Description: PIN changes that keep the login keyring on the account password
+ Two helpers the phone's lock screen depends on. The lock screen sends the
+ PIN (or password) through PAM, and pam_gnome_keyring unlocks the login
+ keyring with it only while the keyring has that same password.
+ .
+ atoll-set-own-password changes the user's own password through pkexec (polkit
+ action org.atoll.set-own-password, granted without a prompt to the active
+ local session only) after checking the current one through PAM, without
+ passwd's length rules, so a PIN of four digits works. It records whether the
+ new secret is a "pin" (digits only) or a "password" in
+ /var/lib/atoll/screen-lock/USER.
+ .
+ atoll-keyring-rekey gives the login keyring the new password through the
+ Secret Service.
+ .
+ Both are copied from VibeOS Settings (vibeos-settings), which GNOME Settings
+ replaces, under names that do not collide with its files.
 
 Package: atoll-session
 Architecture: all
