@@ -20,6 +20,13 @@ atoll (0.1.11) unstable; urgency=medium
     ad79dd858 ("unlockDialog: Submit a PIN at its own length"): the PIN pad
     submits after as many digits as the form file names (4 to 12), not
     after 6. Its unit test passes; not tried on a phone yet.
+  * clock role: GNOME Clocks switches (session/apps), as Atoll's fork
+    gnome-clocks 51.0-1+atoll1 (alarms wake the phone through vibeos.Wakeup,
+    an autostart entry keeps it running). atoll-apps depends on that version,
+    fetch.sh takes the deb from Atoll's archive or the release of
+    pkg/atoll-clocks/51.0-1+atoll1, check-image.sh checks version, dpkg
+    --verify and the autostart entry. Not measured on the 6T: an alarm across
+    a suspend.
 
  -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 16:00:00 +0100
 

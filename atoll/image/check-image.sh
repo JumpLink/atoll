@@ -6,6 +6,8 @@
 #     GNOME Software and its Flatpak plugin, GNOME Web and Firefox ESR installed; gnome-software-plugin-deb not
 #   - atoll-mobile-shell at the VERSION atoll/mobile-shell/build.sh pins, owner of /opt/gnome-mobile and clean under
 #     dpkg --verify; vibeos-mobile-shell gone (system.sh swaps them)
+#   - gnome-clocks at the VERSION atoll/clocks/build.sh builds (Atoll's fork), clean under dpkg --verify, with its
+#     autostart entry /etc/xdg/autostart/org.gnome.clocks.autostart.desktop
 #   - Plymouth's theme atoll chosen, /etc/os-release saying ID=atoll
 #   - atoll-password: NOT checked yet. Follow-up: add it to the package list when PR #30 is merged and in Atoll's packages.
 #   - the session files of atoll and of VibeOS, and the user's default session as asked
@@ -17,6 +19,8 @@ SESSION=${2:-${ATOLL_DEFAULT_SESSION:-atoll}}
 here=$(cd "$(dirname "$0")" && pwd)
 PIN=$(sed -n 's/^VERSION=//p' "$here/../mobile-shell/build.sh")
 [ -n "$PIN" ] || { echo "no VERSION in atoll/mobile-shell/build.sh" >&2; exit 1; }
+CLK=$(sed -n 's/^VERSION=//p' "$here/../clocks/build.sh")
+[ -n "$CLK" ] || { echo "no VERSION in atoll/clocks/build.sh" >&2; exit 1; }
 if [ -d "$IMG" ]; then
 	M=$IMG
 else
@@ -43,6 +47,11 @@ o=$(dpkg-query --admindir="$M/var/lib/dpkg" -S /opt/gnome-mobile 2>/dev/null || 
 if [ "$o" = "atoll-mobile-shell: /opt/gnome-mobile" ]; then ok "/opt/gnome-mobile is atoll-mobile-shell's"; else fail "/opt/gnome-mobile is owned by \"$o\""; fi
 v=$(dpkg --root="$M" --admindir="$M/var/lib/dpkg" --verify atoll-mobile-shell 2>&1 || true)
 if [ -z "$v" ] && [ "$(status atoll-mobile-shell)" = "ii " ]; then ok "dpkg --verify atoll-mobile-shell is clean"; else fail "dpkg --verify atoll-mobile-shell: ${v:-package missing}"; fi
+V=$(dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${Version}' gnome-clocks 2>/dev/null || true)
+if [ "$(status gnome-clocks)" = "ii " ] && [ "$V" = "$CLK" ]; then ok "gnome-clocks $V (the version clocks/build.sh builds)"; else fail "gnome-clocks is not installed at $CLK (found: ${V:-none})"; fi
+v=$(dpkg --root="$M" --admindir="$M/var/lib/dpkg" --verify gnome-clocks 2>&1 || true)
+if [ -z "$v" ] && [ "$(status gnome-clocks)" = "ii " ]; then ok "dpkg --verify gnome-clocks is clean"; else fail "dpkg --verify gnome-clocks: ${v:-package missing}"; fi
+if [ -f "$M/etc/xdg/autostart/org.gnome.clocks.autostart.desktop" ]; then ok "Clocks' autostart entry"; else fail "no /etc/xdg/autostart/org.gnome.clocks.autostart.desktop"; fi
 if grep -qx 'Theme=atoll' "$M/etc/plymouth/plymouthd.conf" 2>/dev/null && [ -f "$M/usr/share/plymouth/themes/atoll/atoll.plymouth" ]; then ok "Plymouth theme atoll"; else fail "Plymouth's theme is not atoll"; fi
 if grep -qx 'ID=atoll' "$M/usr/lib/os-release" 2>/dev/null && grep -qx 'ID=atoll' "$M/etc/os-release" 2>/dev/null; then ok "/etc/os-release: ID=atoll"; else fail "/etc/os-release does not say ID=atoll"; fi
 for s in atoll vibeos; do
