@@ -1,0 +1,12 @@
+# installed with atoll-session: GNOME's own wallpaper (gnome-backgrounds' Adwaita, light and dark) is the default again.
+# Sorts after VibeOS's 95_vibeos-parallax-solar-system, which makes a parallax set's picture the default, and after
+# Debian's 10_desktop-base. The lock screen gets the light picture: GNOME's schema names adwaita-timed.xml, which
+# gnome-backgrounds 51 no longer ships. A wallpaper the user chose (a value in dconf) stays.
+[org.gnome.desktop.background]
+picture-uri='file:///usr/share/backgrounds/gnome/adwaita-l.jxl'
+picture-uri-dark='file:///usr/share/backgrounds/gnome/adwaita-d.jxl'
+picture-options='zoom'
+
+[org.gnome.desktop.screensaver]
+picture-uri='file:///usr/share/backgrounds/gnome/adwaita-l.jxl'
+picture-options='zoom'
