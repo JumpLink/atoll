@@ -78,3 +78,7 @@ msgstr ""
 #: session/org.atoll.SwitchToAtoll.desktop:4
 msgid "Try Atoll's session"
 msgstr ""
+
+#: shell-atoll/rotationbutton.js:19
+msgid "Rotate screen"
+msgstr ""

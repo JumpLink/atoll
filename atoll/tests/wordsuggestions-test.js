@@ -243,6 +243,27 @@ t.part.destroy();
 check('H destroy clears and hides the strip', shown && t.keyboard.buttons.length === 0 && !t.keyboard.visible);
 check('H and disconnects', t.im.handlers.size === 0 && t.sources.handlers.size === 0);
 
+// ---- I ----
+{
+    const settings = new FakeSignals();
+    settings.value = true;
+    settings.get_boolean = () => settings.value;
+    const im = new FakeInputMethod();
+    const keyboard = new FakeKeyboard();
+    const part = new WordSuggestions({suggest, wordsDir, learntDir: `${dataDir}/learnt`, inputMethod: im, keyboard,
+        purposes: PURPOSES, hints: HINTS, languageNames: ['en_US'], settings});
+    im.type('hel');
+    check('I key on: words', await settle({part, im, keyboard}, () => keyboard.buttons.length > 0), keyboard.words.join('|'));
+    settings.value = false;
+    settings.emit('changed::word-suggestions');
+    check('I key off live: strip cleared and hidden', await settle({part, im, keyboard}, () => keyboard.buttons.length === 0 && !keyboard.visible));
+    im.type('help');
+    part.update();
+    check('I key off: nothing for new text', keyboard.buttons.length === 0 && !keyboard.visible);
+    part.destroy();
+    check('I destroy disconnects the key', settings.handlers.size === 0);
+}
+
 GLib.spawn_command_line_sync(`rm -rf ${dataDir}`);
 console.log(failures === 0 ? 'TEST ALL PASSED' : `TEST ${failures} FAILED`);
 imports.system.exit(failures === 0 ? 0 : 1);

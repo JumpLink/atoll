@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="atoll">
+  <schema id="org.gnome.shell.extensions.atoll" path="/org/gnome/shell/extensions/atoll/">
+    <key name="suggest-rotation" type="b">
+      <default>true</default>
+      <summary>Suggest rotation</summary>
+      <description>With Auto Rotate off, show a button in the corner that is bottom-right as the phone is held when the phone is turned to another way. A tap turns the screen that way and leaves Auto Rotate off.</description>
+    </key>
+    <key name="word-suggestions" type="b">
+      <default>true</default>
+      <summary>Word suggestions</summary>
+      <description>Show word suggestions in the on-screen keyboard's strip.</description>
+    </key>
+  </schema>
+</schemalist>

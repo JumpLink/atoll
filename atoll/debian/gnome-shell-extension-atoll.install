@@ -6,3 +6,6 @@ shell-atoll/sessionswitch.js usr/share/gnome-shell/extensions/shell@atoll
 debian/locale/* usr/share/locale
 shell-atoll/workspaces.js usr/share/gnome-shell/extensions/shell@atoll
 shell-atoll/wordsuggestions.js usr/share/gnome-shell/extensions/shell@atoll
+shell-atoll/rotationsuggestion.js usr/share/gnome-shell/extensions/shell@atoll
+shell-atoll/rotationbutton.js usr/share/gnome-shell/extensions/shell@atoll
+schemas/org.gnome.shell.extensions.atoll.gschema.xml usr/share/glib-2.0/schemas

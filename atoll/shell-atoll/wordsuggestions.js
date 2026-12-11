@@ -10,8 +10,9 @@
 // Not in this part, since both need the keys a finger presses (GNOME's keyboard gives an extension no hook there):
 //   - auto-correction on space (suggest.js's autocorrection()) and taking it back with backspace
 //   - the correction in the strip's middle, in bold: GNOME's strip has no bold
-// Nothing here switches the suggestions off: shell@atoll has no GSettings schema yet (follow-up: a `word-suggestions`
-// boolean once it has one).
+// The `word-suggestions` key of org.gnome.shell.extensions.atoll switches them off, live: the strip is cleared and
+// stays empty while it is false (the strip itself is left to GNOME's keyboard).
+export const KEY = 'word-suggestions';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -74,8 +75,10 @@ export class WordSuggestions {
     // types is kept; inputMethod, keyboard (GNOME's Main.keyboard), inputSources (the input source manager, or null):
     // the shell's; purposes, hints: Clutter's InputContentPurpose and InputContentHintFlags; languageNames: the
     // session's languages. All of them handed in, so that the glue runs outside the shell (tests/wordsuggestions-test.js).
+    // settings: shell@atoll's (get_boolean, connect), or null for always on.
     constructor({suggest, wordsDir, learntDir, inputMethod, keyboard, inputSources = null, purposes, hints,
-        languageNames = GLib.get_language_names()}) {
+        languageNames = GLib.get_language_names(), settings = null}) {
+        this._settings = settings;
         this._suggest = suggest;
         this._wordsDir = wordsDir;
         this._learntDir = learntDir;
@@ -102,6 +105,8 @@ export class WordSuggestions {
         ];
         if (this._sources)
             this._ids.push([this._sources, this._sources.connect('current-source-changed', () => this._soon())]);
+        if (this._settings)
+            this._ids.push([this._settings, this._settings.connect(`changed::${KEY}`, () => this._soon())]);
         this._soon();
     }
 
@@ -162,6 +167,11 @@ export class WordSuggestions {
             return;
         const previousBefore = this._suggestion;
         this._suggestion = null;
+        if (this._settings && !this._settings.get_boolean(KEY)) {
+            this._picked = null;
+            this._hide();
+            return;
+        }
         const [text, cursor, anchor] = this._im.getSurroundingText();
         if (!this._fieldOn() || typeof text !== 'string' || cursor === null || cursor === undefined) {
             this._picked = null;
