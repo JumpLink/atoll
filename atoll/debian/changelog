@@ -1,3 +1,35 @@
+atoll (0.1.12) unstable; urgency=medium
+
+  * session: atoll-migrate-alarms, a oneshot wanted by the session target's
+    drop-in, moves VibeOS Clock's alarms into GNOME Clocks once: every alarm
+    from ~/.local/share/vibeos.Clock/alarms.ini that is not in the
+    org.gnome.clocks "alarms" key yet (same name, hour, minute and weekdays)
+    is appended -- repeaters keep their weekdays, enabled ones get a
+    ring_time for the next occurrence, the rest land switched off -- and
+    the run is stamped as ~/.local/state/atoll/alarms-migrated. No INI yet,
+    or no clocks schema, means no stamp and a cheap retry next session; a
+    failed stop of a running vibeos-clock-alarms fails the unit, also
+    unstamped. alarms.ini itself stays as it is, for VibeOS's own session.
+    atoll-session depends on python3, python3-gi and gir1.2-glib-2.0 now.
+  * session: vibeos-clock-alarms no longer runs in the atoll session: the new
+    user-unit drop-in 50-atoll.conf gives it an ExecCondition that skips it
+    while gnome-session@atoll.target is active or still activating, as it can
+    be when graphical-session.target starts the unit (exit 1 skips instead of
+    failing, so Restart= never loops); VibeOS's own session, where that target
+    stays down, keeps it. The D-Bus activation of vibeos.Clock.Alarms names
+    the unit as its SystemdService, so in the atoll session that bus name
+    stays silent and VibeOS Settings' alarm ringtone preview breaks there --
+    its only in-session caller (measured in the callers: apps/clock,
+    apps/vibe's dictate-tools-phone.c and apps/settings' ns-sound.c).
+  * tests: alarms.sh, in CI on the built atoll-session deb, against a
+    fixture clocks schema, a stub systemctl and a sample alarms.ini with
+    a repeater, a one-shot, a disabled one, a duplicate, special
+    characters and an [instance N] group: the migration, the second run
+    as a no-op, the dedupe against the key, the missing INI without a
+    stamp, a failing stop without a stamp, and the package's files.
+
+ -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 17:00:00 +0100
+
 atoll (0.1.11) unstable; urgency=medium
 
   * image: the system image carries atoll-mobile-shell in place of VibeOS's

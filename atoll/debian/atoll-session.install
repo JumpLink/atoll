@@ -3,9 +3,12 @@ session/atoll.session usr/share/gnome-session/sessions
 session/atoll.session.conf usr/lib/systemd/user/gnome-session@atoll.target.d
 session/atoll.desktop usr/share/wayland-sessions
 session/50-mobile.conf usr/lib/systemd/user/org.gnome.Shell@atoll.service.d
+session/50-atoll.conf usr/lib/systemd/user/vibeos-clock-alarms.service.d
+session/atoll-migrate-alarms.service usr/lib/systemd/user
 system/zz-atoll-keep-earlier-boots.conf usr/lib/systemd/journald.conf.d
 session/apps usr/share/atoll
 session/atoll-hide-replaced-apps usr/libexec
+session/atoll-migrate-alarms usr/libexec
 session/atoll-data-dirs.sh etc/profile.d
 session/atoll-try-session usr/sbin
 build/org.atoll.session.switch.policy usr/share/polkit-1/actions

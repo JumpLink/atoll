@@ -28,6 +28,9 @@ clock      switch  gnome-clocks      org.gnome.clocks.desktop      vibeos.Clock.
 # The clock is Atoll's fork of GNOME Clocks (atoll/clocks, gnome-clocks 51.0-1+atoll3; atoll-apps depends on that
 # version): its alarms go to vibeos.Wakeup, which wakes a sleeping phone, and its autostart entry keeps it running in
 # the background. Debian's GNOME Clocks does neither. Not yet measured on the 6T: an alarm across a suspend.
+# VibeOS's alarms come along: atoll-migrate-alarms (atoll-session, wanted by the session target) appends alarms.ini's
+# alarms to the fork's org.gnome.clocks key once, then stamps ~/.local/state/atoll. vibeos-clock-alarms, VibeOS's own
+# background alarmer, is skipped in this session (50-atoll.conf), so the fork rings alone; VibeOS's session keeps it.
 # later: calls and SMS are the phone's own (callaudiod, ModemManager); Navi has offline
 # maps, saved routes and keeps the screen on while navigating; Settings owns org.gnome.Settings and the network mode
 dialer     later   gnome-calls       org.gnome.Calls.desktop       vibeos.Dialer.desktop      -

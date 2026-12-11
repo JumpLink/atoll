@@ -107,6 +107,9 @@ Depends: gnome-session (>= 51~),
          atoll-flatpak-defaults (= ${binary:Version}),
          atoll-mobile-shell | vibeos-mobile-shell,
          gnome-backgrounds,
+         python3,
+         python3-gi,
+         gir1.2-glib-2.0,
          ${misc:Depends},
 Recommends: atoll-branding
 Description: Atoll as a session the display manager offers
