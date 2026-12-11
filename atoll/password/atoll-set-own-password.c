@@ -24,8 +24,10 @@
  * So whoever can run it can do nothing that passwd does not let them do already, given the current secret.
  *
  * The new password's form is kept as root keeps the rest, in FORM_DIR/USER (root's, 0644, written to a new file and
- * renamed over the old one): "pin" when the new secret is digits only, "password" otherwise. The lock screen reads it to
- * choose the PIN pad or the keyboard. It is decided here from the secret itself, never from an argument, so it cannot
+ * renamed over the old one): "pin N" when the new secret is 4 to 12 digits (N of them), "password" otherwise, a longer
+ * row of digits too. The lock screen reads it to choose the PIN pad or the keyboard, and submits a PIN at its N-th
+ * digit without Enter (12 is the longest PIN pad gnome-shell-mobile's atoll-pin-length draws; past it the pad would
+ * submit at its default length, a wrong attempt every time). It is decided here from the secret itself, never from an argument, so it cannot
  * say something the password is not. It is written once the password is the new one; a wrong current secret leaves it
  * untouched.
  *
@@ -141,16 +143,21 @@ read_secrets (size_t *second)
   return 0;
 }
 
-static const char *
-form_of (const char *secret)
+#define PIN_MAX 12
+
+/* the PIN's length when @secret is a PIN (4 to PIN_MAX digits), 0 when it is a password */
+static size_t
+pin_length_of (const char *secret)
 {
-  return secret[strspn (secret, "0123456789")] ? "password" : "pin";
+  size_t n = strspn (secret, "0123456789");
+
+  return !secret[n] && n >= 4 && n <= PIN_MAX ? n : 0;
 }
 
-/* @form ("pin" or "password") kept for @user in FORM_DIR, written to a new file and renamed over the old one. Its
+/* the form ("pin N" for a PIN of @pin_length digits, "password" for 0) kept for @user in FORM_DIR, written to a new file and renamed over the old one. Its
  * directories are made root's, 0755. -1 when it could not be kept */
 static int
-keep_form (const char *user, const char *form)
+keep_form (const char *user, size_t pin_length)
 {
   char path[sizeof FORM_DIR + 256 + 8], tmp[sizeof path + 8];
   int fd, ok;
@@ -162,7 +169,7 @@ keep_form (const char *user, const char *form)
   fd = open (tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
   if (fd < 0)
     return -1;
-  ok = dprintf (fd, "%s\n", form) > 0 && fchmod (fd, 0644) == 0 && fsync (fd) == 0;
+  ok = (pin_length ? dprintf (fd, "pin %zu\n", pin_length) : dprintf (fd, "password\n")) > 0 && fchmod (fd, 0644) == 0 && fsync (fd) == 0;
   ok = close (fd) == 0 && ok;
   if (!ok || rename (tmp, path) < 0) {
     unlink (tmp);
@@ -182,7 +189,7 @@ main (int argc, char **argv)
   size_t second;
   struct pam_conv conv = { converse, NULL };
   pam_handle_t *pam = NULL;
-  const char *form;
+  size_t pin_length;
   int rc, status;
 
   if (argc != 1 || getuid () != 0 || !caller || !*caller) {
@@ -206,7 +213,7 @@ main (int argc, char **argv)
     fprintf (stderr, "%s: the input is not two secrets (the new one 4 to 127 bytes), each ending in a NUL\n", argv[0]);
     return WRONG_CALL;
   }
-  form = form_of (input + second);
+  pin_length = pin_length_of (input + second);
 
   rc = pam_start (SERVICE, user, &conv, &pam);
   if (rc != PAM_SUCCESS) {
@@ -241,10 +248,10 @@ main (int argc, char **argv)
   /* the password is the new one: its form with it. Not kept is no failure of the change: the lock screen asks for a
    * PIN pad by default */
   if (status == CHANGED) {
-    if (keep_form (user, form) < 0)
+    if (keep_form (user, pin_length) < 0)
       fprintf (stderr, "%s: %s/%s: %s\n", argv[0], FORM_DIR, user, strerror (errno));
     else
-      syslog (LOG_NOTICE, "the password of %s is now a %s", user, form);
+      syslog (LOG_NOTICE, "the password of %s is now a %s", user, pin_length ? "PIN" : "password");
   }
   return status;
 }

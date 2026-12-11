@@ -11,7 +11,7 @@
 #                 taken from the package
 #
 # Without --refusals also (with --deb on the unpacked files): the helper for real against PAM and pam_unix (exit 0 and the new hash, 1 for a wrong current
-# secret with nothing changed, the form file "pin" or "password" decided from the new secret), then
+# secret with nothing changed, the form file "pin N" or "password" decided from the new secret), then
 # atoll-keyring-rekey against a gnome-keyring-daemon on a D-Bus session of its own. The first needs a user and a mount
 # namespace of its own (unshare -r -m: /etc is then the test's, nothing on the machine changes) or, in a throw-away
 # container, ATOLL_TEST_THROWAWAY=1 (it then writes the real /etc: a user "pintest" and the PAM service). Skipped (77)
@@ -175,10 +175,10 @@ expect "a wrong current secret: no form file" no_form
 
 run 0 "a PIN, 2580" '1478\0002580\0'
 expect "the PIN is the password" checks 2580
-expect "the form is pin" form_is pin
+expect "the form is pin 4" form_is "pin 4"
 before=$(hash)
 run 1 "the old PIN no longer works" '1478\0003690\0'
-expect "a wrong current secret: the form untouched" form_is pin
+expect "a wrong current secret: the form untouched" form_is "pin 4"
 expect "a wrong current secret: the password unchanged" same
 run 0 "a PIN to a password, correct horse" '2580\000correct horse\0'
 expect "the password is the password" checks "correct horse"
@@ -186,7 +186,11 @@ expect "the form is password" form_is password
 run 0 "a password with a digit in it, 1234a" 'correct horse\0001234a\0'
 expect "digits and a letter: the form is password" form_is password
 run 0 "back to a long PIN, 123456" '1234a\000123456\0'
-expect "the form is pin again" form_is pin
+expect "the form is pin 6 again" form_is "pin 6"
+run 0 "13 digits, 1234567890123" '123456\0001234567890123\0'
+expect "13 digits: past the PIN pad, the form is password" form_is password
+run 0 "12 digits, 123456789012" '1234567890123\000123456789012\0'
+expect "12 digits: the form is pin 12" form_is "pin 12"
 before=$(hash)
 rm -f "$FORM.new"
 expect "no half-written form file left" [ ! -e "$FORM.new" ]
