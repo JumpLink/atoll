@@ -86,3 +86,45 @@ msgstr ""
 #: shell-atoll/flashlighttoggle.js:9
 msgid "Flashlight"
 msgstr ""
+
+#: shell-atoll/firstpin.js:190 shell-atoll/firstpin.js:213
+msgid "Next"
+msgstr ""
+
+#: shell-atoll/firstpin.js:209
+msgid "Choose a PIN"
+msgstr ""
+
+#: shell-atoll/firstpin.js:211
+msgid ""
+"This phone still has the password of the image it was installed from. Choose "
+"a PIN of your own: the lock screen asks for it from now on."
+msgstr ""
+
+#: shell-atoll/firstpin.js:225
+msgid "A PIN is at least four digits long."
+msgstr ""
+
+#: shell-atoll/firstpin.js:231
+msgid "Repeat the PIN"
+msgstr ""
+
+#: shell-atoll/firstpin.js:232
+msgid "Type the same PIN again."
+msgstr ""
+
+#: shell-atoll/firstpin.js:233
+msgid "Set PIN"
+msgstr ""
+
+#: shell-atoll/firstpin.js:237
+msgid "The two PINs are not the same. Choose one again."
+msgstr ""
+
+#: shell-atoll/firstpin.js:243 shell-atoll/firstpin.js:256
+msgid "The PIN could not be set. Choose one again."
+msgstr ""
+
+#: shell-atoll/firstpin.js:251
+msgid "Setting the PIN…"
+msgstr ""
