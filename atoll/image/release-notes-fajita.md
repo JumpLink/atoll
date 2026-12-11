@@ -4,7 +4,8 @@ Read `INSTALL-fajita.txt` (attached) before anything else. It says what is erase
 image without writing the boot partition, and how to go back. Installing the system zip erases the phone's internal
 storage.
 
-The first user's password is VibeOS's published default. Change it at once, in Settings or with `passwd`.
+On the first start the lock screen asks for a PIN of your own before anything else; until you choose it, the
+account has VibeOS's published default password.
 
 ## What is in it
 
@@ -57,7 +58,8 @@ Nothing yet. Fill in before this stops being a draft; leave a line out rather th
 
 - Not installed on any phone yet: the zips were tested in a chroot of LineageOS recovery and the boot image in qemu,
   not on a 6T.
-- The first user's password is the published default until the first password change (a replacement is planned).
+- The first-PIN dialog is tested in a headless GNOME Shell (`first-pin.sh`), not yet on a freshly installed 6T.
+  Until the PIN is chosen the account keeps the published password; SSH is off in the image.
 - The kernel is a release candidate of Linux 7.4 for the sdm845 (see `fajita-mainline.md` in the sources for what
   does and does not work).
 - What the device zip carries over from Nura's build and what it leaves out is in its report; this release does not
