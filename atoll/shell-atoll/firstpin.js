@@ -119,7 +119,7 @@ export class FirstPin {
     }
 
     // whether there is a helper to set the PIN with. A question nothing can answer would be a phone its owner cannot
-    // get into: where atoll-password is not installed (the image does not carry it yet, see image/check-image.sh) the
+    // get into: where atoll-password is not installed (the image carries it, but an owner may have removed it) the
     // mark is ignored and the lock screen behaves as it does without any of this
     _canSet() {
         if (GLib.file_test(this._helper, GLib.FileTest.IS_EXECUTABLE))

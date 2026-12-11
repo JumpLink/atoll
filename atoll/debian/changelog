@@ -8,13 +8,22 @@ atoll (0.1.11) unstable; urgency=medium
     VibeOS's session can still be built), Plymouth's theme is atoll and
     os-release says ID=atoll. atoll-session depends on atoll-mobile-shell
     (vibeos-mobile-shell as the alternative).
+  * image: the image carries atoll-password, the first PIN's helper package
+    (fetch.sh's package loop copies its deb into extra/, where
+    build-system.sh installs it by name and version; the loop's glob takes
+    any arch now, so the arm64 deb of the Architecture: any package passes
+    the same exactly-one check). check-image.sh checks it at the version
+    atoll/debian/changelog names, as owner of
+    /usr/libexec/atoll-set-own-password and clean under dpkg --verify, the
+    helper root's and 0755; tests/password.sh greps the loop and the check,
+    so the package build fails without them. None of this ran on an image
+    or a phone.
   * image: check-image.sh checks atoll-mobile-shell at the version build.sh
     pins, as owner of /opt/gnome-mobile and clean under dpkg --verify, the
     absence of vibeos-mobile-shell and gnome-software-plugin-deb, the
     packages of atoll-apps, atoll-branding, atoll-os-release, Plymouth and
     os-release; check-boot.sh the session that started and that the other
-    did not. Not covered: atoll-password (follow-up once PR #30 is merged),
-    and nothing here ran on an image yet (CI's image.yml builds it).
+    did not. Nothing here ran on an image yet (CI's image.yml builds it).
   * mobile-shell: atoll-mobile-shell 51.2.mobile.8-0+atoll4 builds
     atoll-os/gnome-shell-mobile atoll-51 at c86b9176b, which merges
     ad79dd858 ("unlockDialog: Submit a PIN at its own length"): the PIN pad
