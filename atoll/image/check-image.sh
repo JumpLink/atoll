@@ -12,7 +12,8 @@
 #   - Plymouth's theme atoll chosen, /etc/os-release saying ID=atoll
 #   - /var/lib/atoll/screen-lock/user says "first" (root's, 0644): the owner has no PIN of their own yet, so the
 #     session asks for one before its lock screen takes the password the image carries
-#   - atoll-password: NOT checked yet. Follow-up: add it to the package list when PR #30 is merged and in Atoll's packages.
+#   - atoll-password at the version atoll/debian/changelog names, owner of /usr/libexec/atoll-set-own-password,
+#     clean under dpkg --verify, the helper root's and 0755 (what the first-PIN dialog needs)
 #   - the session files of atoll and of VibeOS, and the user's default session as asked
 #   - Atoll's apt source, and the Flathub and FlatPark remotes in the system installation (atoll-flatpak-defaults's
 #     postinst adds them while the image is built)
@@ -24,6 +25,10 @@ PIN=$(sed -n 's/^VERSION=//p' "$here/../mobile-shell/build.sh")
 [ -n "$PIN" ] || { echo "no VERSION in atoll/mobile-shell/build.sh" >&2; exit 1; }
 CLK=$(sed -n 's/^VERSION=//p' "$here/../clocks/build.sh")
 [ -n "$CLK" ] || { echo "no VERSION in atoll/clocks/build.sh" >&2; exit 1; }
+# every image this script checks is built from the tree it runs in (image.yml, the release flow), so the changelog's
+# top version is what is on it
+PW=$(sed -n '1s/^atoll (\([^)]*\)) .*/\1/p' "$here/../debian/changelog")
+[ -n "$PW" ] || { echo "no version in atoll/debian/changelog" >&2; exit 1; }
 if [ -d "$IMG" ]; then
 	M=$IMG
 else
@@ -72,6 +77,14 @@ if [ -f "$F" ] && [ "$(cat "$F")" = first ] && [ "$(stat -c '%a %u %g' "$F")" = 
 else
 	fail "/var/lib/atoll/screen-lock/user is not root's \"first\" (found: $(cat "$F" 2>/dev/null || echo nothing), $(stat -c '%a %u %g' "$F" 2>/dev/null || true))"
 fi
+V=$(dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${Version}' atoll-password 2>/dev/null || true)
+if [ "$(status atoll-password)" = "ii " ] && [ "$V" = "$PW" ]; then ok "atoll-password $V (the version atoll/debian/changelog names)"; else fail "atoll-password is not installed at $PW (found: ${V:-none})"; fi
+o=$(dpkg-query --admindir="$M/var/lib/dpkg" -S /usr/libexec/atoll-set-own-password 2>/dev/null || true)
+if [ "$o" = "atoll-password: /usr/libexec/atoll-set-own-password" ]; then ok "/usr/libexec/atoll-set-own-password is atoll-password's"; else fail "/usr/libexec/atoll-set-own-password is owned by \"$o\""; fi
+v=$(dpkg --root="$M" --admindir="$M/var/lib/dpkg" --verify atoll-password 2>&1 || true)
+if [ -z "$v" ] && [ "$(status atoll-password)" = "ii " ]; then ok "dpkg --verify atoll-password is clean"; else fail "dpkg --verify atoll-password: ${v:-package missing}"; fi
+h=$M/usr/libexec/atoll-set-own-password
+if [ -x "$h" ] && [ "$(stat -c '%a %u %g' "$h")" = "755 0 0" ]; then ok "the helper at /usr/libexec/atoll-set-own-password, root's, 0755"; else fail "no executable /usr/libexec/atoll-set-own-password as root's 0755"; fi
 if grep -q '^URIs: ' "$M/etc/apt/sources.list.d/atoll.sources" 2>/dev/null; then ok "Atoll's apt source"; else fail "no /etc/apt/sources.list.d/atoll.sources"; fi
 for r in flathub flatpark; do
 	if grep -q "^\[remote \"$r\"\]" "$M/var/lib/flatpak/repo/config" 2>/dev/null; then ok "Flatpak remote $r"; else fail "no Flatpak remote $r in /var/lib/flatpak/repo/config"; fi

@@ -78,6 +78,15 @@ grep -q '"org.atoll.set-own-password"' "$rules" && grep -q 'subject.local && sub
 if [ "$mode" != deb ]; then
 	grep -q '^build/atoll-set-own-password usr/libexec$' "$here/../debian/atoll-password.install" &&
 		ok "debian/atoll-password.install puts the helper at $want" || fail "debian/atoll-password.install"
+	# the image: the package loop carries atoll-password, and check-image.sh really checks it (rules runs this, so
+	# the package build fails on a tree that drops either)
+	grep -q 'for p in .*atoll-password' "$here/../image/fetch.sh" &&
+		ok "fetch.sh's package loop carries atoll-password onto the image" || fail "fetch.sh's package loop does not carry atoll-password"
+	grep -qF 'set -- "$ATOLL_DEBS/${p}_"*.deb' "$here/../image/fetch.sh" &&
+		ok "the loop's glob takes any arch, so the arm64 deb passes the exactly-one check" ||
+		fail "the loop's glob takes only _all debs, and atoll-password is arm64"
+	grep -qF 'dpkg --verify atoll-password' "$here/../image/check-image.sh" &&
+		ok "check-image.sh really checks atoll-password" || fail "check-image.sh does not check atoll-password"
 fi
 if command -v xmllint > /dev/null; then
 	xmllint --noout "$policy" 2> /dev/null && ok "the policy is well-formed XML" || fail "the policy is not well-formed"

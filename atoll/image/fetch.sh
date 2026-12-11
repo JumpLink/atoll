@@ -69,9 +69,9 @@ else
 fi
 dl speech vibeos-dictate-de vibeos-dictate-en vibeos-dictate-es vibeos-dictate-fr vibeos-dictate-it vibeos-dictate-moonshine \
 	vibeos-dictate-ru vibeos-dictate-voice-en vibeos-dictate-vosk
-for p in atoll-apps atoll-archive-keyring atoll-branding atoll-flatpak-defaults atoll-os-release atoll-session gnome-shell-extension-atoll; do
+for p in atoll-apps atoll-archive-keyring atoll-branding atoll-flatpak-defaults atoll-os-release atoll-password atoll-session gnome-shell-extension-atoll; do
 	if [ -n "${ATOLL_DEBS:-}" ]; then
-		set -- "$ATOLL_DEBS/${p}_"*_all.deb
+		set -- "$ATOLL_DEBS/${p}_"*.deb
 		[ $# = 1 ] && [ -f "$1" ] || { echo "$ATOLL_DEBS: not exactly one $p" >&2; exit 1; }
 		cp "$1" "$OUT/extra/"
 	else
