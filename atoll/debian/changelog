@@ -44,6 +44,11 @@ atoll (0.1.10) unstable; urgency=medium
     (atoll-apps depends on gnome-snapshot). On the 6T it shows the picture
     of the cameras libcamera reports; the two back cameras both appear as
     "Built-in Back Camera" (PipeWire's name for the location).
+  * session: a WirePlumber rule (61-atoll-one-back-camera.conf) leaves the
+    OnePlus 6T's second back camera, the IMX376 OxygenOS used for portrait
+    depth, out of PipeWire, so camera apps list one back camera (the IMX519)
+    instead of two named "Built-in Back Camera". Matched by sensor and
+    devicetree path; libcamera itself still has it.
 
  -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 15:00:00 +0100
 

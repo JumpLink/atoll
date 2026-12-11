@@ -23,7 +23,7 @@ jobs:
         run: |
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends build-essential debhelper lintian gpg systemd apt apt-utils flatpak binutils zstd xz-utils curl ca-certificates \
-            librsvg2-bin libxml2-utils gnome-shell gjs libglib2.0-bin gsettings-desktop-schemas dbus dbus-daemon python3 gettext
+            librsvg2-bin libxml2-utils gnome-shell gjs libglib2.0-bin gsettings-desktop-schemas dbus dbus-daemon python3 gettext pipewire-bin
       - name: Build
         working-directory: atoll
         run: dpkg-buildpackage -us -uc -b
@@ -37,6 +37,8 @@ jobs:
         run: sh atoll/tests/builds-pin.sh
       - name: background.sh (GNOME's wallpaper over VibeOS's parallax set)
         run: sh atoll/tests/background.sh
+      - name: back-camera.sh (one back camera on the 6T, WirePlumber leaves out the IMX376)
+        run: sh atoll/tests/back-camera.sh
       - name: workspaces.sh (shell@atoll resets VibeOS's leftover workspace settings)
         run: sh atoll/tests/workspaces.sh
       - name: wordsuggestions.sh (shell@atoll's glue between VibeOS's suggest.js and GNOME's keyboard strip)
