@@ -8,7 +8,7 @@
 #   - KIT is make-kit.sh's (the GNOME apps of session/apps' switched roles stay: atoll-apps)
 #   - EXTRA_DEBS carries Atoll's packages (fetch.sh), so atoll-session, the extension, the Flatpak defaults and the
 #     archive's key and source are in the image
-#   - gnome-clocks 51.0-1+atoll3 (Atoll's fork) is among EXTRA_DEBS, so build-system.sh installs it with atoll-apps,
+#   - gnome-clocks 51.0-1+atoll4 (Atoll's fork) is among EXTRA_DEBS, so build-system.sh installs it with atoll-apps,
 #     whose Depends wants that version; the kit keeps it because the clock role is switched
 #   - atoll-mobile-shell (fetch.sh's atoll-shell/) is installed over vibeos-mobile-shell after build-system.sh: that
 #     script takes no other name, so it gets VibeOS's package, and the swap is Atoll's own step (the new package
