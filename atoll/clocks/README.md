@@ -14,8 +14,9 @@ otherwise. The package has Debian's name at Debian's version plus `+atoll1`, so 
 The fork's own test (`meson test alarm-wakeup`, a fake `vibeos.Wakeup` and logind on a private bus) is not run by
 `build.sh` (`nocheck`).
 
-The clock role in `atoll/session/apps` is switched to this package (`atoll-apps` depends on its version). Not yet
-measured on the 6T: an alarm across a suspend.
+The clock role in `atoll/session/apps` is switched to this package (`atoll-apps` depends on its version). On the 6T
+(Atoll 0.1.9), an alarm set 9 minutes ahead woke the suspended phone on the minute and rang (vibeos-wakeup logged the
+wake; the alarm was set through gsettings, not in the app's window).
 
 ## Build locally
 
