@@ -15,6 +15,11 @@ atoll (0.1.11) unstable; urgency=medium
     os-release; check-boot.sh the session that started and that the other
     did not. Not covered: atoll-password (follow-up once PR #30 is merged),
     and nothing here ran on an image yet (CI's image.yml builds it).
+  * mobile-shell: atoll-mobile-shell 51.2.mobile.8-0+atoll4 builds
+    atoll-os/gnome-shell-mobile atoll-51 at c86b9176b, which merges
+    ad79dd858 ("unlockDialog: Submit a PIN at its own length"): the PIN pad
+    submits after as many digits as the form file names (4 to 12), not
+    after 6. Its unit test passes; not tried on a phone yet.
 
  -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 16:00:00 +0100
 
