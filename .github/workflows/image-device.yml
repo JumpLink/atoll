@@ -73,7 +73,8 @@ jobs:
       - name: Converter tests that need no device
         run: |
           for t in image/nura/test/*-test.py; do echo "== $t"; python3 -I "$t"; done
-          for t in image/nura/test/*-test.sh; do echo "== $t"; sh "$t"; done
+          # zip-test.sh takes a zip and runs in the next step
+          for t in image/nura/test/*-test.sh; do [ "${t##*/}" = zip-test.sh ] && continue; echo "== $t"; sh "$t"; done
           python3 -I image/nura/test/compare-boot.py "$OUT"/zip/atoll-*-device-fajita-boot.img
       - name: Zip run by LineageOS recovery's updater (zip-test.sh)
         run: |
