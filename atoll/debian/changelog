@@ -19,6 +19,12 @@ atoll (0.1.10) unstable; urgency=medium
     atoll-session, which depends on gnome-backgrounds now), over VibeOS's
     parallax set and Debian's desktop-base. A wallpaper chosen before stays.
   * tests: background.sh compiles the override next to VibeOS's and Debian's.
+  * tests: quicksettings-pull.sh checks that a finger pulled down from the
+    top bar opens the quick settings, that a swipe back up closes them and
+    that a tap leaves them closed. It fails on GNOME Shell Mobile
+    51.2.mobile.8 as it is (the top bar's window drag cancels the pull) and
+    passes with atoll-mobile-shell 51.2.mobile.8-0+atoll3, so CI runs it
+    against the built deb only (mobile-shell.yml), not vibeos-mobile-shell.
 
  -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 15:00:00 +0100
 
