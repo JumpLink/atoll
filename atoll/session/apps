@@ -25,7 +25,7 @@ clock      switch  gnome-clocks      org.gnome.clocks.desktop      vibeos.Clock.
 # The Calendar's reminders stay VibeOS's: vibeos-calendar-reminders, a user service apart from the app, reads them
 # from evolution-data-server and wakes the phone for them (vibeos-wakeup) in either session.
 # Snapshot streams the 6T's three cameras through libcamera and PipeWire as VibeOS's Camera does (tried 2026-12-11).
-# The clock is Atoll's fork of GNOME Clocks (atoll/clocks, gnome-clocks 51.0-1+atoll3; atoll-apps depends on that
+# The clock is Atoll's fork of GNOME Clocks (atoll/clocks, gnome-clocks 51.0-1+atoll4; atoll-apps depends on that
 # version): its alarms go to vibeos.Wakeup, which wakes a sleeping phone, and its autostart entry keeps it running in
 # the background. Debian's GNOME Clocks does neither. Not yet measured on the 6T: an alarm across a suspend.
 # VibeOS's alarms come along: atoll-migrate-alarms (atoll-session, wanted by the session target) appends alarms.ini's

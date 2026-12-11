@@ -21,6 +21,11 @@ atoll (0.1.12) unstable; urgency=medium
     stays silent and VibeOS Settings' alarm ringtone preview breaks there --
     its only in-session caller (measured in the callers: apps/clock,
     apps/vibe's dictate-tools-phone.c and apps/settings' ns-sound.c).
+  * clock: gnome-clocks 51.0-1+atoll4 builds atoll-51 at 69587d41, whose
+    timers keep a wall-clock deadline, so a running timer counts on across
+    suspend and rings at once when its end passed during sleep, and
+    registers that end with vibeos.Wakeup like an alarm, so it wakes the
+    phone; atoll-apps depends on that version.
   * tests: alarms.sh, in CI on the built atoll-session deb, against a
     fixture clocks schema, a stub systemctl and a sample alarms.ini with
     a repeater, a one-shot, a disabled one, a duplicate, special
