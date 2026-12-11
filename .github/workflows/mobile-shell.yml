@@ -83,6 +83,8 @@ jobs:
         run: sh atoll/tests/session-mode.sh /opt/gnome-mobile/bin/gnome-shell
       - name: gestures.sh
         run: sh atoll/tests/gestures.sh /opt/gnome-mobile/bin/gnome-shell
+      - name: quicksettings-pull.sh
+        run: sh atoll/tests/quicksettings-pull.sh /opt/gnome-mobile/bin/gnome-shell
       - name: app-grid.sh
         run: sh atoll/tests/app-grid.sh /opt/gnome-mobile/bin/gnome-shell
       - name: bootloader.sh

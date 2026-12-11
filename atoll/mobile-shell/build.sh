@@ -9,14 +9,14 @@
 # Settings: JOBS (the container's cores).
 set -eu
 
-VERSION=51.2.mobile.8-0+atoll2
+VERSION=51.2.mobile.8-0+atoll3
 TAG=51.2.mobile.8
 MUTTER_URL=https://gitlab.gnome.org/World/MobileShell/mutter-mobile.git
 MUTTER_REF=refs/tags/$TAG
 MUTTER_COMMIT=075f63e26a4d4ce3bde904b78033982b772abbb7
 SHELL_URL=https://github.com/atoll-os/gnome-shell-mobile
-SHELL_REF=92c799a5d86362c29db1d83f59df31ae5d5f35de
-SHELL_COMMIT=92c799a5d86362c29db1d83f59df31ae5d5f35de
+SHELL_REF=96e66fb62a7683204b7cf4cdca6ade79b9c3dd8c
+SHELL_COMMIT=96e66fb62a7683204b7cf4cdca6ade79b9c3dd8c
 PKG=atoll-mobile-shell
 PREFIX=/opt/gnome-mobile
 RP=$PREFIX/lib/mutter-51:$PREFIX/lib/gnome-shell:$PREFIX/lib
