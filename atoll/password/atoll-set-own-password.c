@@ -34,11 +34,28 @@
  * The one rule on a new secret: 4 to 127 bytes. A PIN is digits only, a password anything else; a password has no
  * composition rule (that is what skipping pwquality is for).
  *
- * Input, on stdin: the current secret, a NUL, the new one, a NUL; nothing else; the current one 1 to 127 bytes, the new
- * one 4 to 127. No argument.
+ * The first boot: a freshly installed image carries the password VibeOS's README publishes, so there is no secret of
+ * the user's own to ask for, and asking for the published one would teach it as the PIN. image/system.sh writes the
+ * form file of the image's user as "first" before the image ever runs, and while it says that, and only then, an empty
+ * current secret is accepted and PAM is not asked to authenticate: the session is being asked for its first PIN. The
+ * bypass is exactly as wide as that file:
+ *
+ *   - it is read through FORM_BASE and FORM_DIR, each opened O_DIRECTORY | O_NOFOLLOW and required to be root's and
+ *     writable by nobody else, and the file itself O_NOFOLLOW, regular, root's, writable by nobody else: a user who
+ *     could put it there could write the shadow file anyway;
+ *   - it is only looked at when the current secret is empty, so a change that names a current secret is checked as
+ *     before, mark or no mark;
+ *   - keep_form() renames the new form ("pin N" or "password") over it in one step as the new secret is set, so the
+ *     mark is gone the moment there is a secret to ask for, and a second call finds nothing to bypass.
+ *
+ * A phone that was upgraded rather than installed has no such file and behaves as it always did.
+ *
+ * Input, on stdin: the current secret, a NUL, the new one, a NUL; nothing else; the current one 0 to 127 bytes (empty
+ * only on the first boot, see above), the new one 4 to 127. No argument.
  * Exit status: 0 changed; 1 the current secret is wrong (nothing changed); 2 PAM did not change it; 3 a wrong call
- * (not run by pkexec, root, no such user, an argument, the input malformed). pkexec itself exits 126 or 127 when polkit
- * refuses.
+ * (not run by pkexec, root, no such user, an argument, the input malformed, an empty current secret without the mark);
+ * 4 the new secret is set but the first-boot mark could not be taken away, so the next call would bypass PAM again.
+ * pkexec itself exits 126 or 127 when polkit refuses.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -58,9 +75,12 @@
 #define MAX_SECRET 128
 #define MIN_NEW 4
 #define FORM_BASE "/var/lib/atoll"
-#define FORM_DIR FORM_BASE "/screen-lock"
+#define FORM_SUB "screen-lock"
+#define FORM_DIR FORM_BASE "/" FORM_SUB
+/* what the form file says while the user has never chosen a secret: image/system.sh writes it */
+#define FIRST_MARK "first"
 
-enum { CHANGED = 0, WRONG_CURRENT = 1, NOT_CHANGED = 2, WRONG_CALL = 3 };
+enum { CHANGED = 0, WRONG_CURRENT = 1, NOT_CHANGED = 2, WRONG_CALL = 3, MARK_KEPT = 4 };
 
 /* both secrets as read, and the one the conversation answers with now (the current one while authenticating, the new
  * one while changing) */
@@ -130,9 +150,10 @@ read_secrets (size_t *second)
   }
   if (len == sizeof input)
     return -1;                  /* longer than two secrets can be */
-  /* "current\0new\0": the first NUL ends the current one, the second ends the input */
+  /* "current\0new\0": the first NUL ends the current one, the second ends the input. An empty current one is read
+   * here and refused in main() unless the first-boot mark is there */
   const char *nul = memchr (input, '\0', len);
-  if (!nul || nul == input || nul - input >= MAX_SECRET)
+  if (!nul || nul - input >= MAX_SECRET)
     return -1;
   *second = nul - input + 1;
   size_t rest = len - *second;
@@ -154,8 +175,74 @@ pin_length_of (const char *secret)
   return !secret[n] && n >= 4 && n <= PIN_MAX ? n : 0;
 }
 
+/* FORM_DIR, opened only where nobody but root could have put anything in the way: it and FORM_BASE are directories,
+ * root's, and writable by nobody else. The caller closes it. -1 when they are not that, or are not there yet */
+static int
+open_form_dir (void)
+{
+  struct stat st;
+  int base, dir = -1;
+
+  base = open (FORM_BASE, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (base < 0)
+    return -1;
+  if (fstat (base, &st) == 0 && st.st_uid == 0 && !(st.st_mode & (S_IWGRP | S_IWOTH)))
+    dir = openat (base, FORM_SUB, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  close (base);
+  if (dir < 0)
+    return -1;
+  if (fstat (dir, &st) == 0 && st.st_uid == 0 && !(st.st_mode & (S_IWGRP | S_IWOTH)))
+    return dir;
+  close (dir);
+  return -1;
+}
+
+/* whether @user's form file is the first-boot mark: a regular file of root's, writable by nobody else, saying
+ * FIRST_MARK and nothing besides. Anything else (no file, another form, a symbolic link, one more word, a file
+ * someone else may write) is a no, and with it the current secret is checked as always */
+static int
+first_mark_present (const char *user)
+{
+  char text[sizeof FIRST_MARK + 8];
+  struct stat st;
+  int dir, fd;
+  ssize_t got;
+
+  dir = open_form_dir ();
+  if (dir < 0)
+    return 0;
+  fd = openat (dir, user, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  close (dir);
+  if (fd < 0)
+    return 0;
+  got = fstat (fd, &st) == 0 && S_ISREG (st.st_mode) && st.st_uid == 0 && !(st.st_mode & (S_IWGRP | S_IWOTH))
+    ? read (fd, text, sizeof text - 1) : -1;
+  close (fd);
+  if (got < 0)
+    return 0;
+  text[got] = '\0';
+  text[strcspn (text, "\r\n")] = '\0';
+  return strcmp (text, FIRST_MARK) == 0;
+}
+
+/* the mark taken away where the form file could not be written over it: a bypass must not outlive the secret it set.
+ * -1 when it is still there */
+static int
+drop_mark (const char *user)
+{
+  int dir, rc;
+
+  dir = open_form_dir ();
+  if (dir < 0)
+    return -1;
+  rc = unlinkat (dir, user, 0);
+  close (dir);
+  return rc == 0 || errno == ENOENT ? 0 : -1;
+}
+
 /* the form ("pin N" for a PIN of @pin_length digits, "password" for 0) kept for @user in FORM_DIR, written to a new file and renamed over the old one. Its
- * directories are made root's, 0755. -1 when it could not be kept */
+ * directories are made root's, 0755. The rename is also what takes the first-boot mark away, in the one step that
+ * gives the user a secret of their own. -1 when it could not be kept */
 static int
 keep_form (const char *user, size_t pin_length)
 {
@@ -190,7 +277,7 @@ main (int argc, char **argv)
   struct pam_conv conv = { converse, NULL };
   pam_handle_t *pam = NULL;
   size_t pin_length;
-  int rc, status;
+  int rc, status, first = 0;
 
   if (argc != 1 || getuid () != 0 || !caller || !*caller) {
     fprintf (stderr, "%s: run through pkexec, with the current and the new secret on stdin\n", argv[0]);
@@ -199,7 +286,8 @@ main (int argc, char **argv)
   errno = 0;
   uid = strtoul (caller, &end, 10);
   if (errno || *end || uid == 0 || uid > (unsigned long) (uid_t) -2 || !(pw = getpwuid ((uid_t) uid))
-      || strlen (pw->pw_name) >= sizeof user) {
+      || strlen (pw->pw_name) >= sizeof user || strchr (pw->pw_name, '/')
+      || !strcmp (pw->pw_name, ".") || !strcmp (pw->pw_name, "..")) {
     fprintf (stderr, "%s: not for this user\n", argv[0]);
     return WRONG_CALL;
   }
@@ -214,6 +302,17 @@ main (int argc, char **argv)
     return WRONG_CALL;
   }
   pin_length = pin_length_of (input + second);
+  /* no current secret: only the first boot, and only while the mark says so */
+  if (!input[0]) {
+    if (!first_mark_present (user)) {
+      fprintf (stderr, "%s: no current secret, and %s/%s does not say %s\n", argv[0], FORM_DIR, user, FIRST_MARK);
+      syslog (LOG_WARNING, "no current secret for %s and no first-boot mark: refused", user);
+      return WRONG_CALL;
+    }
+    first = 1;
+    syslog (LOG_NOTICE, "%s has no secret of its own yet (%s/%s says %s): setting the first one without a check", user,
+            FORM_DIR, user, FIRST_MARK);
+  }
 
   rc = pam_start (SERVICE, user, &conv, &pam);
   if (rc != PAM_SUCCESS) {
@@ -223,7 +322,9 @@ main (int argc, char **argv)
   pam_set_item (pam, PAM_RUSER, user);
 
   answer = input;
-  rc = pam_authenticate (pam, PAM_DISALLOW_NULL_AUTHTOK);
+  /* the first secret of the image's user: nothing to authenticate against but the password its README publishes, so
+   * PAM is asked only whether the account itself is usable */
+  rc = first ? PAM_SUCCESS : pam_authenticate (pam, PAM_DISALLOW_NULL_AUTHTOK);
   if (rc == PAM_SUCCESS) {
     rc = pam_acct_mgmt (pam, 0);
     /* an expired password is what is being changed */
@@ -248,10 +349,18 @@ main (int argc, char **argv)
   /* the password is the new one: its form with it. Not kept is no failure of the change: the lock screen asks for a
    * PIN pad by default */
   if (status == CHANGED) {
-    if (keep_form (user, pin_length) < 0)
+    if (keep_form (user, pin_length) < 0) {
       fprintf (stderr, "%s: %s/%s: %s\n", argv[0], FORM_DIR, user, strerror (errno));
-    else
+      /* the mark outliving the secret it set would let the next call skip PAM again: take it away by itself, and say
+       * so loudly when even that fails */
+      if (first && drop_mark (user) < 0) {
+        fprintf (stderr, "%s: %s/%s still says %s\n", argv[0], FORM_DIR, user, FIRST_MARK);
+        syslog (LOG_ERR, "the password of %s is the new one, but %s/%s still says %s", user, FORM_DIR, user, FIRST_MARK);
+        status = MARK_KEPT;
+      }
+    } else {
       syslog (LOG_NOTICE, "the password of %s is now a %s", user, pin_length ? "PIN" : "password");
+    }
   }
   return status;
 }

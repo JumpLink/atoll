@@ -11,7 +11,9 @@
 #                 taken from the package
 #
 # Without --refusals also (with --deb on the unpacked files): the helper for real against PAM and pam_unix (exit 0 and the new hash, 1 for a wrong current
-# secret with nothing changed, the form file "pin N" or "password" decided from the new secret), then
+# secret with nothing changed, the form file "pin N" or "password" decided from the new secret, and the first boot: an
+# empty current secret only while the form file is root's "first", once, and refused where that mark is a symbolic
+# link, writable by anyone, or says anything besides), then
 # atoll-keyring-rekey against a gnome-keyring-daemon on a D-Bus session of its own. The first needs a user and a mount
 # namespace of its own (unshare -r -m: /etc is then the test's, nothing on the machine changes) or, in a throw-away
 # container, ATOLL_TEST_THROWAWAY=1 (it then writes the real /etc: a user "pintest" and the PAM service). Skipped (77)
@@ -194,6 +196,38 @@ expect "12 digits: the form is pin 12" form_is "pin 12"
 before=$(hash)
 rm -f "$FORM.new"
 expect "no half-written form file left" [ ! -e "$FORM.new" ]
+
+# the first boot: the form file says "first" (image/system.sh writes it before the image has ever run), and only then
+# an empty current secret sets the first one. The file is the whole of the bypass: it is taken away as the secret is
+# set, so it works once
+mark() { printf 'first\n' > "$FORM"; chmod "${1:-644}" "$FORM"; }
+echo "  the first boot (the mark image/system.sh writes):"
+before=$(hash)
+mark
+run 1 "the mark does not excuse a wrong current secret" '0000\0001357\0'
+expect "a wrong current secret: the mark untouched" form_is first
+expect "a wrong current secret: the password unchanged" same
+mark 666
+run 3 "a mark anyone may write: refused" '\0001357\0'
+expect "a mark anyone may write: the password unchanged" same
+rm -f "$FORM"
+ln -s /etc/hostname "$FORM"
+run 3 "a mark that is a symbolic link: refused" '\0001357\0'
+expect "a symbolic link: the password unchanged" same
+rm -f "$FORM"
+printf 'first and then some\n' > "$FORM"
+run 3 "a mark with one word more: refused" '\0001357\0'
+expect "one word more: the password unchanged" same
+mark
+run 0 "no current secret while the mark is there, 1357" '\0001357\0'
+expect "the new PIN is the password" checks 1357
+expect "the mark is gone, the form is pin 4" form_is "pin 4"
+before=$(hash)
+run 3 "no current secret a second time: refused" '\0002468\0'
+expect "the second call changed nothing" same
+expect "the second call left the form alone" form_is "pin 4"
+run 0 "the first PIN unlocks a change of its own" '1357\0002468\0'
+expect "the form is pin 4 still" form_is "pin 4"
 [ "$failures" = 0 ] && echo "ALL PASSED" || { echo "$failures FAILED"; exit 1; }
 IN
 	if [ "$isolated" = 1 ]; then
