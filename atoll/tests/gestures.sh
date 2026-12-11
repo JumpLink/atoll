@@ -1,7 +1,7 @@
 #!/bin/sh
 # gestures.sh [SHELL [VIBEOS_EXTENSION]]: GNOME Mobile's own touch gestures in the atoll mode, with shell@atoll
-# running (gestures.js says which). SHELL must be GNOME Shell Mobile (/opt/gnome-mobile/bin/gnome-shell, from VibeOS's
-# vibeos-mobile-shell, with GSETTINGS_SCHEMA_DIR=/opt/gnome-mobile/share/glib-2.0/schemas); Debian's gnome-shell has
+# running (gestures.js says which). SHELL must be GNOME Shell Mobile (/opt/gnome-mobile/bin/gnome-shell, from
+# atoll-mobile-shell, with GSETTINGS_SCHEMA_DIR=/opt/gnome-mobile/share/glib-2.0/schemas); Debian's gnome-shell has
 # none of these gestures, and the test is skipped (77) with it.
 #
 # On the 6T's first Atoll session (2026-12-05) a swipe neither closed nor minimised the app, and the shell logged

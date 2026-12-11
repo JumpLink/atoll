@@ -1,17 +1,20 @@
 # The simulator's faithful image: Debian sid for arm64 with VibeOS's archive, as on the phone. GNOME Shell Mobile is
-# VibeOS's build (/opt/gnome-mobile), and both sides of every switched role of session/apps are installed, VibeOS's
+# atoll-mobile-shell (/opt/gnome-mobile), from the release of its tag: Atoll's apt archive does not list it yet, and both sides of every switched role of session/apps are installed, VibeOS's
 # app and GNOME's, so the Atoll session's app switch shows as it does on the 6T. On an x86 host it runs under
-# qemu-user: slow, but the same packages. ModemManager's typelib is named on its own: vibeos-mobile-shell does not
+# qemu-user: slow, but the same packages. ModemManager's typelib is named on its own: atoll-mobile-shell does not
 # depend on it, and without it the shell sets up no quick settings at all (the phone has it through VibeOS's modem
 # stack). Build it from the tree's root (it reads archive/):
 #   podman build --arch arm64 -f atoll/sim/Containerfile.debian -t localhost/atoll-sim-debian .
 FROM docker.io/library/debian:sid
 COPY archive/vibeos-archive-keyring.gpg /usr/share/keyrings/
 COPY archive/vibeos.sources /etc/apt/sources.list.d/
+COPY atoll/mobile-shell/build.sh /tmp/mobile-build.sh
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates && \
-    apt-get update -q && apt-get install -y -q --no-install-recommends \
-        vibeos-mobile-shell gnome-shell-extension-vibeos gjs dbus dbus-daemon python3 procps util-linux \
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates curl && \
+    v=$(sed -n 's/^VERSION=//p' /tmp/mobile-build.sh) && f=atoll-mobile-shell_${v}_arm64.deb && \
+    curl -fsSL -o /tmp/$f "https://github.com/atoll-os/atoll/releases/download/pkg/atoll-mobile-shell/$v/$f" && \
+    apt-get update -q && apt-get install -y -q --no-install-recommends /tmp/$f \
+        gnome-shell-extension-vibeos gjs dbus dbus-daemon python3 procps util-linux \
         gir1.2-modemmanager-1.0 \
         xdg-desktop-portal-gnome desktop-file-utils fonts-cantarell adwaita-icon-theme \
         vibeos-browser vibeos-calculator vibeos-calendar vibeos-camera vibeos-clock vibeos-contacts vibeos-dialer \

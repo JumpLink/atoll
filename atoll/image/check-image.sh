@@ -1,27 +1,50 @@
 #!/bin/sh
 # check-image.sh IMAGE [SESSION]: what Atoll's system image has beyond VibeOS's, read from the file system itself
-# (mounted read-only; needs root, and asks sudo for it). SESSION: the default session, ATOLL_DEFAULT_SESSION or vibeos.
-#   - Atoll's packages (atoll-apps too), VibeOS's session and mobile shell, GNOME Software and its Flatpak plugin, GNOME
-#     Web and Firefox ESR installed
+# (mounted read-only; needs root, and asks sudo for it; a directory is taken as the mounted root, for the test of this
+# script). SESSION: the default session, ATOLL_DEFAULT_SESSION or atoll.
+#   - Atoll's packages (atoll-apps with Snapshot and Calendar, atoll-branding, atoll-os-release), VibeOS's session,
+#     GNOME Software and its Flatpak plugin, GNOME Web and Firefox ESR installed; gnome-software-plugin-deb not
+#   - atoll-mobile-shell at the VERSION atoll/mobile-shell/build.sh pins, owner of /opt/gnome-mobile and clean under
+#     dpkg --verify; vibeos-mobile-shell gone (system.sh swaps them)
+#   - Plymouth's theme atoll chosen, /etc/os-release saying ID=atoll
+#   - atoll-password: NOT checked yet. Follow-up: add it to the package list when PR #30 is merged and in Atoll's packages.
 #   - the session files of atoll and of VibeOS, and the user's default session as asked
 #   - Atoll's apt source, and the Flathub and FlatPark remotes in the system installation (atoll-flatpak-defaults's
 #     postinst adds them while the image is built)
 set -eu
 IMG=${1:?usage: check-image.sh IMAGE [SESSION]}
-SESSION=${2:-${ATOLL_DEFAULT_SESSION:-vibeos}}
-[ "$(id -u)" = 0 ] || exec sudo -n sh "$0" "$IMG" "$SESSION"
-M=$(mktemp -d)
-trap 'umount "$M" 2>/dev/null || true; rmdir "$M"' EXIT
-mount -o loop,ro,noload "$IMG" "$M"
+SESSION=${2:-${ATOLL_DEFAULT_SESSION:-atoll}}
+here=$(cd "$(dirname "$0")" && pwd)
+PIN=$(sed -n 's/^VERSION=//p' "$here/../mobile-shell/build.sh")
+[ -n "$PIN" ] || { echo "no VERSION in atoll/mobile-shell/build.sh" >&2; exit 1; }
+if [ -d "$IMG" ]; then
+	M=$IMG
+else
+	[ "$(id -u)" = 0 ] || exec sudo -n sh "$0" "$IMG" "$SESSION"
+	M=$(mktemp -d)
+	trap 'umount "$M" 2>/dev/null || true; rmdir "$M"' EXIT
+	mount -o loop,ro,noload "$IMG" "$M"
+fi
 FAILS=0
 ok() { echo "  ok: $*"; }
 fail() { echo "  FAIL: $*"; FAILS=$((FAILS + 1)); }
 status() { dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${db:Status-Abbrev}' "$1" 2>/dev/null || true; }
 
-for p in atoll-session gnome-shell-extension-atoll atoll-flatpak-defaults atoll-archive-keyring atoll-apps vibeos-session \
-	vibeos-mobile-shell gnome-software gnome-software-plugin-flatpak epiphany-browser firefox-esr; do
+for p in atoll-session gnome-shell-extension-atoll atoll-flatpak-defaults atoll-archive-keyring atoll-apps atoll-branding \
+	atoll-os-release vibeos-session gnome-snapshot gnome-calendar gnome-software gnome-software-plugin-flatpak \
+	epiphany-browser firefox-esr; do
 	if [ "$(status "$p")" = "ii " ]; then ok "$p installed ($(dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${Version}' "$p"))"; else fail "$p is not installed"; fi
 done
+V=$(dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${Version}' atoll-mobile-shell 2>/dev/null || true)
+if [ "$(status atoll-mobile-shell)" = "ii " ] && [ "$V" = "$PIN" ]; then ok "atoll-mobile-shell $V (the version build.sh pins)"; else fail "atoll-mobile-shell is not installed at $PIN (found: ${V:-none})"; fi
+if [ "$(status vibeos-mobile-shell)" = "ii " ]; then fail "vibeos-mobile-shell is still installed"; else ok "vibeos-mobile-shell is not installed"; fi
+if [ "$(status gnome-software-plugin-deb)" = "ii " ]; then fail "gnome-software-plugin-deb is installed"; else ok "gnome-software-plugin-deb is not installed"; fi
+o=$(dpkg-query --admindir="$M/var/lib/dpkg" -S /opt/gnome-mobile 2>/dev/null || true)
+if [ "$o" = "atoll-mobile-shell: /opt/gnome-mobile" ]; then ok "/opt/gnome-mobile is atoll-mobile-shell's"; else fail "/opt/gnome-mobile is owned by \"$o\""; fi
+v=$(dpkg --root="$M" --admindir="$M/var/lib/dpkg" --verify atoll-mobile-shell 2>&1 || true)
+if [ -z "$v" ] && [ "$(status atoll-mobile-shell)" = "ii " ]; then ok "dpkg --verify atoll-mobile-shell is clean"; else fail "dpkg --verify atoll-mobile-shell: ${v:-package missing}"; fi
+if grep -qx 'Theme=atoll' "$M/etc/plymouth/plymouthd.conf" 2>/dev/null && [ -f "$M/usr/share/plymouth/themes/atoll/atoll.plymouth" ]; then ok "Plymouth theme atoll"; else fail "Plymouth's theme is not atoll"; fi
+if grep -qx 'ID=atoll' "$M/usr/lib/os-release" 2>/dev/null && grep -qx 'ID=atoll' "$M/etc/os-release" 2>/dev/null; then ok "/etc/os-release: ID=atoll"; else fail "/etc/os-release does not say ID=atoll"; fi
 for s in atoll vibeos; do
 	if [ -f "$M/usr/share/wayland-sessions/$s.desktop" ]; then ok "/usr/share/wayland-sessions/$s.desktop"; else fail "no /usr/share/wayland-sessions/$s.desktop"; fi
 done

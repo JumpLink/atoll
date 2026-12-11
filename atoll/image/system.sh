@@ -8,7 +8,13 @@
 #   - KIT is make-kit.sh's (the GNOME apps of session/apps' switched roles stay: atoll-apps)
 #   - EXTRA_DEBS carries Atoll's packages (fetch.sh), so atoll-session, the extension, the Flatpak defaults and the
 #     archive's key and source are in the image
-#   - the user's session is ATOLL_DEFAULT_SESSION (vibeos until Atoll's daily-use gate passes), not always vibeos
+#   - atoll-mobile-shell (fetch.sh's atoll-shell/) is installed over vibeos-mobile-shell after build-system.sh: that
+#     script takes no other name, so it gets VibeOS's package, and the swap is Atoll's own step (the new package
+#     Conflicts/Replaces/Provides the old; both are Protected, so apt's solver removes the old one only when named,
+#     vibeos-mobile-shell-, and with --allow-remove-essential)
+#   - Plymouth's theme is atoll (atoll-branding's, /etc/plymouth/plymouthd.conf), os-release says ID=atoll
+#     (atoll-os-release's diversion, from the package itself)
+#   - the user's session is ATOLL_DEFAULT_SESSION (atoll when unset); VibeOS's session stays installed and offered
 # The other settings are build-system.sh's (SYSTEM_VERSION 0.1.8, ALLOW_UPGRADES, ...).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -16,11 +22,14 @@ repo=$(cd "$here/../.." && pwd)
 O=${1:?usage: system.sh OUT}
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)" >&2; exit 1; }
 O=$(cd "$O" && pwd)
-SESSION=${ATOLL_DEFAULT_SESSION:-vibeos}
+SESSION=${ATOLL_DEFAULT_SESSION:-atoll}
 IN=$O/inputs
 [ -f "$O/base.img" ] || { echo "$O/base.img: no base image" >&2; exit 1; }
 set -- "$IN"/mobile/vibeos-mobile-shell_*_arm64.deb
 [ $# = 1 ] && [ -f "$1" ] || { echo "$IN/mobile: not exactly one vibeos-mobile-shell" >&2; exit 1; }
+set -- "$1" "$IN"/atoll-shell/atoll-mobile-shell_*_arm64.deb
+[ $# = 2 ] && [ -f "$2" ] || { echo "$IN/atoll-shell: not exactly one atoll-mobile-shell" >&2; exit 1; }
+AMS=$2
 
 mkdir -p "$O/system"
 mv "$O/base.img" "$O/system/rootfs.img"
@@ -56,8 +65,33 @@ VIBEOS_OUT=$O SYSTEM_VERSION=${SYSTEM_VERSION:-0.1.8} VDEBS=$IN/vdebs MUTTER=$IN
 	MOBILE_DEB=$1 EXTRA_DEBS=$IN/extra KIT=$O/kit \
 	"$repo/image/build-system.sh" "$O/system/rootfs.img"
 
-# the default session: build-system.sh writes vibeos
+# build-system.sh shrank the file system again: room for the swap
+e2fsck -fy "$O/system/rootfs.img" > /dev/null 2>&1 || [ $? -le 1 ]
+truncate -s 12G "$O/system/rootfs.img"
+resize2fs "$O/system/rootfs.img" > /dev/null 2>&1
 mount -o loop "$O/system/rootfs.img" "$M"
+
+# atoll-mobile-shell in place of vibeos-mobile-shell (the image's apt has no lists: update first, with the host's resolv.conf)
+mkdir -p "$M/tmp/ams"; cp "$AMS" "$M/tmp/ams/"
+[ ! -e "$M/etc/resolv.conf" ] && [ ! -L "$M/etc/resolv.conf" ] || mv "$M/etc/resolv.conf" "$M/etc/resolv.conf.atoll"
+cp -L /etc/resolv.conf "$M/etc/resolv.conf"
+printf '#!/bin/sh\nexit 101\n' > "$M/usr/sbin/policy-rc.d"; chmod 755 "$M/usr/sbin/policy-rc.d"
+chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive \
+	sh -c 'apt-get -q update && apt-get -y -q --no-install-recommends --allow-remove-essential -o Dpkg::Options::=--force-confdef install /tmp/ams/*.deb vibeos-mobile-shell-'
+rm -rf "$M/tmp/ams" "$M/usr/sbin/policy-rc.d" "$M"/var/lib/apt/lists/*_*
+chroot "$M" apt-get -q clean
+rm -f "$M/etc/resolv.conf"; [ ! -e "$M/etc/resolv.conf.atoll" ] && [ ! -L "$M/etc/resolv.conf.atoll" ] || mv "$M/etc/resolv.conf.atoll" "$M/etc/resolv.conf"
+[ "$(chroot "$M" dpkg-query -W -f '${db:Status-Abbrev}' vibeos-mobile-shell 2>/dev/null || true)" != "ii " ] ||
+	{ echo "vibeos-mobile-shell is still installed" >&2; exit 1; }
+echo "system: atoll-mobile-shell $(chroot "$M" dpkg-query -W -f '${Version}' atoll-mobile-shell) in place of vibeos-mobile-shell"
+
+# Plymouth: the theme atoll-branding ships (the device package's plymouthd.conf, when one is installed later, chooses its own)
+[ -f "$M/usr/share/plymouth/themes/atoll/atoll.plymouth" ] || { echo "no Plymouth theme atoll in the image" >&2; exit 1; }
+install -d "$M/etc/plymouth"
+printf '[Daemon]\nTheme=atoll\n' > "$M/etc/plymouth/plymouthd.conf"
+grep -qx 'ID=atoll' "$M/usr/lib/os-release" || { echo "/usr/lib/os-release is not Atoll's" >&2; exit 1; }
+
+# the default session: build-system.sh writes vibeos
 [ -f "$M/usr/share/wayland-sessions/$SESSION.desktop" ] || [ -f "$M/usr/share/xsessions/$SESSION.desktop" ] ||
 	{ echo "no session $SESSION in the image" >&2; exit 1; }
 F=$M/var/lib/AccountsService/users/user
@@ -65,4 +99,8 @@ sed -i "s/^Session=.*/Session=$SESSION/" "$F"
 grep -qx "Session=$SESSION" "$F" || { echo "the user's Session= is not $SESSION" >&2; exit 1; }
 echo "system: the user's session is $SESSION"
 umount "$M"
+e2fsck -fy "$O/system/rootfs.img" > /dev/null 2>&1 || [ $? -le 1 ]
+resize2fs -M "$O/system/rootfs.img" > /dev/null 2>&1; resize2fs -M "$O/system/rootfs.img" > /dev/null 2>&1
+BC=$(dumpe2fs -h "$O/system/rootfs.img" 2>/dev/null | sed -n 's/^Block count: *//p')
+truncate -s $((BC * 4096)) "$O/system/rootfs.img"
 echo "system: $O/system/rootfs.img, $(stat -c %s "$O/system/rootfs.img") bytes"

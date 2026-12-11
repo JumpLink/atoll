@@ -3,7 +3,10 @@
 #   vdebs/   VibeOS's packages of the release SYSTEM_VERSION (VDEBS), from its GitHub release, checked against its SHA256SUMS
 #   mutter/  mutter 51.0-3+gp1 (MUTTER), from VibeOS's apt archive
 #   webkit/  WebKitGTK 6.0 +neoN (WEBKIT), from the same archive
-#   mobile/  vibeos-mobile-shell (MOBILE_DEB), from the same archive
+#   mobile/  vibeos-mobile-shell (MOBILE_DEB), from the same archive: VibeOS's build-system.sh takes no other name
+#   atoll-shell/  atoll-mobile-shell at the VERSION of atoll/mobile-shell/build.sh: from Atoll's apt archive when that lists
+#            it, else from the GitHub release of the tag pkg/atoll-mobile-shell/VERSION (checked against its SHA256SUMS;
+#            the line it prints says which). system.sh installs it over vibeos-mobile-shell after build-system.sh.
 #   speech/  the vibeos-dictate-* packages (SPEECH), from the same archive
 #   extra/   EXTRA_DEBS with its SHA256SUMS: libggml0 and libllama0 of the release (Debian dropped them) and Atoll's
 #            packages from Atoll's apt archive. build-system.sh refuses packages it does not know, except these by name
@@ -13,7 +16,7 @@
 # .sources file next to it. Needs apt-get, gh (a token in GH_TOKEN) and the network; no root.
 #
 # Settings: SYSTEM_VERSION (0.1.8: the VibeOS release the image carries), MUTTER_VERSION, WEBKIT_VERSION,
-# MOBILE_VERSION (the archive's builds the 0.1.8 image takes), ATOLL_VERSION (Atoll's packages; the archive's newest
+# MOBILE_VERSION (VibeOS's build the 0.1.8 image takes), ATOLL_MOBILE_VERSION (atoll-mobile-shell; build.sh's VERSION when unset), ATOLL_VERSION (Atoll's packages; the archive's newest
 # when unset), ATOLL_DEBS (a directory with Atoll's packages built from this tree, taken instead of the archive's: a
 # pull request's image carries its own packages, also ones no release has yet).
 set -eu
@@ -24,8 +27,10 @@ SV=${SYSTEM_VERSION:-0.1.8}
 MUTTER_VERSION=${MUTTER_VERSION:-51.0-3+gp1}
 WEBKIT_VERSION=${WEBKIT_VERSION:-2.54.3-1+neo6}
 MOBILE_VERSION=${MOBILE_VERSION:-51.1.mobile.22-1+vibeos1}
+AMS_VERSION=${ATOLL_MOBILE_VERSION:-$(sed -n 's/^VERSION=//p' "$here/../mobile-shell/build.sh")}
+[ -n "$AMS_VERSION" ] || { echo "no VERSION in atoll/mobile-shell/build.sh" >&2; exit 1; }
 [ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
-mkdir -p "$OUT/vdebs" "$OUT/mutter" "$OUT/webkit" "$OUT/mobile" "$OUT/speech" "$OUT/extra" "$OUT/release"
+mkdir -p "$OUT/vdebs" "$OUT/mutter" "$OUT/webkit" "$OUT/mobile" "$OUT/atoll-shell" "$OUT/speech" "$OUT/extra" "$OUT/release"
 OUT=$(cd "$OUT" && pwd)
 
 S=$(mktemp -d)
@@ -47,9 +52,18 @@ dl() { d=$1; shift; (cd "$OUT/$d" && apt-get $A download "$@"); }
 dl mutter "libmutter-51-0=$MUTTER_VERSION" "gir1.2-mutter-51=$MUTTER_VERSION" "mutter-common=$MUTTER_VERSION" "mutter-common-bin=$MUTTER_VERSION"
 dl webkit "libwebkitgtk-6.0-4=$WEBKIT_VERSION" "libjavascriptcoregtk-6.0-1=$WEBKIT_VERSION"
 dl mobile "vibeos-mobile-shell=$MOBILE_VERSION"
+if (cd "$OUT/atoll-shell" && apt-get $A download "atoll-mobile-shell=$AMS_VERSION") > "$S/ams.log" 2>&1; then
+	echo "fetch: atoll-mobile-shell $AMS_VERSION from Atoll's apt archive"
+else
+	echo "fetch: atoll-mobile-shell $AMS_VERSION is not in Atoll's apt archive: the release pkg/atoll-mobile-shell/$AMS_VERSION"
+	f=atoll-mobile-shell_${AMS_VERSION}_arm64.deb
+	gh release download "pkg/atoll-mobile-shell/$AMS_VERSION" -R atoll-os/atoll -D "$OUT/atoll-shell" -p "$f" -p SHA256SUMS
+	(cd "$OUT/atoll-shell" && awk -v n="$f" '$2 == n' SHA256SUMS | sha256sum -c --quiet - && rm SHA256SUMS) ||
+		{ echo "$f: not in the release's SHA256SUMS, or it differs" >&2; exit 1; }
+fi
 dl speech vibeos-dictate-de vibeos-dictate-en vibeos-dictate-es vibeos-dictate-fr vibeos-dictate-it vibeos-dictate-moonshine \
 	vibeos-dictate-ru vibeos-dictate-voice-en vibeos-dictate-vosk
-for p in atoll-apps atoll-archive-keyring atoll-flatpak-defaults atoll-session gnome-shell-extension-atoll; do
+for p in atoll-apps atoll-archive-keyring atoll-branding atoll-flatpak-defaults atoll-os-release atoll-session gnome-shell-extension-atoll; do
 	if [ -n "${ATOLL_DEBS:-}" ]; then
 		set -- "$ATOLL_DEBS/${p}_"*_all.deb
 		[ $# = 1 ] && [ -f "$1" ] || { echo "$ATOLL_DEBS: not exactly one $p" >&2; exit 1; }
