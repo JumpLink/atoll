@@ -61,8 +61,10 @@ Do not switch the A/B slot with "qbootctl -s" on the 6T (image/nura/fajita-mainl
 
 First login
 -----------
-The first user is "user" with VibeOS's published default password, 147147. It is public, so change it at once,
-in Settings or with "passwd". (A replacement for this default is planned.)
+The phone logs in by itself as "user" and starts on the lock screen. On the first start the lock screen asks you
+to choose a PIN (at least 4 digits, typed twice; the pad's keyboard key takes a password instead) before anything
+else. It becomes the account's password and the login keyring's. Until then the account still has VibeOS's
+published default password, 147147, so choose the PIN before the phone leaves your hands. SSH is off in the image.
 
 The way back
 ------------
