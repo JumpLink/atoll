@@ -1,3 +1,22 @@
+atoll (0.1.10) unstable; urgency=medium
+
+  * shell-atoll: Android's rotation suggestion in GNOME's look
+    (rotationsuggestion.js, rotationbutton.js): with Auto Rotate off, a phone
+    turned to another way shows a round Adwaita icon button in the corner that
+    is bottom-right as it is held, for 3 s; a tap turns the panel that way
+    with a temporary monitor config and leaves Auto Rotate off. Not covered:
+    the app orientation tags, keeping home upright, tablets and the picture
+    held over a turn (VibeOS's rotation.js has them).
+  * shell-atoll: a GSettings schema, org.gnome.shell.extensions.atoll, with
+    suggest-rotation and word-suggestions (both default true); the word
+    suggestions follow their key live. Installed system-wide into
+    /usr/share/glib-2.0/schemas, where libglib2.0's trigger compiles it, as
+    the extension itself is installed system-wide. No settings UI yet.
+  * tests: rotationsuggestion.sh checks the decisions on gjs alone, schema.sh
+    the schema.
+
+ -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 15:00:00 +0100
+
 atoll (0.1.9) unstable; urgency=medium
 
   * shell-atoll: word suggestions in GNOME's on-screen keyboard strip

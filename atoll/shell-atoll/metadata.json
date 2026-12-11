@@ -2,6 +2,7 @@
   "uuid": "shell@atoll",
   "name": "Atoll",
   "gettext-domain": "atoll",
+  "settings-schema": "org.gnome.shell.extensions.atoll",
   "description": "Atoll's phone functions for GNOME Shell Mobile, taken from VibeOS's extension without its look.",
   "shell-version": [
     "51"

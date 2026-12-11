@@ -16,9 +16,12 @@ import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Layout from 'resource:///org/gnome/shell/ui/layout.js';
 import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js';
+import Meta from 'gi://Meta';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {KeyboardShell} from './keyboardshell.js';
+import {RotationButton} from './rotationbutton.js';
+import {RotationSuggestion} from './rotationsuggestion.js';
 import {RestartToBootloader} from './bootloader.js';
 import {SessionSwitch} from './sessionswitch.js';
 import {WordSuggestions} from './wordsuggestions.js';
@@ -34,8 +37,8 @@ import {resetStackLeftovers} from './workspaces.js';
 // - built on that look: power, powermenu, chord, keylaunch, keys (Power and KeyLaunch take Keyguard, PowerMenu and the
 //   Shade), whenlocked, micprompt, pairdialog, bluetooth (their dialogs and the pairing agent take Keyguard),
 //   locksound, volume, notifysound (GNOME's own banner plays the sound), modalwatch;
-// - GNOME Mobile does it itself and two would fight: rotation (a VibeOS policy of its own over mutter's), closebutton
-//   (the title bars' ×);
+// - GNOME Mobile does it itself and two would fight: rotation (a VibeOS policy of its own over mutter's; only its
+//   suggestion button is Atoll's own, rotationsuggestion.js, in GNOME's look), closebutton (the title bars' ×);
 // - not on an Atoll phone yet: osk (Waydroid's keyboard), dock, tvhold, tvhome (a display plugged in);
 // - helpers the parts import themselves: units, l10n, haptics, chargepower, state, scanout.
 // Each coupled one comes in once it takes an interface instead of VibeOS's look (roadmap 1.4).
@@ -83,12 +86,46 @@ const PARTS = [
         inputSources: InputSources.getInputSourceManager(),
         purposes: Clutter.InputContentPurpose,
         hints: Clutter.InputContentHintFlags,
+        settings: extension.getSettings(),
+    })],
+    // Android's rotation suggestion with auto-rotate off, in GNOME's look (rotationsuggestion.js); only VibeOS's turns.js
+    ['rotationsuggestion', 'turns.js', (m, extension) => new RotationSuggestion({
+        turns: m,
+        settings: extension.getSettings(),
+        touchscreen: new Gio.Settings({schema_id: 'org.gnome.settings-daemon.peripherals.touchscreen'}),
+        conditions: rotationConditions(),
+        makeButton: onTap => new RotationButton(onTap, s => extension.gettext(s)),
     })],
     // Atoll's own, no file of shell@vibeos: "Restart to Bootloader…" in the power menu where the device tree has the mode
     ['bootloader', null, (m, extension) => new RestartToBootloader({gettext: s => extension.gettext(s)})],
     // Atoll's own: "Switch Session…" in the power menu, between the sessions the phone has (atoll-try-session, by pkexec)
     ['sessionswitch', null, (m, extension) => new SessionSwitch({gettext: s => extension.gettext(s)})],
 ];
+
+// What the rotation suggestion needs of the shell (RotationSuggestion's `conditions`): the screen on and unlocked, touch
+// mode, the phone's own panel alone, an app in front. connect(callback) says when any of it may have changed.
+function rotationConditions() {
+    const monitors = global.backend.get_monitor_manager();
+    const seat = global.stage.context.get_backend().get_default_seat();
+    return {
+        ok() {
+            const front = global.display.focus_window;
+            return !Main.screenShield?.locked && !Main.sessionMode.isLocked &&
+                (!Meta.PowerSaveMode || monitors.power_save_mode === Meta.PowerSaveMode.ON) &&
+                seat.touch_mode && Main.layoutManager.monitors.length === 1 &&
+                monitors.get_monitors().some(m => m.is_builtin()) &&
+                !!front && !front.minimized && front.get_window_type() === Meta.WindowType.NORMAL;
+        },
+        connect(callback) {
+            const watch = [
+                [global.display, 'notify::focus-window'], [Main.layoutManager, 'monitors-changed'],
+                [seat, 'notify::touch-mode'], [Main.screenShield, 'locked-changed'],
+                ...Meta.PowerSaveMode ? [[monitors, 'power-save-mode-changed']] : [],
+            ].filter(([object]) => object).map(([object, signal]) => [object, object.connect(signal, callback)]);
+            return () => watch.forEach(([object, id]) => object.disconnect(id));
+        },
+    };
+}
 
 function startFeedbackd() {
     Gio.DBus.session.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',

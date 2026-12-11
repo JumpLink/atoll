@@ -27,6 +27,7 @@ shell_setup() {
 	cp -r "$vibeos" "$t/share/gnome-shell/extensions/shell@vibeos"
 	# VibeOS's modules read libvibeos's settings (vibeos.Interface, vibeos.Shell)
 	[ -d "$vibeos/../libvibeos/data" ] && cp "$vibeos"/../libvibeos/data/*.gschema.xml "$t/schemas/" 2>/dev/null || true
+	cp "$pkg/schemas/"*.gschema.xml "$t/schemas/"
 	glib-compile-schemas "$t/schemas"
 	cp "$pkg/tests/session-mode-gdm.js" "$t/"
 	dbus-daemon --session --address="unix:path=$t/run/system_bus" --nofork --nopidfile > /dev/null 2>&1 &

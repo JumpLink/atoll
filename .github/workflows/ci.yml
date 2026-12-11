@@ -39,6 +39,10 @@ jobs:
         run: sh atoll/tests/workspaces.sh
       - name: wordsuggestions.sh (shell@atoll's glue between VibeOS's suggest.js and GNOME's keyboard strip)
         run: sh atoll/tests/wordsuggestions.sh
+      - name: rotationsuggestion.sh (shell@atoll's rotation suggestion, in GNOME's look)
+        run: sh atoll/tests/rotationsuggestion.sh
+      - name: schema.sh (shell@atoll's GSettings schema)
+        run: sh atoll/tests/schema.sh
       - name: journald.sh on the package
         run: sh atoll/tests/journald.sh "$(ls atoll-session_*_all.deb)"
       - name: branding.sh on the packages
