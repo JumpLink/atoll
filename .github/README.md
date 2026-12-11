@@ -18,8 +18,12 @@ and our fixes to it go back to VibeOS as pull requests. What Atoll changes is on
 ## Status
 
 Just started (December 2026). This repository is VibeOS's `main` plus Atoll's own parts below.
-VibeOS's [README](../README.md) describes the system as it is today. The first device is the
-OnePlus 6T, with the kernel from [linux-fajita](https://github.com/atoll-os/linux-fajita).
+VibeOS's [README](../README.md) describes the system as it is today. The devices:
+
+| Device | Kernel | State |
+| --- | --- | --- |
+| OnePlus 6T (`fajita`, arm64) | [linux-fajita](https://github.com/atoll-os/linux-fajita) | the first device |
+| HTC One M7 (`m7ul`, armhf) | [linux-m7](https://github.com/atoll-os/linux-m7) | early port: the session runs on the panel, its root over NFS from a host on USB; the armhf packages are built locally and are not in the archive yet |
 
 ## Atoll's own parts
 
