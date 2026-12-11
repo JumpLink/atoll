@@ -19,15 +19,16 @@ console    switch  gnome-console     org.gnome.Console.desktop     vibeos.Termin
 files      switch  nautilus          org.gnome.Nautilus.desktop    vibeos.Files.desktop       inode/directory
 contacts   switch  gnome-contacts    org.gnome.Contacts.desktop    vibeos.Contacts.desktop    text/vcard,text/x-vcard
 calendar   switch  gnome-calendar    org.gnome.Calendar.desktop    vibeos.Calendar.desktop    text/calendar
+camera     switch  gnome-snapshot    org.gnome.Snapshot.desktop    vibeos.Camera.desktop      -
 
 # The Calendar's reminders stay VibeOS's: vibeos-calendar-reminders, a user service apart from the app, reads them
 # from evolution-data-server and wakes the phone for them (vibeos-wakeup) in either session.
-# later: calls, SMS and the camera are the phone's own (callaudiod, ModemManager, libcamera on the 6T); the clock's
+# Snapshot streams the 6T's three cameras through libcamera and PipeWire as VibeOS's Camera does (tried 2026-12-11).
+# later: calls and SMS are the phone's own (callaudiod, ModemManager); the clock's
 # alarms wake the phone with the app closed, which GNOME Clocks does not; Navi has offline
 # maps, saved routes and keeps the screen on while navigating; Settings owns org.gnome.Settings and the network mode
 dialer     later   gnome-calls       org.gnome.Calls.desktop       vibeos.Dialer.desktop      -
 messaging  later   -                 -                             vibeos.Messaging.desktop   -
-camera     later   gnome-snapshot    org.gnome.Snapshot.desktop    vibeos.Camera.desktop      -
 clock      later   gnome-clocks      org.gnome.clocks.desktop      vibeos.Clock.desktop       -
 maps       later   gnome-maps        org.gnome.Maps.desktop        vibeos.Navi.desktop        -
 settings   later   gnome-control-center  org.gnome.Settings.desktop  vibeos.Settings.desktop  -

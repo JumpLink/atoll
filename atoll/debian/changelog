@@ -35,12 +35,16 @@ atoll (0.1.10) unstable; urgency=medium
     51.2.mobile.8 as it is (the top bar's window drag cancels the pull) and
     passes with atoll-mobile-shell 51.2.mobile.8-0+atoll3, so CI runs it
     against the built deb only (mobile-shell.yml), not vibeos-mobile-shell.
-
   * session: Calendar switches to GNOME Calendar in the Atoll session
     (atoll-apps depends on gnome-calendar, which opens text/calendar there).
     VibeOS's Calendar keeps its events in evolution-data-server too, so
     both see the same calendars; its reminders still come from VibeOS's
     vibeos-calendar-reminders service, which wakes the phone for them.
+  * session: Camera switches to GNOME's Snapshot in the Atoll session
+    (atoll-apps depends on gnome-snapshot). On the 6T it shows the picture
+    of the cameras libcamera reports; the two back cameras both appear as
+    "Built-in Back Camera" (PipeWire's name for the location).
+
  -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 15:00:00 +0100
 
 atoll (0.1.9) unstable; urgency=medium
