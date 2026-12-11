@@ -19,6 +19,14 @@ Comment: As published at https://dl.flatpark.org/flatpark.flatpakrepo: the
  remote's address, title and public signing key.
 License: remote-description
 
+Files: password/*
+Copyright: VibeOS contributors (https://github.com/pulpoff/vibeos)
+           2026 Pascal Garber <pascal@artandcode.studio>
+Comment: Copied from VibeOS Settings (apps/settings: vibeos-set-own-password.c,
+ vibeos-keyring-rekey, the PAM service, the polkit action and rules) and
+ renamed; the changes are noted in each file.
+License: GPL-3+
+
 License: remote-description
  Each remote publishes this file for anyone who adds the remote. It carries
  no licence statement; it holds only the remote's address, title, homepage,
@@ -42,3 +50,12 @@ License: Expat
  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  THE SOFTWARE.
+
+License: GPL-3+
+ This program is free software: you can redistribute it and/or modify it
+ under the terms of the GNU General Public License as published by the Free
+ Software Foundation, either version 3 of the License, or (at your option)
+ any later version.
+ .
+ On Debian systems, the full text of the GNU General Public License version 3
+ can be found in /usr/share/common-licenses/GPL-3.
