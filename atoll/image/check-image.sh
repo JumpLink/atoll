@@ -8,6 +8,7 @@
 #     dpkg --verify; vibeos-mobile-shell gone (system.sh swaps them)
 #   - gnome-clocks at the VERSION atoll/clocks/build.sh builds (Atoll's fork), clean under dpkg --verify, with its
 #     autostart entry /etc/xdg/autostart/org.gnome.clocks.autostart.desktop
+#   - the packages of system-packages.atoll at least at the version named there
 #   - Plymouth's theme atoll chosen, /etc/os-release saying ID=atoll
 #   - atoll-password: NOT checked yet. Follow-up: add it to the package list when PR #30 is merged and in Atoll's packages.
 #   - the session files of atoll and of VibeOS, and the user's default session as asked
@@ -41,6 +42,11 @@ for p in atoll-session gnome-shell-extension-atoll atoll-flatpak-defaults atoll-
 done
 V=$(dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${Version}' atoll-mobile-shell 2>/dev/null || true)
 if [ "$(status atoll-mobile-shell)" = "ii " ] && [ "$V" = "$PIN" ]; then ok "atoll-mobile-shell $V (the version build.sh pins)"; else fail "atoll-mobile-shell is not installed at $PIN (found: ${V:-none})"; fi
+while read -r k p min; do
+	[ "$k" = pkg ] || continue
+	v=$(dpkg-query --admindir="$M/var/lib/dpkg" -W -f '${Version}' "$p" 2>/dev/null || true)
+	if [ "$(status "$p")" = "ii " ] && dpkg --compare-versions "$v" ge "$min"; then ok "$p $v (system-packages.atoll: $min or newer)"; else fail "$p is not installed at $min or newer (found: ${v:-none})"; fi
+done < "$here/system-packages.atoll"
 if [ "$(status vibeos-mobile-shell)" = "ii " ]; then fail "vibeos-mobile-shell is still installed"; else ok "vibeos-mobile-shell is not installed"; fi
 if [ "$(status gnome-software-plugin-deb)" = "ii " ]; then fail "gnome-software-plugin-deb is installed"; else ok "gnome-software-plugin-deb is not installed"; fi
 o=$(dpkg-query --admindir="$M/var/lib/dpkg" -S /opt/gnome-mobile 2>/dev/null || true)

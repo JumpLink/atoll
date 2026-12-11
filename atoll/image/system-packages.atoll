@@ -1,0 +1,9 @@
+# system-packages.atoll: Atoll's system image over VibeOS's list (image/nura/data/system-packages.txt), in its format.
+# device-zip.sh appends these lines to that list for the converter, whose --device-debs check takes the later line of
+# a package. Each version is the lowest Atoll's image may have: system.sh installs the package from Debian, and
+# check-image.sh fails an image with an older one.
+# The +fajita libcamera of fajita-pins.env's kernel release depends on these newer versions than VibeOS's list has
+# (libcamera0.7: libpisp1 >= 1.8.0, libyuv0 >= 0.0.1984).
+pkg libpisp1 1.8.0-1
+pkg libpisp-common 1.8.0-1
+pkg libyuv0 0.0.1984

@@ -24,6 +24,8 @@ mkdir -p "$OUT/conv"
 IN=$(cd "$IN" && pwd)
 OUT=$(cd "$OUT" && pwd)
 
+# VibeOS's list of the system image's packages, with Atoll's newer ones (system.sh installs them) over it
+cat "$root/image/nura/data/system-packages.txt" "$here/system-packages.atoll" > "$OUT/system-packages.txt"
 make -C "$root/image/nura/initramfs" CROSS_CC="${CROSS_CC:-$(command -v aarch64-linux-gnu-gcc || echo gcc)}"
 UPDATE_BINARY="$IN/update-binary" "$root/image/nura/nura-to-vibeos" \
 	--out "$OUT/conv" \
@@ -31,6 +33,7 @@ UPDATE_BINARY="$IN/update-binary" "$root/image/nura/nura-to-vibeos" \
 	--cache "${NURA_CACHE:-$HOME/.cache/nura-to-vibeos}" \
 	--kernel "$IN/kernel" \
 	--device-debs "$IN/debs" \
+	--system-packages "$OUT/system-packages.txt" \
 	--cmdline-add "$FAJITA_CMDLINE_ADD" \
 	"$NURA_BUILD_URL"
 
@@ -42,4 +45,5 @@ mv "$base-boot.img" "$OUT/atoll-$V-device-fajita-boot.img"
 mv "$base.txt" "$OUT/device-report.txt"
 cp "$IN/device-inputs.txt" "$OUT/device-inputs.txt"
 rmdir "$OUT/conv"
+rm "$OUT/system-packages.txt"
 ls -l "$OUT"
