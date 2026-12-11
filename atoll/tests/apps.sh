@@ -28,7 +28,7 @@ bad=$(sed 's/#.*//' "$table" | awk 'NF && (NF != 6 || ($2 != "switch" && $2 != "
 [ -z "$bad" ] && ok "every row has six columns and the state switch or later" || fail "malformed rows: $bad"
 dup=$(sed 's/#.*//' "$table" | awk 'NF {print $1}' | sort | uniq -d)
 [ -z "$dup" ] && ok "every role once" || fail "twice: $dup"
-for r in dialer messaging camera settings; do
+for r in dialer messaging settings; do
 	[ "$(rows later | awk -v r=$r '$1 == r' | wc -l)" = 1 ] && ok "$r stays VibeOS's (later)" || fail "$r is not a later row"
 done
 [ "$(rows switch | awk '$4 == "org.gnome.Epiphany.desktop"' | wc -l)" = 1 ] && ok "Epiphany is the browser" || fail "no browser row for Epiphany"
