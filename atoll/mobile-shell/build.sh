@@ -9,7 +9,7 @@
 # Settings: JOBS (the container's cores).
 set -eu
 
-VERSION=51.2.mobile.8-0+atoll4
+VERSION=51.2.mobile.8-0+atoll5
 TAG=51.2.mobile.8
 MUTTER_URL=https://gitlab.gnome.org/World/MobileShell/mutter-mobile.git
 MUTTER_REF=refs/tags/$TAG

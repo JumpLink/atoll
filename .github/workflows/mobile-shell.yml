@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - "atoll/mobile-shell/**"
+      - "atoll/tests/mutter-close.sh"
       - ".github/workflows/mobile-shell.yml"
   push:
     tags: ["pkg/atoll-mobile-shell/**"]
@@ -18,6 +19,14 @@ permissions:
   contents: read
 
 jobs:
+  patches:
+    name: Mutter patches
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The window-close fix (0009) against the pinned mutter-mobile
+        run: sh atoll/tests/mutter-close.sh
+
   build:
     name: Build (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -94,7 +103,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [build, test]
+    needs: [patches, build, test]
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: write
