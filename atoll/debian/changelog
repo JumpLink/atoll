@@ -29,6 +29,12 @@ atoll (0.1.11) unstable; urgency=medium
     for 9 minutes ahead woke the suspended phone on the minute and rang;
     vibeos-wakeup logged the wake. The alarm was set through gsettings, not
     in the app's window.
+  * clock: gnome-clocks 51.0-1+atoll2 builds atoll-os/gnome-clocks atoll-51
+    at 1353667b, which carries "alarm: Don't assert on alarms without repeat
+    days": an alarm stored without a days key (one set through gsettings)
+    tripped clocks_utils_weekdays_get_empty at startup. In debian:sid under
+    xvfb, one such alarm: 1 assertion before, 0 after. atoll-apps depends on
+    that version.
 
  -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 16:00:00 +0100
 

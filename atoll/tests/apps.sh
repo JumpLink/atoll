@@ -36,8 +36,8 @@ rows switch | awk '$1 == "browser" {print $6}' | tr , '\n' | sort | tr '\n' ' ' 
 	ok "the browser is the default for text/html, http and https" || fail "the browser's default types"
 
 echo "debian/control:"
-grep -qE '^ +gnome-clocks \(>= 51\.0-1\+atoll1\),$' "$ctl" && ok "atoll-apps wants Atoll's Clocks (>= 51.0-1+atoll1), not Debian's 51.0-1" || fail "no versioned gnome-clocks Depends"
-[ "$(sed -n 's/^VERSION=//p' "$here/../clocks/build.sh")" = 51.0-1+atoll1 ] && ok "that is the VERSION atoll/clocks/build.sh builds" || fail "the Depends and clocks/build.sh's VERSION differ"
+grep -qE '^ +gnome-clocks \(>= 51\.0-1\+atoll2\),$' "$ctl" && ok "atoll-apps wants Atoll's Clocks (>= 51.0-1+atoll2), not Debian's 51.0-1" || fail "no versioned gnome-clocks Depends"
+[ "$(sed -n 's/^VERSION=//p' "$here/../clocks/build.sh")" = 51.0-1+atoll2 ] && ok "that is the VERSION atoll/clocks/build.sh builds" || fail "the Depends and clocks/build.sh's VERSION differ"
 [ "$(field atoll-apps Architecture)" = all ] && ok "atoll-apps is Architecture: all" || fail "atoll-apps is not Architecture: all"
 d=$(field atoll-apps Depends | tr ',' '\n' | sed 's/^ *//; s/ *(.*//; s/ *$//' | grep -v '^\${' | sed '/^$/d' | sort -u)
 for p in $(cat "$t/apps"); do
