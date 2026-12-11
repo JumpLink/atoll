@@ -7,6 +7,10 @@
 #   atoll-shell/  atoll-mobile-shell at the VERSION of atoll/mobile-shell/build.sh: from Atoll's apt archive when that lists
 #            it, else from the GitHub release of the tag pkg/atoll-mobile-shell/VERSION (checked against its SHA256SUMS;
 #            the line it prints says which). system.sh installs it over vibeos-mobile-shell after build-system.sh.
+#   extra/ also gets gnome-clocks at the VERSION of atoll/clocks/build.sh (Atoll's fork: alarms that wake the phone), the same
+#            way: Atoll's apt archive when that lists it, else the release of the tag pkg/atoll-clocks/VERSION (checked
+#            against its SHA256SUMS). It goes in extra/ so that build-system.sh installs it in the same apt run as
+#            atoll-apps, whose Depends names that version; Debian's own gnome-clocks is older and would not do.
 #   speech/  the vibeos-dictate-* packages (SPEECH), from the same archive
 #   extra/   EXTRA_DEBS with its SHA256SUMS: libggml0 and libllama0 of the release (Debian dropped them) and Atoll's
 #            packages from Atoll's apt archive. build-system.sh refuses packages it does not know, except these by name
@@ -16,7 +20,7 @@
 # .sources file next to it. Needs apt-get, gh (a token in GH_TOKEN) and the network; no root.
 #
 # Settings: SYSTEM_VERSION (0.1.8: the VibeOS release the image carries), MUTTER_VERSION, WEBKIT_VERSION,
-# MOBILE_VERSION (VibeOS's build the 0.1.8 image takes), ATOLL_MOBILE_VERSION (atoll-mobile-shell; build.sh's VERSION when unset), ATOLL_VERSION (Atoll's packages; the archive's newest
+# MOBILE_VERSION (VibeOS's build the 0.1.8 image takes), ATOLL_MOBILE_VERSION (atoll-mobile-shell; build.sh's VERSION when unset), ATOLL_CLOCKS_VERSION (gnome-clocks, likewise), ATOLL_VERSION (Atoll's packages; the archive's newest
 # when unset), ATOLL_DEBS (a directory with Atoll's packages built from this tree, taken instead of the archive's: a
 # pull request's image carries its own packages, also ones no release has yet).
 set -eu
@@ -28,6 +32,8 @@ MUTTER_VERSION=${MUTTER_VERSION:-51.0-3+gp1}
 WEBKIT_VERSION=${WEBKIT_VERSION:-2.54.3-1+neo6}
 MOBILE_VERSION=${MOBILE_VERSION:-51.1.mobile.22-1+vibeos1}
 AMS_VERSION=${ATOLL_MOBILE_VERSION:-$(sed -n 's/^VERSION=//p' "$here/../mobile-shell/build.sh")}
+CLK_VERSION=${ATOLL_CLOCKS_VERSION:-$(sed -n 's/^VERSION=//p' "$here/../clocks/build.sh")}
+[ -n "$CLK_VERSION" ] || { echo "no VERSION in atoll/clocks/build.sh" >&2; exit 1; }
 [ -n "$AMS_VERSION" ] || { echo "no VERSION in atoll/mobile-shell/build.sh" >&2; exit 1; }
 [ ! -e "$OUT" ] || { echo "$OUT exists" >&2; exit 1; }
 mkdir -p "$OUT/vdebs" "$OUT/mutter" "$OUT/webkit" "$OUT/mobile" "$OUT/atoll-shell" "$OUT/speech" "$OUT/extra" "$OUT/release"
@@ -72,6 +78,16 @@ for p in atoll-apps atoll-archive-keyring atoll-branding atoll-flatpak-defaults 
 		dl extra "$p${ATOLL_VERSION:+=$ATOLL_VERSION}"
 	fi
 done
+
+if (cd "$OUT/extra" && apt-get $A download "gnome-clocks=$CLK_VERSION") > "$S/clk.log" 2>&1; then
+	echo "fetch: gnome-clocks $CLK_VERSION from Atoll's apt archive"
+else
+	echo "fetch: gnome-clocks $CLK_VERSION is not in Atoll's apt archive: the release pkg/atoll-clocks/$CLK_VERSION"
+	f=gnome-clocks_${CLK_VERSION}_arm64.deb
+	gh release download "pkg/atoll-clocks/$CLK_VERSION" -R atoll-os/atoll -D "$OUT/extra" -p "$f" -p SHA256SUMS
+	(cd "$OUT/extra" && awk -v n="$f" '$2 == n' SHA256SUMS | sha256sum -c --quiet - && rm SHA256SUMS) ||
+		{ echo "$f: not in the release's SHA256SUMS, or it differs" >&2; exit 1; }
+fi
 
 # the release: its packages, and the two Debian dropped
 gh release download "v$SV" -R pulpoff/vibeos -D "$OUT/release" -p "*_${SV}_*.deb" -p 'libggml0_*.deb' -p 'libllama0_*.deb' -p SHA256SUMS

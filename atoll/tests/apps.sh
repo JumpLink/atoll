@@ -36,6 +36,8 @@ rows switch | awk '$1 == "browser" {print $6}' | tr , '\n' | sort | tr '\n' ' ' 
 	ok "the browser is the default for text/html, http and https" || fail "the browser's default types"
 
 echo "debian/control:"
+grep -qE '^ +gnome-clocks \(>= 51\.0-1\+atoll1\),$' "$ctl" && ok "atoll-apps wants Atoll's Clocks (>= 51.0-1+atoll1), not Debian's 51.0-1" || fail "no versioned gnome-clocks Depends"
+[ "$(sed -n 's/^VERSION=//p' "$here/../clocks/build.sh")" = 51.0-1+atoll1 ] && ok "that is the VERSION atoll/clocks/build.sh builds" || fail "the Depends and clocks/build.sh's VERSION differ"
 [ "$(field atoll-apps Architecture)" = all ] && ok "atoll-apps is Architecture: all" || fail "atoll-apps is not Architecture: all"
 d=$(field atoll-apps Depends | tr ',' '\n' | sed 's/^ *//; s/ *(.*//; s/ *$//' | grep -v '^\${' | sed '/^$/d' | sort -u)
 for p in $(cat "$t/apps"); do
@@ -93,7 +95,7 @@ check "its action's keys kept" "grep -c '^NoDisplay=false' '$D/applications/vibe
 check "GNOME Web a plain copy, not hidden" "grep -qx 'NoDisplay=false' '$D/applications/org.gnome.Epiphany.desktop' && ! grep -q '^NoDisplay=true' '$D/applications/org.gnome.Epiphany.desktop'"
 check "Files: VibeOS's hidden, Nautilus shown" "grep -qx NoDisplay=true '$D/applications/vibeos.Files.desktop' && [ -f '$D/applications/org.gnome.Nautilus.desktop' ]"
 check "Weather shown without a VibeOS Weather to hide" "[ -f '$D/applications/org.gnome.Weather.desktop' ] && [ ! -e '$D/applications/vibeos.Weather.desktop' ]"
-check "the later role Clock is left alone" "[ ! -e '$D/applications/vibeos.Clock.desktop' ] && [ ! -e '$D/applications/org.gnome.clocks.desktop' ]"
+check "Clock: VibeOS's hidden, GNOME Clocks shown" "grep -qx NoDisplay=true '$D/applications/vibeos.Clock.desktop' && [ -f '$D/applications/org.gnome.clocks.desktop' ]"
 check "roles whose GNOME app is not installed make nothing" "[ ! -e '$D/applications/org.gnome.Contacts.desktop' ] && [ ! -e '$D/applications/vibeos.Calculator.desktop' ]"
 check "copies are readable by all" "[ \"\$(stat -c %a '$D/applications/vibeos.Browser.desktop')\" = 644 ]"
 c=$D/applications/mimeinfo.cache
