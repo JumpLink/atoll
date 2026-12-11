@@ -100,7 +100,10 @@ jobs:
           PATH="$RUNNER_TEMP/bin:$PATH" make -C image/src s10e-part CROSS_CC=gcc
           sh atoll/image/lineage-fetch.sh "$RUNNER_TEMP/lineage" update-binary
           cp "$RUNNER_TEMP/lineage/update-binary" image/zip/update-binary
-          VIBEOS_OUT="$OUT" image/build-zips.sh system
+          # as root, as VibeOS builds its zips: system.sh (sudo) left $OUT/system root's, and the zip goes next to
+          # rootfs.img; build-zips.sh keeps its work in $OUT/tmp, which nothing before made (rc1, run 48897163130)
+          sudo mkdir -p "$OUT/tmp"
+          sudo env PATH="$RUNNER_TEMP/bin:$PATH" VIBEOS_OUT="$OUT" image/build-zips.sh system
           ls -l "$OUT"/system/*.zip
       - name: Device zip from the device job
         uses: actions/download-artifact@v4
