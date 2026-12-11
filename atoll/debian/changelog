@@ -35,6 +35,20 @@ atoll (0.1.11) unstable; urgency=medium
     tripped clocks_utils_weekdays_get_empty at startup. In debian:sid under
     xvfb, one such alarm: 1 assertion before, 0 after. atoll-apps depends on
     that version.
+  * first PIN: a freshly installed phone asks for a PIN of its own before its
+    lock screen takes any secret, so the account password the image carries
+    (VibeOS's README publishes it) never unlocks a phone that has been
+    through its first boot. image/system.sh writes "first" into
+    /var/lib/atoll/screen-lock/user (root's, 0644); while it says that,
+    shell-atoll/firstpin.js holds a modal dialog over the lock screen that
+    asks for the PIN twice and sets it through atoll-set-own-password, which
+    accepts an empty current secret only with that mark and replaces it with
+    the new form in the same step, so it works once. The login keyring gets
+    the same PIN (atoll-keyring-rekey --current-empty). A phone that was
+    upgraded has no such file and keeps its own PIN. check-image.sh checks
+    the mark; tests/password.sh the helper's end, tests/first-pin.sh the
+    dialog in a headless shell. Not covered: an ssh login with the published
+    password until the PIN is set, and anything on a phone.
 
  -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 16:00:00 +0100
 
