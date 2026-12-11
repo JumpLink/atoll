@@ -44,6 +44,14 @@ atoll (0.1.11) unstable; urgency=medium
     tripped clocks_utils_weekdays_get_empty at startup. In debian:sid under
     xvfb, one such alarm: 1 assertion before, 0 after. atoll-apps depends on
     that version.
+  * clock: gnome-clocks 51.0-1+atoll3 builds atoll-51 at e65100d8, which
+    carries "alarm: Reload alarms when the setting changes": Clocks read its
+    alarms once and rewrote them whole on save, so an alarm set from outside
+    (Lotsman's device tools) was lost while Clocks ran, and on Atoll it
+    always runs. An unchanged alarm keeps ringing through a reload; one
+    removed from outside stops. tests/alarm-reload-scenario.py in debian:sid
+    under Xvfb: added alarm lost and removed alarm back without the change,
+    kept and gone with it. Not run on a phone. atoll-apps depends on it.
   * first PIN: a freshly installed phone asks for a PIN of its own before its
     lock screen takes any secret, so the account password the image carries
     (VibeOS's README publishes it) never unlocks a phone that has been
