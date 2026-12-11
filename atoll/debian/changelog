@@ -14,6 +14,11 @@ atoll (0.1.10) unstable; urgency=medium
     the extension itself is installed system-wide. No settings UI yet.
   * tests: rotationsuggestion.sh checks the decisions on gjs alone, schema.sh
     the schema.
+  * session: GNOME's Adwaita wallpaper is the default again, light and dark,
+    and on the lock screen (96_atoll-gnome-background.gschema.override in
+    atoll-session, which depends on gnome-backgrounds now), over VibeOS's
+    parallax set and Debian's desktop-base. A wallpaper chosen before stays.
+  * tests: background.sh compiles the override next to VibeOS's and Debian's.
 
  -- Pascal Garber <pascal@artandcode.studio>  Fri, 11 Dec 2026 15:00:00 +0100
 

@@ -35,6 +35,8 @@ jobs:
         run: sh atoll/tests/archive-keyring.sh "$(ls atoll-archive-keyring_*_all.deb)"
       - name: builds-pin.sh (Atoll's builds over VibeOS's pin, apt's resolver)
         run: sh atoll/tests/builds-pin.sh
+      - name: background.sh (GNOME's wallpaper over VibeOS's parallax set)
+        run: sh atoll/tests/background.sh
       - name: workspaces.sh (shell@atoll resets VibeOS's leftover workspace settings)
         run: sh atoll/tests/workspaces.sh
       - name: wordsuggestions.sh (shell@atoll's glue between VibeOS's suggest.js and GNOME's keyboard strip)
