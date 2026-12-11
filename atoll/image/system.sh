@@ -109,6 +109,16 @@ F=$M/var/lib/AccountsService/users/user
 sed -i "s/^Session=.*/Session=$SESSION/" "$F"
 grep -qx "Session=$SESSION" "$F" || { echo "the user's Session= is not $SESSION" >&2; exit 1; }
 echo "system: the user's session is $SESSION"
+
+# No PIN of the owner's yet: the image carries the account password VibeOS's README publishes, so everyone who read it
+# can unlock a fresh phone. The mark in the form file (root's, 0644, the file the lock screen reads for the PIN's
+# length) says so, and the session asks for a PIN before its lock screen takes any secret: shell-atoll/firstpin.js puts
+# a dialog over it, and atoll-set-own-password accepts an empty current secret only while this file says "first",
+# replacing it with the new form in the same step. A phone that was upgraded has no such file and keeps its own PIN.
+install -d -m 755 -o 0 -g 0 "$M/var/lib/atoll/screen-lock"
+printf 'first\n' > "$M/var/lib/atoll/screen-lock/user"
+chmod 644 "$M/var/lib/atoll/screen-lock/user"; chown 0:0 "$M/var/lib/atoll/screen-lock/user"
+echo "system: the user has no PIN of their own yet (/var/lib/atoll/screen-lock/user: first)"
 umount "$M"
 e2fsck -fy "$O/system/rootfs.img" > /dev/null 2>&1 || [ $? -le 1 ]
 resize2fs -M "$O/system/rootfs.img" > /dev/null 2>&1; resize2fs -M "$O/system/rootfs.img" > /dev/null 2>&1

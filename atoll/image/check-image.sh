@@ -10,6 +10,8 @@
 #     autostart entry /etc/xdg/autostart/org.gnome.clocks.autostart.desktop
 #   - the packages of system-packages.atoll at least at the version named there
 #   - Plymouth's theme atoll chosen, /etc/os-release saying ID=atoll
+#   - /var/lib/atoll/screen-lock/user says "first" (root's, 0644): the owner has no PIN of their own yet, so the
+#     session asks for one before its lock screen takes the password the image carries
 #   - atoll-password: NOT checked yet. Follow-up: add it to the package list when PR #30 is merged and in Atoll's packages.
 #   - the session files of atoll and of VibeOS, and the user's default session as asked
 #   - Atoll's apt source, and the Flathub and FlatPark remotes in the system installation (atoll-flatpak-defaults's
@@ -64,6 +66,12 @@ for s in atoll vibeos; do
 	if [ -f "$M/usr/share/wayland-sessions/$s.desktop" ]; then ok "/usr/share/wayland-sessions/$s.desktop"; else fail "no /usr/share/wayland-sessions/$s.desktop"; fi
 done
 if grep -qx "Session=$SESSION" "$M/var/lib/AccountsService/users/user" 2>/dev/null; then ok "the user's default session: $SESSION"; else fail "the user's default session is not $SESSION"; fi
+F=$M/var/lib/atoll/screen-lock/user
+if [ -f "$F" ] && [ "$(cat "$F")" = first ] && [ "$(stat -c '%a %u %g' "$F")" = "644 0 0" ]; then
+	ok "the owner has no PIN of their own yet (/var/lib/atoll/screen-lock/user: first, root's, 0644)"
+else
+	fail "/var/lib/atoll/screen-lock/user is not root's \"first\" (found: $(cat "$F" 2>/dev/null || echo nothing), $(stat -c '%a %u %g' "$F" 2>/dev/null || true))"
+fi
 if grep -q '^URIs: ' "$M/etc/apt/sources.list.d/atoll.sources" 2>/dev/null; then ok "Atoll's apt source"; else fail "no /etc/apt/sources.list.d/atoll.sources"; fi
 for r in flathub flatpark; do
 	if grep -q "^\[remote \"$r\"\]" "$M/var/lib/flatpak/repo/config" 2>/dev/null; then ok "Flatpak remote $r"; else fail "no Flatpak remote $r in /var/lib/flatpak/repo/config"; fi
