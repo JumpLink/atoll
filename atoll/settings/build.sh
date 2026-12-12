@@ -13,7 +13,7 @@ set -eu
 # Debian version of that upstream release, whose debian/ directory (sha256 DEBIAN_SHA) is used; VERSION is DEBIAN plus
 # +atollN without Debian's epoch (a git tag cannot hold a colon), CHANGELOG_VERSION is the same with the epoch
 URL=https://github.com/atoll-os/gnome-control-center.git
-COMMIT=1890fd23fa32beaf8774c7213c5c297281cc4f97
+COMMIT=9b0cbb8c65079fb775553bd43a5b693c73a8051b
 GVC_URL=https://gitlab.gnome.org/GNOME/libgnome-volume-control.git
 GVC=d2442f455844e5292cb4a74ffc66ecc8d7595a9f
 GXDP_URL=https://gitlab.gnome.org/GNOME/libgxdp.git
