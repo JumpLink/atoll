@@ -84,6 +84,10 @@ sum() { set -- "$1" "$2" "$(stat -L -c %s "$2")" "$(sha256sum < "$2" | cut -d' '
 # OnePlus's icon pack stays out (owner, 2026-11-12)
 MUST_PKGS="vibeos-sounds vibeos-iconpack-gnome-free vibeos-iconpack-h2o vibeos-iconpack-oneui vibeos-iconpack-vibeos
 	vibeos-parallax-sets vibeos-parallax-solar-system fonts-vibeos-roboto fonts-vibeos-sansflex"
+# NO_ART=1: an image built without ART (image/build-system.sh), as Atoll's releases are, has none of the three
+# third-party art packages; they are left out of the guard, the rest stays
+ART_PKGS="vibeos-iconpack-h2o vibeos-iconpack-oneui vibeos-parallax-sets"
+[ -z "${NO_ART:-}" ] || MUST_PKGS=$(for k in $MUST_PKGS; do case " $ART_PKGS " in *" $k "*) ;; *) echo "$k";; esac; done)
 pkg_guard() {
 	st=$("$(command -v debugfs || echo /sbin/debugfs)" -R "cat /var/lib/dpkg/status" "$1" 2>/dev/null |
 		awk -v RS= -F'\n' '{ p = s = ""; for (i = 1; i <= NF; i++) { if ($i ~ /^Package: /) p = substr($i, 10); if ($i ~ /^Status: /) s = substr($i, 9) }

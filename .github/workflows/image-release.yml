@@ -102,8 +102,9 @@ jobs:
           cp "$RUNNER_TEMP/lineage/update-binary" image/zip/update-binary
           # as root, as VibeOS builds its zips: system.sh (sudo) left $OUT/system root's, and the zip goes next to
           # rootfs.img; build-zips.sh keeps its work in $OUT/tmp, which nothing before made (rc1, run 48897163130)
+          # NO_ART: the image is built without VibeOS's third-party art (ROM only), which the zip guard asks for
           sudo mkdir -p "$OUT/tmp"
-          sudo env PATH="$RUNNER_TEMP/bin:$PATH" VIBEOS_OUT="$OUT" image/build-zips.sh system
+          sudo env PATH="$RUNNER_TEMP/bin:$PATH" VIBEOS_OUT="$OUT" NO_ART=1 image/build-zips.sh system
           ls -l "$OUT"/system/*.zip
       - name: Device zip from the device job
         uses: actions/download-artifact@v4
