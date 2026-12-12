@@ -105,6 +105,8 @@ jobs:
           # NO_ART: the image is built without VibeOS's third-party art (ROM only), which the zip guard asks for
           sudo mkdir -p "$OUT/tmp"
           sudo env PATH="$RUNNER_TEMP/bin:$PATH" VIBEOS_OUT="$OUT" NO_ART=1 image/build-zips.sh system
+          # back to the runner's user: release-assets.sh moves the zip out of $OUT/system
+          sudo chown "$(id -u):$(id -g)" "$OUT/system" "$OUT"/system/*.zip
           ls -l "$OUT"/system/*.zip
       - name: Device zip from the device job
         uses: actions/download-artifact@v4
@@ -116,8 +118,9 @@ jobs:
         run: |
           v=${{ needs.meta.outputs.version }}
           d=$RUNNER_TEMP/device; mkdir -p "$d"
-          # the artifact keeps the path of its files' common root: find them
-          find "$d" -type f -exec mv -t "$d" {} +
+          # the artifact keeps the path of its files' common root: find them (those already at the top stay, mv
+          # refuses a file onto itself: rc1, run 48905127389)
+          find "$d" -mindepth 2 -type f -exec mv -t "$d" {} +
           set -- "$OUT"/system/vibeos-system-*-arm64.zip
           [ $# = 1 ] && [ -f "$1" ] || { echo "not exactly one system zip" >&2; exit 1; }
           state=$(sh atoll/image/release-assets.sh "$1" "$d" "$OUT/inputs/inputs.txt" "$RUNNER_TEMP/assets" "$GITHUB_REF_NAME" | tail -n 1)
