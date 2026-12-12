@@ -1,0 +1,73 @@
+name: Image install test
+
+# A published (or draft) 6T release installed the way a new phone is: its own system zip, then its own device zip, each
+# run by its own update-binary in a chroot of the newest fajita nightly's LineageOS recovery, on a fake UFS disk with
+# Android's userdata and no "linux" yet (image/nura/test/zip-test.sh with SYSZIP). It tests the release's assets as they
+# are, without building anything: the release workflow takes LineageOS's newest updater, which is not always the one
+# the zips were first tested with (rc1: 3e0430b9..., the tested one is 3748b295...).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release's tag, e.g. image/fajita/0.2.0-preview1-rc1"
+        required: true
+  # a change to the test itself runs it against the newest 6T release (drafts too)
+  pull_request:
+    paths: [".github/workflows/image-install-test.yml", "image/nura/test/zip-test.sh", "image/nura/test/recovery-chroot.py"]
+
+# contents: write only to read the release: a draft is listed to a token that may write, to no other
+permissions:
+  contents: write
+
+env:
+  NURA_WORK: ${{ github.workspace }}/nura-test
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  install:
+    name: System zip, then device zip, in the 6T's recovery
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends e2fsprogs gdisk python3 zip unzip curl ca-certificates \
+            build-essential cpio lz4
+      - name: The release's zips
+        run: |
+          d=$RUNNER_TEMP/rel; mkdir -p "$d"
+          tag=${{ inputs.tag }}
+          [ -n "$tag" ] || tag=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("image/fajita/"))] | sort_by(.createdAt) | last | .tagName')
+          [ -n "$tag" ] && [ "$tag" != null ] || { echo "no image/fajita release" >&2; exit 1; }
+          echo "TAG=$tag" >> "$GITHUB_ENV"; echo "release: $tag"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -D "$d" -p 'atoll-*-system.zip*' \
+            -p 'atoll-*-device-fajita.zip' -p SHA256SUMS
+          (cd "$d" && sha256sum -c --ignore-missing SHA256SUMS)
+          # a system zip over GitHub's 2 GiB is split by release-assets.sh; this test takes the one-file form only
+          set -- "$d"/atoll-*-system.zip
+          [ $# = 1 ] && [ -f "$1" ] || { echo "not exactly one system zip in $tag" >&2; ls -l "$d" >&2; exit 1; }
+          ls -l "$d"
+      - name: vibeos-part for the test copy of the system zip
+        run: |
+          # this runner is aarch64, as recovery's programs are: the static build of image/src runs here as on the phone
+          # (Makefile's strip has the cross name: a link to the native one)
+          mkdir -p "$RUNNER_TEMP/bin"; ln -s "$(command -v strip)" "$RUNNER_TEMP/bin/aarch64-linux-gnu-strip"
+          PATH="$RUNNER_TEMP/bin:$PATH" make -C image/src s10e-part CROSS_CC=gcc
+          file image/src/s10e-part
+      - name: LineageOS recovery of the 6T
+        run: |
+          sh atoll/image/lineage-fetch.sh "$RUNNER_TEMP/lineage" recovery
+          cat "$RUNNER_TEMP/lineage/lineage-inputs.txt"
+          mkdir -p "$NURA_WORK/work/test"
+          python3 -I image/nura/test/recovery-chroot.py "$RUNNER_TEMP/lineage/fajita-boot.img" "$NURA_WORK/work/test/r"
+      - name: Install (zip-test.sh SYSZIP)
+        run: |
+          d=$RUNNER_TEMP/rel
+          for z in "$d"/atoll-*-system.zip "$d"/atoll-*-device-fajita.zip; do
+            printf '%s: update-binary %s\n' "${z##*/}" "$(unzip -p "$z" META-INF/com/google/android/update-binary | sha256sum | cut -d' ' -f1)"
+          done
+          SYSZIP=$(echo "$d"/atoll-*-system.zip) ZT_PART=$PWD/image/src/s10e-part \
+            image/nura/test/zip-test.sh "$d"/atoll-*-device-fajita.zip ab part
