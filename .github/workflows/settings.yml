@@ -1,0 +1,100 @@
+name: Settings
+
+# GNOME Settings (the atoll-os/gnome-control-center fork) built from a pinned commit in a Debian sid container, for arm64
+# and amd64 (atoll/settings/build.sh does the build).
+#   pull request  builds both and installs the deb a phone takes in a fresh container
+#   tag pkg/atoll-settings/<version>   (<version> is VERSION in build.sh) publishes the deb, SHA256SUMS and the
+#                                           source tarball (the GPL asks for it) as the tag's GitHub release
+on:
+  pull_request:
+    paths:
+      - "atoll/settings/**"
+      - ".github/workflows/settings.yml"
+  push:
+    tags: ["pkg/atoll-settings/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: debian:sid
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag
+        if: github.ref_type == 'tag'
+        run: |
+          v=$(sed -n 's/^VERSION=//p' atoll/settings/build.sh)
+          [ "${GITHUB_REF_NAME#pkg/atoll-settings/}" = "$v" ] || { echo "tag $GITHUB_REF_NAME, build.sh $v"; exit 1; }
+      - name: Build
+        run: |
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates
+          sh atoll/settings/build.sh "$PWD/out"
+      - name: The source tarball once
+        # both architectures build the same commit: the release has one copy
+        if: matrix.arch != 'amd64'
+        run: rm -f out/*.tar.xz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: settings-${{ matrix.arch }}
+          path: out/*
+          compression-level: 0
+
+  test:
+    # the deb as a phone installs it, in a fresh container
+    name: Install (${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    container: debian:sid
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: settings-${{ matrix.arch }}
+          path: out
+      - name: Install gnome-control-center
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates ./out/gnome-control-center_*.deb ./out/gnome-control-center-data_*.deb
+          dpkg -l gnome-control-center | grep '^ii'
+      - name: gnome-control-center --version
+        run: gnome-control-center --version
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [build, test]
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: out
+        run: |
+          sha256sum * > SHA256SUMS && cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME#pkg/}" \
+            --notes "GNOME Settings (the gnome-control-center fork) built from the pinned commit of atoll/settings/build.sh at $GITHUB_SHA, by the Settings workflow. The tarball is the source of this package (the GPL asks for it)." \
+            *
